@@ -7,7 +7,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/components/AuthContext";
 import { env } from "@/env";
 import { server } from "@/test/msw/server";
-import { emailInUseResponse, invalidCredentialsResponse } from "@/test/msw/handlers";
 import { meHandler } from "@/test/msw/me";
 import { settingsHandlers } from "@/test/msw/settings";
 import { Settings } from "./Settings";
@@ -50,83 +49,49 @@ function renderPage(
   return settings;
 }
 
-/** The link the calendar panel shows: the API origin under the `webcal:` scheme. Spelled out
- *  here rather than imported from `lib/ical-url`, so a test would notice that module changing
- *  its mind about the shape of the URL. */
-const webcalUrl = (token: string) =>
-  `${env.apiBaseUrl.replace(/^https?:/, "webcal:")}/calendar/${token}.ics`;
+/** The page as a reader scans it: each group's `h2`, and the `h3` of every section in it. */
+function outline() {
+  return screen.getAllByRole("heading", { level: 2 }).map((group) => {
+    const region = group.closest("section");
+    if (!region) throw new Error(`group heading "${group.textContent}" is outside its section`);
+    return {
+      group: group.textContent,
+      sections: within(region)
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
+    };
+  });
+}
 
 describe("Settings", () => {
-  describe("digest cadence", () => {
-    it("says what each cadence sends, the slate day included (DC-15)", async () => {
-      renderPage();
+  describe("groups (AM-1)", () => {
+    it("puts each section under Account, Security or Delivery for an entitled account", async () => {
+      renderPage({ entitled: true });
 
-      expect(await screen.findByRole("radio", { name: /daily/i })).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          "What happened to the films, people, studios and franchises you follow, one entry per film — and on Thursdays, the dates coming up for the films among them.",
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          "Every morning there is news on your follows, plus your slate on Thursdays.",
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          "Your slate and the week's news, in one mail every Thursday. The default.",
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText("No mail. Everything is still on your timeline."),
-      ).toBeInTheDocument();
+      await screen.findByRole("heading", { name: /digest/i });
+      expect(outline()).toEqual([
+        { group: "Account", sections: ["Account", "Change your email"] },
+        { group: "Security", sections: ["Change your password"] },
+        { group: "Delivery", sections: ["Digest email", "Calendar", "Your library"] },
+      ]);
     });
 
-    it("shows the saved cadence as the checked option", async () => {
-      renderPage({ entitled: true }, settingsHandlers({ digest_cadence: "daily" }));
+    it("holds only the locked panel in Delivery for an account without a grant", async () => {
+      renderPage({ entitled: false });
 
-      expect(await screen.findByRole("radio", { name: /daily/i })).toBeChecked();
-      expect(screen.getByRole("radio", { name: /weekly/i })).not.toBeChecked();
-      expect(screen.getByRole("radio", { name: /off/i })).not.toBeChecked();
+      await screen.findByRole("heading", { name: /not open yet/i });
+      expect(outline()).toEqual([
+        { group: "Account", sections: ["Account", "Change your email"] },
+        { group: "Security", sections: ["Change your password"] },
+        { group: "Delivery", sections: ["Delivery is not open yet"] },
+      ]);
     });
 
-    it("persists a change and reads it back", async () => {
-      const settings = renderPage();
+    it("renders no Your data group while it has no section in it", async () => {
+      renderPage({ entitled: true });
 
-      expect(await screen.findByRole("radio", { name: /weekly/i })).toBeChecked();
-      await userEvent.click(screen.getByRole("radio", { name: /off/i }));
-
-      await waitFor(() => expect(settings.patches).toEqual([{ digest_cadence: "off" }]));
-      expect(settings.current().digest_cadence).toBe("off");
-      await waitFor(() => expect(screen.getByRole("radio", { name: /off/i })).toBeChecked());
-      expect(await screen.findByText(/saved/i)).toBeInTheDocument();
-    });
-
-    it("puts the cadence back when the save is refused", async () => {
-      const settings = settingsHandlers({ digest_cadence: "weekly" });
-      server.use(meHandler({ entitled: true }), ...settings.handlers);
-      server.use(
-        http.patch(`${env.apiBaseUrl}/me/settings`, () =>
-          HttpResponse.json({ detail: "boom" }, { status: 500 }),
-        ),
-      );
-      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const Stub = createRoutesStub([{ path: "/me/settings", Component: Settings }]);
-      render(
-        <QueryClientProvider client={qc}>
-          <AuthProvider>
-            <Stub initialEntries={["/me/settings"]} />
-          </AuthProvider>
-        </QueryClientProvider>,
-      );
-
-      expect(await screen.findByRole("radio", { name: /weekly/i })).toBeChecked();
-      await userEvent.click(screen.getByRole("radio", { name: /daily/i }));
-
-      // The server still says weekly, and the control has to agree with it once the request
-      // has failed rather than keep showing a choice that did not land.
-      await waitFor(() => expect(screen.getByRole("radio", { name: /weekly/i })).toBeChecked());
-      expect(screen.queryByText(/saved/i)).not.toBeInTheDocument();
+      await screen.findByRole("heading", { name: /digest/i });
+      expect(screen.queryByRole("heading", { name: /your data/i })).not.toBeInTheDocument();
     });
   });
 
@@ -184,89 +149,6 @@ describe("Settings", () => {
     });
   });
 
-  describe("calendar (D-34)", () => {
-    it("says the feed carries US release dates (ADR-0024)", async () => {
-      renderPage({ entitled: true }, settingsHandlers({ ical_token: "tok-mine" }));
-
-      expect(
-        await screen.findByText(/subscribe your calendar to the US release dates/i),
-      ).toBeInTheDocument();
-    });
-
-    it("shows the tokenised webcal link and offers it to a calendar app", async () => {
-      renderPage({ entitled: true }, settingsHandlers({ ical_token: "tok-mine" }));
-
-      expect(await screen.findByLabelText(/your calendar link/i)).toHaveValue(
-        webcalUrl("tok-mine"),
-      );
-      expect(screen.getByRole("link", { name: /subscribe/i })).toHaveAttribute(
-        "href",
-        webcalUrl("tok-mine"),
-      );
-      // The https spelling for the calendar apps that will not take an unknown scheme.
-      expect(screen.getByRole("link", { name: /https version/i })).toHaveAttribute(
-        "href",
-        `${env.apiBaseUrl}/calendar/tok-mine.ics`,
-      );
-    });
-
-    it("copies the link", async () => {
-      const user = userEvent.setup();
-      renderPage({ entitled: true }, settingsHandlers({ ical_token: "tok-mine" }));
-
-      await user.click(await screen.findByRole("button", { name: /^copy$/i }));
-
-      expect(await navigator.clipboard.readText()).toBe(webcalUrl("tok-mine"));
-      expect(await screen.findByText(/copied/i)).toBeInTheDocument();
-    });
-
-    it("rotates the link behind a confirm, and the URL changes", async () => {
-      const settings = renderPage({ entitled: true }, settingsHandlers({ ical_token: "tok-old" }));
-
-      const field = await screen.findByLabelText(/your calendar link/i);
-      expect(field).toHaveValue(webcalUrl("tok-old"));
-
-      await userEvent.click(screen.getByRole("button", { name: /rotate link/i }));
-      const dialog = await screen.findByRole("dialog");
-      await userEvent.click(within(dialog).getByRole("button", { name: "Rotate" }));
-
-      await waitFor(() => expect(settings.rotations()).toBe(1));
-      await waitFor(() =>
-        expect(screen.getByLabelText(/your calendar link/i)).toHaveValue(
-          webcalUrl("tok-rotated-1"),
-        ),
-      );
-      expect(settings.current().ical_token).toBe("tok-rotated-1");
-    });
-
-    it("sends nothing when the rotate confirm is cancelled", async () => {
-      const settings = renderPage({ entitled: true }, settingsHandlers({ ical_token: "tok-old" }));
-
-      await userEvent.click(await screen.findByRole("button", { name: /rotate link/i }));
-      const dialog = await screen.findByRole("dialog");
-      await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-
-      expect(settings.rotations()).toBe(0);
-      expect(screen.getByLabelText(/your calendar link/i)).toHaveValue(webcalUrl("tok-old"));
-    });
-
-    it("takes 'Copied.' back down once the link it refers to has been rotated away", async () => {
-      const user = userEvent.setup();
-      renderPage({ entitled: true }, settingsHandlers({ ical_token: "tok-old" }));
-
-      await user.click(await screen.findByRole("button", { name: /^copy$/i }));
-      expect(await screen.findByText(/copied/i)).toBeInTheDocument();
-
-      await user.click(screen.getByRole("button", { name: /rotate link/i }));
-      const dialog = await screen.findByRole("dialog");
-      await user.click(within(dialog).getByRole("button", { name: "Rotate" }));
-
-      // The clipboard still holds the old URL, which is now dead — the page must not keep
-      // claiming the link on screen is the one that was copied.
-      await waitFor(() => expect(screen.queryByText(/copied/i)).not.toBeInTheDocument());
-    });
-  });
-
   describe("access (D-41)", () => {
     it("renders the delivery block and the subscriber links for an entitled account", async () => {
       renderPage({ entitled: true });
@@ -290,7 +172,7 @@ describe("Settings", () => {
 
       await screen.findByRole("heading", { name: /digest/i });
       expect(
-        screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+        screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
       ).toEqual([
         "Account",
         "Change your email",
@@ -323,72 +205,14 @@ describe("Settings", () => {
     });
   });
 
-  describe("email", () => {
-    it("shows the address and whether it is verified", async () => {
-      renderPage({ entitled: true, email: "me@example.com", email_verified: false });
-
-      expect(await screen.findByText("me@example.com")).toBeInTheDocument();
-      expect(screen.getByText(/not verified/i)).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: /confirm it/i })).toHaveAttribute("href", "/verify");
-    });
-
-    it("asks for the new address and the password, then says where the link went", async () => {
-      const seen: unknown[] = [];
-      server.use(
-        http.post(`${env.apiBaseUrl}/auth/email-change/request`, async ({ request }) => {
-          seen.push(await request.json());
-          return new HttpResponse(null, { status: 202 });
-        }),
-      );
-      renderPage();
-
-      const form = await screen.findByRole("form", { name: /change your email/i });
-      await userEvent.type(within(form).getByLabelText(/new email/i), "new@example.com");
-      await userEvent.type(within(form).getByLabelText(/current password/i), "hunter2hunter2");
-      await userEvent.click(within(form).getByRole("button", { name: /send confirmation/i }));
-
-      expect(await within(form).findByRole("status")).toHaveTextContent(/check new@example.com/i);
-      expect(seen).toEqual([{ new_email: "new@example.com", current_password: "hunter2hunter2" }]);
-    });
-
-    it("says so when the password is wrong or the address is taken", async () => {
-      server.use(
-        http.post(`${env.apiBaseUrl}/auth/email-change/request`, async ({ request }) => {
-          const body = (await request.json()) as { new_email: string };
-          return body.new_email === "taken@example.com"
-            ? emailInUseResponse()
-            : invalidCredentialsResponse();
-        }),
-      );
-      renderPage();
-
-      const form = await screen.findByRole("form", { name: /change your email/i });
-      const email = within(form).getByLabelText(/new email/i);
-      const password = within(form).getByLabelText(/current password/i);
-      const submit = within(form).getByRole("button", { name: /send confirmation/i });
-
-      await userEvent.type(email, "new@example.com");
-      await userEvent.type(password, "wrong-password");
-      await userEvent.click(submit);
-      expect(await within(form).findByRole("alert")).toHaveTextContent(/password/i);
-
-      await userEvent.clear(email);
-      await userEvent.type(email, "taken@example.com");
-      await userEvent.click(submit);
-      expect(await within(form).findByRole("alert")).toHaveTextContent(/already/i);
-    });
-  });
-
-  describe("password", () => {
-    it("changes the password and installs the rotated CSRF token", async () => {
-      const seen: unknown[] = [];
+  describe("across sections", () => {
+    it("sends the CSRF token a password change rotated with the next mutation from another section", async () => {
       const csrf: (string | null)[] = [];
       renderPage();
       // Registered after the page's own handlers so these take precedence over them.
       server.use(
-        http.post(`${env.apiBaseUrl}/auth/password`, async ({ request }) => {
-          seen.push(await request.json());
-          return HttpResponse.json({
+        http.post(`${env.apiBaseUrl}/auth/password`, () =>
+          HttpResponse.json({
             id: "u1",
             email: "a@b.com",
             display_name: "Test User",
@@ -397,10 +221,8 @@ describe("Settings", () => {
             entitled: true,
             created_at: new Date().toISOString(),
             csrf_token: "rotated-csrf",
-          });
-        }),
-        // Whatever mutation goes out next has to carry the token the password change handed
-        // back, not the one the session started with.
+          }),
+        ),
         http.patch(`${env.apiBaseUrl}/me/settings`, ({ request }) => {
           csrf.push(request.headers.get("X-CSRF-Token"));
           return HttpResponse.json({
@@ -416,26 +238,12 @@ describe("Settings", () => {
       await userEvent.type(within(form).getByLabelText(/current password/i), "hunter2hunter2");
       await userEvent.type(within(form).getByLabelText(/new password/i), "correct-horse-battery");
       await userEvent.click(within(form).getByRole("button", { name: /change password/i }));
-
       expect(await screen.findByText(/password changed/i)).toBeInTheDocument();
-      expect(seen).toEqual([
-        { current_password: "hunter2hunter2", new_password: "correct-horse-battery" },
-      ]);
 
-      await userEvent.click(screen.getByRole("radio", { name: /daily/i }));
+      // The digest is a different section, in a different file: the token has to reach it
+      // through the shared client, not through anything the password form hands it.
+      await userEvent.click(await screen.findByRole("radio", { name: /daily/i }));
       await waitFor(() => expect(csrf).toEqual(["rotated-csrf"]));
-    });
-
-    it("says so when the current password is wrong", async () => {
-      server.use(http.post(`${env.apiBaseUrl}/auth/password`, () => invalidCredentialsResponse()));
-      renderPage();
-
-      const form = await screen.findByRole("form", { name: /change your password/i });
-      await userEvent.type(within(form).getByLabelText(/current password/i), "nope-nope-nope");
-      await userEvent.type(within(form).getByLabelText(/new password/i), "correct-horse-battery");
-      await userEvent.click(within(form).getByRole("button", { name: /change password/i }));
-
-      expect(await within(form).findByRole("alert")).toHaveTextContent(/password/i);
     });
   });
 });
