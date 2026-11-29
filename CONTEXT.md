@@ -1130,3 +1130,43 @@ it; every other surface treats it as anonymous until `/me` answers.
 _Avoid_: auth state (that is signed in or not; access is the three-way split plus the wait),
 pending/loading (hinted is not "still loading" in general, it is loading _with_ a prediction),
 entitlement (one of its inputs, not the state).
+
+### Accounts
+
+**Pending deletion**:
+The state of an account from the moment its owner asks for it to be deleted until it is
+**restored** or **purged**, 14 days later. The account is signed out everywhere and nothing is
+delivered to it (no digest, no iCal feed), but nothing it owns is removed: its follows,
+settings and history are all still there, so a restore loses nothing. The address stays taken.
+_Avoid_: deactivated, suspended, disabled (all imply a state an account can sit in; this one
+always ends), soft-deleted (a storage word), cancelled (a subscription is cancelled, an account
+is not).
+
+**Restore**:
+What the owner of an account **pending deletion** does to keep it: they sign in with the right
+password and then say yes when asked. Signing in alone restores nothing. After a restore the
+account is exactly as it was, minus its sessions.
+_Avoid_: reactivate, undelete, cancel deletion, recover (that is what a password reset does).
+
+**Purge**:
+The final, irreversible removal of an account that stayed **pending deletion** for its full 14
+days, done by a scheduled task and never by a request. It removes the account and everything
+that belongs to it, including the sign-in attempts recorded against its address.
+_Avoid_: delete (the owner's request is a deletion; the purge is what carries it out), expire,
+clean up.
+
+**Data export**:
+The single file an account's owner downloads from the settings page holding everything the
+service records about them: the account itself, its digest cadence, its follows by name, its
+import history, its delivery history, its live sessions and the failed sign-in attempts against
+its address. It never contains a credential: no password hash, no session identifier, no token.
+It is a copy, not a backup: nothing can be imported from it.
+_Avoid_: backup, archive, download (too vague), takeout, GDPR export (the product is US-market,
+ADR-0024).
+
+**Session**:
+One browser signed in to an account, from its sign-in until it signs out, is signed out from
+another session, or lapses after 30 days. The owner sees their live sessions on the settings
+page and can end any of them except by ending the one they are using, which is signing out.
+_Avoid_: device (one device can hold several sessions), login (the act, not the thing it
+opens), token.
