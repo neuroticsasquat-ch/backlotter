@@ -1148,6 +1148,29 @@ _Avoid_: auth state (that is signed in or not; access is the three-way split plu
 pending/loading (hinted is not "still loading" in general, it is loading _with_ a prediction),
 entitlement (one of its inputs, not the state).
 
+### Signup and the waitlist
+
+**Invite-only**:
+The state of signup while opening an account takes an invite code. Signup is not closed in this
+state: an invite still opens it, and a visitor without one is offered the **waitlist** instead.
+_Avoid_: closed (nothing an admin can still let people through is closed), private beta, gated.
+
+**Waitlist**:
+The email addresses whose holders asked to be told when subscriptions open. Being on it
+promises one **launch notice** and nothing else: not an invite, not an account, not a place in
+a queue. An anonymous visitor joins with an address and nothing more; a **locked** account
+joins as itself, and a visitor's place becomes their account's if they later sign up with the
+same address. It opens and closes on its own, whatever signup is doing.
+_Avoid_: queue, early-access list, beta list (all promise getting in), mailing list, newsletter
+(both promise more than one mail), subscribers (those pay).
+
+**Launch notice**:
+The one mail the **waitlist** is owed: subscriptions are open, and here is where. It is the
+first mail a visitor on the waitlist ever receives, since joining sends none, and it carries the
+link that takes them off.
+_Avoid_: announcement, launch email, newsletter, invite (an invite is a code that opens signup,
+and the waitlist does not promise one).
+
 ### Accounts
 
 **Pending deletion**:
