@@ -1,6 +1,7 @@
 import { HttpResponse, http } from "msw";
 import { env } from "@/env";
 import { entityEventsDefaults } from "./entity-events";
+import { makeSession } from "./sessions";
 
 const base = env.apiBaseUrl;
 
@@ -29,6 +30,10 @@ export const handlers = [
   // No open import (NEU-1452). `/welcome` and the timeline both ask on every entitled mount, so
   // the 204 is the default and the open cases are per-test overrides (`activeImportHandler`).
   http.get(`${base}/me/import/active`, () => new HttpResponse(null, { status: 204 })),
+
+  // The settings page's session list (AM-9): only the caller's own, so the page tests that are
+  // about its other sections need not stub it. `test/msw/sessions.ts` builds the others.
+  http.get(`${base}/me/sessions`, () => HttpResponse.json({ items: [makeSession()] })),
 ];
 
 /** The 400 both consume routes answer with for a token that is unknown, spent, or expired. */

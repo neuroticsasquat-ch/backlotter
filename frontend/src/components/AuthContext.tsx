@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as authApi from "@/api/auth";
 import { ApiError, setCsrfToken } from "@/api/client";
-import { activeImportKey, timelineKey } from "@/api/query-keys";
+import { activeImportKey, sessionsKey, timelineKey } from "@/api/query-keys";
 import type { AuthedUser } from "@/api/types";
 import { clearTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
 
@@ -100,6 +100,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Same reason: `/welcome` would otherwise restore this reader's open import for the next
       // one, and the timeline would announce its list to them (NEU-1452).
       qc.removeQueries({ queryKey: activeImportKey });
+      // And the session list, which names this account's IP addresses (AM-6).
+      qc.removeQueries({ queryKey: sessionsKey });
     },
   });
 
