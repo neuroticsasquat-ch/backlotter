@@ -140,6 +140,7 @@ from upmovies.mail import (
     MissingCredentialError,
     render,
 )
+from upmovies.mail.dates import DAY_NAMES, MONTH_NAMES, day_heading
 from upmovies.news.models import Event, EventSummary
 from upmovies.public.arc import derive_arc_stage, event_stage_rank, most_significant_event_type
 from upmovies.public.dto import CalendarItem, CalendarKind
@@ -322,22 +323,6 @@ NOT_YET_REPORTED_QUALIFIER = "(unconfirmed)"
 """The section headings, as the feed spells them (`components/film/labels.ts`): the qualifier
 is said once for the section, which is why its lines carry no Unconfirmed marker (NR-5)."""
 
-_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-_MONTHS = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
-
 
 def digest_beat_label(event_type: str) -> str:
     """The digest's name for an event type. Never raises — see `DIGEST_BEAT_LABELS`."""
@@ -395,11 +380,6 @@ async def mark(
         .where(Notification.id.in_(ids))
         .values(status=status, sent_at=sent_at, error=error)
     )
-
-
-def day_heading(d: date) -> str:
-    """The feed's day heading, spelled the same way (`public.service._day_heading`)."""
-    return f"{_WEEKDAYS[d.weekday()]}, {_MONTHS[d.month - 1]} {d.day}, {d.year}"
 
 
 def carries_slate(cadence: DigestCadence, today: date, settings: Settings) -> bool:
@@ -489,7 +469,7 @@ def short_date(d: date, *, today: date) -> str:
     """ "22 Sep" — a beat's publication day (DC-5, DC-12). The year is appended only when it is
     not the run's year, which a tall digest after months of `off` can span. `today` is the
     run's, never the wall clock's, so a test's answer does not depend on when it runs."""
-    day = f"{d.day} {_MONTHS[d.month - 1][:3]}"
+    day = f"{d.day} {MONTH_NAMES[d.month - 1][:3]}"
     return day if d.year == today.year else f"{day} {d.year}"
 
 
@@ -1566,7 +1546,7 @@ def digest_preheader(batch: DigestBatch) -> str:
     ranked = rank_films(batch.beats)
     if not ranked:
         return ", ".join(
-            f"{title} ({_WEEKDAYS[day.weekday()][:3]})"
+            f"{title} ({DAY_NAMES[day.weekday()][:3]})"
             for _, title, day in slate_films(batch.slate)[:SLATE_PREHEADER_FILMS]
         )
     also = ranked[1:3]

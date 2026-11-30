@@ -2,11 +2,13 @@
 the account pending and removes nothing, sign-in refuses it with the date, and
 `POST /auth/restore` takes it back out.
 
-The purge, the notice mail and the delivery gates are other tickets; nothing here removes an
-account."""
+The notice mail (NEU-2599, AM-19) is asserted here too, against the autouse `mailbox`
+(`tests/fixtures/mail.py`), so the template really renders. The purge and the delivery gates
+are other tickets; nothing here removes an account."""
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
@@ -15,8 +17,14 @@ from tests.fixtures.users import _build_authed_client
 from upmovies.app.deletion import is_pending_deletion, not_pending_deletion_clause
 from upmovies.app.errors import InvalidToken
 from upmovies.app.models import Follow, LoginAttempt, Session, User, UserSettings
-from upmovies.app.services import email_change_service, reset_service, settings_service
+from upmovies.app.services import (
+    account_service,
+    email_change_service,
+    reset_service,
+    settings_service,
+)
 from upmovies.config import get_settings
+from upmovies.mail import Envelope, MailGateway, MessageId
 from upmovies.main import app
 
 PASSWORD = "hunter2hunter2"
@@ -131,6 +139,60 @@ async def test_an_admin_may_request_deletion_of_their_own_account(admin_authed_c
     r = await admin_authed_client.request("DELETE", "/me", json={"password": PASSWORD})
     assert r.status_code == 200
     assert is_pending_deletion(await _reread(session, admin_authed_client.user))  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------------
+# The notice mail (AM-19)
+# ---------------------------------------------------------------------------
+
+
+class _FailingTransport:
+    """A provider having a bad minute: the httpx failure the Resend adapter would raise."""
+
+    async def send(self, envelope: Envelope) -> MessageId:
+        raise httpx.ConnectError("the mail provider is unreachable")
+
+    async def aclose(self) -> None:
+        pass
+
+
+async def test_a_deletion_request_mails_the_account_once_with_the_date_and_the_way_back(
+    authed_client, mailbox
+):
+    user = authed_client.user  # type: ignore[attr-defined]
+    assert user.email_verified_at is None  # the notice goes to an unverified address too
+
+    r = await authed_client.request("DELETE", "/me", json={"password": PASSWORD})
+
+    assert r.status_code == 200
+    assert len(mailbox.sent) == 1
+    sent = mailbox.sent[0]
+    assert sent.to == user.email
+    assert sent.subject == "Your Backlotter account is scheduled for deletion"
+    purge_after = datetime.fromisoformat(r.json()["purge_after"])
+    date_label = account_service.purge_date_label(purge_after)
+    login_url = account_service.login_url(get_settings())
+    for part in (sent.text, sent.html):
+        assert date_label in part
+        assert login_url in part
+
+
+async def test_a_deletion_request_with_the_wrong_password_sends_nothing(authed_client, mailbox):
+    r = await authed_client.request("DELETE", "/me", json={"password": "wrong"})
+
+    assert r.status_code == 401
+    assert mailbox.sent == []
+
+
+async def test_a_failing_provider_does_not_fail_the_deletion_request(authed_client, session):
+    """The account is already pending when the send fails, so the request says so."""
+    app.state.mailer = MailGateway(get_settings(), transport=_FailingTransport())
+    user = authed_client.user  # type: ignore[attr-defined]
+
+    r = await authed_client.request("DELETE", "/me", json={"password": PASSWORD})
+
+    assert r.status_code == 200
+    assert is_pending_deletion(await _reread(session, user))
 
 
 # ---------------------------------------------------------------------------

@@ -64,6 +64,7 @@ def test_the_text_part_carries_the_link_as_text_not_only_as_a_button():
 
 def test_the_ship_has_exactly_the_templates_it_claims():
     assert available_templates() == (
+        "account_deletion",
         "digest",
         "email_change",
         "email_change_notice",
@@ -71,6 +72,30 @@ def test_the_ship_has_exactly_the_templates_it_claims():
         "verify",
     )
     assert validate_templates() == []
+
+
+def test_the_account_deletion_notice_states_the_date_the_way_back_and_what_to_do_if_not_you():
+    """AM-19: both parts carry the date, the `/login` link and the "if this was not you"
+    instruction, because the text part has to stand alone."""
+    envelope = render(
+        "account_deletion",
+        {
+            "display_name": "Ada",
+            "product_name": "Backlotter",
+            "purge_date": "Monday, December 14, 2026",
+            "login_url": "https://app.example.com/login",
+        },
+        sender="Backlotter <no-reply@example.com>",
+        to="ada@example.com",
+    )
+
+    assert envelope.subject == "Your Backlotter account is scheduled for deletion"
+    for part in (envelope.text, envelope.html):
+        assert "Monday, December 14, 2026" in part
+        assert "https://app.example.com/login" in part
+        assert "Restore" in part
+        assert "If this was not you" in part
+        assert "change your password" in part
 
 
 # --- the three strictnesses ----------------------------------------------------
