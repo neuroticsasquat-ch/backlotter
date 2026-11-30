@@ -62,6 +62,9 @@ export interface AdminUser {
   email_verified_at: string | null;
   entitled_until: string | null;
   created_at: string;
+  /** Set while the owner has asked for the account to be deleted, null otherwise (AM-23).
+   *  The page only shows it: restoring is the owner's act, not an admin's. */
+  purge_after: string | null;
 }
 
 /** A page of accounts plus the total it was drawn from, so a search can be paged without

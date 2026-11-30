@@ -196,7 +196,12 @@ class AdminUserOut(BaseModel):
     the raw `entitled_until` and `email_verified_at` timestamps rather than the booleans derived
     from them, because an admin deciding whether to extend a grant is asking *when*, not
     *whether*. `display_name` and anything resembling a credential are deliberately absent —
-    the page lists accounts to grant access to, it is not an account inspector."""
+    the page lists accounts to grant access to, it is not an account inspector.
+
+    `purge_after` is the raw pending-deletion date (AM-23): set while the owner has asked for
+    the account to be deleted, null otherwise. The page shows it so an admin asked why an
+    account stopped receiving mail has an answer; there is no admin action on it, because
+    restoring stays the owner's act."""
 
     id: UUID
     email: str
@@ -204,6 +209,7 @@ class AdminUserOut(BaseModel):
     email_verified_at: datetime | None
     entitled_until: datetime | None
     created_at: datetime
+    purge_after: datetime | None
 
 
 class AdminUserPage(BaseModel):

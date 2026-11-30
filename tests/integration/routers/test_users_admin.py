@@ -53,7 +53,47 @@ async def test_list_returns_the_account_fields_the_grant_page_renders(
         "email_verified_at": None,
         "entitled_until": None,
         "created_at": row["created_at"],
+        "purge_after": None,
     }
+
+
+async def test_list_returns_the_purge_date_of_an_account_pending_deletion(
+    admin_authed_client, session, make_user
+):
+    # AM-23: the date is what lets an admin answer "why did my digests stop?". An account that
+    # is not pending — the admin the fixture signed in as — carries null.
+    user = await make_user(email="leaving@example.com")
+    user.purge_after = FUTURE
+    await session.commit()
+
+    r = await admin_authed_client.get("/admin/users")
+    assert r.status_code == 200
+    by_email = {u["email"]: u for u in r.json()["items"]}
+    assert datetime.fromisoformat(by_email["leaving@example.com"]["purge_after"]) == FUTURE
+    others = [u for e, u in by_email.items() if e != "leaving@example.com"]
+    assert others and all(u["purge_after"] is None for u in others)
+
+
+async def test_granting_and_ending_access_on_an_account_pending_deletion_still_succeed(
+    admin_authed_client, session, make_user
+):
+    # AM-23 adds no admin action and takes none away: a pending account can still be granted
+    # access and have it ended, and neither restores it — restoring stays the owner's act.
+    user = await make_user()
+    user.purge_after = FUTURE
+    await session.commit()
+
+    r = await admin_authed_client.put(
+        _entitlement_url(user), json={"entitled_until": FUTURE.isoformat()}
+    )
+    assert r.status_code == 200
+    assert datetime.fromisoformat(r.json()["entitled_until"]) == FUTURE
+    assert datetime.fromisoformat(r.json()["purge_after"]) == FUTURE
+
+    r = await admin_authed_client.delete(_entitlement_url(user))
+    assert r.status_code == 200
+    assert r.json()["entitled_until"] is None
+    assert datetime.fromisoformat(r.json()["purge_after"]) == FUTURE
 
 
 async def test_list_searches_by_email_case_insensitively(admin_authed_client, make_user):

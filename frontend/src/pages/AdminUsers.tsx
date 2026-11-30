@@ -158,7 +158,16 @@ export function AdminUsers() {
             <tbody>
               {items.map((row) => (
                 <tr key={row.id} className="border-b align-top">
-                  <td className="py-2 pr-4 font-medium">{row.email}</td>
+                  <td className="py-2 pr-4">
+                    <span className="font-medium">{row.email}</span>
+                    {/* AM-23: an account pending deletion has stopped signing in and getting
+                        mail; this is the admin's answer to "why did my digests stop?". */}
+                    {row.purge_after !== null && (
+                      <p className="mt-0.5 text-xs text-amber-800">
+                        Pending deletion, purges {formatEventDate(row.purge_after)}
+                      </p>
+                    )}
+                  </td>
                   <td className="py-2 pr-4">{formatEventDate(row.created_at)}</td>
                   <td className="py-2 pr-4">
                     {row.email_verified_at ? (
