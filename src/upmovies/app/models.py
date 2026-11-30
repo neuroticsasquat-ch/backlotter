@@ -53,6 +53,12 @@ class User(Base):
     # single place that turns it into a yes/no, so the M3 and M7 surfaces that gate on it do
     # not each re-derive the rule.
     entitled_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The instant after which this account may be purged; NULL means it is not pending
+    # deletion (AM-13, ADR-0030). Set by the owner's deletion request to now plus the grace
+    # period, and stored rather than derived so that the date the owner was told is the date
+    # that holds, whatever `ACCOUNT_DELETION_GRACE_DAYS` says later. `app.deletion` is the
+    # single place that turns it into a yes/no.
+    purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

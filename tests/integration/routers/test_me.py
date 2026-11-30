@@ -1,7 +1,9 @@
 """Integration tests for me routes."""
 
+from datetime import UTC, datetime
+
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
@@ -72,16 +74,17 @@ async def test_delete_me_requires_password(authed_client):
 
 
 @pytest.mark.asyncio
-async def test_delete_me_succeeds_and_cascades(authed_client, session):
+async def test_delete_me_requests_deletion_and_keeps_the_account(authed_client, session):
     user_id = authed_client.user.id  # type: ignore[attr-defined]
     r = await authed_client.request(
         "DELETE",
         "/me",
         json={"password": "hunter2hunter2"},
     )
-    assert r.status_code == 204
+    assert r.status_code == 200
+    assert "purge_after" in r.json()
     found = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    assert found is None
+    assert found is not None
 
 
 @pytest.mark.asyncio
@@ -112,7 +115,9 @@ async def test_delete_me_route_raises_401_on_wrong_password(session, make_user):
     user = await make_user(email="dm-rt@example.com", password="hunter2hunter2")
     payload = AccountDeleteRequest(password="wrong")
     with pytest.raises(HTTPException) as ei:
-        await me_router.delete_me(payload, user=user, db=session)
+        await me_router.delete_me(
+            payload, Response(), user=user, db=session, settings=get_settings()
+        )
     assert ei.value.status_code == 401
 
 
@@ -120,8 +125,10 @@ async def test_delete_me_route_raises_401_on_wrong_password(session, make_user):
 async def test_delete_me_route_succeeds_with_correct_password(session, make_user):
     user = await make_user(email="dm-ok-rt@example.com", password="hunter2hunter2")
     payload = AccountDeleteRequest(password="hunter2hunter2")
-    out = await me_router.delete_me(payload, user=user, db=session)
-    assert out.status_code == 204
+    out = await me_router.delete_me(
+        payload, Response(), user=user, db=session, settings=get_settings()
+    )
+    assert out.purge_after > datetime.now(UTC)
 
 
 @pytest.mark.asyncio

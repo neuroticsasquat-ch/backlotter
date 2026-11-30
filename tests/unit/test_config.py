@@ -743,3 +743,18 @@ def test_the_app_engine_is_built_from_the_pool_settings():
     assert pool.size() == settings.db_pool_size  # type: ignore[attr-defined]
     assert pool._max_overflow == settings.db_max_overflow  # type: ignore[attr-defined]
     assert pool._timeout == settings.db_pool_timeout  # type: ignore[attr-defined]
+
+
+def test_account_deletion_grace_defaults_to_fourteen_days(monkeypatch):
+    """AM-13: the grace period the frontend's delete copy also quotes."""
+    _set_required(monkeypatch)
+    monkeypatch.delenv("ACCOUNT_DELETION_GRACE_DAYS", raising=False)
+    assert Settings().account_deletion_grace_days == 14  # type: ignore[call-arg]
+
+
+def test_a_zero_day_deletion_grace_is_refused(monkeypatch):
+    """A grace of zero would be the immediate delete ADR-0030 replaced."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("ACCOUNT_DELETION_GRACE_DAYS", "0")
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]

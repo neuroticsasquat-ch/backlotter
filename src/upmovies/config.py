@@ -545,6 +545,13 @@ class Settings(BaseSettings):
 
     login_lockout_threshold: int = Field(default=5, alias="LOGIN_LOCKOUT_THRESHOLD")
     login_lockout_window_minutes: int = Field(default=15, alias="LOGIN_LOCKOUT_WINDOW_MINUTES")
+    # How long an account stays pending deletion before the purge may remove it (AM-13,
+    # ADR-0030). Read once, at the request, to compute the date stored on the account; changing
+    # it moves no date already told to an owner. At least a day, because a grace period of
+    # zero is the immediate delete this replaced. The frontend's delete copy quotes the same
+    # number from its own constant, so the two move together. The legal copy promises removal
+    # within 30 days, which bounds this at about 28 (14 plus one purge interval today).
+    account_deletion_grace_days: int = Field(default=14, ge=1, alias="ACCOUNT_DELETION_GRACE_DAYS")
 
     # Per-IP token buckets for the anonymous surface (D-19, NEU-1344). Each is the raw
     # `"<capacity>/<refill_per_minute>"` string the bucket is built from; `app.rate_limit`

@@ -54,6 +54,21 @@ class AccountDeleteRequest(BaseModel):
     password: str
 
 
+class DeletionRequestedOut(BaseModel):
+    """`DELETE /me`'s answer (AM-14): the instant after which the account may be purged, which
+    the frontend shows the reader as the date they have until."""
+
+    purge_after: datetime
+
+
+class PendingDeletionOut(BaseModel):
+    """`POST /auth/login`'s 409 for an account pending deletion with the right password
+    (AM-15): the date, so the login page can offer to restore it before then."""
+
+    detail: Literal["account_pending_deletion"] = "account_pending_deletion"
+    purge_after: datetime
+
+
 class DisplayNameChangeRequest(BaseModel):
     """A new display name, plus the password that authorises it (AM-4).
 
