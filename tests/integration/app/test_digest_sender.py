@@ -40,6 +40,8 @@ SLATE_DAY = date(2026, 9, 17)
 """A Thursday, the default `SLATE_WEEKDAY` (DC-2)."""
 GRANTED = datetime(2027, 1, 1, tzinfo=UTC)
 LAPSED = datetime(2026, 1, 1, tzinfo=UTC)
+PENDING_PURGE = datetime(2026, 10, 2, tzinfo=UTC)
+"""A pending-deletion date: any non-NULL `purge_after` is pending (AM-13), whatever the date."""
 VERIFIED = datetime(2026, 1, 1, tzinfo=UTC)
 NEWER_DAY = datetime(2026, 9, 17, 9, 0, tzinfo=UTC)
 OLDER_DAY = datetime(2026, 9, 15, 9, 0, tzinfo=UTC)
@@ -1449,6 +1451,7 @@ async def test_a_followed_film_with_no_slug_is_not_on_the_slate(
     [
         ("entitled_until", LAPSED, "entitlement lapsed"),
         ("email_verified_at", None, "unverified"),
+        ("purge_after", PENDING_PURGE, "pending deletion"),
     ],
 )
 async def test_a_user_the_gate_refuses_gets_no_digest_and_no_slate(
@@ -1464,7 +1467,8 @@ async def test_a_user_the_gate_refuses_gets_no_digest_and_no_slate(
     value,
     why,
 ):
-    """The ticket's test: rows queued while the grant was live, the grant lapsed since. No
+    """The ticket's test: rows queued while the grant was live, the grant lapsed since — or the
+    address went unverified, or the owner asked for the account to be deleted (AM-18). No
     mail, the rows `suppressed` — and no slate either, which is the case only this pass can
     get wrong, since the slate is built from a watchlist D-40 keeps intact."""
     user = await subscriber(**{field: value})

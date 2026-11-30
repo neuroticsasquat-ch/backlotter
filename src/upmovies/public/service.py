@@ -23,6 +23,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.app.deletion import not_pending_deletion_clause
 from upmovies.app.dto import headline_release_out
 from upmovies.app.entitlements import entitled_user_clause
 from upmovies.app.entity_names import ENTITY_TYPES, entity_names
@@ -1998,12 +1999,14 @@ async def get_ical_feed(
 ) -> tuple[CalendarFeedEvent, ...] | None:
     """The subscriber's calendar feed events, or None when there is no feed to serve (D-34).
 
-    `None` covers three cases on purpose — no such token, a token that has been rotated away,
-    and a token whose owner is not entitled — because the route answers all three with 404 and
-    the caller is unauthenticated. Telling them apart is the whole risk D-39 names: a 403 for
-    the third case would confirm to a stranger holding a guessed URL that the token is real.
-    Folding the entitlement rule into the lookup, rather than checking it after, is what makes
-    that indistinguishability structural instead of a `raise` somebody can reorder.
+    `None` covers four cases on purpose — no such token, a token that has been rotated away, a
+    token whose owner is not entitled, and one whose owner is pending deletion (AM-18) — because
+    the route answers all four with 404 and the caller is unauthenticated. Telling them apart is
+    the whole risk D-39 names: a 403 for the last two would confirm to a stranger holding a
+    guessed URL that the token is real. Folding the owner rules into the lookup, rather than
+    checking them after, is what makes that indistinguishability structural instead of a
+    `raise` somebody can reorder. A pending owner's token is left as it is, so a restore brings
+    the same URL back.
 
     `entitled_user_clause()` rather than `is_entitled()` over a loaded row: the gate is being
     applied to the *token's owner*, who is not the request's user — there is no request user at
@@ -2038,7 +2041,11 @@ async def get_ical_feed(
     user_id = await session.scalar(
         select(UserSettings.user_id)
         .join(User, User.id == UserSettings.user_id)
-        .where(UserSettings.ical_token == token, entitled_user_clause())
+        .where(
+            UserSettings.ical_token == token,
+            entitled_user_clause(),
+            not_pending_deletion_clause(),
+        )
     )
     if user_id is None:
         return None

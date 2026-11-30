@@ -32,6 +32,7 @@ async def make_user(session: AsyncSession):
         is_admin: bool = False,
         entitled_until: datetime | None = None,
         email_verified_at: datetime | None = None,
+        purge_after: datetime | None = None,
     ) -> User:
         user = User(
             email=email,
@@ -40,6 +41,7 @@ async def make_user(session: AsyncSession):
             is_admin=is_admin,
             entitled_until=entitled_until,
             email_verified_at=email_verified_at,
+            purge_after=purge_after,
         )
         session.add(user)
         await session.commit()

@@ -4,8 +4,8 @@ condition (AM-13, ADR-0030).
 The third of the "is this account X?" modules, beside `app/verification.py` and
 `app/entitlements.py`, and shaped like them: a predicate for a request that holds a loaded
 user, and a SQL clause for a pass that selects many. Every gate that refuses a pending account
-— sign-in, the session belt, and (in later tickets) the notify pass, the digest sender and the
-iCal feed — imports one of these two rather than re-deriving `purge_after is not None`.
+— sign-in, the session belt, the notify pass, the digest sender and the iCal feed (AM-18) —
+imports one of these two rather than re-deriving `purge_after is not None`.
 
 An account stays pending until it is restored or purged, including after its date has passed
 and before the purge task has reached it: the date says when it *may* be purged, not that it

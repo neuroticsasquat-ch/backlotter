@@ -29,8 +29,10 @@ _LATER = datetime(2027, 2, 9, 0, 0, tzinfo=UTC)
 def subscriber(session, make_user):
     """An entitled user with a settings row, and their calendar token."""
 
-    async def _make(*, email: str = "sub@example.com", entitled_until=ENTITLED_UNTIL):
-        user = await make_user(email=email, entitled_until=entitled_until)
+    async def _make(
+        *, email: str = "sub@example.com", entitled_until=ENTITLED_UNTIL, purge_after=None
+    ):
+        user = await make_user(email=email, entitled_until=entitled_until, purge_after=purge_after)
         token = tokens.new_ical_token()
         session.add(
             UserSettings(
@@ -144,6 +146,33 @@ async def test_an_unentitled_owner_is_indistinguishable_from_an_unknown_token(
     bogus = await _fetch(client, "not-a-real-token")
 
     assert (real.status_code, real.text) == (bogus.status_code, bogus.text)
+
+
+async def test_a_pending_owner_is_404_and_a_restore_brings_back_the_same_url(
+    client, session, subscriber, make_film, add_release_date, follow_film
+):
+    """AM-18: a pending owner is one more way of not having a feed. Indistinguishable from an
+    unknown token, and the token survives, so restoring through `POST /auth/restore` — the
+    affordance a reader actually uses — makes the URL already on their phone work again."""
+    user, token = await subscriber(purge_after=datetime.now(UTC) + timedelta(days=14))
+    film = await make_film(slug="a-film", title="A Film")
+    await add_release_date(film=film, release_date=_FUTURE, release_type=3)
+    await follow_film(user=user, film=film)
+
+    pending = await _fetch(client, token)
+    bogus = await _fetch(client, "not-a-real-token")
+    assert pending.status_code == 404
+    assert (pending.status_code, pending.text) == (bogus.status_code, bogus.text)
+
+    restored = await client.post(
+        "/auth/restore", json={"email": user.email, "password": "hunter2hunter2"}
+    )
+    assert restored.status_code == 200
+    client.cookies.clear()
+
+    served = await _fetch(client, token)
+    assert served.status_code == 200
+    assert _summaries(served.text) == ["A Film — in theaters"]
 
 
 async def test_a_user_with_no_settings_row_has_no_feed(client, make_user):
