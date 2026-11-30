@@ -17,6 +17,11 @@ class NotFound(DomainError):
     pass
 
 
+class CurrentSession(DomainError):
+    """The caller asked to end the session they are using (AM-7). That is signing out, which
+    has its own route."""
+
+
 class InvalidInvite(DomainError):
     """Invite code is unknown, already consumed, or doesn't match the signup email."""
 
