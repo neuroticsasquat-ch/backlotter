@@ -28,6 +28,7 @@ function makeUser(overrides: Partial<AdminUser> = {}): AdminUser {
     email_verified_at: null,
     entitled_until: null,
     created_at: "2026-01-01T00:00:00Z",
+    purge_after: null,
     ...overrides,
   };
 }

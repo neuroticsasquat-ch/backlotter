@@ -26,6 +26,7 @@ function makeUser(overrides: Partial<AdminUser> = {}): AdminUser {
     email_verified_at: "2026-01-02T00:00:00Z",
     entitled_until: null,
     created_at: "2026-01-01T00:00:00Z",
+    purge_after: null,
     ...overrides,
   };
 }
@@ -75,6 +76,53 @@ describe("AdminUsers", () => {
     const bobRow = screen.getByText("bob@example.com").closest("tr")!;
     expect(within(bobRow).getByText("Admin")).toBeInTheDocument();
     expect(within(bobRow).getByText("Jan 1, 2026")).toBeInTheDocument();
+  });
+
+  it("marks an account pending deletion with its purge date under the email", async () => {
+    server.use(
+      listHandler([
+        makeUser({ id: "u1", email: "leaving@example.com", purge_after: "2026-10-01T12:00:00Z" }),
+        makeUser({ id: "u2", email: "staying@example.com" }),
+      ]),
+    );
+    renderPage();
+
+    const emailCell = (await screen.findByText("leaving@example.com")).closest("td")!;
+    expect(within(emailCell).getByText("Pending deletion, purges Oct 1, 2026")).toBeInTheDocument();
+    const stayingRow = screen.getByText("staying@example.com").closest("tr")!;
+    expect(within(stayingRow).queryByText(/Pending deletion/)).not.toBeInTheDocument();
+  });
+
+  it("adds no action for a pending account and still lets the admin grant it access", async () => {
+    let granted = false;
+    server.use(
+      listHandler([makeUser({ id: "u1", purge_after: "2026-10-01T12:00:00Z" })]),
+      http.put(`${base}/admin/users/u1/entitlement`, () => {
+        granted = true;
+        return HttpResponse.json(
+          makeUser({
+            id: "u1",
+            entitled_until: "2027-09-17T00:00:00Z",
+            purge_after: "2026-10-01T12:00:00Z",
+          }),
+        );
+      }),
+    );
+    renderPage();
+
+    const row = (await screen.findByText("alice@example.com")).closest("tr")!;
+    // The row's only controls are the grant ones every account has — no Restore (AM-23).
+    expect(
+      within(row)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Grant"]);
+    await userEvent.click(
+      within(row).getByRole("button", { name: "Grant access for alice@example.com" }),
+    );
+    await waitFor(() => expect(granted).toBe(true));
+    expect(await screen.findByText(/Until\s+Sep 17, 2027/)).toBeInTheDocument();
+    expect(screen.getByText("Pending deletion, purges Oct 1, 2026")).toBeInTheDocument();
   });
 
   it("marks an account with no verification timestamp as unverified", async () => {

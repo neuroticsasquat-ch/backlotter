@@ -36,6 +36,7 @@ def _to_out(user: User) -> AdminUserOut:
         email_verified_at=user.email_verified_at,
         entitled_until=user.entitled_until,
         created_at=user.created_at,
+        purge_after=user.purge_after,
     )
 
 
