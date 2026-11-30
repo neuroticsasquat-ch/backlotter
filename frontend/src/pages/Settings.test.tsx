@@ -70,7 +70,7 @@ describe("Settings", () => {
 
       await screen.findByRole("heading", { name: /digest/i });
       expect(outline()).toEqual([
-        { group: "Account", sections: ["Account", "Change your email"] },
+        { group: "Account", sections: ["Account", "Display name", "Change your email"] },
         { group: "Security", sections: ["Change your password"] },
         { group: "Delivery", sections: ["Digest email", "Calendar", "Your library"] },
       ]);
@@ -81,7 +81,7 @@ describe("Settings", () => {
 
       await screen.findByRole("heading", { name: /not open yet/i });
       expect(outline()).toEqual([
-        { group: "Account", sections: ["Account", "Change your email"] },
+        { group: "Account", sections: ["Account", "Display name", "Change your email"] },
         { group: "Security", sections: ["Change your password"] },
         { group: "Delivery", sections: ["Delivery is not open yet"] },
       ]);
@@ -175,6 +175,7 @@ describe("Settings", () => {
         screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
       ).toEqual([
         "Account",
+        "Display name",
         "Change your email",
         "Change your password",
         "Digest email",

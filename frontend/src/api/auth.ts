@@ -49,6 +49,13 @@ export const resetPassword = (body: { token: string; new_password: string }) =>
 export const changePassword = (body: { current_password: string; new_password: string }) =>
   apiFetch<AuthedUser>("/auth/password", { method: "POST", body: JSON.stringify(body) });
 
+/** Change the display name, password-confirmed (NEU-2597, AM-4). Answers the account as
+ *  `GET /me` does, with the CSRF token the caller already holds: the session is not rotated.
+ *  401 `invalid_credentials` for the wrong password; 422 for a name that is empty, longer than
+ *  100 characters or holds a control character. */
+export const changeDisplayName = (body: { display_name: string; current_password: string }) =>
+  apiFetch<AuthedUser>("/me", { method: "PATCH", body: JSON.stringify(body) });
+
 /** Ask to move the account to a new address (NEU-1341). 202 with no body: nothing has
  *  changed yet — the new address gets a confirmation link, and the account moves when that
  *  link is opened at `/email-change`. Unlike the anonymous request routes this one does say
