@@ -203,6 +203,7 @@ def test_the_documented_buckets_are_the_registered_ones():
         "public",
         "ics",
         "digest_unsubscribe",
+        "export",
     }
 
 
