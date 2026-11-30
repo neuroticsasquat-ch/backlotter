@@ -1,6 +1,8 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
+import httpx
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +18,20 @@ from upmovies.app.passwords import hash_password, verify_password
 from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
 from upmovies.app.services import email_change_service, invite_service
 from upmovies.app.tokens import new_csrf_token, new_session_id
+from upmovies.config import Settings
+from upmovies.mail import (
+    MailConfigurationError,
+    Mailer,
+    MailError,
+    MessageId,
+    MissingCredentialError,
+)
+from upmovies.mail.dates import day_heading
+
+logger = logging.getLogger(__name__)
+
+# The mail template the deletion notice is sent with (AM-19).
+ACCOUNT_DELETION = "account_deletion"
 
 
 async def signup(
@@ -251,11 +267,58 @@ async def change_display_name(
     return user
 
 
+def purge_date_label(purge_after: datetime) -> str:
+    """The purge date as the notice states it: the day only, in UTC, spelled by
+    `mail.dates.day_heading` ("Monday, December 14, 2026") as the digest spells it. No time of
+    day, because the purge runs on a daily slot, not at the instant stored."""
+    return day_heading(purge_after.astimezone(UTC).date())
+
+
+def login_url(settings: Settings) -> str:
+    """The frontend's `/login`, where a pending account's owner signs in and chooses Restore.
+    `public_base_url` for the reason the reset link uses it: the API origin would open as a
+    JSON error page in the reader's mail client."""
+    return f"{settings.public_base_url.rstrip('/')}/login"
+
+
+async def send_deletion_notice(
+    mailer: Mailer, *, user: User, purge_after: datetime, settings: Settings
+) -> MessageId | None:
+    """Tell the account's address that deletion was requested (AM-19). Returns the provider's
+    id, or None if the send failed.
+
+    A failure is logged, not raised, as `reset_service.send` does: the account is already
+    pending by the time this runs, and failing the request would tell the caller it had not
+    been, when it has. Sent whether or not the address is verified, as the reset mail is: the
+    point of the mail is to reach whoever holds the inbox, so that a deletion they did not
+    ask for can be undone within the grace period."""
+    try:
+        return await mailer.send(
+            to=user.email,
+            template=ACCOUNT_DELETION,
+            context={
+                "display_name": user.display_name,
+                "product_name": settings.product_name,
+                "purge_date": purge_date_label(purge_after),
+                "login_url": login_url(settings),
+            },
+        )
+    except (MailError, MailConfigurationError, MissingCredentialError, httpx.HTTPError):
+        logger.exception("account deletion mail could not be sent to user_id=%s", user.id)
+        return None
+
+
 async def request_deletion(
-    db: AsyncSession, *, user: User, password: str, grace_days: int
+    db: AsyncSession,
+    *,
+    user: User,
+    password: str,
+    mailer: Mailer,
+    settings: Settings,
 ) -> datetime:
-    """Verify the password, then put the account pending deletion (AM-14, ADR-0030). Returns
-    the instant after which it may be purged.
+    """Verify the password, then put the account pending deletion (AM-14, ADR-0030), and mail
+    the account's address that it is (AM-19). Returns the instant after which it may be
+    purged.
 
     Nothing the account owns is removed: the purge task does that, later. Every session is
     dropped, so the owner is signed out everywhere at once, and a pending email change is
@@ -263,16 +326,20 @@ async def request_deletion(
     is leaving. Reset and verification tokens are left alone on purpose: a reader who has
     forgotten the password can still reset it, sign in and restore.
 
-    Raises InvalidCredentials if the password is wrong, having changed nothing."""
+    The mail goes after the commit, so it never announces a deletion that was rolled back,
+    and a failed send does not fail the request (`send_deletion_notice`).
+
+    Raises InvalidCredentials if the password is wrong, having changed and sent nothing."""
     if not verify_password(password, user.password_hash):
         raise InvalidCredentials()
 
     now = datetime.now(UTC)
-    purge_after = now + timedelta(days=grace_days)
+    purge_after = now + timedelta(days=settings.account_deletion_grace_days)
     await user_repo.set_purge_after(db, user, purge_after)
     await session_repo.delete_all_for_user(db, user.id)
     await email_change_service.retire_pending(db, user_id=user.id, now=now)
     await db.commit()
+    await send_deletion_notice(mailer, user=user, purge_after=purge_after, settings=settings)
     return purge_after
 
 

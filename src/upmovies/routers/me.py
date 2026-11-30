@@ -14,7 +14,8 @@ from upmovies.app.services import account_service
 from upmovies.app.verification import is_verified
 from upmovies.auth_cookies import clear_auth_cookies
 from upmovies.config import Settings, get_settings
-from upmovies.deps import get_current_user, get_session, require_csrf
+from upmovies.deps import get_current_user, get_mailer, get_session, require_csrf
+from upmovies.mail import Mailer
 
 router = APIRouter(tags=["me"])
 
@@ -81,18 +82,21 @@ async def delete_me(
     response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
+    mailer: Mailer = Depends(get_mailer),
     settings: Settings = Depends(get_settings),
 ) -> DeletionRequestedOut:
     """Ask for this account to be deleted, password-confirmed (AM-14, ADR-0030). Deletes
     nothing: the account goes pending deletion until the returned date, every session is
     dropped, and the auth cookies are cleared as logout clears them. The owner restores it by
-    signing in before then. No last-admin guard (AM-24): an admin has the same 14 days."""
+    signing in before then, and the account's address is told so (AM-19). No last-admin guard
+    (AM-24): an admin has the same 14 days."""
     try:
         purge_after = await account_service.request_deletion(
             db,
             user=user,
             password=payload.password,
-            grace_days=settings.account_deletion_grace_days,
+            mailer=mailer,
+            settings=settings,
         )
     except InvalidCredentials as err:
         raise HTTPException(

@@ -122,13 +122,14 @@ async def test_delete_me_route_raises_401_on_wrong_password(session, make_user):
 
 
 @pytest.mark.asyncio
-async def test_delete_me_route_succeeds_with_correct_password(session, make_user):
+async def test_delete_me_route_succeeds_with_correct_password(session, make_user, mailbox):
     user = await make_user(email="dm-ok-rt@example.com", password="hunter2hunter2")
     payload = AccountDeleteRequest(password="hunter2hunter2")
     out = await me_router.delete_me(
-        payload, Response(), user=user, db=session, settings=get_settings()
+        payload, Response(), user=user, db=session, mailer=app.state.mailer, settings=get_settings()
     )
     assert out.purge_after > datetime.now(UTC)
+    assert [m.to for m in mailbox.sent] == ["dm-ok-rt@example.com"]
 
 
 @pytest.mark.asyncio

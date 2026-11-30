@@ -1,0 +1,13 @@
+Hi{% if display_name is defined and display_name %} {{ display_name }}{% endif %},
+
+Someone asked to delete your {{ product_name }} account. It will be deleted on
+{{ purge_date }} (UTC), along with everything in it.
+
+To keep it, sign in before then and choose Restore:
+
+{{ login_url }}
+
+If this was not you, sign in, restore the account, and change your password: whoever asked
+knows it.
+
+— {{ product_name }}
