@@ -84,6 +84,31 @@ to be.
 _Avoid_: progress (that's the output meaning, and the reason the column was ambiguous),
 keepalive, liveness probe, ping (that's the deadman).
 
+**Job**:
+One `pipeline_run` mode on its schedule: **hourly**, **providers**, **sweep**, **purge**,
+**daily**, **notify**, **digest daily** and **digest weekly**. A job is what is scheduled, what
+has a deadman, and what can be made to wait for another job. One execution of a job is a *run*,
+and a run is what `ingest_run` records, one row per pipeline the job drives, so the daily job's
+run is four rows. A job is not a stage: the daily job crosses all four stages, and the sweep
+crosses none.
+_Avoid_: slot, scheduled task, task (all name the scheduler, which has changed once and may
+again), mode (that's the command-line argument), flow (the scheduler's wrapper around a job).
+
+**Worker**:
+The process that starts jobs, in a container of its own beside the API. It exists so that a
+deploy of the API cannot end a run, and so that the deploy which *can* end one, the worker's own,
+is the one the **deploy gate** guards. A run started from the admin trigger endpoints is not the
+worker's: it lives in the API process and is outside the gate.
+_Avoid_: scheduler (that's the server that tells the worker when), runner, cron container.
+
+**Deploy gate**:
+The check a deploy must pass before it may replace a container that runs jobs: it refuses while
+any run is *live*, meaning `running` and heard from inside the staleness window the **heartbeat**
+feeds. It fails closed. A run that died without finalizing keeps refusing deploys until the
+window expires, and a gate that cannot reach the database refuses too. A refusal is the gate
+working, not an incident. Nothing retries a refused deploy.
+_Avoid_: deploy lock (nothing is held), freeze, maintenance window.
+
 **Total stage failure**:
 A stage that produced **nothing at all** yet recorded failures — the case where per-item
 isolation degenerates into "discard everything and report success". It is the one condition a
@@ -445,6 +470,17 @@ far and says little about whether a project is real. The set is *self-expanding*
 film contributes its own credits back as seeds — and **dormancy** is what bounds it, so a
 project that goes nowhere stops paying for its own people.
 _Avoid_: tracked person, watched person, followed talent.
+
+**Credits snapshot**:
+What the **enumerate** phase keeps of one seed person's filmography: the undated credits TMDB
+returned for them, and when it was asked. It is what makes the phase resumable. A sweep reuses a
+snapshot that is still *fresh* and asks TMDB only for the people who have none, so a run ended
+partway through loses the minutes since its last request, not the hours before it. Freshness is
+shorter than a day on purpose: tomorrow's sweep finds every snapshot stale and walks the whole
+seed set again, which is the discovery cadence ADR-0013 chose. A snapshot belongs to the person,
+not to a run, and no run adopts another's.
+_Avoid_: cache (it exists to survive a dead run, not to save requests), checkpoint (that implies
+one run's position), credit history (that's the ledger of a film's credits over time).
 
 **Tranche**:
 One admission flag per way a candidate can be reached — `SWEEP_ADMIT_DIRECTORS`,
