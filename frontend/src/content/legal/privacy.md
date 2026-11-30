@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: 2026-10-11**
+**Last updated: 2026-11-30**
 
 This Privacy Policy explains how neuroticsasquat.ch, a trade name registered in Maryland ("we," "us," or "our") collects, uses, and shares information when you use Backlotter (the "Service"). It is incorporated into our [Terms of Service](/terms) by reference. By using the Service, you agree to the practices described here.
 
@@ -90,7 +90,7 @@ Depending on where you live, you may have rights to:
 - Object to or restrict certain processing; and
 - Receive a copy of your data in a portable format.
 
-To exercise these rights, contact us at privacy@backlotter.com. We will not discriminate against you for exercising them.
+If you have an account, you can download a copy of your data and delete your account at any time from your Settings page. For any other request, contact us at privacy@backlotter.com. We will not discriminate against you for exercising these rights.
 
 **California residents (CCPA/CPRA):** You have the right to know, delete, and correct your personal information, and to opt out of its "sale" or "sharing." As stated, we do not sell or share your personal information as those terms are defined, other than aggregated/de-identified data that falls outside those definitions.
 

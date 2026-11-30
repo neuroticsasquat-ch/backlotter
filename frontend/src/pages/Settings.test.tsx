@@ -74,11 +74,11 @@ describe("Settings", () => {
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
         { group: "Security", sections: ["Change your password", "Sessions"] },
         { group: "Delivery", sections: ["Digest email", "Calendar", "Your library"] },
-        { group: "Your data", sections: ["Delete account"] },
+        { group: "Your data", sections: ["Download your data", "Delete account"] },
       ]);
     });
 
-    it("holds only the locked panel in Delivery for an account without a grant, and still offers deletion", async () => {
+    it("holds only the locked panel in Delivery for an account without a grant, and still offers the export and deletion", async () => {
       renderPage({ entitled: false });
 
       await screen.findByRole("heading", { name: /not open yet/i });
@@ -86,7 +86,7 @@ describe("Settings", () => {
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
         { group: "Security", sections: ["Change your password", "Sessions"] },
         { group: "Delivery", sections: ["Delivery is not open yet"] },
-        { group: "Your data", sections: ["Delete account"] },
+        { group: "Your data", sections: ["Download your data", "Delete account"] },
       ]);
     });
   });
@@ -178,6 +178,7 @@ describe("Settings", () => {
         "Digest email",
         "Calendar",
         "Your library",
+        "Download your data",
         "Delete account",
       ]);
     });

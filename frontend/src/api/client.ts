@@ -79,3 +79,30 @@ export async function apiFetchText(path: string, init?: RequestInit): Promise<st
   const res = await send(path, init);
   return res.text();
 }
+
+/** A file the API answered, ready to save: its bytes, and the name `Content-Disposition` gave
+ *  it, or null when the header is missing or names none. */
+export interface ApiFile {
+  blob: Blob;
+  filename: string | null;
+}
+
+/** `apiFetch` for a route that answers a file to save rather than data to read — the account's
+ *  data export (AM-10). Errors still arrive as JSON and still throw `ApiError`. The header is
+ *  readable from this origin only because the API's CORS exposes it. */
+export async function apiFetchFile(path: string, init?: RequestInit): Promise<ApiFile> {
+  const res = await send(path, init);
+  return {
+    blob: await res.blob(),
+    filename: filenameFromContentDisposition(res.headers.get("Content-Disposition")),
+  };
+}
+
+/** The `filename` parameter of a `Content-Disposition` header, quoted or bare. The API names
+ *  its files in ASCII, so the RFC 5987 `filename*` form is not read. */
+export function filenameFromContentDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const match = /(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(header);
+  const name = match?.[1] ?? match?.[2];
+  return name ? name : null;
+}

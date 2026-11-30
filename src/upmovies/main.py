@@ -108,6 +108,10 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token"],
+        # The web app is another origin, so a header outside the CORS safelist is invisible to
+        # its scripts unless named here. The data export's filename travels in this one
+        # (AM-10, NEU-2605).
+        expose_headers=["Content-Disposition"],
     )
     # Every response of 1 KB or more goes out gzipped to a client that accepts it (NEU-1451).
     # Added for `GET /me/follows`, which is unpaginated by decision and whose payload, not its

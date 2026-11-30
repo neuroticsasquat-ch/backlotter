@@ -2,7 +2,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/msw/server";
 import { env } from "@/env";
-import { ApiError, apiFetch, setCsrfToken } from "./client";
+import { ApiError, apiFetch, filenameFromContentDisposition, setCsrfToken } from "./client";
 
 describe("apiFetch", () => {
   afterEach(() => server.resetHandlers());
@@ -82,5 +82,23 @@ describe("apiFetch — auth + csrf", () => {
     );
     const result = await apiFetch<void>("/gone", { method: "DELETE" });
     expect(result).toBeUndefined();
+  });
+});
+
+describe("filenameFromContentDisposition", () => {
+  it("reads a quoted filename, as the data export sends it", () => {
+    expect(
+      filenameFromContentDisposition('attachment; filename="backlotter-export-2026-11-30.json"'),
+    ).toBe("backlotter-export-2026-11-30.json");
+  });
+
+  it("reads a bare filename", () => {
+    expect(filenameFromContentDisposition("attachment; filename=export.json")).toBe("export.json");
+  });
+
+  it("answers null for a missing header or one that names no file", () => {
+    expect(filenameFromContentDisposition(null)).toBeNull();
+    expect(filenameFromContentDisposition("attachment")).toBeNull();
+    expect(filenameFromContentDisposition('attachment; filename=""')).toBeNull();
   });
 });
