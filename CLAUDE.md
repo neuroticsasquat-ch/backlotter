@@ -92,7 +92,7 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   `validate_mail_configuration(settings)` and `validate_rate_limit_configuration(settings)`,
   cancels runs orphaned by a crash, and opens the one process-wide `MailGateway` that
   `deps.get_mailer` hands to routes.
-- **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}}`**
+- **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge}`**
   — the Coolify scheduled tasks, a *separate process* that re-runs the stage and mail validation
   (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds(per-film) →
   link → synthesize, sequential and fail-fast; `hourly` = light feeds pass; `sweep` runs on its own
@@ -102,7 +102,9 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   delivery (ADR-0021) — scheduled after the daily chain because it reads what that chain
   published; `digest {daily|weekly}` mails each
   user on that cadence the digest rows `notify` queued, with the "your slate" section weekly
-  and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), on one slot per cadence after `notify`. Each
+  and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), on one slot per cadence after `notify`;
+  `purge` removes accounts past their pending-deletion date and expired sessions, on its own
+  daily slot (AM-22, ADR-0030), and makes no model call and sends no mail. Each
   pings an Uptime Kuma push deadman (`?status=up` on success, `?status=down&msg=` on
   failure, no start ping — NEU-1582).
 

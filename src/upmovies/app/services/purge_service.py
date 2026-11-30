@@ -1,0 +1,131 @@
+"""The purge: remove every account whose pending deletion has run out, and every expired
+session (AM-22, ADR-0030).
+
+`python -m upmovies.pipeline_run purge` runs this on its own daily Coolify slot, with its own
+deadman. It is the only thing that removes an account — no route does (ADR-0030: "purging is
+never done by a request") — and the only thing that removes an expired session.
+
+**One account, one transaction.** Each account is purged in its own session and committed on
+its own: its `app.login_attempt` rows (keyed by email, so the cascade cannot reach them) and the
+`app.user` row, whose cascade takes the follows, settings, imports, sessions, tokens and
+delivery history. One account failing is logged and counted and the rest are still attempted;
+there is no consecutive-failure abort, because nothing here calls out to a provider whose
+outage a run of failures would mean, and an account left unpurged is the 30-day promise broken
+for that reader.
+
+**A restore wins a race.** The delete re-checks the purge date (`user_repo.purge_if_due`), so
+an owner who restores between this pass's selection and its delete keeps the account, and the
+account is counted as neither purged nor failed.
+
+**Expired sessions go after the accounts,** in one statement: `session_repo.get_active` already
+refuses them, so this only stops their IP and user agent from outliving the session.
+"""
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import UUID
+
+from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
+from upmovies.ingest.runs import record_progress
+from upmovies.ingest.sweep.phase import Heartbeat, owned_session
+from upmovies.ingest.sweep.seeds import SessionFactory
+
+log = logging.getLogger(__name__)
+
+PURGE_RUN_KIND = "purge"
+"""This pass's own `ingest_run.kind`."""
+
+
+@dataclass
+class PurgeResult:
+    """What one purge pass removed."""
+
+    accounts_purged: int = 0
+    sessions_deleted: int = 0
+    failures: int = 0
+    """Accounts whose purge raised. Any at all fails the run, so the deadman goes red: each is
+    an account kept past the date its owner was told."""
+
+    @property
+    def error(self) -> str | None:
+        """The run's `error` when any account failed, else None."""
+        if not self.failures:
+            return None
+        return f"{self.failures} account(s) failed to purge"
+
+
+async def purge_account(
+    session_factory: SessionFactory, *, user_id: UUID, email: str, now: datetime
+) -> bool:
+    """Purge one account in its own transaction: its sign-in attempts, then the account and its
+    cascade. False, with nothing written, when the account is no longer due."""
+    async with owned_session(session_factory) as s:
+        if not await user_repo.purge_if_due(s, user_id, now=now):
+            await s.rollback()
+            return False
+        await login_attempt_repo.clear_for_email(s, email=email)
+        await s.commit()
+    return True
+
+
+async def run_purge_pass(
+    *,
+    session_factory: SessionFactory,
+    run_id: UUID,
+    now: datetime | None = None,
+) -> PurgeResult:
+    """Purge every account due at `now` (default: the moment the pass starts), then every
+    session expired at `now`.
+
+    Contract with the other passes: one session per item so a failure never rolls back the
+    others, `record_progress` against the run id, and **no** `finalize_run` — the status, error
+    and detail line belong to whoever opened the run.
+    """
+    now = now or datetime.now(UTC)
+    result = PurgeResult()
+    heartbeat = Heartbeat(session_factory, run_id)
+
+    async with owned_session(session_factory) as s:
+        due = await user_repo.list_due_for_purge(s, now=now)
+    log.info("purge: %d account(s) due at %s", len(due), now.isoformat())
+
+    for user_id, email in due:
+        await heartbeat.tick()
+        try:
+            purged = await purge_account(session_factory, user_id=user_id, email=email, now=now)
+        except Exception:
+            # One account's failure must not keep the others past their date.
+            log.exception("purging account %s failed", user_id)
+            result.failures += 1
+            async with owned_session(session_factory) as s:
+                await record_progress(s, run_id, failed_delta=1)
+                await s.commit()
+            continue
+        if not purged:
+            log.info("account %s was restored before it could be purged", user_id)
+            continue
+        result.accounts_purged += 1
+        async with owned_session(session_factory) as s:
+            await record_progress(s, run_id, processed_delta=1)
+            await s.commit()
+
+    async with owned_session(session_factory) as s:
+        result.sessions_deleted = await session_repo.delete_expired(s, now=now)
+        await s.commit()
+
+    log.info(
+        "purge: %d accounts, %d sessions, %d failed",
+        result.accounts_purged,
+        result.sessions_deleted,
+        result.failures,
+    )
+    return result
+
+
+def purge_detail(result: PurgeResult) -> str:
+    """The run's `ingest_run.detail` line."""
+    return (
+        f"purge: {result.accounts_purged} accounts, {result.sessions_deleted} sessions, "
+        f"{result.failures} failed"
+    )

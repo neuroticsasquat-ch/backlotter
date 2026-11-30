@@ -40,13 +40,18 @@ mails one digest each — weekly, with the "your slate" section after the timeli
 than one arm with a day-of-week check because a Coolify schedule is the cadence, and a
 push monitor has one interval: each cadence pings its own deadman.
 
+`run_purge` is the eighth (AM-22, ADR-0030): it removes every account whose pending deletion
+has run out, and every expired session. Its own slot and deadman rather than an arm of
+`notify`, so a failed purge neither fails a mail-decision task nor hides behind one. It makes
+no model call and sends no mail.
+
 Every mode reports a crash — and only a crash — to the error tracker: a stage that
 `_finalize_failed`s, or an exception that escapes `main`, is one event tagged `pipeline_mode`.
 Per-item failures the pipelines log and carry on past are breadcrumbs, not events (ADR-0025).
 `raise-test-error` raises `PipelineTestError` so the runbook can prove that path end to end.
 
 Entry point: `python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest
-{daily|weekly}|raise-test-error}`.
+{daily|weekly}|purge|raise-test-error}`.
 """
 
 import asyncio
@@ -72,6 +77,7 @@ from upmovies.app.services.digest_sender import (
     send_digests,
 )
 from upmovies.app.services.notify_service import notify_detail, run_notify_pass
+from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
 from upmovies.config import Settings, get_settings
 from upmovies.db import SessionLocal
 from upmovies.ingest.models import IngestRun
@@ -624,6 +630,32 @@ async def run_digest_stage(run_id: UUID, settings: Settings, cadence: DigestCade
         await _finalize_failed(run_id, e)
 
 
+async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
+    """The purge slot against one run row (AM-22): remove every account past its purge date,
+    then every expired session.
+
+    Ends `failed` when any account failed to purge, though the others and the sessions still
+    went: each failure is an account kept past the date its owner was told, which is what the
+    deadman is for. The pass does not finalize, for the notify slot's reason.
+    """
+    try:
+        purged = await run_purge_pass(session_factory=_session_factory, run_id=run_id)
+        # Inside the `try`, for the reason `run_sweep_stage` gives: the write that finalizes
+        # has to be covered by the same net as the work it reports on.
+        async with SessionLocal() as s:
+            await finalize_run(
+                s,
+                run_id,
+                status="failed" if purged.failures else "succeeded",
+                error=purged.error,
+                detail=purge_detail(purged),
+            )
+            await s.commit()
+    except Exception as e:
+        log.exception("purge pass crashed")
+        await _finalize_failed(run_id, e)
+
+
 class StageOutcome(NamedTuple):
     """A tracked stage's terminal `status` (`succeeded` / `failed` / `cancelled`) and the
     `error` its runner recorded, if any."""
@@ -716,8 +748,9 @@ async def _ping_up(url: str | None, started: float) -> None:
 # mail guards in `main` — see the comment there. Membership is a property of what a mode *does*,
 # not of its schedule: `providers` joins the sweep because the D-27 poll is TMDB reads and
 # catalog writes end to end (NEU-1374), and `notify` because it only decides and queues since
-# ADR-0021 retired the alert mail. The `digest` slots do not join it: they are what mails.
-_NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify"})
+# ADR-0021 retired the alert mail, and `purge` because it only deletes rows (AM-22). The `digest`
+# slots do not join it: they are what mails.
+_NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify", "purge"})
 
 # Daily chain: TMDB refresh → per-film feed pass → LLM link/cluster → summarize. `feeds`
 # forces per_film=true; the light per_film=false pass runs hourly (run_hourly).
@@ -871,6 +904,24 @@ async def run_digest(settings: Settings, cadence: DigestCadence) -> bool:
         return True
 
 
+async def run_purge(settings: Settings) -> bool:
+    """Run the purge on its own run kind. Returns True iff it succeeded.
+    Pings the purge deadman up on success, down on failure."""
+    started = time.monotonic()
+    async with _pings_down_on_crash(settings.healthcheck_purge_url):
+        await _clear_stale_runs(settings)
+        outcome = await _run_tracked_stage(
+            PURGE_RUN_KIND, lambda rid, s: run_purge_stage(rid, s), settings
+        )
+        if outcome.status != "succeeded":
+            log.error("purge failed: ended %s", outcome.status)
+            await _ping(settings.healthcheck_purge_url, "down", outcome.failure_message)
+            return False
+        log.info("purge succeeded")
+        await _ping_up(settings.healthcheck_purge_url, started)
+        return True
+
+
 class PipelineTestError(RuntimeError):
     """Raised by the `raise-test-error` mode. Its own type, so Bugsink groups every trigger into
     one issue that no real failure can be mistaken for."""
@@ -968,10 +1019,12 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
     elif mode == "digest":
         assert cadence is not None  # checked above, before validation
         job = run_digest(settings, cadence)
+    elif mode == "purge":
+        job = run_purge(settings)
     else:
         print(
-            f"unknown mode {mode!r}: expected 'daily', 'hourly', 'sweep', 'providers', 'notify' "
-            f"or 'digest'",
+            f"unknown mode {mode!r}: expected 'daily', 'hourly', 'sweep', 'providers', 'notify', "
+            f"'digest' or 'purge'",
             file=sys.stderr,
         )
         return 2

@@ -50,6 +50,16 @@ async def delete(db: AsyncSession, session_id: str) -> None:
     await db.execute(sa_delete(Session).where(Session.id == session_id))
 
 
+async def delete_expired(db: AsyncSession, *, now: datetime) -> int:
+    """Delete every session past its `expires_at` at `now`, whoever it belongs to, and return
+    how many went (AM-22). `get_active` already refuses them; this is what stops their IP and
+    user agent from being kept for as long as the account. Caller commits."""
+    result = await db.execute(
+        sa_delete(Session).where(Session.expires_at <= now).returning(Session.id)
+    )
+    return len(result.all())
+
+
 async def delete_all_for_user(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(sa_delete(Session).where(Session.user_id == user_id))
 

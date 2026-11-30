@@ -307,7 +307,8 @@ always finalize.
 3. Finalize with a detail line: `purge: <n> accounts, <m> sessions, <k> failed`.
 
 The hour is not load-bearing: pick one clear of the `daily` chain. `user_repo.delete_user` has no
-other caller after AM-14.
+other caller after AM-14, and became `user_repo.purge_if_due` (NEU-2601), which re-checks the
+date so a restore that lands mid-run wins.
 
 **AM-23 The admin page shows it.** `AdminUserOut` gains `purge_after: datetime | None`. A
 pending row on `/admin/users` shows "Pending deletion, purges <date>" under the email. There
