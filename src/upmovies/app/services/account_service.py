@@ -154,6 +154,23 @@ async def change_password(
     return sess_id, csrf
 
 
+async def change_display_name(
+    db: AsyncSession, *, user: User, display_name: str, current_password: str
+) -> User:
+    """Verify the password, then set the account's display name (AM-4). Returns the user.
+
+    Sessions are left alone: a name is not a credential, so there is nothing for a session
+    opened under the old one to have been granted. Sending the current name is not an error,
+    just a write that changes nothing. Raises InvalidCredentials if the password is wrong."""
+    if not verify_password(current_password, user.password_hash):
+        raise InvalidCredentials()
+
+    await user_repo.update_display_name(db, user, display_name)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
 async def delete_account(db: AsyncSession, *, user: User, password: str) -> None:
     """Verify password then delete user (cascade handles sessions and watch data).
     Raises InvalidCredentials if password is wrong."""

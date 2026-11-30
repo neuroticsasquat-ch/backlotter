@@ -7,6 +7,7 @@ import { CalendarSection } from "@/components/settings/CalendarSection";
 import { ChangeEmailForm } from "@/components/settings/ChangeEmailForm";
 import { ChangePasswordForm } from "@/components/settings/ChangePasswordForm";
 import { DigestSection } from "@/components/settings/DigestSection";
+import { DisplayNameForm } from "@/components/settings/DisplayNameForm";
 import { LibrarySection } from "@/components/settings/LibrarySection";
 import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
 import { SettingsGroup } from "@/components/settings/SettingsGroup";
@@ -40,6 +41,7 @@ export function Settings() {
 
       <SettingsGroup title="Account">
         <AccountSection user={user} />
+        <DisplayNameForm currentName={user.display_name} />
         <ChangeEmailForm currentEmail={user.email} />
       </SettingsGroup>
 

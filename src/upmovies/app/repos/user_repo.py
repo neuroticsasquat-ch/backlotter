@@ -41,6 +41,11 @@ async def update_password_hash(db: AsyncSession, user: User, new_hash: str) -> N
     user.password_hash = new_hash
 
 
+async def update_display_name(db: AsyncSession, user: User, display_name: str) -> None:
+    """Set the display_name attribute on the loaded model. Caller commits."""
+    user.display_name = display_name
+
+
 async def mark_email_verified(db: AsyncSession, user: User, *, verified_at: datetime) -> None:
     """Stamp the address as confirmed on the loaded model. Caller commits."""
     user.email_verified_at = verified_at

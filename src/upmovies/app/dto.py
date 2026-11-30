@@ -1,25 +1,30 @@
 from datetime import UTC, date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from upmovies.catalog.headline_release import HeadlineRelease, HeadlineReleaseKind
 
+# A display name: 1 to 100 characters, no control characters, newlines included (NEU-1341).
+# A display name is one line of text by definition — but it is also a value that every
+# transactional mail interpolates into its *plain-text* part, where autoescape is deliberately
+# off (`mail/templates.py`) because escaping a text body renders `&amp;` to the reader.
+# `mail.templates.render` already collapses the subject for this reason; the body cannot be
+# collapsed without destroying the template's own layout, so the value is constrained where it
+# enters instead. Until NEU-1341 the blast radius was self-inflicted — every mail went to the
+# account's own address — and `POST /auth/email-change/request` is the first route that mails
+# an address the caller merely names.
+#
+# One type for both routes that set a name, signup and `PATCH /me` (NEU-2597, AM-4), so the
+# two cannot drift: a rename that admitted a newline would reopen exactly what signup closed.
+DisplayName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")]
+
 
 class SignupRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
-    # No control characters, newlines included (NEU-1341). A display name is one line of text
-    # by definition, and this is the only route that sets one — but it is also a value that
-    # every transactional mail interpolates into its *plain-text* part, where autoescape is
-    # deliberately off (`mail/templates.py`) because escaping a text body renders `&amp;` to
-    # the reader. `mail.templates.render` already collapses the subject for this reason; the
-    # body cannot be collapsed without destroying the template's own layout, so the value is
-    # constrained where it enters instead. Until NEU-1341 the blast radius was self-inflicted
-    # — every mail went to the account's own address — and `POST /auth/email-change/request`
-    # is the first route that mails an address the caller merely names.
-    display_name: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")
+    display_name: DisplayName
     # The solved Turnstile challenge, verified server-side before anything is written
     # (NEU-1343, D-18). Required, and required whatever `SIGNUP_OPEN` says: the invite code
     # was never a bot check — it was a *scarcity* check, and it stopped being either the
@@ -47,6 +52,16 @@ class PasswordChangeRequest(BaseModel):
 
 class AccountDeleteRequest(BaseModel):
     password: str
+
+
+class DisplayNameChangeRequest(BaseModel):
+    """A new display name, plus the password that authorises it (AM-4).
+
+    The name is not a credential, but every other edit on the settings page asks for the
+    password and the page should not have two rules."""
+
+    display_name: DisplayName
+    current_password: str
 
 
 class VerificationRequest(BaseModel):

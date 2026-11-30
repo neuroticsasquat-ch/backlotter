@@ -131,3 +131,90 @@ async def test_me_route_returns_authed_user(session, make_user):
     request = _request(cookies={"csrf_token": "ignored-here"})
     out = await me_router.me(request, user=user, settings=settings)
     assert out.email == "me-rt@example.com"
+
+
+# ---------------------------------------------------------------------------
+# PATCH /me — change the display name (NEU-2597, AM-4)
+# ---------------------------------------------------------------------------
+
+
+async def _display_name(session, user_id) -> str:
+    return (
+        await session.execute(
+            select(User.display_name)
+            .where(User.id == user_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+async def test_patch_me_changes_the_name_and_answers_the_account(authed_client, session):
+    user_id = authed_client.user.id  # type: ignore[attr-defined]
+    csrf = authed_client.headers["X-CSRF-Token"]
+    r = await authed_client.patch(
+        "/me", json={"display_name": "New Name", "current_password": "hunter2hunter2"}
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["display_name"] == "New Name"
+    assert body["email"] == "user@example.com"
+    assert body["csrf_token"] == csrf
+    # Not rotated: no new session or CSRF cookie is set.
+    assert "set-cookie" not in r.headers
+    assert await _display_name(session, user_id) == "New Name"
+
+
+async def test_patch_me_works_for_an_unentitled_account(authed_client):
+    """`authed_client` holds no grant (AM-3): the route is not subscriber functionality."""
+    r = await authed_client.get("/me")
+    assert r.json()["entitled"] is False
+    r = await authed_client.patch(
+        "/me", json={"display_name": "Renamed", "current_password": "hunter2hunter2"}
+    )
+    assert r.status_code == 200
+
+
+async def test_patch_me_with_the_current_name_is_a_200(authed_client):
+    r = await authed_client.patch(
+        "/me", json={"display_name": "Test User", "current_password": "hunter2hunter2"}
+    )
+    assert r.status_code == 200
+    assert r.json()["display_name"] == "Test User"
+
+
+async def test_patch_me_with_a_wrong_password_is_401_and_changes_nothing(authed_client, session):
+    user_id = authed_client.user.id  # type: ignore[attr-defined]
+    r = await authed_client.patch("/me", json={"display_name": "Nope", "current_password": "wrong"})
+    assert r.status_code == 401
+    assert r.json()["detail"] == "invalid_credentials"
+    assert await _display_name(session, user_id) == "Test User"
+
+
+@pytest.mark.parametrize("bad", ["", "x" * 101, "two\nlines"])
+async def test_patch_me_refuses_an_invalid_name(authed_client, session, bad):
+    user_id = authed_client.user.id  # type: ignore[attr-defined]
+    r = await authed_client.patch(
+        "/me", json={"display_name": bad, "current_password": "hunter2hunter2"}
+    )
+    assert r.status_code == 422
+    assert await _display_name(session, user_id) == "Test User"
+
+
+async def test_patch_me_requires_csrf(session, make_user):
+    from upmovies.app import tokens
+    from upmovies.app.repos import session_repo
+
+    user = await make_user(email="rename-nocsrf@example.com")
+    sess_id = tokens.new_session_id()
+    await session_repo.create(
+        session, session_id=sess_id, user_id=user.id, ttl_days=30, user_agent=None, ip=None
+    )
+    await session.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as c:
+        c.cookies.set("upmovies_session", sess_id, domain="test")
+        r = await c.patch(
+            "/me", json={"display_name": "New Name", "current_password": "hunter2hunter2"}
+        )
+    assert r.status_code == 403
+    assert await _display_name(session, user.id) == "Test User"
