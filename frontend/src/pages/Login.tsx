@@ -1,44 +1,124 @@
 import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
 import { useAuth } from "@/components/AuthContext";
 import { fetchFollows } from "@/api/me";
 import type { AuthedUser } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/api/client";
+import { pendingDeletionDate } from "@/lib/account-deletion";
+import { formatEventDate } from "@/lib/format";
 import { SITE_NAME } from "@/lib/seo";
 
+/** What the settings page's Delete account hands this page in router state (AM-20). */
+type LoginLocationState = { purgeAfter?: string } | null;
+
 export function Login() {
-  const { login } = useAuth();
+  const { login, restore } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params] = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // The purge date of an account the right password just reached, while the restore panel is
+  // up (AM-21). Component state only: a reload drops it, with the credentials, back to the form.
+  const [pendingUntil, setPendingUntil] = useState<string | null>(null);
+  const deletionRequestedUntil = (location.state as LoginLocationState)?.purgeAfter ?? null;
+
+  async function signedIn(user: AuthedUser) {
+    // An explicit `next` is where the visitor was headed before the guard stopped them, and
+    // always wins — including over the onboarding landing below.
+    navigate(params.get("next") || (await landingFor(user)));
+  }
+
+  function failed(err: unknown) {
+    if (err instanceof ApiError && err.status === 401) {
+      setError("Email or password is incorrect.");
+    } else {
+      setError("Something went wrong. Please try again.");
+    }
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      const user = await login(email, password);
-      // An explicit `next` is where the visitor was headed before the guard stopped them, and
-      // always wins — including over the onboarding landing below.
-      navigate(params.get("next") || (await landingFor(user)));
+      await signedIn(await login(email, password));
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setError("Email or password is incorrect.");
-      } else {
-        setError("Something went wrong. Please try again.");
-      }
+      const purgeAfter = pendingDeletionDate(err);
+      if (purgeAfter) setPendingUntil(purgeAfter);
+      else failed(err);
     } finally {
       setSubmitting(false);
     }
   }
 
+  async function onRestore() {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const user = await restore(email, password);
+      // A toast rather than a line on the page it lands on: the landing may be either layout,
+      // and both mount a Toaster that shows a toast raised before it mounted.
+      toast.success("Your account is restored. It will not be deleted.");
+      await signedIn(user);
+    } catch (err) {
+      // The password was right a moment ago; a 401 now is a lockout or a change made
+      // elsewhere. Either way the form is where to try again.
+      setPendingUntil(null);
+      failed(err);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function onNotNow() {
+    setPendingUntil(null);
+    setEmail("");
+    setPassword("");
+  }
+
+  if (pendingUntil) {
+    return (
+      <div className="mx-auto max-w-sm py-12">
+        <h1 className="text-2xl font-semibold mb-6">Restore your account?</h1>
+        <p className="text-sm">
+          This account is scheduled for deletion on {formatEventDate(pendingUntil)}. Restore it?
+        </p>
+        <div className="mt-6 space-y-3">
+          <button
+            type="button"
+            onClick={onRestore}
+            disabled={submitting}
+            className="w-full rounded bg-black text-white py-2 disabled:opacity-50"
+          >
+            {submitting ? "Restoring…" : "Restore account"}
+          </button>
+          <button
+            type="button"
+            onClick={onNotNow}
+            disabled={submitting}
+            className="w-full rounded border border-border py-2 disabled:opacity-50"
+          >
+            Not now
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-sm py-12">
       <h1 className="text-2xl font-semibold mb-6">Log in to {SITE_NAME}</h1>
+      {deletionRequestedUntil && (
+        <p role="status" className="mb-6 text-sm">
+          Your account is scheduled for deletion on {formatEventDate(deletionRequestedUntil)}. Sign
+          in before then to keep it.
+        </p>
+      )}
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
           <label htmlFor="email" className="block text-sm">

@@ -6,7 +6,8 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw/server";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { env } from "@/env";
-import { activeImportKey } from "@/api/query-keys";
+import { getCsrfToken } from "@/api/client";
+import { activeImportKey, sessionsKey, timelineKey } from "@/api/query-keys";
 import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
 import { AuthProvider, useAuth } from "./AuthContext";
 
@@ -260,5 +261,114 @@ describe("AuthContext — the timeline hint", () => {
 
     await screen.findByText("entitled: false");
     expect(hinted()).toBe(false);
+  });
+});
+
+describe("AuthContext — signing out by logout or by deletion (AM-20)", () => {
+  function DeleteButton() {
+    const { deleteAccount } = useAuth();
+    return <button onClick={() => deleteAccount("password123", () => {})}>deleteAccount</button>;
+  }
+
+  // One shared function clears the tab for both, so both must leave the same state behind.
+  it.each([
+    { name: "logout", Button: LogoutButton },
+    { name: "deleteAccount", Button: DeleteButton },
+  ])(
+    "$name forgets the account, its CSRF token, its hint and its cached reads",
+    async ({ name, Button }) => {
+      server.use(
+        meHandler({ entitled: true }),
+        http.post(`${env.apiBaseUrl}/auth/logout`, () => new HttpResponse(null, { status: 204 })),
+        http.delete(`${env.apiBaseUrl}/me`, () =>
+          HttpResponse.json({ purge_after: "2026-12-13T12:00:00Z" }),
+        ),
+      );
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(timelineKey, { items: [] });
+      qc.setQueryData(activeImportKey, { id: "job" });
+      qc.setQueryData(sessionsKey, { items: [] });
+      renderWithProviders(
+        <>
+          <ProbeUser />
+          <Button />
+        </>,
+        qc,
+      );
+      await screen.findByText("a@b.com");
+      expect(getCsrfToken()).toBe("test-csrf");
+      expect(readTimelineHint(document.cookie)).toBe(true);
+
+      await userEvent.click(screen.getByRole("button", { name }));
+
+      await screen.findByText("anon");
+      expect(getCsrfToken()).toBeNull();
+      expect(readTimelineHint(document.cookie)).toBe(false);
+      expect(qc.getQueryState(timelineKey)).toBeUndefined();
+      expect(qc.getQueryState(activeImportKey)).toBeUndefined();
+      expect(qc.getQueryState(sessionsKey)).toBeUndefined();
+    },
+  );
+
+  it("deleteAccount hands the purge date to the caller before it signs the tab out", async () => {
+    const seen: unknown[] = [];
+    server.use(
+      meHandler(),
+      http.delete(`${env.apiBaseUrl}/me`, async ({ request }) => {
+        seen.push(await request.json());
+        return HttpResponse.json({ purge_after: "2026-12-13T12:00:00Z" });
+      }),
+    );
+    let answer: string | undefined;
+    let signedInWhenLeaving: boolean | undefined;
+    function DeleteAndRecord() {
+      const { deleteAccount } = useAuth();
+      return (
+        <button
+          onClick={() =>
+            deleteAccount("password123", (purgeAfter) => {
+              answer = purgeAfter;
+              signedInWhenLeaving = getCsrfToken() !== null;
+            })
+          }
+        >
+          delete
+        </button>
+      );
+    }
+    renderWithProviders(
+      <>
+        <ProbeUser />
+        <DeleteAndRecord />
+      </>,
+    );
+    await screen.findByText("a@b.com");
+
+    await userEvent.click(screen.getByRole("button", { name: "delete" }));
+
+    await waitFor(() => expect(answer).toBe("2026-12-13T12:00:00Z"));
+    expect(signedInWhenLeaving).toBe(true);
+    await waitFor(() => expect(getCsrfToken()).toBeNull());
+    expect(seen).toEqual([{ password: "password123" }]);
+  });
+
+  it("restore signs the account in, as login does", async () => {
+    server.use(http.post(`${env.apiBaseUrl}/auth/restore`, () => HttpResponse.json(AUTHED_USER)));
+    function RestoreButton() {
+      const { restore } = useAuth();
+      return <button onClick={() => restore("alice@example.com", "password123")}>restore</button>;
+    }
+    renderWithProviders(
+      <>
+        <ProbeUser />
+        <RestoreButton />
+      </>,
+    );
+    await screen.findByText("anon");
+
+    await userEvent.click(screen.getByRole("button", { name: "restore" }));
+
+    await screen.findByText("alice@example.com");
+    expect(getCsrfToken()).toBe("tok-abc");
   });
 });

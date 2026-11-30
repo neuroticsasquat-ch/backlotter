@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as authApi from "@/api/auth";
 import { ApiError, setCsrfToken } from "@/api/client";
 import { activeImportKey, sessionsKey, timelineKey } from "@/api/query-keys";
@@ -29,10 +29,38 @@ type AuthContextValue = {
   /** Answers with the account it just signed in, which the `user` field does not yet hold
    *  when the caller's handler resumes — `/login` branches its landing on `entitled`. */
   login: (email: string, password: string) => Promise<AuthedUser>;
+  /** Login's second call for an account pending deletion (AM-21): takes it out of that state
+   *  and signs it in, answering as `login` does. */
+  restore: (email: string, password: string) => Promise<AuthedUser>;
   signup: (args: SignupArgs) => Promise<void>;
   logout: () => Promise<void>;
+  /** Ask for the account to be deleted (AM-20). Once the server accepts, `leave` runs with the
+   *  date the account may be purged after, and then this tab is signed out exactly as `logout`
+   *  signs it out. In that order so the caller can navigate off its guarded page first:
+   *  signed out while still on it, `RequireAuth` would redirect to `/login?next=` instead. */
+  deleteAccount: (password: string, leave: (purgeAfter: string) => unknown) => Promise<void>;
   refresh: () => Promise<void>;
 };
+
+/**
+ * Forget the signed-in account on this tab: what logout does once the server has ended the
+ * session, and what a deletion request does once the server has ended all of them (AM-20).
+ * One function so the two cannot drift apart.
+ */
+function clearSignedInState(qc: QueryClient): void {
+  setCsrfToken(null);
+  clearTimelineHint();
+  qc.setQueryData(["me"], null);
+  // Dropped rather than invalidated: the next render of `/` is the global feed, which the
+  // loader already put in `loaderData`, so there is nothing to refetch — and leaving one
+  // reader's timeline in the cache would hand it to whoever signs in next on this tab.
+  qc.removeQueries({ queryKey: timelineKey });
+  // Same reason: `/welcome` would otherwise restore this reader's open import for the next
+  // one, and the timeline would announce its list to them (NEU-1452).
+  qc.removeQueries({ queryKey: activeImportKey });
+  // And the session list, which names this account's IP addresses (AM-6).
+  qc.removeQueries({ queryKey: sessionsKey });
+}
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -63,15 +91,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await qc.invalidateQueries({ queryKey: ["me"] });
   }, [qc]);
 
+  // Synchronously, before `login()` or `restore()` resolves: `/login` navigates to `/` straight
+  // after, and the public layout's loader for that navigation reads this cookie (D-1468.2).
+  const signedIn = (user: AuthedUser) => {
+    setCsrfToken(user.csrf_token);
+    writeTimelineHint(user);
+    qc.setQueryData(["me"], user);
+  };
   const loginMut = useMutation({
     mutationFn: (vars: { email: string; password: string }) => authApi.login(vars),
-    onSuccess: (user) => {
-      setCsrfToken(user.csrf_token);
-      // Synchronously, before `login()` resolves: `/login` navigates to `/` straight after, and
-      // the public layout's loader for that navigation reads this cookie (D-1468.2).
-      writeTimelineHint(user);
-      qc.setQueryData(["me"], user);
-    },
+    onSuccess: signedIn,
+  });
+  const restoreMut = useMutation({
+    mutationFn: (vars: { email: string; password: string }) => authApi.restore(vars),
+    onSuccess: signedIn,
   });
   const signupMut = useMutation({
     mutationFn: (vars: {
@@ -89,20 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   });
   const logoutMut = useMutation({
     mutationFn: () => authApi.logout(),
-    onSuccess: () => {
-      setCsrfToken(null);
-      clearTimelineHint();
-      qc.setQueryData(["me"], null);
-      // Dropped rather than invalidated: the next render of `/` is the global feed, which the
-      // loader already put in `loaderData`, so there is nothing to refetch — and leaving one
-      // reader's timeline in the cache would hand it to whoever signs in next on this tab.
-      qc.removeQueries({ queryKey: timelineKey });
-      // Same reason: `/welcome` would otherwise restore this reader's open import for the next
-      // one, and the timeline would announce its list to them (NEU-1452).
-      qc.removeQueries({ queryKey: activeImportKey });
-      // And the session list, which names this account's IP addresses (AM-6).
-      qc.removeQueries({ queryKey: sessionsKey });
-    },
+    onSuccess: () => clearSignedInState(qc),
   });
 
   const value = useMemo<AuthContextValue>(
@@ -111,6 +131,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading: meQuery.isLoading,
       resolving: meQuery.isFetching,
       login: (email, password) => loginMut.mutateAsync({ email, password }),
+      restore: (email, password) => restoreMut.mutateAsync({ email, password }),
       signup: async ({ email, password, displayName, turnstileToken, inviteCode }) => {
         await signupMut.mutateAsync({
           email,
@@ -125,9 +146,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       logout: async () => {
         await logoutMut.mutateAsync();
       },
+      deleteAccount: async (password, leave) => {
+        const { purge_after } = await authApi.requestDeletion({ password });
+        // The server has ended every session by now, so the tab is signed out whatever
+        // `leave` does.
+        try {
+          await leave(purge_after);
+        } finally {
+          clearSignedInState(qc);
+        }
+      },
       refresh,
     }),
-    [meQuery.data, meQuery.isLoading, meQuery.isFetching, loginMut, signupMut, logoutMut, refresh],
+    [
+      meQuery.data,
+      meQuery.isLoading,
+      meQuery.isFetching,
+      loginMut,
+      restoreMut,
+      signupMut,
+      logoutMut,
+      qc,
+      refresh,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

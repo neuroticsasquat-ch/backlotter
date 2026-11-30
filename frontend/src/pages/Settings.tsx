@@ -6,6 +6,7 @@ import { AccountSection } from "@/components/settings/AccountSection";
 import { CalendarSection } from "@/components/settings/CalendarSection";
 import { ChangeEmailForm } from "@/components/settings/ChangeEmailForm";
 import { ChangePasswordForm } from "@/components/settings/ChangePasswordForm";
+import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection";
 import { DigestSection } from "@/components/settings/DigestSection";
 import { DisplayNameForm } from "@/components/settings/DisplayNameForm";
 import { LibrarySection } from "@/components/settings/LibrarySection";
@@ -22,9 +23,9 @@ import { SettingsGroup } from "@/components/settings/SettingsGroup";
  * functionality, so only that block is replaced by the locked panel (D-41).
  *
  * The sections sit in groups, in a fixed order (AM-1): Account, Security, Delivery, then Your
- * data. A group with no section in it is not rendered, so Your data is absent until the first
- * section for it lands. Each section is its own component under `components/settings/`; this
- * page only composes them.
+ * data. A group with no section in it is not rendered. Delete account is the last section of
+ * Your data, for every account (AM-20). Each section is its own component under
+ * `components/settings/`; this page only composes them.
  */
 export function Settings() {
   const { user } = useAuth();
@@ -64,6 +65,11 @@ export function Settings() {
         ) : (
           <LockedDeliverySection />
         )}
+      </SettingsGroup>
+
+      <SettingsGroup title="Your data">
+        {/* bl: Account Management's export section goes here, before deletion (NEU-2605). */}
+        <DeleteAccountSection />
       </SettingsGroup>
     </div>
   );

@@ -1,5 +1,5 @@
 import { apiFetch } from "./client";
-import type { AuthedUser } from "./types";
+import type { AuthedUser, DeletionRequested } from "./types";
 
 export const fetchMe = () => apiFetch<AuthedUser>("/me");
 
@@ -19,6 +19,18 @@ export const login = (body: { email: string; password: string }) =>
   apiFetch<AuthedUser>("/auth/login", { method: "POST", body: JSON.stringify(body) });
 
 export const logout = () => apiFetch<void>("/auth/logout", { method: "POST" });
+
+/** Take an account out of pending deletion and sign it in (AM-16): login's body and login's
+ *  answer, sent after login refused the account with a 409. On an account that is not
+ *  pending it is a login, so a double click does no harm. */
+export const restore = (body: { email: string; password: string }) =>
+  apiFetch<AuthedUser>("/auth/restore", { method: "POST", body: JSON.stringify(body) });
+
+/** Ask for the account to be deleted, password-confirmed (AM-14). Nothing is removed yet: the
+ *  account is pending deletion until `purge_after`, every session is ended and the auth
+ *  cookies are cleared. 401 `invalid_credentials` for the wrong password. */
+export const requestDeletion = (body: { password: string }) =>
+  apiFetch<DeletionRequested>("/me", { method: "DELETE", body: JSON.stringify(body) });
 
 // --- Email verification and password reset (NEU-1342) ---
 //
