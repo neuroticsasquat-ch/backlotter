@@ -510,6 +510,10 @@ class Settings(BaseSettings):
     healthcheck_digest_weekly_url: str | None = Field(
         default=None, alias="HEALTHCHECK_DIGEST_WEEKLY_URL"
     )
+    # `purge` removes accounts past their pending-deletion date and expired sessions (AM-22,
+    # ADR-0030), on its own slot with its own deadman: until it runs nothing is ever purged, and
+    # nothing else would notice — the terms' 30-day promise would break silently.
+    healthcheck_purge_url: str | None = Field(default=None, alias="HEALTHCHECK_PURGE_URL")
     # The product's one slate day (DC-2). The daily slot reads it — on this weekday a daily
     # reader gets the slate after their cards — and it documents the day the weekly
     # Coolify slot must be scheduled on, which the repo cannot enforce (AGENTS.md). The weekly

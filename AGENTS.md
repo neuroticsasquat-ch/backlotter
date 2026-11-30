@@ -29,7 +29,7 @@ Production deploys are **not** triggered by `task` commands. The flow is:
 
 ### Coolify scheduled tasks
 
-Seven slots run `python -m upmovies.pipeline_run <mode>` in the deployed container, each a separate
+Eight slots run `python -m upmovies.pipeline_run <mode>` in the deployed container, each a separate
 process with its own Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582):
 
 | Mode | Cadence | What it does |
@@ -41,6 +41,7 @@ process with its own Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582):
 | `notify` | daily, **after** `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | daily, **after** `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
 | `digest weekly` | weekly on `SLATE_WEEKDAY`, **after** `notify` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
+| `purge` | daily, at an hour clear of the `daily` chain | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 
 **`providers` is a new slot and must be added in the Coolify UI** — nothing in the repo creates
 it, so merging this leaves the poll never running, with no failing check to say so. Put it beside
@@ -149,6 +150,21 @@ And specific to their schedule and contents:
   kept wide (`300/300`) because the one-click POSTs arrive from a mailbox provider's few
   shared IPs. The send creates a settings row for a reader it is about to mail who has none —
   the token lives there — so rows appear for weekly readers who never opened their settings.
+
+**`purge` is a new slot and must be added in the Coolify UI** (NEU-2601), with
+`HEALTHCHECK_PURGE_URL` set to a new Uptime Kuma push monitor's URL in the same edit. **Until the
+slot exists nothing is ever purged**, and no check notices: the deadman that would is the one
+not yet created, so the terms' "within 30 days" promise breaks silently. The hour is not
+load-bearing — pick one clear of the `daily` chain. Specific to it:
+
+- **It sends no mail and makes no model call**, so it is in `_NO_MODEL_CALL_MODES` and needs no
+  `MAIL_*` or LLM configuration. No mail goes out at the purge (ADR-0030); the only deletion mail
+  is the notice sent when the owner asks.
+- **An account that fails to purge fails the run** and pings the deadman down, but the others,
+  and the expired sessions, are still removed. The run's `detail` reads
+  `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
+- **A restore wins a race.** The delete re-checks the date, so an owner who restores while the
+  slot is running keeps the account, and it is counted as neither purged nor failed.
 
 Scripts that need to run in production must be copied into the image. Add `COPY scripts/ scripts/` to the `Dockerfile` for both `dev` and `prod` targets; otherwise the file is only available in local dev via bind-mount.
 

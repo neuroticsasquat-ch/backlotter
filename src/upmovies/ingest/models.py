@@ -30,7 +30,7 @@ class IngestRun(Base):
     __table_args__ = (
         CheckConstraint(
             "kind IN ('tmdb', 'feeds', 'link', 'synthesize', 'sweep', 'providers', 'notify', "
-            "'digest')",
+            "'digest', 'purge')",
             name="ck_ingest_run_kind",
         ),
         CheckConstraint(

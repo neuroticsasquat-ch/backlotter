@@ -95,6 +95,9 @@ services:
       # daily check cannot also expect the weekly ping (D-33, NEU-1381).
       HEALTHCHECK_DIGEST_DAILY_URL: "${HEALTHCHECK_DIGEST_DAILY_URL:-}"
       HEALTHCHECK_DIGEST_WEEKLY_URL: "${HEALTHCHECK_DIGEST_WEEKLY_URL:-}"
+      # The purge (AM-22, NEU-2601) removes accounts past their pending-deletion date on its own
+      # slot, and gets its own check: until that slot runs, nothing is ever purged.
+      HEALTHCHECK_PURGE_URL: "${HEALTHCHECK_PURGE_URL:-}"
       # The slate day (DC-2, NEU-1462): the daily slot puts the slate in front of a daily
       # reader's cards on this weekday, and the weekly slot must be *scheduled* on it — Coolify's
       # schedule is not something this file can set, so the two agree only by hand (AGENTS.md).

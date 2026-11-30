@@ -15,6 +15,7 @@ from tests.fixtures.gateway import DEFAULT_ROUTING, StubGateway
 from upmovies import pipeline_run, telemetry
 from upmovies.app.services.digest_sender import DigestSendResult
 from upmovies.app.services.notify_service import NotifyResult
+from upmovies.app.services.purge_service import PurgeResult
 from upmovies.catalog.models import Film
 from upmovies.config import get_settings
 from upmovies.ingest.models import IngestRun
@@ -987,7 +988,9 @@ def test_main_runs_the_sweep_on_an_unusable_mail_configuration(monkeypatch):
 
 def test_main_rejects_an_unknown_mode(capsys):
     assert pipeline_run.main(["weekly"]) == 2
-    assert "sweep" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "sweep" in err
+    assert "purge" in err
 
 
 async def test_sweep_stage_fails_the_run_when_the_credit_phase_aborted(session, monkeypatch):
@@ -1673,3 +1676,138 @@ async def test_a_run_that_finalizes_failed_reports_one_event(session, sentry_eve
     assert event["tags"]["pipeline_mode"] == "hourly"
     [exc] = event["exception"]["values"]
     assert exc["value"] == "simulated feeds crash"
+
+
+# --- purge: accounts past their date and expired sessions, on the eighth slot (AM-22) ---
+
+
+def _stub_purge(monkeypatch, result: PurgeResult | None = None) -> dict:
+    """Replace the pass itself. What `run_purge_stage` owes is the run row; what the pass
+    removes is `tests/integration/app/test_purge_pass.py`'s subject."""
+    captured: dict = {}
+
+    async def fake_pass(**kwargs):
+        captured.update(kwargs)
+        return result if result is not None else PurgeResult()
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge_pass", fake_pass)
+    return captured
+
+
+async def test_purge_stage_finalizes_the_run_with_its_detail_line(session, monkeypatch):
+    captured = _stub_purge(monkeypatch, PurgeResult(accounts_purged=2, sessions_deleted=5))
+    run_id = await create_run(session, kind="purge")
+    await session.commit()
+
+    await pipeline_run.run_purge_stage(run_id, get_settings())
+
+    assert captured["run_id"] == run_id
+    row = await _run_row(session, run_id)
+    assert row.status == "succeeded"
+    assert row.error is None
+    assert row.detail == "purge: 2 accounts, 5 sessions, 0 failed"
+
+
+async def test_purge_stage_fails_the_run_when_an_account_failed(session, monkeypatch):
+    _stub_purge(monkeypatch, PurgeResult(accounts_purged=1, sessions_deleted=3, failures=1))
+    run_id = await create_run(session, kind="purge")
+    await session.commit()
+
+    await pipeline_run.run_purge_stage(run_id, get_settings())
+
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error == "1 account(s) failed to purge"
+    assert row.detail == "purge: 1 accounts, 3 sessions, 1 failed"
+
+
+async def test_purge_stage_marks_run_failed_on_crash(session, monkeypatch):
+    async def boom(**kwargs):
+        raise RuntimeError("simulated purge crash")
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge_pass", boom)
+    run_id = await create_run(session, kind="purge")
+    await session.commit()
+
+    await pipeline_run.run_purge_stage(run_id, get_settings())  # must not raise
+
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error and "simulated purge crash" in row.error
+
+
+async def _run_purge_with(monkeypatch, result: PurgeResult) -> tuple[bool, list, list]:
+    """`run_purge` end to end over a stubbed pass: whether it succeeded, the kinds of the runs
+    it opened and the pings it sent."""
+    kinds: list[str] = []
+    pings: list[tuple[str | None, str]] = []
+
+    async def fake_pass(*, session_factory, run_id, **kwargs):
+        async with session_factory() as s:
+            kinds.append(
+                (await s.execute(select(IngestRun.kind).where(IngestRun.id == run_id))).scalar_one()
+            )
+        return result
+
+    async def fake_ping(url, status, msg, **kwargs):
+        pings.append((url, status))
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge_pass", fake_pass)
+    monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
+    settings = get_settings().model_copy(update={"healthcheck_purge_url": "https://hc/purge"})
+    ok = await pipeline_run.run_purge(settings)
+    return ok, kinds, pings
+
+
+async def test_run_purge_opens_its_own_run_kind_and_pings_its_own_deadman_up(session, monkeypatch):
+    ok, kinds, pings = await _run_purge_with(monkeypatch, PurgeResult(accounts_purged=1))
+
+    assert ok is True
+    assert kinds == ["purge"]
+    assert pings == [("https://hc/purge", "up")]
+
+
+async def test_run_purge_pings_down_when_an_account_failed(session, monkeypatch):
+    """An account the pass could not remove is one kept past the date its owner was told, so
+    the run fails and the deadman goes red even though the rest were purged."""
+    ok, kinds, pings = await _run_purge_with(
+        monkeypatch, PurgeResult(accounts_purged=2, failures=1)
+    )
+
+    assert ok is False
+    assert kinds == ["purge"]
+    assert pings == [("https://hc/purge", "down")]
+
+
+def test_main_runs_the_purge_arm(monkeypatch):
+    """`python -m upmovies.pipeline_run purge` — the eighth Coolify slot (AM-22)."""
+    settings = get_settings().model_copy(update=DEFAULT_ROUTING)
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("the purge arm must not run the daily chain")
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_daily", must_not_run)
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=True))
+    assert pipeline_run.main(["purge"]) == 0
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=False))
+    assert pipeline_run.main(["purge"]) == 1
+
+
+def test_main_runs_the_purge_arm_without_llm_or_mail_configuration(monkeypatch):
+    """The purge only deletes rows, so it joins the modes exempt from the LLM-routing and mail
+    guards: failing it on a setting it never reads would leave accounts past their date."""
+    settings = get_settings().model_copy(
+        update={
+            **DEFAULT_ROUTING,
+            "summary_provider": "deepseek",
+            "summary_model": "deepseek-v4-flash",
+            "deepseek_api_key": None,
+            "mail_provider": "resend",
+            "resend_api_key": None,
+        }
+    )
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=True))
+
+    assert pipeline_run.main(["purge"]) == 0
