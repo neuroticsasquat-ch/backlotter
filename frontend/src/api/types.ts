@@ -32,6 +32,24 @@ export interface UserSettings {
   updated_at: string;
 }
 
+/** One live session of the caller's account, mirroring the backend `SessionOut` (AM-6). `id` is
+ *  the session's public handle (AM-5), never its cookie. `user_agent` is the raw header, named
+ *  by `lib/user-agent.ts` (AM-8); `ip` is where the session signed in, not where it is now. */
+export interface AccountSession {
+  id: string;
+  user_agent: string | null;
+  ip: string | null;
+  created_at: string;
+  last_seen_at: string;
+  current: boolean;
+}
+
+/** `GET /me/sessions`: live sessions only, the caller's own first, the rest most recently
+ *  active first (AM-6). */
+export interface SessionListResponse {
+  items: AccountSession[];
+}
+
 /** One account as the admin grant page sees it. Distinct from {@link AuthedUser}, which is
  *  the account holder's view of themselves: this carries the raw `entitled_until` and
  *  `email_verified_at` timestamps rather than the booleans derived from them, because an

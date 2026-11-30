@@ -18,6 +18,10 @@ export const followsKey = ["me", "follows"] as const;
  *  re-reading. */
 export const settingsKey = ["me", "settings"] as const;
 export const timelineKey = ["timeline"] as const;
+/** The account's live sessions (AM-6). Under `["me"]` because they are a property of the
+ *  account; logout removes the key, since the list carries IP addresses that the next reader
+ *  on this tab must not see. */
+export const sessionsKey = ["me", "sessions"] as const;
 
 /** The key for one page of `GET /me/timeline`. Every page shares the `timelineKey` prefix, so
  *  invalidating that one key refreshes all of them. */

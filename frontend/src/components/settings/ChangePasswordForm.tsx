@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import * as authApi from "@/api/auth";
 import { setCsrfToken } from "@/api/client";
+import { sessionsKey } from "@/api/query-keys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -39,6 +40,9 @@ export function ChangePasswordForm() {
       const user = await authApi.changePassword({ current_password: current, new_password: next });
       setCsrfToken(user.csrf_token);
       qc.setQueryData(["me"], user);
+      // The change ends every session the account had and opens this one afresh, so the
+      // sessions list below now names sessions that no longer exist.
+      void qc.invalidateQueries({ queryKey: sessionsKey });
       setChanged(true);
       setCurrent("");
       setNext("");

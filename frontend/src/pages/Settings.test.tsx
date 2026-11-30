@@ -8,6 +8,7 @@ import { AuthProvider } from "@/components/AuthContext";
 import { env } from "@/env";
 import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
+import { UA_SAFARI_IPHONE, makeSession } from "@/test/msw/sessions";
 import { settingsHandlers } from "@/test/msw/settings";
 import { Settings } from "./Settings";
 
@@ -71,7 +72,7 @@ describe("Settings", () => {
       await screen.findByRole("heading", { name: /digest/i });
       expect(outline()).toEqual([
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
-        { group: "Security", sections: ["Change your password"] },
+        { group: "Security", sections: ["Change your password", "Sessions"] },
         { group: "Delivery", sections: ["Digest email", "Calendar", "Your library"] },
       ]);
     });
@@ -82,7 +83,7 @@ describe("Settings", () => {
       await screen.findByRole("heading", { name: /not open yet/i });
       expect(outline()).toEqual([
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
-        { group: "Security", sections: ["Change your password"] },
+        { group: "Security", sections: ["Change your password", "Sessions"] },
         { group: "Delivery", sections: ["Delivery is not open yet"] },
       ]);
     });
@@ -178,6 +179,7 @@ describe("Settings", () => {
         "Display name",
         "Change your email",
         "Change your password",
+        "Sessions",
         "Digest email",
         "Calendar",
         "Your library",
@@ -245,6 +247,40 @@ describe("Settings", () => {
       // through the shared client, not through anything the password form hands it.
       await userEvent.click(await screen.findByRole("radio", { name: /daily/i }));
       await waitFor(() => expect(csrf).toEqual(["rotated-csrf"]));
+    });
+
+    it("re-reads the session list after a password change, which replaced every session", async () => {
+      let sessions = [
+        makeSession({ id: "s-old" }),
+        makeSession({ id: "s-phone", current: false, user_agent: UA_SAFARI_IPHONE }),
+      ];
+      renderPage();
+      server.use(
+        http.get(`${env.apiBaseUrl}/me/sessions`, () => HttpResponse.json({ items: sessions })),
+        http.post(`${env.apiBaseUrl}/auth/password`, () => {
+          // As the backend does: every session the account had is gone, and this one is new.
+          sessions = [makeSession({ id: "s-new" })];
+          return HttpResponse.json({
+            id: "u1",
+            email: "a@b.com",
+            display_name: "Test User",
+            is_admin: false,
+            email_verified: true,
+            entitled: true,
+            created_at: new Date().toISOString(),
+            csrf_token: "rotated-csrf",
+          });
+        }),
+      );
+      expect(await screen.findByText("Safari on iOS")).toBeInTheDocument();
+
+      const form = await screen.findByRole("form", { name: /change your password/i });
+      await userEvent.type(within(form).getByLabelText(/current password/i), "hunter2hunter2");
+      await userEvent.type(within(form).getByLabelText(/new password/i), "correct-horse-battery");
+      await userEvent.click(within(form).getByRole("button", { name: /change password/i }));
+
+      await waitFor(() => expect(screen.queryByText("Safari on iOS")).not.toBeInTheDocument());
+      expect(screen.getByText("This device")).toBeInTheDocument();
     });
   });
 });

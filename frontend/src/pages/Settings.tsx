@@ -10,6 +10,7 @@ import { DigestSection } from "@/components/settings/DigestSection";
 import { DisplayNameForm } from "@/components/settings/DisplayNameForm";
 import { LibrarySection } from "@/components/settings/LibrarySection";
 import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
+import { SessionsSection } from "@/components/settings/SessionsSection";
 import { SettingsGroup } from "@/components/settings/SettingsGroup";
 
 /**
@@ -50,6 +51,7 @@ export function Settings() {
 
       <SettingsGroup title="Security">
         <ChangePasswordForm />
+        <SessionsSection />
       </SettingsGroup>
 
       <SettingsGroup title="Delivery">
