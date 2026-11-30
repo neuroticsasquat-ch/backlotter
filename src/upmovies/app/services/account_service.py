@@ -1,9 +1,16 @@
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.app.errors import EmailInUse, InvalidCredentials, InvalidInvite
+from upmovies.app.deletion import is_pending_deletion
+from upmovies.app.errors import (
+    AccountPendingDeletion,
+    EmailInUse,
+    InvalidCredentials,
+    InvalidInvite,
+)
 from upmovies.app.models import Invite, User
 from upmovies.app.passwords import hash_password, verify_password
 from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
@@ -52,6 +59,50 @@ async def signup(
     if invite is not None:
         await invite_service.consume(db, invite=invite, user_id=user.id, now=datetime.now(UTC))
 
+    sess_id, csrf = await _open_session(
+        db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
+    )
+    await db.commit()
+    await db.refresh(user)
+    return user, sess_id, csrf
+
+
+async def _check_credentials(
+    db: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    ip: str | None,
+    lockout_threshold: int,
+    lockout_window_minutes: int,
+) -> User:
+    """The lockout and password checks that sign-in and restore share (AM-16): one code path,
+    so the two routes cannot drift into answering a guess differently.
+
+    Returns the user once both pass, having cleared the address's failed attempts (not yet
+    committed). Raises InvalidCredentials on a bad email or password OR when the email has hit
+    the brute-force threshold — the same error for all three, so an attacker can't tell
+    whether they're locked out. A failure is recorded and committed before it is raised."""
+    since = datetime.now(UTC) - timedelta(minutes=lockout_window_minutes)
+    failures = await login_attempt_repo.count_since(db, email=email, since=since)
+    if failures >= lockout_threshold:
+        raise InvalidCredentials()
+
+    user = await user_repo.get_by_email(db, email)
+    if user is None or not verify_password(password, user.password_hash):
+        await login_attempt_repo.record(db, email=email, ip=ip)
+        await db.commit()
+        raise InvalidCredentials()
+
+    # The right password — wipe the slate clean, pending deletion or not.
+    await login_attempt_repo.clear_for_email(db, email=email)
+    return user
+
+
+async def _open_session(
+    db: AsyncSession, *, user: User, ttl_days: int, user_agent: str | None, ip: str | None
+) -> tuple[str, str]:
+    """Create a session row for the user (not yet committed). Returns (session_id, csrf)."""
     sess_id = new_session_id()
     csrf = new_csrf_token()
     await session_repo.create(
@@ -62,9 +113,7 @@ async def signup(
         user_agent=user_agent,
         ip=ip,
     )
-    await db.commit()
-    await db.refresh(user)
-    return user, sess_id, csrf
+    return sess_id, csrf
 
 
 async def authenticate(
@@ -79,34 +128,65 @@ async def authenticate(
     lockout_window_minutes: int = 15,
 ) -> tuple[User, str, str]:
     """Verify credentials, open a new session, return (user, session_id, csrf_token).
-    Raises InvalidCredentials on bad email/password OR when the email has hit
-    the brute-force threshold (we deliberately return the same error so attackers
-    can't tell whether they're locked out)."""
-    since = datetime.now(UTC) - timedelta(minutes=lockout_window_minutes)
-    failures = await login_attempt_repo.count_since(db, email=email, since=since)
-    if failures >= lockout_threshold:
-        raise InvalidCredentials()
 
-    user = await user_repo.get_by_email(db, email)
-    if user is None or not verify_password(password, user.password_hash):
-        await login_attempt_repo.record(db, email=email, ip=ip)
-        await db.commit()
-        raise InvalidCredentials()
-
-    # Successful login — wipe the slate clean.
-    await login_attempt_repo.clear_for_email(db, email=email)
-
-    sess_id = new_session_id()
-    csrf = new_csrf_token()
-    await session_repo.create(
+    Raises InvalidCredentials as `_check_credentials` does. Raises AccountPendingDeletion,
+    opening no session, when the credentials are right but the account is pending deletion
+    (AM-15): signing in alone restores nothing, `restore` does. The cleared attempts are
+    committed first, because the password was right."""
+    user = await _check_credentials(
         db,
-        session_id=sess_id,
-        user_id=user.id,
-        ttl_days=ttl_days,
-        user_agent=user_agent,
+        email=email,
+        password=password,
         ip=ip,
+        lockout_threshold=lockout_threshold,
+        lockout_window_minutes=lockout_window_minutes,
+    )
+    if is_pending_deletion(user):
+        # Read before the commit, so the date never depends on the session's expiry setting.
+        # `is_pending_deletion` has just said it is set; the cast only tells pyright.
+        purge_after = cast(datetime, user.purge_after)
+        await db.commit()
+        raise AccountPendingDeletion(purge_after)
+
+    sess_id, csrf = await _open_session(
+        db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
     )
     await db.commit()
+    return user, sess_id, csrf
+
+
+async def restore(
+    db: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    ttl_days: int,
+    user_agent: str | None,
+    ip: str | None,
+    lockout_threshold: int = 5,
+    lockout_window_minutes: int = 15,
+) -> tuple[User, str, str]:
+    """Take an account out of pending deletion and sign it in (AM-16). Returns what
+    `authenticate` returns.
+
+    Shares sign-in's lockout and password check, so a wrong guess here counts toward the same
+    lockout and answers the same InvalidCredentials. On an account that is not pending it is
+    simply a sign-in, so a double click is harmless. A purged account has no user row, so it
+    is InvalidCredentials like any unknown address."""
+    user = await _check_credentials(
+        db,
+        email=email,
+        password=password,
+        ip=ip,
+        lockout_threshold=lockout_threshold,
+        lockout_window_minutes=lockout_window_minutes,
+    )
+    await user_repo.set_purge_after(db, user, None)
+    sess_id, csrf = await _open_session(
+        db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
+    )
+    await db.commit()
+    await db.refresh(user)
     return user, sess_id, csrf
 
 
@@ -171,14 +251,29 @@ async def change_display_name(
     return user
 
 
-async def delete_account(db: AsyncSession, *, user: User, password: str) -> None:
-    """Verify password then delete user (cascade handles sessions and watch data).
-    Raises InvalidCredentials if password is wrong."""
+async def request_deletion(
+    db: AsyncSession, *, user: User, password: str, grace_days: int
+) -> datetime:
+    """Verify the password, then put the account pending deletion (AM-14, ADR-0030). Returns
+    the instant after which it may be purged.
+
+    Nothing the account owns is removed: the purge task does that, later. Every session is
+    dropped, so the owner is signed out everywhere at once, and a pending email change is
+    retired, so a link already in some inbox cannot move the address of an account its owner
+    is leaving. Reset and verification tokens are left alone on purpose: a reader who has
+    forgotten the password can still reset it, sign in and restore.
+
+    Raises InvalidCredentials if the password is wrong, having changed nothing."""
     if not verify_password(password, user.password_hash):
         raise InvalidCredentials()
 
-    await user_repo.delete_user(db, user.id)
+    now = datetime.now(UTC)
+    purge_after = now + timedelta(days=grace_days)
+    await user_repo.set_purge_after(db, user, purge_after)
+    await session_repo.delete_all_for_user(db, user.id)
+    await email_change_service.retire_pending(db, user_id=user.id, now=now)
     await db.commit()
+    return purge_after
 
 
 async def resolve_session_user(db: AsyncSession, *, session_id: str | None) -> User | None:
@@ -193,6 +288,10 @@ async def resolve_session_user(db: AsyncSession, *, session_id: str | None) -> U
 
     user = await user_repo.get_by_id(db, sess.user_id)
     if user is None:  # pragma: no cover  -- defensive: FK cascade prevents this
+        return None
+    # A belt to `request_deletion`'s braces (AM-15): that request drops every session, but a
+    # session opened in a race with it would otherwise outlive the request.
+    if is_pending_deletion(user):
         return None
 
     await session_repo.touch(db, session_id)

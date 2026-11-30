@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from upmovies.app.dto import (
+    AuthedUserOut,
     LoginRequest,
     PasswordChangeRequest,
     SignupRequest,
@@ -595,6 +596,7 @@ async def test_login_route_returns_authed_user(session, make_user):
     settings = get_settings()
     payload = LoginRequest(email="lo-rt@example.com", password="hunter2hunter2")
     result = await auth_router.login(payload, request, response, db=session, settings=settings)
+    assert isinstance(result, AuthedUserOut)
     assert result.email == "lo-rt@example.com"
     assert result.csrf_token
 

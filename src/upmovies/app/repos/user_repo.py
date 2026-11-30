@@ -46,6 +46,12 @@ async def update_display_name(db: AsyncSession, user: User, display_name: str) -
     user.display_name = display_name
 
 
+async def set_purge_after(db: AsyncSession, user: User, purge_after: datetime | None) -> None:
+    """Put the account pending deletion (a date) or take it out (None) on the loaded model
+    (AM-13). Caller commits."""
+    user.purge_after = purge_after
+
+
 async def mark_email_verified(db: AsyncSession, user: User, *, verified_at: datetime) -> None:
     """Stamp the address as confirmed on the loaded model. Caller commits."""
     user.email_verified_at = verified_at

@@ -220,6 +220,9 @@ services:
       # Email change (NEU-1341), the same short window and for the same reason: spending this
       # link moves the address the account signs in and recovers with.
       EMAIL_CHANGE_TOKEN_TTL_HOURS: "${EMAIL_CHANGE_TOKEN_TTL_HOURS:-1}"
+      # Account deletion (NEU-2596, ADR-0030): how many days an account stays pending before
+      # the purge may remove it. Moves with the frontend's ACCOUNT_DELETION_GRACE_DAYS constant.
+      ACCOUNT_DELETION_GRACE_DAYS: "${ACCOUNT_DELETION_GRACE_DAYS:-14}"
       # Open signup (D-18, NEU-1343). Cloudflare Turnstile's secret key, and the switch that
       # puts the invite requirement back. The secret is seeded **empty** on purpose, unlike
       # every other line here: an unset value refuses signups rather than taking unverified

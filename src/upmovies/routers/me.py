@@ -1,12 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.app.dto import AccountDeleteRequest, AuthedUserOut, DisplayNameChangeRequest
+from upmovies.app.dto import (
+    AccountDeleteRequest,
+    AuthedUserOut,
+    DeletionRequestedOut,
+    DisplayNameChangeRequest,
+)
 from upmovies.app.entitlements import is_entitled
 from upmovies.app.errors import InvalidCredentials
 from upmovies.app.models import User
 from upmovies.app.services import account_service
 from upmovies.app.verification import is_verified
+from upmovies.auth_cookies import clear_auth_cookies
 from upmovies.config import Settings, get_settings
 from upmovies.deps import get_current_user, get_session, require_csrf
 
@@ -67,18 +73,30 @@ async def update_me(
 
 @router.delete(
     "/me",
-    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=DeletionRequestedOut,
     dependencies=[Depends(require_csrf)],
 )
 async def delete_me(
     payload: AccountDeleteRequest,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
-) -> Response:
+    settings: Settings = Depends(get_settings),
+) -> DeletionRequestedOut:
+    """Ask for this account to be deleted, password-confirmed (AM-14, ADR-0030). Deletes
+    nothing: the account goes pending deletion until the returned date, every session is
+    dropped, and the auth cookies are cleared as logout clears them. The owner restores it by
+    signing in before then. No last-admin guard (AM-24): an admin has the same 14 days."""
     try:
-        await account_service.delete_account(db, user=user, password=payload.password)
+        purge_after = await account_service.request_deletion(
+            db,
+            user=user,
+            password=payload.password,
+            grace_days=settings.account_deletion_grace_days,
+        )
     except InvalidCredentials as err:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
         ) from err
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    clear_auth_cookies(response, settings)
+    return DeletionRequestedOut(purge_after=purge_after)

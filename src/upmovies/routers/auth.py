@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.dto import (
@@ -9,12 +10,19 @@ from upmovies.app.dto import (
     PasswordChangeRequest,
     PasswordResetConsumeRequest,
     PasswordResetRequest,
+    PendingDeletionOut,
     SignupRequest,
     VerificationConsumeRequest,
     VerificationRequest,
 )
 from upmovies.app.entitlements import is_entitled
-from upmovies.app.errors import EmailInUse, InvalidCredentials, InvalidInvite, InvalidToken
+from upmovies.app.errors import (
+    AccountPendingDeletion,
+    EmailInUse,
+    InvalidCredentials,
+    InvalidInvite,
+    InvalidToken,
+)
 from upmovies.app.models import User
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.services import (
@@ -25,6 +33,7 @@ from upmovies.app.services import (
 )
 from upmovies.app.turnstile import TurnstileUnavailable, Verifier
 from upmovies.app.verification import is_verified
+from upmovies.auth_cookies import clear_auth_cookies, set_auth_cookies
 from upmovies.config import Settings, get_settings
 from upmovies.deps import (
     get_current_user,
@@ -36,48 +45,6 @@ from upmovies.deps import (
 from upmovies.mail import Mailer
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-def _set_auth_cookies(
-    response: Response,
-    *,
-    session_id: str,
-    csrf: str,
-    settings: Settings,
-) -> None:
-    max_age = settings.session_ttl_days * 86400
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=session_id,
-        max_age=max_age,
-        httponly=True,
-        secure=settings.cookie_secure,
-        samesite=settings.cookie_samesite,  # type: ignore[arg-type]
-        path="/",
-        domain=settings.cookie_domain,
-    )
-    response.set_cookie(
-        key=settings.csrf_cookie_name,
-        value=csrf,
-        max_age=max_age,
-        httponly=False,
-        secure=settings.cookie_secure,
-        samesite=settings.cookie_samesite,  # type: ignore[arg-type]
-        path="/",
-        domain=settings.cookie_domain,
-    )
-
-
-def _clear_auth_cookies(response: Response, settings: Settings) -> None:
-    for name in (settings.session_cookie_name, settings.csrf_cookie_name):
-        response.delete_cookie(
-            key=name,
-            path="/",
-            secure=settings.cookie_secure,
-            samesite=settings.cookie_samesite,  # type: ignore[arg-type]
-            httponly=name == settings.session_cookie_name,
-            domain=settings.cookie_domain,
-        )
 
 
 @router.post(
@@ -136,7 +103,55 @@ async def signup(
     # either way — verification gates outbound mail, not access (D-18) — and the recovery is
     # `POST /auth/verify/request` below.
     await verification_service.issue_and_send(db, user=user, mailer=mailer, settings=settings)
-    _set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
+    set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
+    return AuthedUserOut(
+        id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        is_admin=user.is_admin,
+        email_verified=is_verified(user),
+        entitled=is_entitled(user),
+        created_at=user.created_at,
+        csrf_token=csrf,
+    )
+
+
+async def _sign_in(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    restoring: bool,
+) -> AuthedUserOut | JSONResponse:
+    """Login and restore are one route body with one difference (AM-16): login refuses an
+    account pending deletion with a 409, restore takes it out of that state. Both answer a
+    wrong guess, a lockout or an unknown address with the same 401."""
+    sign_in = account_service.restore if restoring else account_service.authenticate
+    try:
+        user, sess_id, csrf = await sign_in(
+            db,
+            email=str(payload.email),
+            password=payload.password,
+            ttl_days=settings.session_ttl_days,
+            user_agent=request.headers.get("user-agent"),
+            ip=request.client.host if request.client else None,
+            lockout_threshold=settings.login_lockout_threshold,
+            lockout_window_minutes=settings.login_lockout_window_minutes,
+        )
+    except InvalidCredentials as err:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
+        ) from err
+    except AccountPendingDeletion as err:
+        # A body of its own rather than an HTTPException, because the date rides beside
+        # `detail` at the top level. A fresh response, so no cookie is set.
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content=PendingDeletionOut(purge_after=err.purge_after).model_dump(mode="json"),
+        )
+    set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
     return AuthedUserOut(
         id=user.id,
         email=user.email,
@@ -152,6 +167,7 @@ async def signup(
 @router.post(
     "/login",
     response_model=AuthedUserOut,
+    responses={status.HTTP_409_CONFLICT: {"model": PendingDeletionOut}},
     dependencies=[Depends(rate_limit("login"))],
 )
 async def login(
@@ -160,33 +176,28 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
-) -> AuthedUserOut:
-    try:
-        user, sess_id, csrf = await account_service.authenticate(
-            db,
-            email=str(payload.email),
-            password=payload.password,
-            ttl_days=settings.session_ttl_days,
-            user_agent=request.headers.get("user-agent"),
-            ip=request.client.host if request.client else None,
-            lockout_threshold=settings.login_lockout_threshold,
-            lockout_window_minutes=settings.login_lockout_window_minutes,
-        )
-    except InvalidCredentials as err:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
-        ) from err
-    _set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return AuthedUserOut(
-        id=user.id,
-        email=user.email,
-        display_name=user.display_name,
-        is_admin=user.is_admin,
-        email_verified=is_verified(user),
-        entitled=is_entitled(user),
-        created_at=user.created_at,
-        csrf_token=csrf,
-    )
+) -> AuthedUserOut | JSONResponse:
+    """Sign in. An account pending deletion with the right password is a 409 carrying the
+    date it may be purged after, and no session (AM-15): signing in alone restores nothing."""
+    return await _sign_in(payload, request, response, db, settings, restoring=False)
+
+
+@router.post(
+    "/restore",
+    response_model=AuthedUserOut,
+    dependencies=[Depends(rate_limit("login"))],
+)
+async def restore(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> AuthedUserOut | JSONResponse:
+    """Take an account out of pending deletion and sign it in (AM-16): the login page's second
+    call, after its 409. Login's body, login's bucket and login's answer; no CSRF, because
+    like login it is unauthenticated. On an account that is not pending it is a login."""
+    return await _sign_in(payload, request, response, db, settings, restoring=True)
 
 
 @router.post(
@@ -203,7 +214,7 @@ async def logout(
     sess_id = request.cookies.get(settings.session_cookie_name)
     if sess_id:
         await account_service.logout(db, session_id=sess_id)
-    _clear_auth_cookies(response, settings)
+    clear_auth_cookies(response, settings)
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 
@@ -235,7 +246,7 @@ async def change_password(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
         ) from err
-    _set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
+    set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
     return AuthedUserOut(
         id=user.id,
         email=user.email,
