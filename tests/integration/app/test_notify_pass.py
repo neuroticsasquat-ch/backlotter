@@ -534,6 +534,25 @@ async def test_an_unverified_user_is_suppressed(
     assert {row.status for row in await _rows(session)} == {"suppressed"}
 
 
+async def test_an_account_pending_deletion_is_suppressed(
+    session, session_factory, subscriber, make_film, add_event, seed_watermark, run_pass
+):
+    """AM-18's third cause of "not deliverable": a verified, entitled account whose owner has
+    asked for it to be deleted keeps its follows for a restore, and is still decided for — as a
+    `suppressed` row, not a `queued` one."""
+    await seed_watermark()
+    user = await subscriber(purge_after=datetime(2026, 12, 1, tzinfo=UTC))
+    film = await make_film(slug="dune", title="Dune")
+    await _follow_title(session, user_id=user.id, film_id=film.id)
+    await add_event(film=film, event_type="release_date", created_at=NEW)
+
+    result = await run_pass()
+
+    assert (result.digests_queued, result.suppressed) == (0, 1)
+    (row,) = await _rows(session)
+    assert (row.kind, row.status) == ("digest", "suppressed")
+
+
 async def test_a_grant_that_lapses_between_runs_suppresses_the_next_window(
     session,
     session_factory,

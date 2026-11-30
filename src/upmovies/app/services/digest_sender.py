@@ -67,8 +67,10 @@ and braces against a grant that lapsed after the rows were queued. The slate sid
 that makes it necessary rather than merely consistent: the slate is built from the follows,
 which D-40 keeps intact when a grant lapses, so without this check an unentitled user with
 nothing queued would still receive a slate-only mail every week. The gate is one answer per user —
-`entitled_user_clause()` AND `verified_user_clause()`, the two named rules every other pass
-uses — and a user it refuses has their queued rows marked `suppressed` and gets no slate.
+`entitled_user_clause()` AND `verified_user_clause()` AND `not_pending_deletion_clause()`, the
+three named rules every other pass uses — and a user it refuses has their queued rows marked
+`suppressed` and gets no slate. Rows queued before a deletion request (AM-18) are refused here
+exactly as rows queued before a grant lapsed are.
 
 **The queue outlives the run that wrote it, and everything else follows from that**: the copy
 is the summary the ledger holds now; a row whose event was superseded or lost its summary is
@@ -107,6 +109,7 @@ from sqlalchemy import Row, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app import tokens
+from upmovies.app.deletion import not_pending_deletion_clause
 from upmovies.app.entitlements import entitled_user_clause
 from upmovies.app.entity_names import entity_names
 from upmovies.app.follow_queries import follow_attribution_pairs
@@ -1018,7 +1021,8 @@ class DigestRecipient:
     email: str
     display_name: str
     deliverable: bool
-    """Verified *and* entitled, re-read at send time — see the module docstring."""
+    """Verified *and* entitled *and* not pending deletion, re-read at send time — see the
+    module docstring."""
     unsubscribe_token: str | None = None
     """The settings row's, or None for a user who has no row yet — `send_batch` creates one
     before it mails them (DC-10)."""
@@ -1136,7 +1140,9 @@ async def load_recipients(
             User.id,
             User.email,
             User.display_name,
-            and_(entitled_user_clause(), verified_user_clause()).label("deliverable"),
+            and_(
+                entitled_user_clause(), verified_user_clause(), not_pending_deletion_clause()
+            ).label("deliverable"),
             UserSettings.unsubscribe_token,
         )
         .outerjoin(UserSettings, UserSettings.user_id == User.id)

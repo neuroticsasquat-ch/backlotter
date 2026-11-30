@@ -340,10 +340,11 @@ async def get_calendar_feed(
 
     No cookie and no `require_entitled()`: the token *is* the credential, so the gate is applied
     to the token's owner inside the query, and every way of not having a feed — unknown token,
-    rotated token, unentitled owner — answers **404**. Not 403: this caller is unauthenticated,
-    and a distinguishable refusal would confirm to someone holding a guessed URL that it names a
-    real account (D-39). A lapsed subscriber's client therefore keeps the subscription and simply
-    stops receiving events, and a renewed grant resumes it on the same URL (D-40).
+    rotated token, unentitled owner, owner pending deletion (AM-18) — answers **404**. Not 403:
+    this caller is unauthenticated, and a distinguishable refusal would confirm to someone
+    holding a guessed URL that it names a real account (D-39). A lapsed subscriber's client
+    therefore keeps the subscription and simply stops receiving events, and a renewed grant —
+    or a restore — resumes it on the same URL (D-40).
 
     `private` in `Cache-Control` because the URL's whole content is one person's follows: a
     shared cache holding it would serve one subscriber's films to another. An hour of freshness
