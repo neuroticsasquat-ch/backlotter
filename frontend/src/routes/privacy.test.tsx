@@ -22,7 +22,7 @@ describe("privacy route render", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: /privacy policy/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/last updated: 2026-10-11/i)).toBeInTheDocument();
+    expect(screen.getByText(/last updated: 2026-11-30/i)).toBeInTheDocument();
   });
 
   it("states we do not sell personal information and may sell aggregated data", async () => {
@@ -43,6 +43,15 @@ describe("privacy route render", () => {
       /neuroticsasquat\.ch, a trade name registered in Maryland/,
     );
     expect(container.textContent).not.toMatch(/Tom Boone/);
+  });
+
+  it("points an account holder to Settings for the export and deletion (AM-25, NEU-2605)", async () => {
+    const Stub = createRoutesStub([{ path: "/privacy", Component: PrivacyPage }]);
+    const { container } = render(<Stub initialEntries={["/privacy"]} />);
+    await screen.findByRole("heading", { level: 1, name: /privacy policy/i });
+    expect(container.textContent).toContain(
+      "If you have an account, you can download a copy of your data and delete your account at any time from your Settings page. For any other request, contact us at privacy@backlotter.com. We will not discriminate against you for exercising these rights.",
+    );
   });
 
   it("routes privacy requests to privacy@ (NEU-1569)", async () => {

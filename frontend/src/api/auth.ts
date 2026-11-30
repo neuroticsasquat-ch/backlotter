@@ -1,4 +1,4 @@
-import { apiFetch } from "./client";
+import { apiFetch, apiFetchFile } from "./client";
 import type { AuthedUser, DeletionRequested } from "./types";
 
 export const fetchMe = () => apiFetch<AuthedUser>("/me");
@@ -31,6 +31,12 @@ export const restore = (body: { email: string; password: string }) =>
  *  cookies are cleared. 401 `invalid_credentials` for the wrong password. */
 export const requestDeletion = (body: { password: string }) =>
   apiFetch<DeletionRequested>("/me", { method: "DELETE", body: JSON.stringify(body) });
+
+/** The account's data export, password-confirmed (AM-10): one JSON file of everything the
+ *  service records about the account. 401 `invalid_credentials` for the wrong password, 429 on
+ *  the `export` bucket. A POST although it changes nothing, so the password rides in a body. */
+export const exportAccount = (body: { current_password: string }) =>
+  apiFetchFile("/me/export", { method: "POST", body: JSON.stringify(body) });
 
 // --- Email verification and password reset (NEU-1342) ---
 //

@@ -149,7 +149,10 @@ async def seeded(session, authed_client, make_person, make_invite):
 
 
 async def test_the_export_is_a_json_attachment_that_is_not_stored(authed_client):
-    r = await authed_client.post("/me/export", json=BODY)
+    # Sent from the web app's origin, as the browser sends it: that is where the filename has
+    # to be readable (NEU-2605).
+    origin = get_settings().cors_allowed_origins[0]
+    r = await authed_client.post("/me/export", json=BODY, headers={"Origin": origin})
 
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/json"
@@ -158,6 +161,10 @@ async def test_the_export_is_a_json_attachment_that_is_not_stored(authed_client)
         r.headers["content-disposition"] == f'attachment; filename="backlotter-export-{today}.json"'
     )
     assert r.headers["cache-control"] == "no-store"
+    # The app is another origin, where `Content-Disposition` is hidden from its scripts unless
+    # CORS exposes it; without it the saved file loses its name.
+    assert r.headers["access-control-allow-origin"] == origin
+    assert "content-disposition" in r.headers["access-control-expose-headers"].lower()
     assert set(r.json()) == SECTIONS
 
 
