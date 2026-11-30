@@ -1,3 +1,5 @@
+from datetime import UTC
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -6,11 +8,13 @@ from upmovies.app.dto import (
     AuthedUserOut,
     DeletionRequestedOut,
     DisplayNameChangeRequest,
+    ExportRequest,
 )
 from upmovies.app.entitlements import is_entitled
 from upmovies.app.errors import InvalidCredentials
 from upmovies.app.models import User
-from upmovies.app.services import account_service
+from upmovies.app.rate_limit import rate_limit
+from upmovies.app.services import account_service, export_service
 from upmovies.app.verification import is_verified
 from upmovies.auth_cookies import clear_auth_cookies
 from upmovies.config import Settings, get_settings
@@ -104,3 +108,40 @@ async def delete_me(
         ) from err
     clear_auth_cookies(response, settings)
     return DeletionRequestedOut(purge_after=purge_after)
+
+
+@router.post(
+    "/me/export",
+    response_class=Response,
+    responses={200: {"content": {"application/json": {}}, "model": export_service.AccountExport}},
+    dependencies=[Depends(require_csrf), Depends(rate_limit("export"))],
+)
+async def export_me(
+    payload: ExportRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> Response:
+    """The account's data export: everything the service records about it, password-confirmed
+    (AM-10 to AM-12). Open to every signed-in account, entitled or not (AM-3). A POST although
+    it changes nothing: the password belongs in a body, and a GET would put the file one
+    link-click away from any page that can make the browser navigate.
+
+    Answered as a JSON attachment the browser saves rather than renders, and `no-store`, so
+    neither the browser nor anything between keeps a copy of the account's record."""
+    try:
+        document = await export_service.export_account(
+            db, user=user, current_password=payload.current_password
+        )
+    except InvalidCredentials as err:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
+        ) from err
+    day = document.exported_at.astimezone(UTC).date().isoformat()
+    return Response(
+        content=document.model_dump_json(),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="backlotter-export-{day}.json"',
+            "Cache-Control": "no-store",
+        },
+    )

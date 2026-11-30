@@ -597,6 +597,10 @@ class Settings(BaseSettings):
     rate_limit_digest_unsubscribe: str = Field(
         default="300/300", alias="RATE_LIMIT_DIGEST_UNSUBSCRIBE"
     )
+    # The data export (AM-10, NEU-2603). Signed in and password-confirmed, so this is not a
+    # guard against strangers: it bounds how often one caller can make the API assemble every
+    # row an account owns. Three at once, then one every five minutes (`0.2` a minute).
+    rate_limit_export: str = Field(default="3/0.2", alias="RATE_LIMIT_EXPORT")
     # The secret the SSR Worker signs its API calls with (`X-Backlotter-Origin`), which is what
     # lets it name the visitor it is rendering for instead of being metered as one caller.
     # `None` by default — and an unset secret means the header is ignored entirely, never that

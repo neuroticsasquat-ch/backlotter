@@ -254,6 +254,7 @@ services:
       RATE_LIMIT_PUBLIC: "${RATE_LIMIT_PUBLIC:-240/120}"
       RATE_LIMIT_ICS: "${RATE_LIMIT_ICS:-30/30}"
       RATE_LIMIT_DIGEST_UNSUBSCRIBE: "${RATE_LIMIT_DIGEST_UNSUBSCRIBE:-300/300}"
+      RATE_LIMIT_EXPORT: "${RATE_LIMIT_EXPORT:-3/0.2}"
       # The secret the SSR Worker signs its API calls with, so it can name the visitor it is
       # rendering for instead of being metered as one caller. Seeded **empty**, like
       # TURNSTILE_SECRET above: unset means the signature header is ignored, never that a

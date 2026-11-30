@@ -54,6 +54,13 @@ class AccountDeleteRequest(BaseModel):
     password: str
 
 
+class ExportRequest(BaseModel):
+    """The password that authorises a data export (AM-10). In a body, which is why the route is
+    a POST although it changes nothing."""
+
+    current_password: str
+
+
 class DeletionRequestedOut(BaseModel):
     """`DELETE /me`'s answer (AM-14): the instant after which the account may be purged, which
     the frontend shows the reader as the date they have until."""
