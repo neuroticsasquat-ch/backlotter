@@ -889,8 +889,9 @@ _Avoid_: in play (the working set's term, ending on release day), coverage windo
 with coverage), active, upcoming.
 
 **Import**:
-A user's one-off request to bring a library in — a Letterboxd export or a TMDB account's
-watchlist — tracked as a job. It reads the watchlist only, proposes the films inside the
+A user's one-off request to bring a watchlist in — a Letterboxd export or a TMDB account's
+watchlist — tracked as a job. Started from the import page (`/me/import`, "Import a
+watchlist", linked from Settings) or from the first step of **onboarding** (IO-1, IO-3). It reads the watchlist only, proposes the films inside the
 **alert window** as a review list, and writes one **title** follow per film the user confirms
 (EF-20 to EF-22). It follows no people. A film outside the window never enters the catalog
 through an import and never appears on the list: one whose list or search date already says so
@@ -901,7 +902,10 @@ before that gate were purged once, follows and all (NEU-1508): a film first obse
 the window was never announced, so "films are never deleted" did not protect it. An import
 that is not confirmed follows nothing, and the user's next import discards it.
 _Avoid_: sync, link (nothing stays connected; the TMDB session is dropped when the job ends),
-migration.
+migration, library (it reads a watchlist, not what the user owns or has watched; no
+user-facing text says "library", IO-13). "Watchlist" here is always the list held at
+Letterboxd or TMDB — "a watchlist", never a bare "your watchlist", which would name something
+of ours that was retired.
 
 **Open import**:
 The user's import that is still going — queued, running, or waiting on the user to confirm its
@@ -909,6 +913,19 @@ review list. A user has at most one; starting another discards it. A list waitin
 confirmed is still an open import: the work is done, but the user's part is not.
 _Avoid_: active (the code's name for the status set, not the reader's), pending, unfinished,
 in progress (that is one of its states, not the whole).
+
+**Onboarding**:
+The three steps at `/welcome` that a new account is sent to once: import a watchlist, follow a
+few people, done. Each step can be skipped. An account is **onboarded** once it reaches the
+last step while entitled, recorded as `app.user.onboarded_at` and carried on `/me` as
+`onboarded` (IO-6, IO-7). Only two navigations lead there: sign-up, and a sign-in by an
+entitled account that is not yet onboarded — so an account granted access after sign-up meets
+it at its first sign-in after the grant (IO-10). Nothing links to it, and nothing closes it:
+the address still works for an onboarded account (IO-11). Importing later is the import
+page's job, not this flow's. It is our word only: no user-facing text says "onboarding"
+(IO-13).
+_Avoid_: setup wizard, welcome flow, redo onboarding (retired: the flow is not something to
+repeat), first-run.
 
 **My films calendar**:
 The release calendar narrowed to the films the reader follows — what a subscriber sees when
