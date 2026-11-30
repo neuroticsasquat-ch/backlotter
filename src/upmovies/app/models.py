@@ -69,7 +69,15 @@ class Session(Base):
         {"schema": "app"},
     )
 
+    # The raw cookie value, so it never leaves the server: every response names a session by
+    # `public_id` instead (AM-5).
     id: Mapped[str] = mapped_column(Text, primary_key=True)
+    public_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        nullable=False,
+        unique=True,
+        server_default=text("gen_random_uuid()"),
+    )
     user_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("app.user.id", ondelete="CASCADE"), nullable=False
     )

@@ -136,6 +136,24 @@ class AuthedUserOut(UserOut):
     csrf_token: str
 
 
+class SessionOut(BaseModel):
+    """One live session as its owner sees it (AM-6). `id` is the session's `public_id` (AM-5),
+    never the cookie value that is its primary key. `user_agent` is the raw header: naming the
+    browser is the frontend's job (AM-8). `ip` is where the session signed in, not where it is
+    now."""
+
+    id: UUID
+    user_agent: str | None
+    ip: str | None
+    created_at: datetime
+    last_seen_at: datetime
+    current: bool
+
+
+class SessionListResponse(BaseModel):
+    items: list[SessionOut]
+
+
 class InviteCreateRequest(BaseModel):
     email_hint: EmailStr | None = None
 

@@ -34,6 +34,7 @@ from upmovies.routers import (
     invites_admin,
     me,
     me_calendar,
+    me_sessions,
     moderation_admin,
     public,
     resolution_admin,
@@ -149,6 +150,7 @@ def create_app() -> FastAPI:
     app.include_router(imports_tmdb.router)
     app.include_router(timeline.router)
     app.include_router(me_calendar.router)
+    app.include_router(me_sessions.router)
     app.include_router(digest.router)
     app.include_router(public.router)
     return app
