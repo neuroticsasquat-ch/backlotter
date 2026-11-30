@@ -66,7 +66,7 @@ function outline() {
 
 describe("Settings", () => {
   describe("groups (AM-1)", () => {
-    it("puts each section under Account, Security or Delivery for an entitled account", async () => {
+    it("puts each section under Account, Security, Delivery or Your data for an entitled account", async () => {
       renderPage({ entitled: true });
 
       await screen.findByRole("heading", { name: /digest/i });
@@ -74,10 +74,11 @@ describe("Settings", () => {
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
         { group: "Security", sections: ["Change your password", "Sessions"] },
         { group: "Delivery", sections: ["Digest email", "Calendar", "Your library"] },
+        { group: "Your data", sections: ["Delete account"] },
       ]);
     });
 
-    it("holds only the locked panel in Delivery for an account without a grant", async () => {
+    it("holds only the locked panel in Delivery for an account without a grant, and still offers deletion", async () => {
       renderPage({ entitled: false });
 
       await screen.findByRole("heading", { name: /not open yet/i });
@@ -85,14 +86,8 @@ describe("Settings", () => {
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
         { group: "Security", sections: ["Change your password", "Sessions"] },
         { group: "Delivery", sections: ["Delivery is not open yet"] },
+        { group: "Your data", sections: ["Delete account"] },
       ]);
-    });
-
-    it("renders no Your data group while it has no section in it", async () => {
-      renderPage({ entitled: true });
-
-      await screen.findByRole("heading", { name: /digest/i });
-      expect(screen.queryByRole("heading", { name: /your data/i })).not.toBeInTheDocument();
     });
   });
 
@@ -183,6 +178,7 @@ describe("Settings", () => {
         "Digest email",
         "Calendar",
         "Your library",
+        "Delete account",
       ]);
     });
 

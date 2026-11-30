@@ -17,6 +17,18 @@ export interface AuthedUser {
   csrf_token: string;
 }
 
+/** `DELETE /me`'s answer (AM-14): the instant after which the account may be purged. */
+export interface DeletionRequested {
+  purge_after: string;
+}
+
+/** `POST /auth/login`'s 409 body for an account pending deletion, with the right password
+ *  (AM-15). The date is there so the login page can offer to restore before it. */
+export interface PendingDeletion {
+  detail: "account_pending_deletion";
+  purge_after: string;
+}
+
 /** How often the digest mail goes out (D-33). `off` is a real choice, distinct from never
  *  having chosen: the row exists with `weekly` from the first read of `/me/settings`. */
 export type DigestCadence = "daily" | "weekly" | "off";

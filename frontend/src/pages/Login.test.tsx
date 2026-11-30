@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { toast } from "sonner";
 import { MemoryRouter, Routes, Route } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
@@ -203,5 +204,95 @@ describe("Login landing (NEU-1358)", () => {
     await signIn();
 
     await waitFor(() => expect(screen.getByText("home feed")).toBeInTheDocument());
+  });
+});
+
+/** The 409 `/auth/login` answers for an account pending deletion with the right password
+ *  (AM-15). */
+const pendingLogin = () =>
+  http.post(`${env.apiBaseUrl}/auth/login`, () =>
+    HttpResponse.json(
+      { detail: "account_pending_deletion", purge_after: "2026-12-13T12:00:00Z" },
+      { status: 409 },
+    ),
+  );
+
+describe("Login — an account pending deletion (AM-21)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("replaces the form with a restore panel naming the date", async () => {
+    server.use(loggedOutMe(), pendingLogin());
+    renderAt("/login");
+    await signIn();
+
+    expect(
+      await screen.findByText(
+        "This account is scheduled for deletion on Dec 13, 2026. Restore it?",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore account" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument();
+  });
+
+  it("restores with the credentials the form held, lands as a login does, and says so once", async () => {
+    const success = vi.spyOn(toast, "success");
+    const seen: unknown[] = [];
+    server.use(
+      loggedOutMe(),
+      pendingLogin(),
+      http.post(`${env.apiBaseUrl}/auth/restore`, async ({ request }) => {
+        seen.push(await request.json());
+        return HttpResponse.json({
+          id: "u1",
+          email: "a@b.com",
+          display_name: "A",
+          is_admin: false,
+          email_verified: true,
+          entitled: true,
+          created_at: new Date().toISOString(),
+          csrf_token: "test-csrf",
+        });
+      }),
+      http.get(`${env.apiBaseUrl}/me/follows`, () => HttpResponse.json({ items: [] })),
+    );
+    renderAt("/login");
+    await signIn();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Restore account" }));
+
+    // The landing a login with the same account gets: entitled, nothing followed → onboarding.
+    await waitFor(() => expect(screen.getByText("onboarding")).toBeInTheDocument());
+    expect(seen).toEqual([{ email: "a@b.com", password: "hunter2hunter2" }]);
+    expect(success).toHaveBeenCalledTimes(1);
+    expect(success.mock.calls[0][0]).toMatch(/will not be deleted/i);
+  });
+
+  it("returns to an empty form on Not now", async () => {
+    server.use(loggedOutMe(), pendingLogin());
+    renderAt("/login");
+    await signIn();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
+
+    expect(screen.getByLabelText(/email/i)).toHaveValue("");
+    expect(screen.getByLabelText(/password/i)).toHaveValue("");
+    expect(screen.queryByText(/scheduled for deletion/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps the generic error for a 409 that is not a pending deletion", async () => {
+    server.use(
+      loggedOutMe(),
+      http.post(`${env.apiBaseUrl}/auth/login`, () =>
+        HttpResponse.json({ detail: "something_else" }, { status: 409 }),
+      ),
+    );
+    renderAt("/login");
+    await signIn();
+
+    expect(await screen.findByText(/something went wrong/i)).toBeInTheDocument();
   });
 });

@@ -342,9 +342,18 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
   relevant `api/*.ts`, with stable `queryKey`s. The auto-refresh pattern:
   `refetchInterval: (query) => <condition on query.state.data> ? 5000 : false` (see `useRuns`,
   which polls only while a run is `running`).
-- **Auth/routing:** `useAuth()` exposes `user` (incl. `is_admin`), `login`/`signup`/`logout`/
-  `refresh`. `RequireAuth` redirects anon → `/login?next=`; `RequireAdmin` (nested inside
-  `RequireAuth`) redirects non-admins → `/`. Admin-only nav/UI keys off `user.is_admin`.
+- **Auth/routing:** `useAuth()` exposes `user` (incl. `is_admin`), `login`/`restore`/`signup`/
+  `logout`/`deleteAccount`/`refresh`. Logout and a deletion request sign the tab out through one
+  function, `clearSignedInState`: anything new a signed-in reader caches joins it there.
+  `RequireAuth` redirects anon → `/login?next=`; `RequireAdmin` (nested inside `RequireAuth`)
+  redirects non-admins → `/`. Admin-only nav/UI keys off `user.is_admin`. A page that signs the
+  reader out and navigates somewhere of its own must navigate first, with `flushSync: true`, or
+  the guard's redirect wins (the delete flow, NEU-2604).
+- **The deletion grace period is in two places that move together:** the Coolify setting
+  `ACCOUNT_DELETION_GRACE_DAYS` (backend, default 14) decides the purge date, and the frontend
+  constant `ACCOUNT_DELETION_GRACE_DAYS` (`lib/account-deletion.ts`) is the "14 days" the
+  settings page promises (AM-20). Change one, change the other. The date the reader is shown
+  always comes from the API.
 - **Types mirror the backend response shapes** (e.g. `IngestRun` ↔ `RunOut`). Keep them in sync
   when the API changes.
 - **Tests: TDD**, write the failing test first. MSW intercepts all HTTP
