@@ -15,8 +15,9 @@ permissions:
 
 jobs:
   # Job-level path filters rather than workflow-level `paths:`, so a filtered-out job reports as
-  # skipped, which `ci` passes. The backend is everything outside frontend/; each filter also
-  # matches this file.
+  # skipped, which `ci` passes. The backend is everything outside frontend/ and docs/ that is not
+  # root-level Markdown, so a documentation-only change skips `python` and `image`; each filter
+  # also matches this file.
   changes:
     runs-on: ubuntu-latest
     # paths-filter lists a PR's files through the API; on a push it diffs with git.
@@ -29,8 +30,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # `every`: a file counts only if it matches all the patterns, which is what lets the
-      # negation exclude frontend/. Under the default `some`, `**` alone would match it.
+      # `every`: a file counts only if it matches all the patterns, which is what lets a negation
+      # exclude anything. Under the default `some`, `**` alone would match every file. So when
+      # every changed file is under frontend/, under docs/ or a root .md, no file counts and
+      # `backend` is 'false'.
+      #
+      # docs/ and the root guides are excluded because nothing here reads them: ruff, pyright and
+      # pytest are scoped to src, tests and orchestration in pyproject.toml, no test opens a file
+      # under docs/ or a .md, and .dockerignore keeps docs/ out of an image that copies no
+      # Markdown. `*.md` is root-level only (a `*` stops at a `/`), on purpose: Markdown under
+      # tests/ or src/ sits beside code and fixtures, where it could become something a test or
+      # the app reads, and a skipped `python` is a pass on the required check. Before a test or
+      # the image starts to read a file under docs/ or a root .md, take its negation out.
       - id: backend
         uses: dorny/paths-filter@v4.0.3
         with:
@@ -39,6 +50,8 @@ jobs:
             backend:
               - "**"
               - "!frontend/**"
+              - "!docs/**"
+              - "!*.md"
       - id: frontend
         uses: dorny/paths-filter@v4.0.3
         with:
@@ -104,7 +117,8 @@ jobs:
 
   # Builds the image Coolify deploys (docker-compose.prod.yml: Dockerfile, target prod) without
   # pushing, and checks it doesn't run as root. Gated with `python`: .dockerignore keeps
-  # frontend/ out of the build context, so a frontend-only change can't alter the image.
+  # frontend/ and docs/ out of the build context and the Dockerfile copies no Markdown, so a
+  # frontend-only or documentation-only change can't alter the image.
   image:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
