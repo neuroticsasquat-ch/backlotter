@@ -70,8 +70,8 @@ gone with the tables it wrote to, because every surface reads the follow graph d
 and has nothing to maintain between passes.
 
 The attachment clause is here because nowhere else keeps it: the histogram is built on every
-sweep and was only ever logged, and Coolify runs the sweep through `docker exec`, whose output
-never reaches `docker logs` and dies with the container. `detail` is the only durable outlet
+sweep and was only ever logged, and the sweep's output is a log stream (the worker's container
+log and SigNoz), not a record kept with its run. `detail` is the only durable outlet
 for the distribution the M4 tuning ticket reads the threshold off (§4.3) — and, after the
 directors flip, for what opening the writers tranche would admit (NEU-1089, NEU-1116).
 

@@ -154,8 +154,8 @@ class EnumerateResult:
     candidate total.
 
     On the detail line rather than only in the log, for the reason `attachment_histogram` is
-    (see `summary`): Coolify runs the sweep through `docker exec` and its output never reaches
-    `docker logs`. What it answers is which tranche a closed `no_tranche` count is waiting on
+    (see `summary`): the sweep's output is a log stream, not a record kept with its run.
+    What it answers is which tranche a closed `no_tranche` count is waiting on
     — and, since D-50, whether the `followed` enumeration is reaching anything at all, which is
     otherwise invisible until `SWEEP_ADMIT_FOLLOWED` is flipped."""
     attachment_histogram: Counter[int] = field(default_factory=Counter)

@@ -20,7 +20,8 @@ acted on by the wait (spec §4.10, NEU-2655).
 Every row is inactive until its cutover ticket sets it (spec §4.16): until then Prefect
 knows the job and starts none of it, and Coolify still does. `active` defaults to False,
 so a row added later registers paused until it is set. Stage 1 set the purge (NEU-2658),
-stage 2 the hourly job and providers (NEU-2659).
+stage 2 the hourly job and providers (NEU-2659), stage 3 the sweep and the daily job
+(NEU-2660).
 """
 
 from collections.abc import Mapping
@@ -102,13 +103,15 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
     # diff reads today's file rather than yesterday's (NEU-2704, ADR-0013 as amended
     # 2026-12-01). It was 05:00 until then. The diff downloads after the person walk, about
     # 20 minutes in, which is more margin again. Four hours, not the 36000 the runbook set in
-    # August and the spec assumed: Coolify holds 14400.
+    # August and the spec assumed: Coolify held 14400. Prefect starts it since cutover stage 3
+    # (NEU-2660), in the same PR as the daily job, so the daily job's wait sees its run.
     Deployment(
         flow="backlotter-sweep",
         args=("sweep",),
         cron="30 7 * * *",
         timeout_seconds=14400,
         deadman_env="HEALTHCHECK_SWEEP_URL",
+        active=True,
     ),
     # Follows nothing, and nothing follows it. The first job Prefect starts (NEU-2658,
     # cutover stage 1): it makes no model call, sends no mail, and a missed day costs
@@ -122,7 +125,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         active=True,
     ),
     # After the sweep, so the films it admits are in the retrieval index before the link
-    # stage runs (ADR-0013).
+    # stage runs (ADR-0013). Prefect starts it since cutover stage 3 (NEU-2660).
     Deployment(
         flow="backlotter-daily",
         args=("daily",),
@@ -130,6 +133,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=7200,
         deadman_env="HEALTHCHECK_DAILY_URL",
         runs_after=("backlotter-sweep",),
+        active=True,
     ),
     # Notify reads the events the daily job published.
     Deployment(

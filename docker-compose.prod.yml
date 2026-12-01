@@ -77,11 +77,10 @@ services:
       # edit here would never reach prod.
       OTEL_RESOURCE_ATTRIBUTES: "service.name=upcoming-movies-backend,deployment.environment=production,service.version=${SOURCE_COMMIT:-unknown}"
       # Uptime Kuma push URLs — the deadman for the scheduled jobs that run
-      # `python -m upmovies.pipeline_run daily|hourly|sweep`: Coolify starts daily and sweep in
-      # this container, and Prefect starts hourly on the worker (NEU-2659), where the worker's
-      # value is the one read. Optional —
+      # `python -m upmovies.pipeline_run daily|hourly|sweep`: Prefect starts all three on the
+      # worker (NEU-2659, NEU-2660), so the worker's value is the one read. Optional —
       # unset makes the ping a no-op (the pipeline still runs). The sweep gets its own check
-      # rather than riding the daily one: it runs on its own slot ~2h ahead of daily and is
+      # rather than riding the daily one: it runs as its own job ahead of daily and is
       # not a stage in that chain, so a sweep that stopped running would leave the daily
       # deadman perfectly green while the catalog quietly stopped moving (ADR-0013, spec §6.1).
       HEALTHCHECK_DAILY_URL: "${HEALTHCHECK_DAILY_URL:-}"
