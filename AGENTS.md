@@ -16,7 +16,8 @@ The backend (FastAPI) is at the repo root; the web app is under `frontend/` — 
 Production deploys are **not** triggered by `task` commands. The flow is:
 
 1. Open a PR and merge to `main`.
-2. Coolify builds and deploys the new image automatically.
+2. Coolify builds and deploys the new image automatically, unless the merge changes only files its
+   [watch paths](#watch-paths) exclude.
 3. To run a one-off script in production, exec into the running Coolify container and run it there:
 
    ```bash
@@ -47,6 +48,39 @@ exits non-zero, so the gate fails closed.
   the instant between two stages of `daily` has no live row. Both gaps are accepted (ADR-0031).
 - Coolify runs the command **in the running container**, so an image that carries a changed gate
   must be deployed before a changed command is set.
+
+### Watch paths
+
+A merge that changes nothing the image holds must not deploy: with the gate on, every needless
+deploy during a run is a refusal in `#alerts` and a redeploy by hand. **Every backlotter Coolify
+resource** (the API, and the worker when it exists) carries the same *Watch paths*, under
+*General → Build & deploy*, one pattern to a line (NEU-2650,
+`docs/specs/bl-prefect-adoption-project-spec.md` §4.5):
+
+```
+!frontend/**
+!docs/**
+!tests/**
+!.github/**
+!**/*.md
+```
+
+- **Coolify's rule** (`Application::matchPaths`): the last matching pattern wins, and a list of
+  only negations matches every file none of them matches. A merge deploys when **any** changed
+  file is outside all five, so `Dockerfile`, `docker-compose.prod.yml`, `pyproject.toml` and
+  `uv.lock` still deploy.
+- **`!**/*.md` covers the repository root too.** `**` compiles to `.*` and swallows the `/` after
+  it, so the pattern is `^.*[^/]*\.md$` and matches `README.md` as well as `docs/x.md`; a separate
+  `!*.md` is not needed (read in coolify `v4.6.0` and unchanged through `v4.7.10`).
+- **This is an exclude list, on purpose.** A path the image starts to read later, missed here,
+  costs at most a needless deploy; an include list that missed it would stop deploying silently.
+  The image copies no Markdown today. If `src/` ever holds a `.md` the app reads, add
+  `src/**` as a last line **and** `**` as a first one: one include pattern ends the "only
+  negations" rule, and every file no line matches would stop deploying.
+- **A skipped merge leaves the running image behind `main`.** `SOURCE_COMMIT`, and with it
+  `service.version` and the Bugsink release, names the last commit that deployed, not `main`'s tip.
+- **Change these lines everywhere at once**: on every resource in the same sitting, and in the
+  record in ops `docs/runbooks/monorepo-backlotter.md`.
 
 ### Coolify scheduled tasks
 

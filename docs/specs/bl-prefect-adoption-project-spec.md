@@ -356,15 +356,14 @@ Both resources get the same *Watch paths*, one pattern to a line:
 !tests/**
 !.github/**
 !**/*.md
-!*.md
 ```
 
 - Coolify's rule (ops `monorepo-backlotter.md`, `Application::matchPaths`, v4.6.0): the last
   match wins, and a list of only negations matches everything they do not. A merge deploys
-  when any changed file is outside all six.
-- **Whether `**/*.md` matches a Markdown file at the repository root is unverified**, which
-  is why `!*.md` is listed too. The ticket reads the installed Coolify's `matchPaths`, or
-  tests it, and drops the line that is not needed.
+  when any changed file is outside all five.
+- **`**/*.md` matches a Markdown file at the repository root** (settled by NEU-2650): `**`
+  compiles to `.*` and swallows the `/` after it, giving `^.*[^/]*\.md$`, so the `!*.md`
+  line first drafted here is dropped. The matcher is unchanged from v4.6.0 through v4.7.10.
 - The proof is two merges: one that touches only `docs/` or a `.md` file and creates no
   deployment row, and one that touches `src/` and deploys.
 - `SOURCE_COMMIT`, and with it `service.version` and the Bugsink release, then names the
@@ -817,8 +816,6 @@ rollback is `BACKLOTTER_SCHEDULES_ACTIVE=false`, then re-enabling the Coolify ta
 
 - **Coolify's timeouts for seven jobs, and purge's wrapper, are unread** (§3.1). The table's
   ticket reads them.
-- **`**/*.md` against a root-level file** in Coolify's matcher (§4.5). The watch-paths ticket
-  settles it.
 - **The sweep's full duration** is not measured here: enumerate's first loop is about
   2.4 hours by the incident's rate. The wait's ticket records 30 days of durations (§4.10).
 - **The Coolify project's name** that holds `upcoming-movies-backend` is not recorded in the
