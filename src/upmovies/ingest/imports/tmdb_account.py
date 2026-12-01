@@ -62,8 +62,8 @@ FOLLOW_SOURCE = "tmdb_import"
 MAX_ROWS_PER_LIST = 5_000
 """How much of one TMDB list this will read, matching `letterboxd.MAX_ROWS_PER_FILE`.
 
-The same reasoning and deliberately the same number: at 40 requests / 10 s a list this long is
-already ~20 minutes of work, which the job status makes visible, and past it the cost stops
+The same reasoning and deliberately the same number: at 10 requests a second a list this long
+is already ~8 minutes of work, which the job status makes visible, and past it the cost stops
 being proportionate to a library anyone actually curates. Unlike the Letterboxd cap this
 truncates rather than refuses — there is no upload to hand back, and the alternative to
 importing the first five thousand is importing none of them."""

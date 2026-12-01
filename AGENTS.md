@@ -377,7 +377,10 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   deployment: each `python -m upmovies.pipeline_run` invocation is a separate process (ADR-0003)
   with its own window, as is `scripts/probe_undated_candidates.py`, so the API plus a running
   daily chain can still ask TMDB for more than the configured rate — bounded by the number of
-  live processes, not by the number of clients. Cross-process limiting is deliberately not
+  live processes, not by the number of clients. That count sizes the default, 10 a second per
+  process: TMDB's soft ceiling is about 40 a second per IP, tvbf shares the IP at 20, and two
+  slots can overlap (providers with the sweep, the sweep with daily). A third concurrent process
+  can push past it, which the 429 handling below absorbs. Cross-process limiting is deliberately not
   built: it means a shared Postgres or Redis round-trip on the hot path of every TMDB request,
   and the failure mode here is politeness, not correctness (the client honours `Retry-After` on
   429 without spending its retry budget). Not to be confused with the *inbound* per-IP limiter
