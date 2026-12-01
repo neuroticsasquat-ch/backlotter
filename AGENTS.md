@@ -17,7 +17,10 @@ Production deploys are **not** triggered by `task` commands. The flow is:
 
 1. Open a PR and merge to `main`.
 2. Coolify builds and deploys the new image automatically, unless the merge changes only files its
-   [watch paths](#watch-paths) exclude.
+   [watch paths](#watch-paths) exclude. **Two resources deploy from this repository**, both on
+   Auto Deploy and both from the `prod` target: the API, `upcoming-movies-backend`
+   (`docker-compose.prod.yml`, uvicorn), and the Prefect worker, `backlotter-worker`
+   (`docker-compose.worker.yml`, see [The worker resource](#the-worker-resource)).
 3. To run a one-off script in production, exec into the running Coolify container and run it there:
 
    ```bash
@@ -33,7 +36,8 @@ Production deploys are **not** triggered by `task` commands. The flow is:
 A deploy replaces the container every job runs in, so a deploy mid-run kills that run with no
 traceback, no finalized row and no down ping. The API resource's **pre-deployment command** is
 `python -m upmovies.deploy_gate`, with the container set to `upmovies-backend` (NEU-2649, ADR-0031
-decision 1, `docs/specs/bl-prefect-adoption-project-spec.md` §4.2). It exits **1**, logging
+decision 1, `docs/specs/bl-prefect-adoption-project-spec.md` §4.2); the worker's is the same command
+with the container `backlotter-worker`, from its first deploy (NEU-2657). It exits **1**, logging
 `deploy refused: a <kind> run is in flight (<id>)`, while any `ingest.ingest_run` row is live
 (`running`, heard from inside `INGEST_STALE_RUN_MINUTES`: the complement of the stale-run
 cleanup's rule), and **0** with `no run in flight; the deploy may proceed` otherwise. An error
@@ -48,6 +52,42 @@ exits non-zero, so the gate fails closed.
   the instant between two stages of `daily` has no live row. Both gaps are accepted (ADR-0031).
 - Coolify runs the command **in the running container**, so an image that carries a changed gate
   must be deployed before a changed command is set.
+
+### The worker resource
+
+`backlotter-worker` is a Coolify Docker Compose application of its own, in the project that holds
+the API (NEU-2657, spec §4.12, ADR-0031 decision 2): compose file `/docker-compose.worker.yml`, no
+domain, *Connect to Predefined Network* on (it reaches the shared `prefect-server` over the
+`coolify` network), *Include SOURCE_COMMIT in build* on, the [watch paths](#watch-paths), the
+[deploy gate](#the-deploy-gate) as its pre-deployment command, Auto Deploy on. It is one resource
+rather than a second service in the API's file because the gate would then refuse the API's
+deploys too, for as long as the project lives.
+
+- **It runs** `tini -g -- /app/scripts/backlotter-worker.sh backlotter-jobs`: wait up to 60 s for
+  the server's `/health`, run the version guard (`flows.guard`: refuse a server older than the
+  installed Prefect), register the deployments (`flows.register`), then become a process worker on
+  pool `backlotter-jobs` serving `GET /health` on port 8080, which the compose health check reads.
+  Any step that fails exits before a worker starts, and Coolify keeps the old container.
+- **Its environment is a second copy of the API's.** `docker-compose.worker.yml` passes every
+  variable `docker-compose.prod.yml` passes, with the same expression, plus `PREFECT_API_URL` and
+  `PREFECT_API_AUTH_STRING`, less the API's `SERVICE_FQDN_*` routing variable; only
+  `OTEL_RESOURCE_ATTRIBUTES` differs, naming `service.name=backlotter-worker`, so job traces in
+  SigNoz sit under the worker. `tests/unit/test_worker_compose.py` fails the suite when the files
+  drift, so **a variable added to one compose file is added to both**.
+- **The test cannot see Coolify.** Production's values live in each resource's Coolify UI, and some
+  (`SWEEP_ENABLED`, the `SWEEP_ADMIT_*` tranches, `MAIL_PROVIDER`, every `HEALTHCHECK_*_URL`) exist
+  only there: a worker on the compose seeds would run a sweep that admits nothing and reports green.
+  The worker's environment was copied from the API's in Coolify's developer view. **A value changed
+  later in one resource's UI must be changed in the other's**, then proved equal by value without
+  printing one: run this in each container and diff the two outputs.
+
+  ```bash
+  python -c "import os,hashlib; [print(k, hashlib.sha256(v.encode()).hexdigest()[:12]) for k, v in sorted(os.environ.items())]"
+  ```
+
+  The only lines that may differ are `HOSTNAME`, `OTEL_RESOURCE_ATTRIBUTES`, the two `PREFECT_*`
+  variables and Coolify's own per-resource variables. Share the names that differ, never a value or
+  a hash of a secret.
 
 ### The schema check and the migration rule
 
@@ -338,8 +378,8 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
 ## Gotchas
 
 - **`db:refresh` silently reverts migrations.** Restores catalog/news/ingest from prod but leaves `app` alone. Alembic version lives in `app`, so `alembic current` still reads head while tables are gone. Re-apply with `alembic stamp <prod's rev> && task migrate`.
-- **Coolify shadows compose fallbacks:** a `${NAME:-default}` in compose is a seed, not a runtime default. After first deploy, Coolify stores the value and edits to the fallback are silent no-ops in prod. Change the value in the Coolify UI and restart.
-- **Deploy checklist for tuned constants** (T, K, dormancy, `SWEEP_CREDIT_QUARANTINE_HOURS`, `SWEEP_STORY_CONFIRM_DAYS`, the three `SWEEP_SANITY_*`, `SWEEP_ENUMERATE_REUSE_HOURS`, `SWEEP_ENUMERATE_REWALK_DAYS`, `PROVIDER_POLL_MAX_AGE_DAYS`, etc.): change code default → change `docker-compose.prod.yml` → edit Coolify UI → verify with `printenv` on the running container.
+- **Coolify shadows compose fallbacks:** a `${NAME:-default}` in compose is a seed, not a runtime default. After first deploy, Coolify stores the value and edits to the fallback are silent no-ops in prod. Change the value in the Coolify UI and restart — **in both resources' UIs**, the API's and `backlotter-worker`'s, then compare them with the hash command in [The worker resource](#the-worker-resource).
+- **Deploy checklist for tuned constants** (T, K, dormancy, `SWEEP_CREDIT_QUARANTINE_HOURS`, `SWEEP_STORY_CONFIRM_DAYS`, the three `SWEEP_SANITY_*`, `SWEEP_ENUMERATE_REUSE_HOURS`, `SWEEP_ENUMERATE_REWALK_DAYS`, `PROVIDER_POLL_MAX_AGE_DAYS`, etc.): change code default → change `docker-compose.prod.yml` and `docker-compose.worker.yml` → edit both resources' Coolify UIs → verify with `printenv` on both running containers.
 - **`PROVIDER_POLL_MAX_AGE_DAYS` is two things at once** (D-46, NEU-1417): the provider/video poll's age ceiling **and** the alert window's width, so it sets how long a follow keeps covering a film after release. It went 200 → 365 in code; until the Coolify value is flipped to match, prod runs the 200-day window and indirect followers miss late streaming debuts.
 - **`SWEEP_CREDIT_QUARANTINE_HOURS` must stay at least 48h under `SWEEP_EVENT_LOOKBACK_DAYS`
   (NEU-1368, NEU-1401, ADR-0017 D-3).** In hours: 72 against a **120h ceiling** (7 days = 168,

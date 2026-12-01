@@ -587,6 +587,11 @@ Ported from tvbf's `flows/register.py`.
   are the API's plus the two Prefect ones, and every shared variable's expression is
   identical except `OTEL_RESOURCE_ATTRIBUTES`. A variable added to one file and not the
   other fails the suite.
+- **Amended 2026-12-01 (NEU-2657):** the worker's file leaves out the API's
+  `SERVICE_FQDN_UPMOVIESBACKEND_8000`, and the parity test exempts `SERVICE_FQDN_*`. It is
+  Coolify's directive routing the API's domain to its service and port, not an app setting;
+  in the worker's file it would either dangle or ask Coolify for a domain this resource must
+  not have. The hash rule below already lets Coolify's per-resource variables differ.
 
 In Coolify, by hand, in the project that holds `upcoming-movies-backend`:
 
