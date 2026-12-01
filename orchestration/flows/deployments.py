@@ -19,7 +19,8 @@ acted on by the wait (spec §4.10, NEU-2655).
 
 Every row is inactive until its cutover ticket sets it (spec §4.16): until then Prefect
 knows the job and starts none of it, and Coolify still does. `active` defaults to False,
-so a row added later registers paused until it is set. Stage 1 set the purge (NEU-2658).
+so a row added later registers paused until it is set. Stage 1 set the purge (NEU-2658),
+stage 2 the hourly job and providers (NEU-2659).
 """
 
 from collections.abc import Mapping
@@ -78,22 +79,24 @@ class Deployment:
 
 DEPLOYMENTS: tuple[Deployment, ...] = (
     # Follows nothing. It and the daily job's `feeds` stage overlap at 09:00 today, and
-    # still do (spec §4.9).
+    # still do (spec §4.9). Prefect starts it since cutover stage 2 (NEU-2659).
     Deployment(
         flow="backlotter-hourly",
         args=("hourly",),
         cron="0 * * * *",
         timeout_seconds=1800,
         deadman_env="HEALTHCHECK_HOURLY_URL",
+        active=True,
     ),
     # Follows nothing: its release-date pass writes rows the sweep cards hours later, in
-    # the sweep's own last phases.
+    # the sweep's own last phases. Prefect starts it since cutover stage 2 (NEU-2659).
     Deployment(
         flow="backlotter-providers",
         args=("providers",),
         cron="0 4 * * *",
         timeout_seconds=1800,
         deadman_env="HEALTHCHECK_PROVIDERS_URL",
+        active=True,
     ),
     # 07:30, after TMDB publishes the day's movie export at about 07:17 UTC, so the export
     # diff reads today's file rather than yesterday's (NEU-2704, ADR-0013 as amended

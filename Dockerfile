@@ -82,7 +82,7 @@ COPY orchestration/ orchestration/
 
 # Not root (ops: Shared CI workflows, Decision 13; CI's image job checks it). Nothing in the
 # image is written at runtime: no volume, no bytecode (PYTHONDONTWRITEBYTECODE), and the
-# migrations and the Coolify scheduled tasks only talk to Postgres and the network. The home
+# migrations and the scheduled jobs only talk to Postgres and the network. The home
 # directory is for tldextract's optional suffix-list cache. Everything above stays
 # root-owned, which the user only needs to read.
 RUN useradd --system --create-home --uid 10001 upmovies

@@ -517,7 +517,7 @@ class Settings(BaseSettings):
     healthcheck_daily_url: str | None = Field(default=None, alias="HEALTHCHECK_DAILY_URL")
     healthcheck_hourly_url: str | None = Field(default=None, alias="HEALTHCHECK_HOURLY_URL")
     healthcheck_sweep_url: str | None = Field(default=None, alias="HEALTHCHECK_SWEEP_URL")
-    # `providers` is the D-27 poll, on its own slot and so with its own deadman for the same
+    # `providers` is the D-27 poll, its own job and so with its own deadman for the same
     # reason the sweep has one: it is not a stage in the daily chain, so a poll that stopped
     # running would leave every other check green while the home-release beat went silent.
     healthcheck_providers_url: str | None = Field(default=None, alias="HEALTHCHECK_PROVIDERS_URL")
