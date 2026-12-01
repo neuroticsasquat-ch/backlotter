@@ -717,6 +717,7 @@ async def test_sweep_stage_passes_the_sweep_settings_to_every_phase(session, mon
             "sweep_dormant_refresh_days": 14,
             "sweep_enabled": True,
             "sweep_admit_directors": True,
+            "sweep_enumerate_reuse_hours": 6,
         }
     )
     run_id = await create_run(session, kind="sweep")
@@ -728,6 +729,7 @@ async def test_sweep_stage_passes_the_sweep_settings_to_every_phase(session, mon
     assert enumerate_kwargs["dormancy_days"] == 200
     assert enumerate_kwargs["excluded_statuses"] == frozenset({"Released", "Canceled"})
     assert enumerate_kwargs["tranches"] == AdmissionTranches(enabled=True, directors=True)
+    assert enumerate_kwargs["reuse_hours"] == 6
     refresh_kwargs = captured["refresh"]
     assert refresh_kwargs["dormancy_days"] == 200
     assert refresh_kwargs["dormant_refresh_days"] == 14

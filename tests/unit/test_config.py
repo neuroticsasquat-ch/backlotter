@@ -605,6 +605,9 @@ _PINNED_PROD_FALLBACKS = (
     # The slate day (NEU-1462). Not a tuning constant either, but a stale fallback would move
     # every daily reader's slate off the day the weekly slot is scheduled on, silently.
     ("SLATE_WEEKDAY", "slate_weekday"),
+    # The credits-snapshot window (NEU-2651). A stale fallback would make a resumed sweep
+    # reuse for longer or shorter than the code says, silently.
+    ("SWEEP_ENUMERATE_REUSE_HOURS", "sweep_enumerate_reuse_hours"),
 )
 
 
@@ -694,6 +697,14 @@ def test_a_zero_sanity_threshold_fails_the_container_at_boot(monkeypatch, key):
     monkeypatch.setenv(key, "0")
     with pytest.raises(ValidationError):
         Settings()  # pyright: ignore[reportCallIssue]
+
+
+def test_settings_reuse_credits_snapshots_for_twelve_hours_by_default(monkeypatch):
+    """Long enough to cover a rerun by hand the same day, short enough that tomorrow's sweep
+    finds every snapshot stale and walks the whole seed set (spec §4.4, NEU-2651)."""
+    _set_required(monkeypatch)
+    monkeypatch.delenv("SWEEP_ENUMERATE_REUSE_HOURS", raising=False)
+    assert Settings().sweep_enumerate_reuse_hours == 12  # pyright: ignore[reportCallIssue]
 
 
 def test_db_pool_defaults_are_explicit(monkeypatch):

@@ -5,7 +5,8 @@ The admitting-nothing case is the one that ships (NEU-1077), so it is asserted a
 *catalog* fact — no film row appears — rather than by trusting a counter.
 """
 
-from datetime import date, timedelta
+from collections import Counter
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -15,7 +16,7 @@ from sqlalchemy import func, select
 from tests.fixtures.catalog import add_credit, add_film
 from tests.fixtures.tmdb import make_credit_entry, make_details, make_person_movie_credits
 from upmovies.catalog.models import Film, FilmAlternativeTitle, FilmCredit, Person
-from upmovies.ingest.models import IngestRun
+from upmovies.ingest.models import IngestRun, SweepCreditsSnapshot
 from upmovies.ingest.sweep import (
     AdmissionTranches,
     CollectionEventResult,
@@ -36,6 +37,7 @@ BASE_URL = "https://api.themoviedb.org/3"
 EXCLUDED = frozenset({"Released", "Canceled"})
 TODAY = date(2026, 8, 10)
 DORMANCY_DAYS = 365
+REUSE_HOURS = 12
 DATED = TODAY + timedelta(days=90)
 
 DIRECTORS_ONLY = AdmissionTranches(enabled=True, directors=True)
@@ -74,7 +76,12 @@ async def _run(session_factory, tmdb_client, run_id, **overrides):
         today=TODAY,
         excluded_statuses=EXCLUDED,
         dormancy_days=DORMANCY_DAYS,
-        **{"tranches": AdmissionTranches(), "corroboration_threshold": 1, **overrides},
+        **{
+            "tranches": AdmissionTranches(),
+            "corroboration_threshold": 1,
+            "reuse_hours": REUSE_HOURS,
+            **overrides,
+        },
     )
 
 
@@ -1007,3 +1014,211 @@ async def test_a_follow_the_catalog_holds_no_person_row_for_is_still_enumerated(
 
     assert result.seed_people == 1
     assert result.admitted == 1
+
+
+# ── Credits snapshots: a dead sweep resumes (spec §4.4, NEU-2651) ─────────────
+
+
+async def _seed_two_people(session):
+    """Person 10 directs, person 11 is top-billed cast: both seeds of film 1."""
+    film = await _seed_director(session)
+    await add_credit(session, film, 11, credit_type="cast", department="Acting", credit_order=0)
+    await session.commit()
+
+
+async def _snapshots(session) -> dict[int, SweepCreditsSnapshot]:
+    rows = await session.execute(
+        select(SweepCreditsSnapshot).execution_options(populate_existing=True)
+    )
+    return {row.person_id: row for row in rows.scalars()}
+
+
+async def _add_snapshot(
+    session, person_id: int, *, age_hours: float, followed: bool = False, attachments=()
+):
+    session.add(
+        SweepCreditsSnapshot(
+            person_id=person_id,
+            fetched_at=datetime.now(UTC) - timedelta(hours=age_hours),
+            followed=followed,
+            attachments=list(attachments),
+        )
+    )
+    await session.commit()
+
+
+@respx.mock
+async def test_saves_a_snapshot_for_each_person_fetched_empty_ones_included(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_two_people(session)
+    _mock_credits(10, crew=[make_credit_entry(100, department="Directing", job="Director")])
+    _mock_credits(11)
+    _mock_details(100)
+
+    await _run(session_factory, tmdb_client, run_id)
+
+    snapshots = await _snapshots(session)
+    assert set(snapshots) == {10, 11}
+    assert snapshots[10].attachments == [{"tmdb_id": 100, "title": "Movie 100", "role": "director"}]
+    assert snapshots[11].attachments == [], "no undated credit is still an answer"
+    assert snapshots[10].followed is False
+
+
+@respx.mock
+async def test_a_rerun_inside_the_window_asks_tmdb_for_nobody_and_reaches_the_same_tallies(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_two_people(session)
+    director = _mock_credits(
+        10, crew=[make_credit_entry(100, department="Directing", job="Director")]
+    )
+    cast = _mock_credits(11, cast=[make_credit_entry(100, order=0)])
+    _mock_details(100)
+
+    first = await _run(session_factory, tmdb_client, run_id)
+    second = await _run(session_factory, tmdb_client, run_id)
+
+    assert (director.call_count, cast.call_count) == (1, 1)
+    assert second.people_reused == second.seed_people == 2
+    assert first.people_reused == 0
+    assert (second.candidates_found, second.withheld) == (first.candidates_found, first.withheld)
+    assert second.attachment_histogram == first.attachment_histogram == Counter({2: 1})
+    assert second.role_histogram == first.role_histogram
+
+
+@respx.mock
+async def test_a_stale_snapshot_is_refetched_and_replaced(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_director(session)
+    await _add_snapshot(
+        session,
+        10,
+        age_hours=REUSE_HOURS + 1,
+        attachments=[{"tmdb_id": 999, "title": "Old", "role": "director"}],
+    )
+    route = _mock_credits(10, crew=[make_credit_entry(100, job="Director")])
+    _mock_details(100)
+
+    result = await _run(session_factory, tmdb_client, run_id)
+
+    assert route.call_count == 1
+    assert result.people_reused == 0
+    snapshot = (await _snapshots(session))[10]
+    assert [a["tmdb_id"] for a in snapshot.attachments] == [100]
+    assert snapshot.fetched_at > datetime.now(UTC) - timedelta(minutes=5)
+
+
+@respx.mock
+async def test_a_snapshot_built_under_the_other_followed_flag_is_refetched(
+    session, session_factory, tmdb_client, run_id
+):
+    """A followed person's non-seed credits attach as `followed` (D-50), so a snapshot built
+    under the other flag holds the wrong attachments however fresh it is."""
+    await _seed_director(session)
+    await _add_snapshot(session, 10, age_hours=1, followed=True)
+    route = _mock_credits(10)
+
+    result = await _run(session_factory, tmdb_client, run_id)
+
+    assert route.call_count == 1
+    assert result.people_reused == 0
+    assert (await _snapshots(session))[10].followed is False
+
+
+@respx.mock
+async def test_a_404_tombstones_the_person_and_deletes_their_snapshot(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_director(session)
+    # Fresh, so only the 404 branch can remove it, not the prune; the flipped flag is what
+    # makes the loop ask TMDB at all.
+    await _add_snapshot(session, 10, age_hours=1, followed=True)
+    respx.get(f"{BASE_URL}/person/10/movie_credits").mock(return_value=httpx.Response(404))
+
+    result = await _run(session_factory, tmdb_client, run_id)
+
+    assert result.person_missing == 1
+    assert (await session.get(Person, 10, populate_existing=True)).tmdb_missing_at is not None
+    assert await _snapshots(session) == {}
+
+
+@respx.mock
+async def test_a_zero_window_fetches_everyone_and_still_writes_snapshots(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_director(session)
+    await session.commit()
+    route = _mock_credits(10)
+
+    await _run(session_factory, tmdb_client, run_id, reuse_hours=0)
+    result = await _run(session_factory, tmdb_client, run_id, reuse_hours=0)
+
+    assert route.call_count == 2
+    assert result.people_reused == 0
+    assert set(await _snapshots(session)) == {10}
+
+
+@respx.mock
+async def test_an_aborted_run_keeps_what_it_saved_and_prunes_nothing(
+    session, session_factory, tmdb_client, run_id
+):
+    film = await _seed_director(session)
+    for person_id in (11, 12, 13):
+        await add_credit(
+            session, film, person_id, credit_type="cast", department="Acting", credit_order=0
+        )
+    await session.commit()
+    await _add_snapshot(session, 99, age_hours=REUSE_HOURS + 1)
+    _mock_credits(10)
+    for person_id in (11, 12, 13):
+        respx.get(f"{BASE_URL}/person/{person_id}/movie_credits").mock(
+            return_value=httpx.Response(500)
+        )
+
+    result = await _run(session_factory, tmdb_client, run_id, failure_threshold=3)
+
+    assert result.aborted is True
+    assert set(await _snapshots(session)) == {10, 99}, (
+        "the person fetched before the abort is kept, and the stale row is not pruned"
+    )
+
+
+@respx.mock
+async def test_a_completed_loop_prunes_stale_snapshots(
+    session, session_factory, tmdb_client, run_id
+):
+    """What stops rows of people who have left the seed set from accumulating."""
+    await _seed_director(session)
+    await _add_snapshot(session, 99, age_hours=REUSE_HOURS + 1)
+    await _add_snapshot(session, 98, age_hours=1)
+    _mock_credits(10)
+
+    await _run(session_factory, tmdb_client, run_id)
+
+    assert set(await _snapshots(session)) == {10, 98}
+
+
+@respx.mock
+async def test_a_reused_person_neither_resets_nor_advances_the_abort_guard(
+    session, session_factory, tmdb_client, run_id
+):
+    """No request, so nothing for the guard to learn: an outage either side of a reused person
+    is still one outage."""
+    film = await _seed_director(session)
+    for person_id in (11, 12):
+        await add_credit(
+            session, film, person_id, credit_type="cast", department="Acting", credit_order=0
+        )
+    await session.commit()
+    await _add_snapshot(session, 11, age_hours=1)
+    for person_id in (10, 12):
+        respx.get(f"{BASE_URL}/person/{person_id}/movie_credits").mock(
+            return_value=httpx.Response(500)
+        )
+
+    result = await _run(session_factory, tmdb_client, run_id, failure_threshold=2)
+
+    assert result.aborted is True, "the reused person between the two failures reset nothing"
+    assert (result.people_reused, result.person_failures) == (1, 2)

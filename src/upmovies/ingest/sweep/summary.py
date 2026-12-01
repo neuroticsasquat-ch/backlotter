@@ -152,8 +152,11 @@ def sweep_detail(
     confirmed: ConfirmEventResult,
 ) -> str:
     """One line reporting all phases distinctly, for `finalize_run(detail=...)`."""
+    # Only when non-zero, so an ordinary run's line is unchanged and a resumed one reads as
+    # what it is on `/admin/runs` (NEU-2651).
+    reused = f" ({enumerated.people_reused} reused)" if enumerated.people_reused else ""
     parts = [
-        f"enumerate: {enumerated.seed_people} seeds "
+        f"enumerate: {enumerated.seed_people} seeds{reused} "
         f"({enumerated.person_missing} missing), "
         f"{enumerated.candidates_found} candidates, "
         f"{enumerated.admitted} admitted, "

@@ -63,7 +63,8 @@ def _ceiling_hours(lookback_hours: int) -> int:
 
 
 def validate_sweep_configuration(settings: Settings) -> None:
-    """Assert the sweep's holds fit inside the window the held rows are re-read from.
+    """Assert the sweep's holds fit inside the window the held rows are re-read from, and that
+    its credits snapshots cannot outlive a day.
 
     Collects every fault before raising, for the reason `validate_mail_configuration` does: a
     deploy that mis-set two of them should learn about both from one failed boot.
@@ -100,6 +101,16 @@ def validate_sweep_configuration(settings: Settings) -> None:
                 f"SWEEP_CREDIT_QUARANTINE_HOURS to 0 to disable the hold, or raise "
                 f"SWEEP_EVENT_LOOKBACK_DAYS to {minimum_lookback_days}."
             )
+    reuse_hours = settings.sweep_enumerate_reuse_hours
+    # A snapshot reused across days would stop the sweep walking the seed set: at 24 hours
+    # tomorrow's 05:00 run reuses today's answers, and ADR-0013's daily discovery cadence
+    # quietly becomes "whenever a snapshot happens to age out" (NEU-2651, spec §4.4).
+    if not 0 <= reuse_hours < HOURS_PER_DAY:
+        problems.append(
+            f"SWEEP_ENUMERATE_REUSE_HOURS is {reuse_hours}, but it must be at least 0 and "
+            f"under {HOURS_PER_DAY}: at a day or more the next daily sweep would reuse this "
+            f"one's credits snapshots and stop walking the seed set. Set 0 to turn reuse off."
+        )
     if problems:
         raise SweepConfigurationError(
             "sweep configuration is unusable:\n  " + "\n  ".join(problems)

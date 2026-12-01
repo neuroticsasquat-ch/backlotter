@@ -288,6 +288,7 @@ async def run_sweep_stage(run_id: UUID, settings: Settings) -> None:
                 dormancy_days=settings.sweep_dormancy_days,
                 corroboration_threshold=settings.sweep_corroboration_threshold,
                 tranches=AdmissionTranches.from_settings(settings),
+                reuse_hours=settings.sweep_enumerate_reuse_hours,
                 failure_threshold=settings.ingest_consecutive_failure_threshold,
             )
             # Unconditional, even when enumerate gave up. Refresh is the phase the whole

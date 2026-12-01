@@ -14,12 +14,17 @@ Two deliberate departures from that pipeline:
   here as on a `tmdb` run: rows written. While every tranche is closed the run row honestly
   reads zero, and what the sweep *would* have admitted is in the returned result and the
   closing log line.
+
+The person loop keeps a **credits snapshot** per person as each answer lands (spec §4.4,
+NEU-2651), so a run that dies partway loses the minutes since its last request rather than
+the hours before it. The judge loop and the refresh phase need nothing of the kind: an
+admitted film is known on the next run, and refresh re-selects by watermark.
 """
 
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -37,6 +42,13 @@ from upmovies.ingest.sweep.seeds import (
     load_seed_person_ids,
     seed_attachments,
     tally_attachments,
+)
+from upmovies.ingest.sweep.snapshots import (
+    StoredCredits,
+    delete_snapshot,
+    load_fresh_snapshots,
+    prune_stale_snapshots,
+    save_snapshot,
 )
 from upmovies.ingest.tmdb.client import TMDBClient, TMDBNotFound
 from upmovies.ingest.tmdb.filters import classify_skip
@@ -61,6 +73,10 @@ class EnumerateResult:
     """Seed people TMDB answered 404 for, and this pass tombstoned. Not a failure — the person
     record is simply gone — and tombstoning is what stops the ~50 of them per run being
     re-requested on every later run for as long as their credit rows survive them (NEU-1124)."""
+    people_reused: int = 0
+    """Seed people whose credits came from a fresh snapshot instead of a request (NEU-2651).
+    Non-zero only on a rerun inside `SWEEP_ENUMERATE_REUSE_HOURS`, which is what the
+    `(N reused)` clause on the detail line says about the run."""
     candidates_found: int = 0
     """Distinct undated films the seed set reached, before any of the filters below."""
     skipped_already_known: int = 0
@@ -126,12 +142,20 @@ async def run_sweep_enumerate(
     dormancy_days: int,
     corroboration_threshold: int,
     tranches: AdmissionTranches,
+    reuse_hours: int,
     failure_threshold: int = 10,
     log_every: int = 250,
 ) -> EnumerateResult:
     """Enumerate the seed set's undated candidates and admit those clearing the bar whose
-    seed grade has an open tranche."""
+    seed grade has an open tranche.
+
+    `reuse_hours` is `SWEEP_ENUMERATE_REUSE_HOURS`: a seed person with a snapshot younger than
+    that, built under today's `followed` flag, costs no request."""
     result = EnumerateResult()
+    # One clock for the whole phase, so "fresh" means the same thing to the load and to the
+    # prune. At `reuse_hours=0` the cut is this instant: nothing older is reused, and nothing
+    # this run writes is pruned.
+    fresh_after = datetime.now(UTC) - timedelta(hours=reuse_hours)
     guard = AbortGuard(session_factory, run_id, failure_threshold)
     # Both loops below share one heartbeat: the throttle is about how often the run says
     # "alive", which is a property of the run, not of whichever loop it happens to be in.
@@ -146,10 +170,19 @@ async def run_sweep_enumerate(
         # follow put there — only they contribute `followed` attachments (D-50).
         followed_ids = set((await s.execute(followed_people())).scalars().all())
         known_tmdb_ids = await load_known_film_tmdb_ids(s)
+        snapshots = await load_fresh_snapshots(s, fresh_after=fresh_after)
     result.seed_people = len(seed_ids)
+    # Decided once, up front, so the opening line can say how much of the walk is a resume.
+    # A snapshot built under the other `followed` flag holds the wrong attachments (D-50).
+    reusable = {
+        person_id: snapshots[person_id]
+        for person_id in seed_ids
+        if person_id in snapshots and snapshots[person_id].followed == (person_id in followed_ids)
+    }
     log.info(
-        "enumerate: %d people (%d followed at any), %d known films",
+        "enumerate: %d people%s (%d followed at any), %d known films",
         len(seed_ids),
+        f" ({len(reusable)} reused)" if reusable else "",
         len(followed_ids & set(seed_ids)),
         len(known_tmdb_ids),
     )
@@ -159,13 +192,21 @@ async def run_sweep_enumerate(
         client=client,
         seed_ids=seed_ids,
         followed_ids=followed_ids,
+        reusable=reusable,
         result=result,
         guard=guard,
         heartbeat=heartbeat,
         log_every=log_every,
     )
     if result.aborted:
+        # The snapshots written before the abort stay, and nothing is pruned: they are exactly
+        # what the rerun resumes from.
         return result
+    async with owned_session(session_factory) as s:
+        pruned = await prune_stale_snapshots(s, fresh_after=fresh_after)
+        await s.commit()
+    if pruned:
+        log.info("enumerate: pruned %d stale credits snapshots", pruned)
 
     tallies = tally_attachments(attachments)
     result.candidates_found = len(tallies)
@@ -198,24 +239,39 @@ async def _collect_attachments(
     client: TMDBClient,
     seed_ids: list[int],
     followed_ids: set[int],
+    reusable: dict[int, StoredCredits],
     result: EnumerateResult,
     guard: AbortGuard,
     heartbeat: Heartbeat,
     log_every: int,
 ) -> list[SeedAttachment]:
     """One `/person/{id}/movie_credits` per seed person — a whole filmography per request,
-    undated entries included."""
+    undated entries included — unless `reusable` already holds their answer.
+
+    Every answer is saved as a snapshot and committed as it lands, one commit per person, so
+    an abort or a killed container keeps everything fetched before it."""
     attachments: list[SeedAttachment] = []
     for i, person_id in enumerate(seed_ids, start=1):
+        # Ticks for a reused person too: a resumed run can spend minutes reading snapshots,
+        # and that is still a run that is alive (NEU-1117).
         await heartbeat.tick()
+        stored = reusable.get(person_id)
+        if stored is not None:
+            # No request, so nothing for the abort guard to learn: it is neither advanced
+            # nor reset, and an outage straddling a stretch of reused people still trips it.
+            attachments.extend(stored.seed_attachments(person_id))
+            result.people_reused += 1
+            _log_people_progress(i, len(seed_ids), log_every)
+            continue
+        followed = person_id in followed_ids
         try:
             credits = await client.person_movie_credits(person_id)
-            attachments.extend(
-                seed_attachments(person_id, credits, followed=person_id in followed_ids)
-            )
+            fetched_at = datetime.now(UTC)
+            found = seed_attachments(person_id, credits, followed=followed)
+            attachments.extend(found)
             guard.succeeded()
-            if i % log_every == 0:
-                log.info("enumerate: %d/%d seed people", i, len(seed_ids))
+            await _save_snapshot(session_factory, person_id, found, followed, fetched_at)
+            _log_people_progress(i, len(seed_ids), log_every)
             continue
         except TMDBNotFound:
             # Terminal, so it neither counts against the guard nor resets it — see the same
@@ -224,6 +280,7 @@ async def _collect_attachments(
             # about their ordering, not a property of the code (NEU-1124).
             async with owned_session(session_factory) as s:
                 await mark_person_missing(s, person_id)
+                await delete_snapshot(s, person_id)
                 await s.commit()
             result.person_missing += 1
             continue
@@ -315,6 +372,30 @@ async def _judge_candidates(
         if await guard.failed():
             _abort(result, f"aborted after {guard.consecutive} consecutive failures")
             return
+
+
+async def _save_snapshot(
+    session_factory: SessionFactory,
+    person_id: int,
+    found: list[SeedAttachment],
+    followed: bool,
+    fetched_at: datetime,
+) -> None:
+    """Keep one person's answer for a rerun. Outside the request's `try` on purpose: TMDB
+    answered, so a failed write is not a failed request. It neither counts against the abort
+    guard nor drops the answer from this run's tallies. It costs only that person's resume,
+    and they are fetched again on the rerun."""
+    try:
+        async with owned_session(session_factory) as s:
+            await save_snapshot(s, person_id, found, followed=followed, fetched_at=fetched_at)
+            await s.commit()
+    except Exception:
+        log.exception("saving the credits snapshot for person %d failed", person_id)
+
+
+def _log_people_progress(i: int, total: int, log_every: int) -> None:
+    if i % log_every == 0:
+        log.info("enumerate: %d/%d seed people", i, total)
 
 
 def _roles(tally: CandidateTally) -> str:
