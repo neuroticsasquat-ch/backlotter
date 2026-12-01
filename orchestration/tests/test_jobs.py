@@ -20,6 +20,13 @@ class FakeRunner:
         return State(type=StateType.COMPLETED)
 
 
+@pytest.fixture(autouse=True)
+def no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wait is `test_wait.py`'s. Here it would read the server, and could sleep for
+    real if an earlier test left an upstream run in flight."""
+    monkeypatch.setattr(jobs, "wait_for_upstream", lambda row: None)
+
+
 @pytest.fixture
 def runner(monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
     fake = FakeRunner()
