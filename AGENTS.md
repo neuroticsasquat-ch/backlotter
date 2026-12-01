@@ -27,6 +27,27 @@ Production deploys are **not** triggered by `task` commands. The flow is:
 
    (Exact container access may vary by Coolify setup; use the Coolify UI or host SSH as needed.)
 
+### The deploy gate
+
+A deploy replaces the container every job runs in, so a deploy mid-run kills that run with no
+traceback, no finalized row and no down ping. The API resource's **pre-deployment command** is
+`python -m upmovies.deploy_gate`, with the container set to `upmovies-backend` (NEU-2649, ADR-0031
+decision 1, `docs/specs/bl-prefect-adoption-project-spec.md` §4.2). It exits **1**, logging
+`deploy refused: a <kind> run is in flight (<id>)`, while any `ingest.ingest_run` row is live
+(`running`, heard from inside `INGEST_STALE_RUN_MINUTES`: the complement of the stale-run
+cleanup's rule), and **0** with `no run in flight; the deploy may proceed` otherwise. An error
+exits non-zero, so the gate fails closed.
+
+- **A refused deploy is not retried.** Coolify marks it `failed`, keeps the old container running,
+  and posts the failure to `#alerts`. That post is the prompt to **redeploy by hand** once the run
+  ends; the next merge outside a run also carries the change.
+- A backend merge during a run does not deploy: the hourly job's few minutes each hour, providers
+  from 04:00 UTC, the sweep from 05:00 to about 08:00 UTC.
+- A run that died without finalizing refuses deploys until its heartbeat is `INGEST_STALE_RUN_MINUTES` (30) old, and
+  the instant between two stages of `daily` has no live row. Both gaps are accepted (ADR-0031).
+- Coolify runs the command **in the running container**, so an image that carries a changed gate
+  must be deployed before a changed command is set.
+
 ### Coolify scheduled tasks
 
 Eight slots run `python -m upmovies.pipeline_run <mode>` in the deployed container, each a separate
