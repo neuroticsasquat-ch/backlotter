@@ -17,9 +17,9 @@ sweep's cron, moved to 07:30 by NEU-2704, whose deploy moves Coolify's task with
 timeout covers the command, not the wait before it. `runs_after` is recorded here and
 acted on by the wait (spec §4.10, NEU-2655).
 
-Every row is inactive until its cutover ticket sets it (spec §4.16): Prefect knows the
-eight jobs and starts none of them. `active` defaults to False, so a row added later
-registers paused until it is set.
+Every row is inactive until its cutover ticket sets it (spec §4.16): until then Prefect
+knows the job and starts none of it, and Coolify still does. `active` defaults to False,
+so a row added later registers paused until it is set. Stage 1 set the purge (NEU-2658).
 """
 
 from collections.abc import Mapping
@@ -107,12 +107,16 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=14400,
         deadman_env="HEALTHCHECK_SWEEP_URL",
     ),
+    # Follows nothing, and nothing follows it. The first job Prefect starts (NEU-2658,
+    # cutover stage 1): it makes no model call, sends no mail, and a missed day costs
+    # nothing, since the next run removes what this one would have.
     Deployment(
         flow="backlotter-purge",
         args=("purge",),
         cron="0 7 * * *",
         timeout_seconds=300,
         deadman_env="HEALTHCHECK_PURGE_URL",
+        active=True,
     ),
     # After the sweep, so the films it admits are in the retrieval index before the link
     # stage runs (ADR-0013).

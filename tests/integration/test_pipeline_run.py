@@ -1807,7 +1807,7 @@ async def test_run_purge_pings_down_when_an_account_failed(session, monkeypatch)
 
 
 def test_main_runs_the_purge_arm(monkeypatch):
-    """`python -m upmovies.pipeline_run purge` — the eighth Coolify slot (AM-22)."""
+    """`python -m upmovies.pipeline_run purge` — the purge job (AM-22), started on the worker."""
     settings = get_settings().model_copy(update=DEFAULT_ROUTING)
     monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
 

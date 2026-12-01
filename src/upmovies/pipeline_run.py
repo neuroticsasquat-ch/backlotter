@@ -1,4 +1,5 @@
-"""In-process ingestion orchestration for the Coolify scheduled tasks.
+"""In-process ingestion orchestration for the scheduled jobs (Coolify's, and the purge's on the
+Prefect worker, NEU-2658).
 
 Each stage runner builds its own client + session, runs one pipeline to completion, and
 always finalizes its run (→ `failed` on an unexpected crash) — the same contract the
@@ -43,7 +44,8 @@ push monitor has one interval: each cadence pings its own deadman.
 `run_purge` is the eighth (AM-22, ADR-0030): it removes every account whose pending deletion
 has run out, and every expired session. Its own slot and deadman rather than an arm of
 `notify`, so a failed purge neither fails a mail-decision task nor hides behind one. It makes
-no model call and sends no mail.
+no model call and sends no mail. Its job is the one Prefect starts rather than Coolify
+(NEU-2658): the worker runs it, on its row in `orchestration/flows/deployments.py`.
 
 Every mode reports a crash — and only a crash — to the error tracker: a stage that
 `_finalize_failed`s, or an exception that escapes `main`, is one event tagged `pipeline_mode`.

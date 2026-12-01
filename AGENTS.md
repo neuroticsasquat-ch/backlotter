@@ -105,9 +105,10 @@ deploy gate does not run the check.
   release, once the worker has moved. The check stops a job *starting* on a stale image; only this
   rule protects a run already mid-flight when the API migrates.
 - **What it costs, accepted.** A migration merged while the worker's deploy is refused stops every
-  later job until the worker is redeployed; the hourly job's down ping, within the hour, is the
-  alarm. A job started in the seconds between a worker deploy finishing and the API's migration
-  finishing also refuses. While jobs still run in the API container the check always passes,
+  job the worker starts until the worker is redeployed; that job's down ping is the alarm. While
+  the purge is the only one (NEU-2658), that is its next daily run, up to a day later; once the
+  hourly job moves, it is within the hour. A job started in the seconds between a worker deploy
+  finishing and the API's migration finishing also refuses. A job still on Coolify, in the API container, always passes the check,
   because that container migrated at start.
 
 ### Watch paths
@@ -145,8 +146,10 @@ resource** (the API, and the worker when it exists) carries the same *Watch path
 
 ### Coolify scheduled tasks
 
-Eight slots run `python -m upmovies.pipeline_run <mode>` in the deployed container, each a separate
-process with its own Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582):
+Eight jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
+Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). Coolify still starts seven of them, in the
+API's deployed container. **Prefect starts `purge`, on the worker** (NEU-2658, the
+cutover's stage 1, spec §4.16): see its notes below. The rest move in later stages.
 
 | Mode | Cadence | What it does |
 |---|---|---|
@@ -157,7 +160,7 @@ process with its own Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582):
 | `notify` | daily, **after** `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | daily, **after** `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
 | `digest weekly` | weekly on `SLATE_WEEKDAY`, **after** `notify` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
-| `purge` | daily, at an hour clear of the `daily` chain | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
+| `purge` | daily, from the worker, on its row in `orchestration/flows/deployments.py` | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 
 **A sweep that died partway is rerun by hand, and resumes** (NEU-2651, spec §4.4). Nothing
 reruns it: start one with `python -m upmovies.pipeline_run sweep` in the running container (as
@@ -293,11 +296,16 @@ And specific to their schedule and contents:
   shared IPs. The send creates a settings row for a reader it is about to mail who has none —
   the token lives there — so rows appear for weekly readers who never opened their settings.
 
-**`purge` is a new slot and must be added in the Coolify UI** (NEU-2601), with
-`HEALTHCHECK_PURGE_URL` set to a new Uptime Kuma push monitor's URL in the same edit. **Until the
-slot exists nothing is ever purged**, and no check notices: the deadman that would is the one
-not yet created, so the terms' "within 30 days" promise breaks silently. The hour is not
-load-bearing — pick one clear of the `daily` chain. Specific to it:
+**Coolify does not start the purge job.** Prefect's scheduler starts the deployment
+`backlotter-purge/scheduled`, and [the worker](#the-worker-resource) runs
+`opentelemetry-instrument python -m upmovies.pipeline_run purge` (`orchestration/flows/command.py`)
+in its own container, on its own copy of the environment (NEU-2658). Its cron and timeout are its
+row in `orchestration/flows/deployments.py`, the one place they are written; it waits for no other job and
+none waits for it. So `HEALTHCHECK_PURGE_URL` is read from **the worker's** Coolify environment. If
+the schedule stops, nothing is ever purged and only the purge's deadman notices: the terms' "within
+30 days" promise rests on it. To roll back, set `BACKLOTTER_SCHEDULES_ACTIVE=false` on the worker
+and redeploy it (or revert the row), then re-enable the Coolify task, or re-create it once
+deleted. Specific to it:
 
 - **It sends no mail and makes no model call**, so it is in `_NO_MODEL_CALL_MODES` and needs no
   `MAIL_*` or LLM configuration. No mail goes out at the purge (ADR-0030); the only deletion mail

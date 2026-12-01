@@ -124,7 +124,7 @@ def pool_twice() -> TwoRegisters:
         )
 
 
-def test_registering_creates_the_eight_jobs_with_inactive_schedules(
+def test_registering_creates_the_eight_jobs_with_the_tables_schedules(
     pool_twice: TwoRegisters,
 ) -> None:
     assert pool_twice.pool_type == "process"
@@ -135,8 +135,8 @@ def test_registering_creates_the_eight_jobs_with_inactive_schedules(
         assert row.name == f"{row.flow}/scheduled"
         assert [s.schedule.cron for s in deployment.schedules] == [row.cron]  # type: ignore[union-attr]
         assert [s.schedule.timezone for s in deployment.schedules] == ["UTC"]  # type: ignore[union-attr]
-        # Every row is inactive until its cutover ticket (spec §4.16).
-        assert [s.active for s in deployment.schedules] == [False]
+        # A row is inactive until its cutover ticket sets it (spec §4.16).
+        assert [s.active for s in deployment.schedules] == [row.active]
 
 
 def test_registering_twice_keeps_the_ids_and_one_schedule_each(
