@@ -1,5 +1,5 @@
-"""In-process ingestion orchestration for the scheduled jobs (Coolify's, and the purge's on the
-Prefect worker, NEU-2658).
+"""In-process ingestion orchestration for the scheduled jobs (Coolify's, and the hourly job's,
+providers' and the purge's on the Prefect worker, NEU-2658 and NEU-2659).
 
 Each stage runner builds its own client + session, runs one pipeline to completion, and
 always finalizes its run (→ `failed` on an unexpected crash) — the same contract the
@@ -21,12 +21,14 @@ Uptime Kuma push ping drives alerting (NEU-1582): `?status=up` with the duration
 `?status=down` with the failing stage's error on failure, and no start ping — a run that never
 reports is caught by the push monitor's interval expiring.
 
-`run_providers` is a fourth slot on the same terms as the sweep: the D-27 watch-provider poll
+`run_providers` is a fourth job on the same terms as the sweep: the D-27 watch-provider poll
 reads a working set the sweep has already dropped (films past their theatrical release), makes
 no model calls, and carries its own deadman so a poll that stops running does not hide behind a
 green sweep. It runs **two** phases over that one working set — providers (D-27/D-28) and then
 videos (D-35) — because the video poll wants the same selection query on the same cadence, and
 a second run kind for it would open a second row saying the same thing about the same films.
+Prefect starts its job and the hourly one on the worker rather than Coolify (NEU-2659), each on
+its row in `orchestration/flows/deployments.py`.
 
 `run_notify` is the fifth slot: M7's decision pass (D-31), scheduled after the daily chain
 rather than inside it. It reads the events that chain published and writes `app.notification`;
@@ -1068,8 +1070,9 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
     # Here and **not** in the app's lifespan, unlike the three guards above it. The API never
     # runs the sweep, so refusing its boot over this would trade the website for a batch
     # setting it does not read. This process is the one that pays, and `hourly` runs it every
-    # hour — so a bad Coolify value surfaces within the hour as a failed task and a silent
-    # hourly push monitor, which is the alerting path, with the site still up.
+    # hour, on the Prefect worker (NEU-2659) — so a bad value in the worker's environment
+    # surfaces within the hour as a failed job and a silent hourly push monitor, which is the
+    # alerting path, with the site still up.
     validate_sweep_configuration(settings)
     if mode == "daily":
         job = run_daily(settings)

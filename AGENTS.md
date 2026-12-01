@@ -110,11 +110,11 @@ deploy gate does not run the check.
   release, once the worker has moved. The check stops a job *starting* on a stale image; only this
   rule protects a run already mid-flight when the API migrates.
 - **What it costs, accepted.** A migration merged while the worker's deploy is refused stops every
-  job the worker starts until the worker is redeployed; that job's down ping is the alarm. While
-  the purge is the only one (NEU-2658), that is its next daily run, up to a day later; once the
-  hourly job moves, it is within the hour. A job started in the seconds between a worker deploy
-  finishing and the API's migration finishing also refuses. A job still on Coolify, in the API container, always passes the check,
-  because that container migrated at start.
+  job the worker starts until the worker is redeployed; that job's down ping is the alarm. The
+  hourly job runs on the worker (NEU-2659), so that is within the hour. A job started in the
+  seconds between a worker deploy finishing and the API's migration finishing also refuses. A job
+  still on Coolify, in the API container, always passes the check, because that container
+  migrated at start.
 
 ### Watch paths
 
@@ -152,16 +152,17 @@ resource** (the API, and the worker when it exists) carries the same *Watch path
 ### Coolify scheduled tasks
 
 Eight jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
-Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). Coolify still starts seven of them, in the
-API's deployed container. **Prefect starts `purge`, on the worker** (NEU-2658, the
-cutover's stage 1, spec §4.16): see its notes below. The rest move in later stages.
+Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). Coolify still starts five of them, in the
+API's deployed container. **Prefect starts `hourly`, `providers` and `purge`, on the worker** (the
+cutover's stages 1 and 2, NEU-2658 and NEU-2659, spec §4.16): see their notes below. The rest
+move in later stages.
 
 | Mode | Cadence | What it does |
 |---|---|---|
-| `hourly` | hourly | the light feeds pass (`per_film=false`) |
+| `hourly` | hourly, from the worker, on its row in `orchestration/flows/deployments.py` | the light feeds pass (`per_film=false`) |
 | `sweep` | daily at 07:30 UTC, ahead of `daily` and after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
 | `daily` | daily | tmdb → feeds(per-film) → link → synthesize, fail-fast |
-| `providers` | daily, next to the sweep | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
+| `providers` | daily, from the worker, on its row in `orchestration/flows/deployments.py` | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
 | `notify` | daily, **after** `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | daily, **after** `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
 | `digest weekly` | weekly on `SLATE_WEEKDAY`, **after** `notify` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
@@ -193,25 +194,38 @@ which is why the sweep runs at 07:30, not 05:00: earlier, the diff reads yesterd
 new films arrive a day late. All three are seeded in `docker-compose.prod.yml`, so a retune is a
 Coolify edit, per the gotcha below.
 
-**`providers` is a new slot and must be added in the Coolify UI** — nothing in the repo creates
-it, so merging this leaves the poll never running, with no failing check to say so. Put it beside
-the sweep rather than inside the daily chain: it shares the sweep's reasons for staying out (a
-TMDB hiccup in a long catalog pass must not abort feeds, link and synthesize), and it reads a
-working set the sweep has already dropped — films *past* their theatrical release. Set
-`HEALTHCHECK_PROVIDERS_URL` in the same edit; unset, the pings are a silent no-op and a poll that
-stops running is invisible. The `PROVIDER_POLL_*` window is seeded in `docker-compose.prod.yml`
-and turned in the UI, per the gotcha below.
+**Coolify does not start the hourly job.** Prefect's scheduler starts the deployment
+`backlotter-hourly/scheduled`, and [the worker](#the-worker-resource) runs
+`opentelemetry-instrument python -m upmovies.pipeline_run hourly` (`orchestration/flows/command.py`)
+in its own container, on its own copy of the environment (NEU-2659). Its cron and timeout are its
+row in `orchestration/flows/deployments.py`, the one place they are written; it waits for no other
+job and none waits for it, and it still overlaps the daily job's `feeds` stage at 09:00. So
+`HEALTHCHECK_HOURLY_URL` is read from **the worker's** Coolify environment, and, as the job that
+runs most often, it is the first to fail on a bad value there (the gotchas below) or on a schema the
+worker's image disagrees with ([the migration rule](#the-schema-check-and-the-migration-rule)).
+To roll back, revert its row and let the worker redeploy, then re-enable the Coolify task (or
+re-create it once deleted). `BACKLOTTER_SCHEDULES_ACTIVE=false` on the worker also works, but it
+stops every job the worker starts, so the purge's Coolify task has to come back with it.
 
-**The `providers` slot runs three passes, not one (NEU-1385, NEU-1532).** The watch-provider
+**Coolify does not start `providers` either** (NEU-2659). Prefect starts
+`backlotter-providers/scheduled` on the worker, on the same terms as the hourly job: its cron and
+timeout are its row, it waits for no other job and none waits for it, and
+`HEALTHCHECK_PROVIDERS_URL` is read from the worker's environment. It stays out of the daily chain
+for the sweep's reasons (a TMDB hiccup in a long catalog pass must not abort feeds, link and
+synthesize), and it reads a working set the sweep has already dropped — films *past* their
+theatrical release. The `PROVIDER_POLL_*` window is seeded in both compose files and turned in
+both resources' UIs, per the gotcha below.
+
+**The `providers` job runs three passes, not one (NEU-1385, NEU-1532).** The watch-provider
 poll over the whole scoped set, then the release-date poll over its *released* half and the
 video poll over its *unreleased* half (split on `in_play_clause`, so each film is read by
-exactly one of the two) — all under the same run row and deadman, so there is no second slot
+exactly one of the two) — all under the same run row and deadman, so there is no second job
 to create and no new environment variable, and `ingest_run.detail` carries `providers:`,
 `release dates:` and `videos:` clauses. Consequences worth knowing:
 
-- **It doubles the slot's TMDB traffic**, one extra request per film in the set, and the
+- **It doubles the job's TMDB traffic**, one extra request per film in the set, and the
   passes share this process's one outbound window (see the rate-limiter gotcha below), so the
-  slot takes roughly twice as long as the providers poll alone. Watch the deadman's grace
+  job takes roughly twice as long as the providers poll alone. Watch the deadman's grace
   period.
 - **The release-date poll cards nothing itself.** It writes `film_release_date_change` rows,
   and the next sweep's release-dates phase cards them — so a US digital date set after release
@@ -231,8 +245,8 @@ to create and no new environment variable, and `ingest_run.detail` carries `prov
   `first seen` of zero is every film looking undated. Look at the `release dates:` clause and
   the sweep's refresh before suspecting the gate.
 
-**`notify` is a new slot and must be added in the Coolify UI**, on the same terms as
-`providers` above and with `HEALTHCHECK_NOTIFY_URL` set in the same edit. Three things are
+**`notify` is a new slot and must be added in the Coolify UI**, with
+`HEALTHCHECK_NOTIFY_URL` set in the same edit. Three things are
 specific to it:
 
 - **Order matters.** It reads the events the daily chain publishes, so it has to run *after* that
@@ -404,17 +418,18 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   next one, so the **effective hold** runs up to a sweep period past the number configured (48h =
   one daily pass plus one skipped or shifted one; NEU-1372 measured a nominal 72h holding for
   ~94h). `validate_sweep_configuration` refuses the boot for that reason — in `pipeline_run` only,
-  not the API, so a bad value fails the **hourly task** (and its push deadman) within
-  the hour rather than taking the site down; its message names the ceiling and the lookback that
+  not the API, so a bad value in the worker's environment fails the **hourly job** (and its push
+  deadman) within the hour rather than taking the site down, and one in the API's alone fails the
+  next job Coolify starts there; its message names the ceiling and the lookback that
   would admit the value. Raising the window means raising `SWEEP_EVENT_LOOKBACK_DAYS` *first*, in
-  the same Coolify edit; both are seeded in `docker-compose.prod.yml`. `0` disables the hold and is
+  the same edit of each resource's environment; both are seeded in `docker-compose.prod.yml`. `0` disables the hold and is
   exempt. `SWEEP_CREDIT_DWELL_DAYS` rounds up the same way but is deliberately **not** guarded —
   the removal backfill can re-read what a mis-tuned dwell loses.
 - **The three `SWEEP_SANITY_*` refuse `0` (NEU-1370, ADR-0017 D-8).** `MAX_FILMS_PER_DAY=20`,
   `POSTHUMOUS_YEARS=2`, `MIN_AGE_YEARS=3`, all `ge=1` in `config.py` — unlike the two gates
   above, none has a coherent "off": a burst bar of 0 holds every attachment ever made, and a
-  zero-year date bar holds every credit of everyone TMDB has a date for. A `0` in the Coolify
-  UI therefore fails the **hourly task** at boot, not the site. Turning a check off is a code
+  zero-year date bar holds every credit of everyone TMDB has a date for. A `0` in the worker's
+  environment therefore fails the **hourly job** at boot, not the site. Turning a check off is a code
   change, deliberately.
 - **A held attachment is invisible on the feed but visible on `/admin/credit-holds`.** If a
   real beat is missing, check the open holds before reaching for the sweep logs: a

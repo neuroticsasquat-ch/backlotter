@@ -28,8 +28,13 @@ def test_every_row_has_a_timeout() -> None:
 
 def test_only_the_cut_over_rows_are_active() -> None:
     # Each row is set active by its cutover ticket (spec §4.16); until then Coolify still
-    # runs the job and Prefect starts none of it. Stage 1 moved the purge (NEU-2658).
-    assert [row.flow for row in DEPLOYMENTS if row.active] == ["backlotter-purge"]
+    # runs the job and Prefect starts none of it. Stage 1 moved the purge (NEU-2658), stage 2
+    # the hourly job and providers (NEU-2659).
+    assert [row.flow for row in DEPLOYMENTS if row.active] == [
+        "backlotter-hourly",
+        "backlotter-providers",
+        "backlotter-purge",
+    ]
 
 
 def test_every_runs_after_name_is_a_flow_in_the_table() -> None:

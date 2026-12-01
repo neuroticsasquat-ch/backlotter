@@ -367,7 +367,7 @@ async def _ledger_types(session: AsyncSession, *, film_id: UUID, region_code: st
     tell a genuinely new type from a new provider under an old one once `ON CONFLICT DO
     NOTHING` has folded the two together.
 
-    **What makes the read-then-write safe is the schedule, not a lock.** One Coolify slot runs
+    **What makes the read-then-write safe is the schedule, not a lock.** One scheduled job runs
     this poll, so in practice it is the table's only writer; nothing here enforces that, and two
     overlapping runs would each read `known_types` empty for one film and card it twice. The
     structural backstop the release-date path leans on does not reach this case either: those

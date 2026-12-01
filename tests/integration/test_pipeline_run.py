@@ -1,5 +1,5 @@
 """In-process ingestion orchestration (upmovies.pipeline_run): the shared stage runners and
-the sequential daily/hourly chains driven by the Coolify scheduled tasks."""
+the sequential daily/hourly chains driven by the scheduled jobs."""
 
 import asyncio
 import logging
@@ -1236,7 +1236,7 @@ async def test_run_providers_opens_its_own_run_kind_and_pings_its_own_deadman(se
 
 
 def test_main_runs_the_providers_arm(monkeypatch):
-    """`python -m upmovies.pipeline_run providers` — the fourth Coolify slot (D-27)."""
+    """`python -m upmovies.pipeline_run providers` — the providers job (D-27), on the worker."""
     settings = get_settings().model_copy(update=DEFAULT_ROUTING)
     monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
 

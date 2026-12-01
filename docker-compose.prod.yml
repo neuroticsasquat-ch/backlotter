@@ -76,8 +76,10 @@ services:
       # on purpose: Coolify seeds a `${VAR:-default}` once and then shadows the file, so a later
       # edit here would never reach prod.
       OTEL_RESOURCE_ATTRIBUTES: "service.name=upcoming-movies-backend,deployment.environment=production,service.version=${SOURCE_COMMIT:-unknown}"
-      # Uptime Kuma push URLs — the deadman for the Coolify scheduled tasks that run
-      # `python -m upmovies.pipeline_run daily|hourly|sweep` in this container. Optional —
+      # Uptime Kuma push URLs — the deadman for the scheduled jobs that run
+      # `python -m upmovies.pipeline_run daily|hourly|sweep`: Coolify starts daily and sweep in
+      # this container, and Prefect starts hourly on the worker (NEU-2659), where the worker's
+      # value is the one read. Optional —
       # unset makes the ping a no-op (the pipeline still runs). The sweep gets its own check
       # rather than riding the daily one: it runs on its own slot ~2h ahead of daily and is
       # not a stage in that chain, so a sweep that stopped running would leave the daily
@@ -85,9 +87,11 @@ services:
       HEALTHCHECK_DAILY_URL: "${HEALTHCHECK_DAILY_URL:-}"
       HEALTHCHECK_HOURLY_URL: "${HEALTHCHECK_HOURLY_URL:-}"
       HEALTHCHECK_SWEEP_URL: "${HEALTHCHECK_SWEEP_URL:-}"
-      # The D-27 watch-provider poll runs on a fourth slot and gets a fourth check, for the
+      # The D-27 watch-provider poll runs as a job of its own and gets a fourth check, for the
       # reason the sweep gets its own: it is not a stage in any other chain, so a poll that
       # stopped running would be invisible in every deadman that does exist (NEU-1374).
+      # Prefect starts it on the worker, not Coolify here (NEU-2659), so the worker's value is
+      # the one read.
       HEALTHCHECK_PROVIDERS_URL: "${HEALTHCHECK_PROVIDERS_URL:-}"
       HEALTHCHECK_NOTIFY_URL: "${HEALTHCHECK_NOTIFY_URL:-}"
       # The M7 digest sender runs `digest daily` and `digest weekly` on two slots, one per

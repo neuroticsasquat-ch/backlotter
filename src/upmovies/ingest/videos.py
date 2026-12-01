@@ -3,7 +3,7 @@ somebody is waiting on, and the `trailer` card a new one raises (D-35).
 
 **A phase of the providers run, not a run of its own.** `/movie/{id}/videos` reads half of
 `/movie/{id}/watch/providers`' working set in the same daily slot; giving videos its own
-`ingest_run.kind` would open a second run row about the same films, and a second Coolify slot
+`ingest_run.kind` would open a second run row about the same films, and a second scheduled job
 to forget to create. They stay separate passes rather than one loop because a TMDB outage on
 one endpoint must not cost the other its whole pass — the abort guards are per phase, the way
 the sweep's are.

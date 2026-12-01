@@ -3,8 +3,8 @@ tasks and report run status (for cron polling). The trigger returns immediately 
 run_id; the pipeline runs in an asyncio task that owns its own DB session and always
 finalizes the run, even on an unexpected crash.
 
-The stage runners themselves live in `upmovies.pipeline_run` (shared with the in-process
-Coolify scheduled tasks); these endpoints just create a run row and spawn one as a task."""
+The stage runners themselves live in `upmovies.pipeline_run` (shared with the scheduled
+jobs); these endpoints just create a run row and spawn one as a task."""
 
 import asyncio
 import logging
