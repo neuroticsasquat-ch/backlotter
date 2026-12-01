@@ -69,9 +69,9 @@ tenant.
 
 ### 3.1 What Coolify holds
 
-**Not read from `coolify-db` at writing**: the session's SSH query was refused. This table
-is assembled from the ops runbooks and ticket comments named beside it. The ticket that
-writes the deployments table reads `coolify-db` and corrects this section first (§4.9).
+**Read from `coolify-db` on 2026-12-01** by NEU-2654, which writes the deployments table
+(§4.9). Its output is in that ticket's comment. At writing (2026-11-30) this table was
+assembled from the ops runbooks and ticket comments, and its timeouts were unread.
 
 One application, `upcoming-movies-backend:main-m23utbof9z9l4jrm74k400io` (ops
 `monorepo-backlotter.md`, recorded 2026-11-08): build pack Compose,
@@ -83,23 +83,23 @@ It holds eight scheduled tasks:
 
 | Job | Cron (UTC) | Command (after `opentelemetry-instrument`) | Timeout | Kuma monitor, interval |
 | --- | --- | --- | --- | --- |
-| hourly | `0 * * * *` | `python -m upmovies.pipeline_run hourly` | unread | `backlotter/hourly`, 70 min |
-| providers | `0 4 * * *` | `… providers` | unread | `backlotter/providers`, 25 h |
-| sweep | `0 5 * * *` | `… sweep` | 36000 s | `backlotter/sweep`, 25 h |
-| purge | `0 7 * * *` | `… purge` | unread | a clone of notify's, 25 h |
-| daily | `0 9 * * *` | `… daily` | unread | `backlotter/daily`, 25 h |
-| notify | `0 10 * * *` | `… notify` | unread | `backlotter/notify`, 25 h |
-| digest daily | `30 10 * * *` | `… digest daily` | unread | `backlotter/digest-daily`, 25 h |
-| digest weekly | `30 10 * * 4` | `… digest weekly` | unread | `backlotter/digest-weekly`, 8 d |
+| hourly | `0 * * * *` | `python -m upmovies.pipeline_run hourly` | 1800 s | `backlotter/hourly`, 70 min |
+| providers | `0 4 * * *` | `… providers` | 1800 s | `backlotter/providers`, 25 h |
+| sweep | `0 5 * * *` | `… sweep` | 14400 s | `backlotter/sweep`, 25 h |
+| purge | `0 7 * * *` | `… purge` | 300 s | a clone of notify's, 25 h |
+| daily | `0 9 * * *` | `… daily` | 7200 s | `backlotter/daily`, 25 h |
+| notify | `0 10 * * *` | `… notify` | 1800 s | `backlotter/notify`, 25 h |
+| digest daily | `30 10 * * *` | `… digest daily` | 1800 s | `backlotter/digest-daily`, 25 h |
+| digest weekly | `30 10 * * 4` | `… digest weekly` | 1800 s | `backlotter/digest-weekly`, 8 d |
 
-- Seven rows are from ops `scheduled-task-telemetry.md` and `uptime-kuma-monitors.md`. The
-  purge row is from NEU-2601's manual-steps comment (2026-11-29). Ops' tables do not list
-  purge yet.
-- Seven commands were wrapped in `opentelemetry-instrument` on 2026-10-18. Whether purge's
-  is wrapped is unread.
+- Exactly eight tasks, all enabled. The crons and commands are as read; the Kuma column
+  is from ops `uptime-kuma-monitors.md`, and purge's monitor from NEU-2601's manual-steps
+  comment (2026-11-29). Ops' tables do not list purge yet.
+- All eight commands are wrapped in `opentelemetry-instrument`, purge's included.
 - **The v0.3.0 runbook and ADR-0003 say the sweep runs at `0 7 * * *`.** It runs at 05:00.
   The runbook's §2 step 4 is stale.
-- The sweep's `36000` timeout is Coolify's maximum and is load-bearing (runbook §2 step 4).
+- **The sweep's timeout is 14400 s, not the 36000 the v0.3.0 runbook set on 2026-08-11**
+  and called Coolify's maximum. The runbook's §2 step 4 is stale here too.
 
 ### 3.2 How a job reports
 
@@ -478,30 +478,29 @@ library. Pool `backlotter-jobs`, deployment name `scheduled`, cron in UTC.
 
 | Flow | Arguments (after `-m upmovies.pipeline_run`) | Cron | Timeout | Deadman variable | Runs after |
 | --- | --- | --- | --- | --- | --- |
-| `backlotter-hourly` | `hourly` | `0 * * * *` | as read | `HEALTHCHECK_HOURLY_URL` | — |
-| `backlotter-providers` | `providers` | `0 4 * * *` | as read | `HEALTHCHECK_PROVIDERS_URL` | — |
-| `backlotter-sweep` | `sweep` | `0 5 * * *` | 36000 s | `HEALTHCHECK_SWEEP_URL` | — |
-| `backlotter-purge` | `purge` | `0 7 * * *` | as read | `HEALTHCHECK_PURGE_URL` | — |
-| `backlotter-daily` | `daily` | `0 9 * * *` | as read | `HEALTHCHECK_DAILY_URL` | `backlotter-sweep` |
-| `backlotter-notify` | `notify` | `0 10 * * *` | as read | `HEALTHCHECK_NOTIFY_URL` | `backlotter-daily` |
-| `backlotter-digest-daily` | `digest daily` | `30 10 * * *` | as read | `HEALTHCHECK_DIGEST_DAILY_URL` | `backlotter-notify` |
-| `backlotter-digest-weekly` | `digest weekly` | `30 10 * * 4` | as read | `HEALTHCHECK_DIGEST_WEEKLY_URL` | `backlotter-notify` |
+| `backlotter-hourly` | `hourly` | `0 * * * *` | 1800 s | `HEALTHCHECK_HOURLY_URL` | — |
+| `backlotter-providers` | `providers` | `0 4 * * *` | 1800 s | `HEALTHCHECK_PROVIDERS_URL` | — |
+| `backlotter-sweep` | `sweep` | `0 5 * * *` | 14400 s | `HEALTHCHECK_SWEEP_URL` | — |
+| `backlotter-purge` | `purge` | `0 7 * * *` | 300 s | `HEALTHCHECK_PURGE_URL` | — |
+| `backlotter-daily` | `daily` | `0 9 * * *` | 7200 s | `HEALTHCHECK_DAILY_URL` | `backlotter-sweep` |
+| `backlotter-notify` | `notify` | `0 10 * * *` | 1800 s | `HEALTHCHECK_NOTIFY_URL` | `backlotter-daily` |
+| `backlotter-digest-daily` | `digest daily` | `30 10 * * *` | 1800 s | `HEALTHCHECK_DIGEST_DAILY_URL` | `backlotter-notify` |
+| `backlotter-digest-weekly` | `digest weekly` | `30 10 * * 4` | 1800 s | `HEALTHCHECK_DIGEST_WEEKLY_URL` | `backlotter-notify` |
 
 - Each row also has `active` (false until its cutover ticket) and `tolerance_minutes` (30).
 - A row carries `args`, a tuple, where tvbf's carries a module: backlotter has one module
   and eight argument lists.
-- **Timeouts are Coolify's values, read from `coolify-db` by the ticket that writes the
-  table**, with the query in ops `scheduled-task-telemetry.md` (*Read the current commands*)
-  widened to select `timeout`. The same read corrects §3.1: each cron, each command's
-  wrapper, and whether there are exactly eight tasks. A timeout covers the command, not the
-  wait before it. Tightening one is not in scope.
+- **Timeouts are Coolify's values, read from `coolify-db` by NEU-2654** on 2026-12-01, with
+  the query in ops `scheduled-task-telemetry.md` (*Read the current commands*) widened to
+  select `timeout`. The same read corrected §3.1. A timeout covers the command, not the
+  wait before it. Changing one is not in scope.
 - Providers follows nothing. Its release-date pass writes rows the sweep cards hours later,
   in the sweep's own last phases.
 - The hourly job follows nothing. It and the daily job's `feeds` stage overlap at 09:00
   today, and still do.
 - **This table is the one place in the repository a schedule is written.** `AGENTS.md`,
   `CLAUDE.md` and the README name a job and point here.
-- Tests assert: every active row has a timeout; every *Runs after* name is a flow in the
+- Tests assert: every row has a timeout; every *Runs after* name is a flow in the
   table; the *Runs after* graph has no cycle; every flow name starts with `backlotter-`;
   and **the weekly digest's cron weekday is the code default of `SLATE_WEEKDAY`**. That last
   test is in the app's suite, beside §4.7's. It closes the AGENTS.md gotcha that nothing can
@@ -530,7 +529,9 @@ and before its command.
 
 - *daily after sweep*: films the sweep admits are in the retrieval index before the link
   stage runs (ADR-0013). If the sweep overruns 09:00, the daily job now starts when it ends,
-  up to 09:45.
+  up to 09:45. With the sweep's 14400 s timeout (§3.1), a sweep that starts on time is
+  stopped at 09:00, so it overruns only by its kill grace or a late start: the order
+  matters most when the timeout is raised, which is NEU-2660's to weigh.
 - *notify after daily*: notify reads the events the daily job published.
 - *the digests after notify*: a digest mails the rows notify queued.
 
@@ -814,8 +815,10 @@ rollback is `BACKLOTTER_SCHEDULES_ACTIVE=false`, then re-enabling the Coolify ta
 
 ## 7. Open items (not blocking)
 
-- **Coolify's timeouts for seven jobs, and purge's wrapper, are unread** (§3.1). The table's
-  ticket reads them.
+- ~~**Coolify's timeouts for seven jobs, and purge's wrapper, are unread** (§3.1).~~ Read by
+  NEU-2654 on 2026-12-01. The sweep's is 14400 s, not 36000: whether four hours is enough
+  for a sweep with the cast tranche open is the sweep's cutover ticket's (NEU-2660) to
+  weigh, against the durations NEU-2655 records.
 - **The sweep's full duration** is not measured here: enumerate's first loop is about
   2.4 hours by the incident's rate. The wait's ticket records 30 days of durations (§4.10).
 - **The Coolify project's name** that holds `upcoming-movies-backend` is not recorded in the

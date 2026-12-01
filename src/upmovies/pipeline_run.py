@@ -745,6 +745,12 @@ async def _ping_up(url: str | None, started: float) -> None:
     await _ping(url, "up", "ok", duration_ms=round((time.monotonic() - started) * 1000))
 
 
+# The modes a scheduled job runs, in the order `_run_mode`'s usage error names them. Exported:
+# the Prefect deployments table names a mode in every row, and the app's suite checks each one
+# is here (`tests/unit/test_orchestration_deployments.py`, project spec §4.7). Not
+# `raise-test-error`, which no schedule runs: it is the runbook's proof of the crash path.
+MODES: tuple[str, ...] = ("daily", "hourly", "sweep", "providers", "notify", "digest", "purge")
+
 # The modes that reach no model and send no mail, and so are exempted from the LLM-routing and
 # mail guards in `main` — see the comment there. Membership is a property of what a mode *does*,
 # not of its schedule: `providers` joins the sweep because the D-27 poll is TMDB reads and
@@ -1023,11 +1029,8 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
     elif mode == "purge":
         job = run_purge(settings)
     else:
-        print(
-            f"unknown mode {mode!r}: expected 'daily', 'hourly', 'sweep', 'providers', 'notify', "
-            f"'digest' or 'purge'",
-            file=sys.stderr,
-        )
+        expected = ", ".join(repr(m) for m in MODES[:-1])
+        print(f"unknown mode {mode!r}: expected {expected} or {MODES[-1]!r}", file=sys.stderr)
         return 2
     # One span per scheduled task, current before `asyncio.run` so every task it starts
     # inherits it: the span `_finalize_failed` records a crashed stage on. A no-op unless the

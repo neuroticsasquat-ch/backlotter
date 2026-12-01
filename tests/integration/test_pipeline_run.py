@@ -988,11 +988,30 @@ def test_main_runs_the_sweep_on_an_unusable_mail_configuration(monkeypatch):
     assert pipeline_run.main(["sweep"]) == 0
 
 
-def test_main_rejects_an_unknown_mode(capsys):
+def test_main_rejects_an_unknown_mode_naming_every_exported_one(capsys):
     assert pipeline_run.main(["weekly"]) == 2
-    err = capsys.readouterr().err
-    assert "sweep" in err
-    assert "purge" in err
+    # The last line: logging's startup lines go to stderr too.
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        "unknown mode 'weekly': expected 'daily', 'hourly', 'sweep', 'providers', 'notify', "
+        "'digest' or 'purge'"
+    )
+
+
+@pytest.mark.parametrize("mode", pipeline_run.MODES)
+def test_every_exported_mode_has_an_arm(monkeypatch, mode):
+    """The deployments table is checked against `MODES` (NEU-2654), so a mode exported here
+    and not dispatched in `_run_mode` would be a usage error at its first scheduled run."""
+    settings = get_settings().model_copy(update=DEFAULT_ROUTING)
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+
+    async def ok(*args):
+        return True
+
+    for runner in ("daily", "hourly", "sweep", "providers", "notify", "digest", "purge"):
+        monkeypatch.setattr(f"upmovies.pipeline_run.run_{runner}", ok)
+    argv = [mode, "daily"] if mode == "digest" else [mode]
+
+    assert pipeline_run.main(argv) == 0
 
 
 async def test_sweep_stage_fails_the_run_when_the_credit_phase_aborted(session, monkeypatch):
