@@ -1,0 +1,124 @@
+# The Prefect worker resource (project spec §4.12, ADR-0031 decision 2): a Coolify Docker
+# Compose application of its own, `backlotter-worker`, beside the API's docker-compose.prod.yml,
+# so that its deploy can be gated without gating the API's for as long as the project lives.
+# It deploys on merge, with the API's watch paths, behind the deploy gate from its first day:
+# its Coolify pre-deployment command, `python -m upmovies.deploy_gate` with container
+# `backlotter-worker`, exits 1 while a job runs, so Coolify stops a deploy that would end one.
+# Every job also refuses to start when `app.alembic_version` is not the image's head (NEU-2656),
+# which covers a deploy the gate refused.
+#
+# The same `prod` image as the API, running a Prefect process worker on pool `backlotter-jobs`
+# instead of uvicorn (scripts/backlotter-worker.sh). No ports, no Traefik labels, and no
+# migrations: the API's start runs those. It reaches the shared server over the `coolify`
+# network ("Connect to Predefined Network" on in Coolify).
+services:
+  backlotter-worker:
+    build:
+      context: .
+      target: prod
+    command: ["tini", "-g", "--", "/app/scripts/backlotter-worker.sh", "backlotter-jobs"]
+    # Every variable docker-compose.prod.yml passes, with the same expression, plus the two
+    # Prefect ones; `tests/unit/test_worker_compose.py` fails the suite when the two files
+    # drift. The one difference is service.name in OTEL_RESOURCE_ATTRIBUTES. The API's
+    # SERVICE_FQDN_* routing variable is left out: it is Coolify's, for the API's domain, and
+    # this resource has none. What each variable is for is said beside it in the API's file.
+    #
+    # **The seeds below are not production's values.** Coolify reads a `${NAME:-seed}` once and
+    # then shadows the file, and SWEEP_ENABLED, the SWEEP_ADMIT_* tranches, MAIL_PROVIDER and
+    # every HEALTHCHECK_*_URL live only in the API's Coolify UI. This resource's environment is
+    # the API's, copied in Coolify's developer view, and a value changed later in one
+    # resource's UI must be changed in the other's (AGENTS.md, *The worker resource*).
+    environment:
+      DATABASE_URL: "${DATABASE_URL}"
+      ADMIN_TOKEN: "${ADMIN_TOKEN}"
+      TMDB_API_KEY: "${TMDB_API_KEY}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+      DEEPINFRA_API_KEY: "${DEEPINFRA_API_KEY}"
+      LINK_PROVIDER: "${LINK_PROVIDER:-deepinfra}"
+      LINK_MODEL: "${LINK_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
+      CLUSTER_PROVIDER: "${CLUSTER_PROVIDER:-deepinfra}"
+      CLUSTER_MODEL: "${CLUSTER_MODEL:-deepseek-ai/DeepSeek-V4-Pro}"
+      SOURCE_JUDGE_PROVIDER: "${SOURCE_JUDGE_PROVIDER:-deepinfra}"
+      SOURCE_JUDGE_MODEL: "${SOURCE_JUDGE_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
+      SUMMARY_PROVIDER: "${SUMMARY_PROVIDER:-deepinfra}"
+      SUMMARY_MODEL: "${SUMMARY_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
+      RESOLVE_PROVIDER: "${RESOLVE_PROVIDER:-deepinfra}"
+      RESOLVE_MODEL: "${RESOLVE_MODEL:-deepseek-ai/DeepSeek-V4-Pro}"
+      LINK_BATCH_SIZE: "${LINK_BATCH_SIZE:-10}"
+      LOG_LEVEL: "INFO"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-https://backlotter.com}"
+      API_BASE_URL: "${API_BASE_URL:-https://api.backlotter.com}"
+      TMDB_IMAGE_BASE: "${TMDB_IMAGE_BASE:-https://image.tmdb.org/t/p}"
+      COOKIE_DOMAIN: "${COOKIE_DOMAIN}"
+      COOKIE_SAMESITE: "lax"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+      # The instrumentation contract, as the API's, under the worker's own name: a job run
+      # here is a `pipeline_run <mode>` trace under service.name=backlotter-worker.
+      OTEL_RESOURCE_ATTRIBUTES: "service.name=backlotter-worker,deployment.environment=production,service.version=${SOURCE_COMMIT:-unknown}"
+      HEALTHCHECK_DAILY_URL: "${HEALTHCHECK_DAILY_URL:-}"
+      HEALTHCHECK_HOURLY_URL: "${HEALTHCHECK_HOURLY_URL:-}"
+      HEALTHCHECK_SWEEP_URL: "${HEALTHCHECK_SWEEP_URL:-}"
+      HEALTHCHECK_PROVIDERS_URL: "${HEALTHCHECK_PROVIDERS_URL:-}"
+      HEALTHCHECK_NOTIFY_URL: "${HEALTHCHECK_NOTIFY_URL:-}"
+      HEALTHCHECK_DIGEST_DAILY_URL: "${HEALTHCHECK_DIGEST_DAILY_URL:-}"
+      HEALTHCHECK_DIGEST_WEEKLY_URL: "${HEALTHCHECK_DIGEST_WEEKLY_URL:-}"
+      HEALTHCHECK_PURGE_URL: "${HEALTHCHECK_PURGE_URL:-}"
+      SLATE_WEEKDAY: "${SLATE_WEEKDAY:-thursday}"
+      LINK_RETRIEVAL_THRESHOLD: "${LINK_RETRIEVAL_THRESHOLD:-0.5}"
+      LINK_RETRIEVAL_MAX_CANDIDATES: "${LINK_RETRIEVAL_MAX_CANDIDATES:-47}"
+      LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE: "${LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE:-0.10}"
+      LINK_RETRIEVAL_HEALTH_MIN_STORIES: "${LINK_RETRIEVAL_HEALTH_MIN_STORIES:-50}"
+      LINK_RETRIEVAL_SATURATION_WARN_RATE: "${LINK_RETRIEVAL_SATURATION_WARN_RATE:-0.05}"
+      PROVIDER_POLL_MIN_AGE_DAYS: "${PROVIDER_POLL_MIN_AGE_DAYS:-14}"
+      PROVIDER_POLL_MAX_AGE_DAYS: "${PROVIDER_POLL_MAX_AGE_DAYS:-365}"
+      SWEEP_DORMANCY_DAYS: "${SWEEP_DORMANCY_DAYS:-365}"
+      SWEEP_DORMANT_REFRESH_DAYS: "${SWEEP_DORMANT_REFRESH_DAYS:-30}"
+      SWEEP_CREDIT_DWELL_DAYS: "${SWEEP_CREDIT_DWELL_DAYS:-3}"
+      SWEEP_EVENT_LOOKBACK_DAYS: "${SWEEP_EVENT_LOOKBACK_DAYS:-7}"
+      SWEEP_CREDIT_QUARANTINE_HOURS: "${SWEEP_CREDIT_QUARANTINE_HOURS:-72}"
+      SWEEP_ENUMERATE_REUSE_HOURS: "${SWEEP_ENUMERATE_REUSE_HOURS:-12}"
+      SWEEP_ENUMERATE_REWALK_DAYS: "${SWEEP_ENUMERATE_REWALK_DAYS:-7}"
+      SWEEP_EXPORT_DIFF_ENABLED: "${SWEEP_EXPORT_DIFF_ENABLED:-true}"
+      SWEEP_STORY_CONFIRM_DAYS: "${SWEEP_STORY_CONFIRM_DAYS:-14}"
+      SWEEP_SANITY_MAX_FILMS_PER_DAY: "${SWEEP_SANITY_MAX_FILMS_PER_DAY:-20}"
+      SWEEP_SANITY_POSTHUMOUS_YEARS: "${SWEEP_SANITY_POSTHUMOUS_YEARS:-2}"
+      SWEEP_SANITY_MIN_AGE_YEARS: "${SWEEP_SANITY_MIN_AGE_YEARS:-3}"
+      MAIL_PROVIDER: "${MAIL_PROVIDER:-noop}"
+      MAIL_FROM: "${MAIL_FROM:-}"
+      MAIL_REPLY_TO: "${MAIL_REPLY_TO:-}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      PRODUCT_NAME: "${PRODUCT_NAME:-Backlotter}"
+      VERIFY_TOKEN_TTL_HOURS: "${VERIFY_TOKEN_TTL_HOURS:-24}"
+      RESET_TOKEN_TTL_HOURS: "${RESET_TOKEN_TTL_HOURS:-1}"
+      EMAIL_CHANGE_TOKEN_TTL_HOURS: "${EMAIL_CHANGE_TOKEN_TTL_HOURS:-1}"
+      ACCOUNT_DELETION_GRACE_DAYS: "${ACCOUNT_DELETION_GRACE_DAYS:-14}"
+      TURNSTILE_SECRET: "${TURNSTILE_SECRET:-}"
+      SIGNUP_OPEN: "${SIGNUP_OPEN:-true}"
+      RATE_LIMIT_ENABLED: "${RATE_LIMIT_ENABLED:-true}"
+      RATE_LIMIT_PUBLIC_ENABLED: "${RATE_LIMIT_PUBLIC_ENABLED:-false}"
+      RATE_LIMIT_SIGNUP: "${RATE_LIMIT_SIGNUP:-5/0.083}"
+      RATE_LIMIT_LOGIN: "${RATE_LIMIT_LOGIN:-20/1.33}"
+      RATE_LIMIT_AUTH_REQUEST: "${RATE_LIMIT_AUTH_REQUEST:-5/0.083}"
+      RATE_LIMIT_IMPORT: "${RATE_LIMIT_IMPORT:-6/0.1}"
+      RATE_LIMIT_PUBLIC: "${RATE_LIMIT_PUBLIC:-240/120}"
+      RATE_LIMIT_ICS: "${RATE_LIMIT_ICS:-30/30}"
+      RATE_LIMIT_DIGEST_UNSUBSCRIBE: "${RATE_LIMIT_DIGEST_UNSUBSCRIBE:-300/300}"
+      RATE_LIMIT_EXPORT: "${RATE_LIMIT_EXPORT:-3/0.2}"
+      SSR_ORIGIN_SECRET: "${SSR_ORIGIN_SECRET:-}"
+      GIT_SHA: "${SOURCE_COMMIT:-unknown}"
+      # The shared server (ops docs/runbooks/prefect-server.md): http://prefect-server:4200/api,
+      # and its credential as `prefect:<password>`, the password from the vault item
+      # `prefect-server`. The password alone gets a 401. PREFECT_API_KEY is never set: the
+      # server authenticates with the auth string alone.
+      PREFECT_API_URL: "${PREFECT_API_URL}"
+      PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING}"
+    # The worker's own endpoint (`--with-healthcheck`), with the image's Python: the image has
+    # no curl. The start period covers the script's 60 s wait for the server, the version guard
+    # and the register before the worker listens.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/health', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 120s
