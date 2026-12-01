@@ -64,7 +64,7 @@ def _ceiling_hours(lookback_hours: int) -> int:
 
 def validate_sweep_configuration(settings: Settings) -> None:
     """Assert the sweep's holds fit inside the window the held rows are re-read from, and that
-    its credits snapshots cannot outlive a day.
+    its credits-snapshot resume window cannot reach into the next day's run.
 
     Collects every fault before raising, for the reason `validate_mail_configuration` does: a
     deploy that mis-set two of them should learn about both from one failed boot.
@@ -102,14 +102,17 @@ def validate_sweep_configuration(settings: Settings) -> None:
                 f"SWEEP_EVENT_LOOKBACK_DAYS to {minimum_lookback_days}."
             )
     reuse_hours = settings.sweep_enumerate_reuse_hours
-    # A snapshot reused across days would stop the sweep walking the seed set: at 24 hours
-    # tomorrow's 05:00 run reuses today's answers, and ADR-0013's daily discovery cadence
-    # quietly becomes "whenever a snapshot happens to age out" (NEU-2651, spec §4.4).
+    # The resume window applies to the people whose walk day it is (NEU-2651, spec §4.4). A
+    # window of a day or more reaches across into the next daily run, which would reuse those
+    # people's snapshots on their walk day and push them a whole re-walk cycle later: the
+    # staggered weekly walk of ADR-0013's 2026-12-01 amendment quietly becomes fortnightly
+    # for whoever was asked yesterday (NEU-2704).
     if not 0 <= reuse_hours < HOURS_PER_DAY:
         problems.append(
             f"SWEEP_ENUMERATE_REUSE_HOURS is {reuse_hours}, but it must be at least 0 and "
             f"under {HOURS_PER_DAY}: at a day or more the next daily sweep would reuse this "
-            f"one's credits snapshots and stop walking the seed set. Set 0 to turn reuse off."
+            f"one's credits snapshots for the people due a walk, and skip their weekly walk "
+            f"(ADR-0013, amended 2026-12-01). Set 0 to turn resume off."
         )
     if problems:
         raise SweepConfigurationError(

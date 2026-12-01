@@ -55,6 +55,16 @@ end of the rolling window and its beat is simply gone. A steady `0 new, 0 cleare
 is the healthy state; `expired` rising without `new` rising is the shape of a threshold set
 too tight.
 
+The export clause (NEU-2704) reports the diff of TMDB's daily movie export beside the
+enumerate clause it feeds: which day's file, how many ids it held, how many were new, how many
+of those cost a request, and what they reached and admitted, then the catalog films whose id
+left the file and how many of those TMDB confirmed **missing** with a 404. It is the half of the
+enumerate request bill the `(N reused)` clause does not show, so the run's whole enumerate cost
+reads off this line: seeds less reused, plus candidates less already known, plus the export's
+fetched and left-the-export counts.
+A diff that failed says so and why, because the run otherwise looks healthy: the walk still
+finds films, only later.
+
 There is no watchlist clause any more (M8, ADR-0018, EF-14): the sweep's derivation phase is
 gone with the tables it wrote to, because every surface reads the follow graph directly
 and has nothing to maintain between passes.
@@ -80,7 +90,7 @@ from upmovies.ingest.sweep.collection_events import CollectionEventResult
 from upmovies.ingest.sweep.company_events import CompanyEventResult
 from upmovies.ingest.sweep.confirm_events import ConfirmEventResult
 from upmovies.ingest.sweep.credit_events import CreditDetachmentResult, CreditEventResult
-from upmovies.ingest.sweep.enumerate_phase import EnumerateResult
+from upmovies.ingest.sweep.enumerate_phase import EnumerateResult, ExportDiffResult
 from upmovies.ingest.sweep.field_events import FieldEventResult
 from upmovies.ingest.sweep.refresh_phase import RefreshResult
 from upmovies.ingest.sweep.release_events import ReleaseEventResult
@@ -140,6 +150,20 @@ def _format_attachment_detail(histogram: Counter[int]) -> str:
     return f"seed attachments: {buckets}"
 
 
+def _format_export_detail(exported: ExportDiffResult | None) -> str:
+    """The `export <day>: …` clause: the diff's counts, why there was none, or that it is off."""
+    if exported is None:
+        return "export: off"
+    if exported.error is not None:
+        return f"export: failed ({exported.error})"
+    return (
+        f"export {exported.day}: {exported.ids_read} ids, {exported.new} new "
+        f"({exported.video} video), {exported.fetched} fetched, {exported.reached} reached, "
+        f"{exported.admitted} admitted, {exported.left_export} left the export "
+        f"({exported.missing} missing)"
+    )
+
+
 def sweep_detail(
     enumerated: EnumerateResult,
     refreshed: RefreshResult,
@@ -155,13 +179,15 @@ def sweep_detail(
     # Only when non-zero, so an ordinary run's line is unchanged and a resumed one reads as
     # what it is on `/admin/runs` (NEU-2651).
     reused = f" ({enumerated.people_reused} reused)" if enumerated.people_reused else ""
+    export_failures = enumerated.export.failures if enumerated.export else 0
     parts = [
         f"enumerate: {enumerated.seed_people} seeds{reused} "
         f"({enumerated.person_missing} missing), "
         f"{enumerated.candidates_found} candidates, "
         f"{enumerated.admitted} admitted, "
         f"{format_skip_detail(enumerated.skip_counts)}, "
-        f"{enumerated.person_failures + enumerated.candidate_failures} failed",
+        f"{enumerated.person_failures + enumerated.candidate_failures + export_failures} "
+        "failed",
         f"refresh: {refreshed.refreshed}/{refreshed.selected} refreshed "
         f"({refreshed.dormant_selected} dormant), {refreshed.missing} missing, "
         f"{refreshed.failures} failed",
@@ -199,6 +225,9 @@ def sweep_detail(
     roles = _format_role_detail(enumerated.role_histogram)
     if roles:
         parts.insert(1, roles)
+    # Inserted last, so it lands at index 1, straight after the enumerate clause and ahead of
+    # `roles`: the diff is half of enumerate, and its clause reads next to it.
+    parts.insert(1, _format_export_detail(enumerated.export))
     if enumerated.aborted:
         parts.append(f"enumerate aborted: {enumerated.abort_error}")
     if refreshed.aborted:

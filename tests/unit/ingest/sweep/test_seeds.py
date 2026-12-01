@@ -6,9 +6,10 @@ that runs.
 
 import pytest
 
-from tests.fixtures.tmdb import make_credit_entry, make_person_movie_credits
+from tests.fixtures.tmdb import make_credit_entry, make_details, make_person_movie_credits
 from upmovies.ingest.sweep import seed_attachments, tally_attachments
-from upmovies.ingest.tmdb.schemas import TMDBPersonMovieCredits
+from upmovies.ingest.sweep.seeds import film_attachments
+from upmovies.ingest.tmdb.schemas import TMDBMovieDetails, TMDBPersonMovieCredits
 
 
 def _credits(person_id: int, **kwargs) -> TMDBPersonMovieCredits:
@@ -151,3 +152,66 @@ def test_a_followed_person_still_reaches_no_dated_film():
     )
 
     assert seed_attachments(7, credits, followed=True) == []
+
+
+# --- a film's own credits, for the export diff (NEU-2704) -------------------------------
+
+
+def _film(cast=(), crew=()) -> TMDBMovieDetails:
+    return TMDBMovieDetails.model_validate(
+        make_details(
+            500,
+            release_date="",
+            credits={
+                "cast": [
+                    {"id": pid, "name": f"P{pid}", "credit_id": f"c{pid}", "order": order}
+                    for pid, order in cast
+                ],
+                "crew": [
+                    {"id": pid, "name": f"P{pid}", "credit_id": f"w{pid}", "job": job}
+                    for pid, job in crew
+                ],
+            },
+        )
+    )
+
+
+def test_film_attachments_reach_enumerated_people_at_their_role_on_this_film():
+    film = _film(cast=[(1, 0), (2, 7), (3, 0)], crew=[(4, "Director"), (5, "Screenplay")])
+
+    found = film_attachments(film, enumerated={1, 2, 4, 5}, followed=set())
+
+    assert {(a.person_id, a.role) for a in found} == {(1, "cast"), (4, "director"), (5, "writer")}
+    assert {a.tmdb_id for a in found} == {500}
+
+
+def test_film_attachments_give_a_followed_person_their_non_seed_credits():
+    film = _film(cast=[(2, 7)], crew=[(6, "Editor"), (7, "Editor")])
+
+    found = film_attachments(film, enumerated={2, 6, 7}, followed={2, 6})
+
+    assert {(a.person_id, a.role) for a in found} == {(2, "followed"), (6, "followed")}
+
+
+def test_film_attachments_match_the_walk_so_both_paths_tally_alike():
+    """Person 1 directs film 500: the walk reads it off their filmography, the diff off the
+    film's credits, and the tally the judge sees is the same."""
+    walked = seed_attachments(
+        1,
+        TMDBPersonMovieCredits.model_validate(
+            make_person_movie_credits(1, crew=[make_credit_entry(500, job="Director")])
+        ),
+    )
+    diffed = film_attachments(_film(crew=[(1, "Director")]), enumerated={1}, followed=set())
+
+    walk_tally, diff_tally = tally_attachments(walked)[500], tally_attachments(diffed)[500]
+    assert (walk_tally.seed_person_ids, walk_tally.roles) == (
+        diff_tally.seed_person_ids,
+        diff_tally.roles,
+    )
+
+
+def test_a_film_with_no_credits_block_reaches_nobody():
+    film = TMDBMovieDetails.model_validate(make_details(500))
+
+    assert film_attachments(film, enumerated={1}, followed={1}) == []

@@ -141,14 +141,26 @@ class Settings(BaseSettings):
         default=72, ge=0, alias="SWEEP_CREDIT_QUARANTINE_HOURS"
     )
 
-    # How long the enumerate phase reuses a seed person's credits snapshot instead of asking
-    # TMDB again (spec §4.4, NEU-2651). What makes a sweep that died partway resumable: a rerun
-    # inside the window reuses everyone the dead run reached and fetches only the rest. Must
-    # stay under a day, which `validate_sweep_configuration` enforces: at 24 tomorrow's sweep
-    # would reuse today's snapshots and stop walking the seed set (ADR-0013). `0` turns reuse
-    # off; snapshots are still written. No `ge=0` here, so that the boot check owns both
-    # bounds and names the setting in one message.
+    # How long the enumerate phase reuses a credits snapshot of a person who is on their walk
+    # day (spec §4.4, NEU-2651). What makes a sweep that died partway resumable: a rerun inside
+    # the window reuses everyone the dead run reached and fetches only the rest. Must stay under
+    # a day, which `validate_sweep_configuration` enforces: at 24 the next day's sweep would
+    # reuse this one's answers for the people whose walk day it is, and the staggered weekly
+    # walk would skip them (ADR-0013 as amended 2026-12-01). `0` turns resume off; snapshots
+    # are still written, and the weekly walk still reads them. No `ge=0` here, so that the boot
+    # check owns both bounds and names the setting in one message.
     sweep_enumerate_reuse_hours: int = Field(default=12, alias="SWEEP_ENUMERATE_REUSE_HOURS")
+    # How often the enumerate phase asks TMDB again for one person's credits, in days
+    # (ADR-0013 as amended 2026-12-01, NEU-2704). Each person has a walk day in the cycle, so a
+    # seventh of the enumerated set comes due each day; a person with no snapshot, a new seed
+    # or a new follow, is walked the day they appear. Not a longer reuse window: that one is a
+    # resume mechanism with its own bound. `1` is the daily walk of every person.
+    sweep_enumerate_rewalk_days: int = Field(default=7, ge=1, alias="SWEEP_ENUMERATE_REWALK_DAYS")
+    # Whether the enumerate phase diffs TMDB's daily movie export for new films and for
+    # catalog films that left it (NEU-2704). Off, the sweep finds a new film only when the
+    # weekly walk reaches one of its people, up to `SWEEP_ENUMERATE_REWALK_DAYS` later. The
+    # kill switch for the one dependency the sweep has outside the TMDB API.
+    sweep_export_diff_enabled: bool = Field(default=True, alias="SWEEP_EXPORT_DIFF_ENABLED")
 
     # How far back the Tier-A short-circuit will look to pair a trade story with a credit
     # attachment (ADR-0017, D-5; NEU-1371). Read from both ends: the cluster stage publishes a

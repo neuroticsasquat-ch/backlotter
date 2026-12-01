@@ -426,11 +426,13 @@ _Avoid_: year parenthetical (only true of the film page), title suffix, byline.
 
 **Sweep**:
 The scheduled pass that discovers and maintains films TMDB's dated `/discover/movie` roster
-cannot reach. It runs as its own `ingest_run.kind` on its own schedule slot, roughly two hours
-ahead of the daily pipeline — deliberately *not* a stage in it, because the daily chain is
+cannot reach. It runs as its own `ingest_run.kind` on its own schedule slot, 07:30 UTC, ahead
+of the daily pipeline — deliberately *not* a stage in it, because the daily chain is
 fail-fast and a ~45-minute TMDB pass would take feeds, link and synthesize down with it. It has
-**four** phases and needs all of them: **enumerate** (walk seed people's credits for undated
-candidates), **refresh** (re-fetch every active film discover did not touch), **events** (card
+**four** phases and needs all of them: **enumerate** (find candidates two ways: walk seed
+people's credits for undated films, on a staggered weekly cadence, and diff TMDB's daily movie
+export for the films it created since the day before; ADR-0013 as amended 2026-12-01),
+**refresh** (re-fetch every active film discover did not touch), **events** (card
 the field changes refreshing produced), and **credits** (card the attachments it produced).
 Dropping the refresh phase is the project's quietest failure mode — undated films sit outside
 the discover window, so without it they are never re-read, never upserted, and no
@@ -473,14 +475,19 @@ _Avoid_: tracked person, watched person, followed talent.
 
 **Credits snapshot**:
 What the **enumerate** phase keeps of one seed person's filmography: the undated credits TMDB
-returned for them, and when it was asked. It is what makes the phase resumable. A sweep reuses a
-snapshot that is still *fresh* and asks TMDB only for the people who have none, so a run ended
-partway through loses the minutes since its last request, not the hours before it. Freshness is
-shorter than a day on purpose: tomorrow's sweep finds every snapshot stale and walks the whole
-seed set again, which is the discovery cadence ADR-0013 chose. A snapshot belongs to the person,
-not to a run, and no run adopts another's.
-_Avoid_: cache (it exists to survive a dead run, not to save requests), checkpoint (that implies
-one run's position), credit history (that's the ledger of a film's credits over time).
+returned for them, and when it was asked. It serves two purposes. It makes the phase
+resumable: a rerun inside `SWEEP_ENUMERATE_REUSE_HOURS` (under a day) reuses everyone the dead
+run asked, so a run ended partway through loses the minutes since its last request, not the
+hours before it. And it is the **staggered weekly walk**'s record of when each person was last
+asked (NEU-2704). Every person has a walk day in a `SWEEP_ENUMERATE_REWALK_DAYS` cycle (7),
+spread so a seventh of the people come due each day. A person is asked again on their walk
+day, or once their snapshot is older than the whole cycle; a person with no snapshot, a new
+seed or a new follow, is asked the day they appear. Every other day their snapshot stands in
+for them, so the day's candidates are still reached through everyone. A snapshot belongs to
+the person, not to a run, and no run adopts another's.
+_Avoid_: cache (it is the weekly walk's answer of record, not a speed-up a stale read could
+skip), checkpoint (that implies one run's position), credit history (that's the ledger of a
+film's credits over time).
 
 **Tranche**:
 One admission flag per way a candidate can be reached — `SWEEP_ADMIT_DIRECTORS`,

@@ -73,6 +73,7 @@ from upmovies.ingest.sweep.credit_events import (
     sanity_holds as sanity_holds,
 )
 from upmovies.ingest.sweep.enumerate_phase import EnumerateResult as EnumerateResult
+from upmovies.ingest.sweep.enumerate_phase import ExportDiffResult as ExportDiffResult
 from upmovies.ingest.sweep.enumerate_phase import run_sweep_enumerate as run_sweep_enumerate
 from upmovies.ingest.sweep.field_events import CatalogFieldEvent as CatalogFieldEvent
 from upmovies.ingest.sweep.field_events import FieldEventResult as FieldEventResult

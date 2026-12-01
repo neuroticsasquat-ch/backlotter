@@ -43,7 +43,7 @@ exits non-zero, so the gate fails closed.
   and posts the failure to `#alerts`. That post is the prompt to **redeploy by hand** once the run
   ends; the next merge outside a run also carries the change.
 - A backend merge during a run does not deploy: the hourly job's few minutes each hour, providers
-  from 04:00 UTC, the sweep from 05:00 to about 08:00 UTC.
+  from 04:00 UTC, the sweep from 07:30 to about 09:00 UTC (05:00 to about 08:00 until NEU-2704).
 - A run that died without finalizing refuses deploys until its heartbeat is `INGEST_STALE_RUN_MINUTES` (30) old, and
   the instant between two stages of `daily` has no live row. Both gaps are accepted (ADR-0031).
 - Coolify runs the command **in the running container**, so an image that carries a changed gate
@@ -90,7 +90,7 @@ process with its own Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582):
 | Mode | Cadence | What it does |
 |---|---|---|
 | `hourly` | hourly | the light feeds pass (`per_film=false`) |
-| `sweep` | daily, ~2h ahead of `daily` | the undated-film sweep (ADR-0013) |
+| `sweep` | daily at 07:30 UTC, ahead of `daily` and after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
 | `daily` | daily | tmdb → feeds(per-film) → link → synthesize, fail-fast |
 | `providers` | daily, next to the sweep | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
 | `notify` | daily, **after** `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
@@ -100,15 +100,29 @@ process with its own Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582):
 
 **A sweep that died partway is rerun by hand, and resumes** (NEU-2651, spec §4.4). Nothing
 reruns it: start one with `python -m upmovies.pipeline_run sweep` in the running container (as
-in step 3 above), or let the next 05:00 run take it. The enumerate phase saves each seed
+in step 3 above), or let the next 07:30 run take it. The enumerate phase saves each seed
 person's credits as it fetches them (`ingest.sweep_credits_snapshot`), so a rerun inside
 `SWEEP_ENUMERATE_REUSE_HOURS` (default `12`) reuses everyone the dead run reached and asks TMDB
-only for the rest; its detail line on `/admin/runs` reads `enumerate: N seeds (M reused)`. The
-judge loop refetches every candidate the dead run did not admit, so the two runs' counters
-differ: films it did admit count as `already_known`. The window is refused at boot unless it
-is at least `0` and under `24`: at a day, tomorrow's sweep would reuse today's snapshots and
-stop walking the seed set (ADR-0013). `0` turns reuse off and still writes snapshots. Seeded
-in `docker-compose.prod.yml`, so a retune is a Coolify edit, per the gotcha below.
+only for the rest. The judge loop refetches every candidate the dead run did not admit, so the
+two runs' counters differ: films it did admit count as `already_known`. The window is refused
+at boot unless it is at least `0` and under `24`: at a day, the next day's sweep would reuse
+this one's answers for the people due a walk and skip their weekly walk (ADR-0013, amended
+2026-12-01). `0` turns resume off and still writes snapshots.
+
+**The person walk is weekly, staggered** (NEU-2704). Each person is asked on their own day of a
+`SWEEP_ENUMERATE_REWALK_DAYS` (default `7`) cycle, about a seventh of the people a day, plus
+anyone with no snapshot (a new seed or a new follow); everyone else is read from their
+snapshot. So the detail line's `enumerate: N seeds (M reused)` shows most of the set reused on
+every run, and `N - M` is the walk's request count. `1` restores the daily walk of everyone.
+**New films come from TMDB's daily movie export** instead: the detail line's `export <day>:`
+clause reports the ids read, how many were new, fetched, reached and admitted, and the catalog
+films whose id left the file and how many a 404 confirmed missing. A diff that fails (a file
+not published within two days, a truncated one, or one under the plausibility floors) reads
+`export: failed (<why>)`, writes nothing, and leaves the walk running.
+`SWEEP_EXPORT_DIFF_ENABLED=false` switches it off. The file is published at about 07:17 UTC,
+which is why the sweep runs at 07:30, not 05:00: earlier, the diff reads yesterday's file and
+new films arrive a day late. All three are seeded in `docker-compose.prod.yml`, so a retune is a
+Coolify edit, per the gotcha below.
 
 **`providers` is a new slot and must be added in the Coolify UI** — nothing in the repo creates
 it, so merging this leaves the poll never running, with no failing check to say so. Put it beside
@@ -304,7 +318,7 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
 
 - **`db:refresh` silently reverts migrations.** Restores catalog/news/ingest from prod but leaves `app` alone. Alembic version lives in `app`, so `alembic current` still reads head while tables are gone. Re-apply with `alembic stamp <prod's rev> && task migrate`.
 - **Coolify shadows compose fallbacks:** a `${NAME:-default}` in compose is a seed, not a runtime default. After first deploy, Coolify stores the value and edits to the fallback are silent no-ops in prod. Change the value in the Coolify UI and restart.
-- **Deploy checklist for tuned constants** (T, K, dormancy, `SWEEP_CREDIT_QUARANTINE_HOURS`, `SWEEP_STORY_CONFIRM_DAYS`, the three `SWEEP_SANITY_*`, `SWEEP_ENUMERATE_REUSE_HOURS`, `PROVIDER_POLL_MAX_AGE_DAYS`, etc.): change code default → change `docker-compose.prod.yml` → edit Coolify UI → verify with `printenv` on the running container.
+- **Deploy checklist for tuned constants** (T, K, dormancy, `SWEEP_CREDIT_QUARANTINE_HOURS`, `SWEEP_STORY_CONFIRM_DAYS`, the three `SWEEP_SANITY_*`, `SWEEP_ENUMERATE_REUSE_HOURS`, `SWEEP_ENUMERATE_REWALK_DAYS`, `PROVIDER_POLL_MAX_AGE_DAYS`, etc.): change code default → change `docker-compose.prod.yml` → edit Coolify UI → verify with `printenv` on the running container.
 - **`PROVIDER_POLL_MAX_AGE_DAYS` is two things at once** (D-46, NEU-1417): the provider/video poll's age ceiling **and** the alert window's width, so it sets how long a follow keeps covering a film after release. It went 200 → 365 in code; until the Coolify value is flipped to match, prod runs the 200-day window and indirect followers miss late streaming debuts.
 - **`SWEEP_CREDIT_QUARANTINE_HOURS` must stay at least 48h under `SWEEP_EVENT_LOOKBACK_DAYS`
   (NEU-1368, NEU-1401, ADR-0017 D-3).** In hours: 72 against a **120h ceiling** (7 days = 168,

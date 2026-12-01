@@ -103,3 +103,40 @@ The cost is speed for that 14.6%. A late attachment to an established seed's fil
 within 7 days, not the next morning: about 3.4 films a day, and accepted. Everything else is
 found as fast as today, provided the export diff runs after TMDB publishes the day's file (about
 07:17 UTC). At the 05:00 slot, new films arrive a day later.
+
+### As built (NEU-2704)
+
+The amendment shipped as written, with these specifics and differences:
+
+- **The stagger is a walk day per person**: the days on which `(today − person_id) mod
+  SWEEP_ENUMERATE_REWALK_DAYS` is 0 (default 7). On their walk day a person's snapshot is
+  reused only inside the resume window (`SWEEP_ENUMERATE_REUSE_HOURS`), so a rerun of a dead
+  run still resumes. On any other day it is reused until it is a whole cycle old, which is
+  also what walks a person the day after a failed walk-day run. The prune removes only
+  snapshots older than the cycle. `1` is the daily walk.
+- **The sweep moved to 07:30 UTC** rather than a separate slot for the diff, keeping one job
+  and one run row. The diff runs inside the enumerate phase after the person walk, so it
+  downloads the file about 20 minutes after the run starts, and before the walk's candidates
+  are judged, so an abort in that loop does not cost it.
+- **The diff compares the latest published file with the one published before it**, and keeps
+  no cursor between runs. A day the diff fails, or a day TMDB publishes late enough that the
+  next diff starts from a later file, leaves that day's new films to the weekly walk, which
+  finds any a seed person reaches within the cycle. A file published after the diff runs
+  means the run walks back and diffs the previous pair again: about 700 requests, the films
+  it admitted the day before costing none.
+- **A walked candidate's own credits join its tally.** The judge's `/movie/{id}` fetch carries
+  the film's credits, and they are folded into the walk's tally before the bar is applied. A
+  snapshot older than the film cannot name it, so without this a film created yesterday would
+  be counted only through the people walked today, and judged on fewer corroborators and
+  weaker roles than the export diff would give it.
+- **Floors and a ceiling.** Each file must hold at least 1,000,000 ids (1,280,874 on
+  2026-11-30) and at least 95% of the other file's count. A diff of more than 5,000 new ids
+  (the measured week ran 614–892) is refused rather than spent. A refused, truncated or
+  unpublished diff writes nothing, tombstones nothing, and is reported on the run's detail
+  line; the walk runs regardless. `SWEEP_EXPORT_DIFF_ENABLED` switches the diff off.
+- **What a new id costs.** `video` entries, ids already in the catalog, and ids the walk
+  already reached cost no request. The rest are fetched with the sweep's existing
+  `/movie/{id}` call, which appends `credits` along with the release dates and alternative
+  titles admission writes: still one request per film.
+- **Disappeared ids.** Only catalog films not already tombstoned are asked about; a tombstoned
+  film keeps the refresh phase's dormant re-check cadence (NEU-1124).
