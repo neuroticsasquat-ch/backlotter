@@ -72,3 +72,34 @@ adds a second admission rule beside it: a follow is a user saying this person is
 request, which is the relevance prior this ADR chose people for in the first place. The set is
 small (people followed that widely, one request each) and bounded by the follow graph rather than
 by dormancy.
+
+## Amendment (2026-12-01, NEU-2703; to be built by NEU-2704)
+
+New films are found from **TMDB's daily movie export**, not only through the person walk. The
+daily walk over every enumerated person becomes a staggered weekly one, plus a same-day walk of
+each new seed and new follow.
+
+The decision above stands: discovery is still entity-scoped, and `/movie/changes` is still
+rejected. The export is a different signal. It is a static file listing every non-adult film
+id, it costs no API request, and the ids in today's file that were not in yesterday's are the
+films TMDB **created** that day. That is about 700 a day (median of 7 diffs, 2026-11-24 to
+11-30), not the edit rate over the whole back catalog that sank the changes feed. Each new id
+costs one `/movie/{id}?append_to_response=credits`, judged by the same admission bar.
+
+What changed is the measurement. Over 44 sweep runs (2026-10-01 to 2026-11-13, 1,024
+admissions), 51.9% of admissions were films created on TMDB 0–1 days before. 33.6% were reached
+only by people who had joined the seed set in the 2 days before. 13.7% were late attachments to
+an established seed's film, and 0.9% were reached through a followed person. Walking all
+~30,000 people daily, about 30,000 requests a day, was paying mostly for those last 14.6%.
+The measurements are in `docs/specs/NEU-2703-movie-export-diff-spike.md`.
+
+The daily walk's place is taken by a per-person re-walk interval of about 7 days, staggered so
+that a seventh of the people come due each day. It reads the sweep's credits snapshots (ADR-0031
+decision 9) for when each person was last asked. It is a separate setting from the snapshot
+reuse window, which keeps its resume meaning and its under-a-day bound. Where that bound's
+rationale cites this ADR's daily walk, it now cites this amendment.
+
+The cost is speed for that 14.6%. A late attachment to an established seed's film is found
+within 7 days, not the next morning: about 3.4 films a day, and accepted. Everything else is
+found as fast as today, provided the export diff runs after TMDB publishes the day's file (about
+07:17 UTC). At the 05:00 slot, new films arrive a day later.
