@@ -9,7 +9,7 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -254,26 +254,48 @@ async def last_successful_run_started_at(session: AsyncSession, kind: str) -> da
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-async def mark_stale_runs_cancelled(session: AsyncSession, *, stale_after_minutes: int) -> int:
-    """Cancel any run still `running` that has not been heard from inside the staleness
-    window. Returns the number of runs cancelled. Clears runs orphaned by a crash, a
-    restart, or a scheduled-task timeout.
+def _is_live(stale_after_minutes: int) -> ColumnElement[bool]:
+    """A run is **live** when it is `running` and was last heard from inside the staleness
+    window. The one predicate both readers share: `find_live_runs` selects it, and
+    `mark_stale_runs_cancelled` cancels its complement among `running` rows, so the deploy
+    gate and the cleanup can never disagree about a run (NEU-2649).
 
     Keyed on `last_progress_at` — *when was this run last alive* — rather than on
     `started_at`, which cannot tell an orphan from a long healthy run and so has no value
     that is right for both (NEU-1117). Every sweep loop heartbeats (`sweep/phase.py`), and
-    the other pipelines record per item or per batch, so a window of tens of minutes now
-    clears an orphan promptly without ever cancelling a six-hour sweep mid-flight.
+    the other pipelines record per item or per batch, so a window of tens of minutes clears
+    an orphan promptly without ever cancelling a six-hour sweep mid-flight.
 
     `COALESCE` to `started_at` for a run that has not heartbeated yet: NULL means the run
-    died before its first item, which is precisely the 2026-08-11 incident, and treating it
-    as immortal would leave the phantom row this function exists to clear.
+    is before its first item, or died there, which is precisely the 2026-08-11 incident.
+    Treating it as immortal would leave the phantom row the cleanup exists to clear.
     """
     cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
     last_alive = func.coalesce(IngestRun.last_progress_at, IngestRun.started_at)
+    return and_(IngestRun.status == "running", last_alive >= cutoff)
+
+
+async def find_live_runs(session: AsyncSession, *, stale_after_minutes: int) -> list[IngestRun]:
+    """Every live run, of any kind, oldest first. The deploy gate's signal (NEU-2649).
+
+    A run whose heartbeat went quiet is not live: its process is already gone, and a deploy
+    cannot end it a second time.
+    """
+    result = await session.execute(
+        select(IngestRun).where(_is_live(stale_after_minutes)).order_by(IngestRun.started_at)
+    )
+    return list(result.scalars())
+
+
+async def mark_stale_runs_cancelled(session: AsyncSession, *, stale_after_minutes: int) -> int:
+    """Cancel every run still `running` that is not live (`_is_live`). Returns the number of
+    runs cancelled. Clears runs orphaned by a crash, a restart, or a scheduled-task timeout.
+    """
     result = await session.execute(
         update(IngestRun)
-        .where(IngestRun.status == "running", last_alive < cutoff)
+        # `_is_live` already requires `running`; its negation alone would also match every
+        # finished row, so the complement is taken within `running` rows only.
+        .where(IngestRun.status == "running", ~_is_live(stale_after_minutes))
         .values(
             status="cancelled",
             finished_at=datetime.now(UTC),
