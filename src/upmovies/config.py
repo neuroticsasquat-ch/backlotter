@@ -56,8 +56,14 @@ class Settings(BaseSettings):
 
     tmdb_api_key: str = Field(..., alias="TMDB_API_KEY")
     tmdb_base_url: str = Field(default="https://api.themoviedb.org/3", alias="TMDB_BASE_URL")
-    tmdb_rate_limit_requests: int = Field(default=40, alias="TMDB_RATE_LIMIT_REQUESTS")
-    tmdb_rate_limit_window_seconds: int = Field(default=10, alias="TMDB_RATE_LIMIT_WINDOW_SECONDS")
+    # 10 a second, per process. TMDB retired its 40-per-10-seconds limit in 2019; what is left is
+    # a soft ceiling of about 40 a second per IP, and that IP is shared with tvbf, which paces
+    # itself at 20. Each `pipeline_run` is its own process with its own window (see the
+    # rate-limiter gotcha in AGENTS.md) and two of them can overlap — providers with the sweep,
+    # the sweep with daily — so two at 10 plus tvbf's 20 is the ceiling, not past it. A one-second
+    # window rather than 100 per 10 s, so an idle process cannot open with a 100-request burst.
+    tmdb_rate_limit_requests: int = Field(default=10, alias="TMDB_RATE_LIMIT_REQUESTS")
+    tmdb_rate_limit_window_seconds: int = Field(default=1, alias="TMDB_RATE_LIMIT_WINDOW_SECONDS")
     tmdb_retry_max_attempts: int = Field(default=5, alias="TMDB_RETRY_MAX_ATTEMPTS")
 
     # Where themoviedb.org sends the user back after they approve (or refuse) the import's

@@ -2,7 +2,7 @@
 
 Why it is a job at all: a Letterboxd export carries no TMDB ids, so every row costs a
 `/search/movie`, and every row that matches costs a `/movie/{id}` on top. At the client's
-configured 40 requests / 10 s a thousand-row library is minutes of work — far past any request
+configured 10 requests a second a thousand-row library is minutes of work — far past any request
 the user will hold open, and past most proxies' patience too.
 
 `routers/imports.py` parses and validates the file synchronously, so a bad upload is a 422 the

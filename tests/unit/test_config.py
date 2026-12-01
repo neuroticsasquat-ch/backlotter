@@ -47,8 +47,8 @@ def test_settings_has_sensible_tmdb_defaults(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     s = Settings()  # type: ignore[call-arg]
     assert s.tmdb_base_url == "https://api.themoviedb.org/3"
-    assert s.tmdb_rate_limit_requests == 40
-    assert s.tmdb_rate_limit_window_seconds == 10
+    assert s.tmdb_rate_limit_requests == 10
+    assert s.tmdb_rate_limit_window_seconds == 1
     assert s.tmdb_retry_max_attempts == 5
 
 
