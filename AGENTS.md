@@ -18,9 +18,14 @@ Production deploys are **not** triggered by `task` commands. The flow is:
 1. Open a PR and merge to `main`.
 2. Coolify builds and deploys the new image automatically, unless the merge changes only files its
    [watch paths](#watch-paths) exclude. **Two resources deploy from this repository**, both on
-   Auto Deploy and both from the `prod` target: the API, `upcoming-movies-backend`
+   Auto Deploy and both from the `prod` target: the API, `backlotter-backend`
    (`docker-compose.prod.yml`, uvicorn), and the Prefect worker, `backlotter-worker`
-   (`docker-compose.worker.yml`, see [The worker resource](#the-worker-resource)).
+   (`docker-compose.worker.yml`, see [The worker resource](#the-worker-resource)). Both are in
+   Coolify project `backlotter`, environment `production`. Match a resource by its UUID, never its
+   name: the API is `m23utbof9z9l4jrm74k400io` and the worker `frohfcyncbl7f2frdvzw3jwb`. A rename
+   keeps the UUID. The API was `upcoming-movies-backend:main-m23utbof9z9l4jrm74k400io` until
+   2026-12-01. Its SigNoz `service.name` is still `upcoming-movies-backend`, set in
+   `docker-compose.prod.yml` and independent of the Coolify name.
 3. To run a one-off script in production, exec into the running Coolify container and run it there:
 
    ```bash
