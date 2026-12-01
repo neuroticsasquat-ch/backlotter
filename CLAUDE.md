@@ -87,13 +87,16 @@ pass; for a frontend change, `task fe:lint && task fe:typecheck && task fe:test`
 suite in its container (Node 22, as CI): on the host's newer Node about 150 jsdom tests fail.
 
 **CI** is `.github/workflows/ci.yml`, on the shared workflows (`neuroticsasquat-ch/workflows@v1`).
-A `changes` path filter gates `python` (anything outside `frontend/`: ruff check, `ruff format
---check`, pyright, a single Alembic head, `alembic upgrade head && alembic check`, pytest, against
-Postgres 17 set up by `.github/ci/setup.sh` with `.github/ci/env`), `image` (the prod stage builds
-and doesn't run as root), `js` (`frontend/`: lint, typecheck, test, build) and `orchestration`
+A `changes` path filter gates `python` (anything outside `frontend/` and `docs/` that is not
+root-level Markdown: ruff check, `ruff format --check`, pyright, a single Alembic head, `alembic
+upgrade head && alembic check`, pytest, against Postgres 17 set up by `.github/ci/setup.sh` with
+`.github/ci/env`), `image` (the same filter: the prod stage builds and doesn't run as root), `js`
+(`frontend/`: lint, typecheck, test, build) and `orchestration`
 (`orchestration/`, the root `pyproject.toml`/`uv.lock`, `.python-version`: ruff, pyright on
 Prefect's interpreter, pytest — written in `ci.yml`, since the shared `python.yml` checks one
-environment). `ci` is the one required check. The ruff and pyright scope is set in
+environment). A documentation-only change (`docs/**`, a root `*.md`) therefore skips `python` and
+`image`, which `ci` passes; Markdown elsewhere, such as a fixture note under `tests/`, still runs
+them. `ci` is the one required check. The ruff and pyright scope is set in
 `pyproject.toml`, so CI and the tasks run them bare. The exceptions are `orchestration/`'s: the
 second `task typecheck` pass and the `orchestration` job name it on the command line, because it
 is checked on Prefect's interpreter with its own config. `dependencies.yml` runs the
