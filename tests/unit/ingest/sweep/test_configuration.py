@@ -120,3 +120,21 @@ def test_a_lookback_with_no_room_refuses_every_non_zero_hold():
     assert "SWEEP_CREDIT_QUARANTINE_HOURS to 0" in message, (
         "the message must point at 0 (disable) as an option"
     )
+
+
+# --- the credits-snapshot window (NEU-2651) ---------------------------------------------
+
+
+@pytest.mark.parametrize("hours", [-1, 24])
+def test_a_reuse_window_outside_a_day_refuses_the_boot(hours):
+    """At 24 hours tomorrow's sweep would reuse today's snapshots and stop walking the seed
+    set; below zero means nothing at all."""
+    with pytest.raises(SweepConfigurationError) as err:
+        validate_sweep_configuration(_settings(sweep_enumerate_reuse_hours=hours))
+    assert "SWEEP_ENUMERATE_REUSE_HOURS" in str(err.value)
+
+
+@pytest.mark.parametrize("hours", [0, 23])
+def test_a_reuse_window_inside_a_day_is_accepted(hours):
+    """`0` is the off switch, and 23 is the widest window the daily cadence survives."""
+    validate_sweep_configuration(_settings(sweep_enumerate_reuse_hours=hours))

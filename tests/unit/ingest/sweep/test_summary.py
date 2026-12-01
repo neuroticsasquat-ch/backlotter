@@ -413,3 +413,31 @@ def test_the_role_clause_is_dropped_when_nothing_was_reached():
     )
 
     assert "roles:" not in detail
+
+
+def _detail_for(enumerated: EnumerateResult) -> str:
+    return sweep_detail(
+        enumerated,
+        RefreshResult(),
+        FieldEventResult(),
+        CreditEventResult(),
+        CreditDetachmentResult(),
+        ReleaseEventResult(),
+        CompanyEventResult(),
+        CollectionEventResult(),
+        ConfirmEventResult(),
+    )
+
+
+def test_a_resumed_enumerate_says_how_many_people_it_reused():
+    """A rerun inside the snapshot window reads as a resume on `/admin/runs` (NEU-2651)."""
+    detail = _detail_for(EnumerateResult(seed_people=29712, people_reused=1250, person_missing=3))
+
+    assert detail.startswith("enumerate: 29712 seeds (1250 reused) (3 missing), ")
+
+
+def test_an_ordinary_enumerate_line_is_unchanged_when_nothing_was_reused():
+    detail = _detail_for(EnumerateResult(seed_people=29712, person_missing=3))
+
+    assert detail.startswith("enumerate: 29712 seeds (3 missing), ")
+    assert "reused" not in detail

@@ -98,6 +98,18 @@ process with its own Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582):
 | `digest weekly` | weekly on `SLATE_WEEKDAY`, **after** `notify` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
 | `purge` | daily, at an hour clear of the `daily` chain | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 
+**A sweep that died partway is rerun by hand, and resumes** (NEU-2651, spec §4.4). Nothing
+reruns it: start one with `python -m upmovies.pipeline_run sweep` in the running container (as
+in step 3 above), or let the next 05:00 run take it. The enumerate phase saves each seed
+person's credits as it fetches them (`ingest.sweep_credits_snapshot`), so a rerun inside
+`SWEEP_ENUMERATE_REUSE_HOURS` (default `12`) reuses everyone the dead run reached and asks TMDB
+only for the rest; its detail line on `/admin/runs` reads `enumerate: N seeds (M reused)`. The
+judge loop refetches every candidate the dead run did not admit, so the two runs' counters
+differ: films it did admit count as `already_known`. The window is refused at boot unless it
+is at least `0` and under `24`: at a day, tomorrow's sweep would reuse today's snapshots and
+stop walking the seed set (ADR-0013). `0` turns reuse off and still writes snapshots. Seeded
+in `docker-compose.prod.yml`, so a retune is a Coolify edit, per the gotcha below.
+
 **`providers` is a new slot and must be added in the Coolify UI** — nothing in the repo creates
 it, so merging this leaves the poll never running, with no failing check to say so. Put it beside
 the sweep rather than inside the daily chain: it shares the sweep's reasons for staying out (a
@@ -290,7 +302,7 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
 
 - **`db:refresh` silently reverts migrations.** Restores catalog/news/ingest from prod but leaves `app` alone. Alembic version lives in `app`, so `alembic current` still reads head while tables are gone. Re-apply with `alembic stamp <prod's rev> && task migrate`.
 - **Coolify shadows compose fallbacks:** a `${NAME:-default}` in compose is a seed, not a runtime default. After first deploy, Coolify stores the value and edits to the fallback are silent no-ops in prod. Change the value in the Coolify UI and restart.
-- **Deploy checklist for tuned constants** (T, K, dormancy, `SWEEP_CREDIT_QUARANTINE_HOURS`, `SWEEP_STORY_CONFIRM_DAYS`, the three `SWEEP_SANITY_*`, `PROVIDER_POLL_MAX_AGE_DAYS`, etc.): change code default → change `docker-compose.prod.yml` → edit Coolify UI → verify with `printenv` on the running container.
+- **Deploy checklist for tuned constants** (T, K, dormancy, `SWEEP_CREDIT_QUARANTINE_HOURS`, `SWEEP_STORY_CONFIRM_DAYS`, the three `SWEEP_SANITY_*`, `SWEEP_ENUMERATE_REUSE_HOURS`, `PROVIDER_POLL_MAX_AGE_DAYS`, etc.): change code default → change `docker-compose.prod.yml` → edit Coolify UI → verify with `printenv` on the running container.
 - **`PROVIDER_POLL_MAX_AGE_DAYS` is two things at once** (D-46, NEU-1417): the provider/video poll's age ceiling **and** the alert window's width, so it sets how long a follow keeps covering a film after release. It went 200 → 365 in code; until the Coolify value is flipped to match, prod runs the 200-day window and indirect followers miss late streaming debuts.
 - **`SWEEP_CREDIT_QUARANTINE_HOURS` must stay at least 48h under `SWEEP_EVENT_LOOKBACK_DAYS`
   (NEU-1368, NEU-1401, ADR-0017 D-3).** In hours: 72 against a **120h ceiling** (7 days = 168,

@@ -135,6 +135,15 @@ class Settings(BaseSettings):
         default=72, ge=0, alias="SWEEP_CREDIT_QUARANTINE_HOURS"
     )
 
+    # How long the enumerate phase reuses a seed person's credits snapshot instead of asking
+    # TMDB again (spec §4.4, NEU-2651). What makes a sweep that died partway resumable: a rerun
+    # inside the window reuses everyone the dead run reached and fetches only the rest. Must
+    # stay under a day, which `validate_sweep_configuration` enforces: at 24 tomorrow's sweep
+    # would reuse today's snapshots and stop walking the seed set (ADR-0013). `0` turns reuse
+    # off; snapshots are still written. No `ge=0` here, so that the boot check owns both
+    # bounds and names the setting in one message.
+    sweep_enumerate_reuse_hours: int = Field(default=12, alias="SWEEP_ENUMERATE_REUSE_HOURS")
+
     # How far back the Tier-A short-circuit will look to pair a trade story with a credit
     # attachment (ADR-0017, D-5; NEU-1371). Read from both ends: the cluster stage publishes a
     # film's pending attachments no older than this when a story card names the person, and the

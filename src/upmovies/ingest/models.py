@@ -14,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -434,3 +435,35 @@ class CreditHold(Base):
     )
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     release_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SweepCreditsSnapshot(Base):
+    """One seed person's credits as the sweep's enumerate phase last read them: a *credits
+    snapshot* (CONTEXT.md; spec §4.4, NEU-2651).
+
+    What makes the phase resumable. Its person loop is one TMDB request per seed person, about
+    2.4 hours for the whole seed set, and it used to hold every answer in memory until the
+    last one arrived, so a run that died partway had saved nothing. Each answer is now kept
+    here as it lands, and a rerun inside `SWEEP_ENUMERATE_REUSE_HOURS` reads it back instead of
+    asking again. The window is under a day on purpose: tomorrow's sweep finds every row stale
+    and walks the whole seed set, which is the discovery cadence ADR-0013 chose.
+
+    Keyed on the person, not on a run, so no rule is needed for which dead run a rerun adopts.
+    """
+
+    __tablename__ = "sweep_credits_snapshot"
+    __table_args__ = ({"schema": "ingest"},)
+
+    person_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    """As `load_seed_person_ids` returns it. **No foreign key**: a seed can be a person the
+    catalog holds no row for (NEU-1124), and a follow can name one too."""
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    """When TMDB answered. Freshness is measured from here."""
+    followed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    """Whether `attachments` were built with `followed=True` (D-50). A followed person's
+    non-seed credits attach as `followed`, so a snapshot built under the other flag holds the
+    wrong attachments, and a person whose flag has changed since is fetched again."""
+    attachments: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
+    """`[{"tmdb_id", "title", "role"}, ...]`: the person's `SeedAttachment`s without the
+    `person_id` the key already carries. Empty for a person with no undated credit at an
+    enumerated role, which is most people, and an empty snapshot is still a reusable answer."""
