@@ -1,0 +1,153 @@
+"""The deployments table: one row per scheduled job (project spec §4.9).
+
+Standard library only. The app's suite loads this file by its path and checks every row
+against `pipeline_run` and `Settings` (`tests/unit/test_orchestration_deployments.py`),
+and the app's environment has no Prefect.
+
+**This table is the one place in the repository a job's schedule is written.** Ported
+from tvbf's `orchestration/flows/deployments.py` (its NEU-2553), except that a row
+carries `args` where tvbf's carries a module: backlotter has one module,
+`upmovies.pipeline_run`, and eight argument lists. No deployment takes a parameter
+(spec §4.7): the one argument a job has, the digest's cadence, is fixed in its row.
+
+The crons, commands and timeouts are Coolify's scheduled tasks as read from
+`coolify-db` on 2026-12-01 (NEU-2654's comment): the port moves where a number lives,
+not what it is, and tightening a timeout is not in scope. A timeout covers the command,
+not the wait before it. `runs_after` is recorded here and acted on by the wait
+(spec §4.10, NEU-2655).
+
+Every row is inactive until its cutover ticket sets it (spec §4.16): Prefect knows the
+eight jobs and starts none of them. `active` defaults to False, so a row added later
+registers paused until it is set.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+# The one work pool every backlotter deployment is on.
+POOL = "backlotter-jobs"
+
+# The prefix of every flow name. The shared server's flow names are unique across
+# every tenant on it, so the prefix is backlotter's namespace (spec §3.5).
+FLOW_PREFIX = "backlotter-"
+
+# A scheduled run that starts later than this is a missed run (spec §4.8).
+DEFAULT_TOLERANCE_MINUTES = 30
+
+
+@dataclass(frozen=True)
+class Deployment:
+    """One deployment of one job's flow."""
+
+    flow: str
+    # The job's arguments, after `python -m upmovies.pipeline_run`: its mode, and the
+    # digest's cadence.
+    args: tuple[str, ...]
+    # UTC.
+    cron: str
+    timeout_seconds: int
+    # The environment variable that holds the job's deadman URL: a `Settings` alias.
+    deadman_env: str
+    # The flows this one waits for (spec §4.10), by flow name.
+    runs_after: tuple[str, ...] = ()
+    active: bool = False
+    tolerance_minutes: int = DEFAULT_TOLERANCE_MINUTES
+    pool: str = POOL
+    deployment: str = "scheduled"
+
+    @property
+    def name(self) -> str:
+        return f"{self.flow}/{self.deployment}"
+
+    @property
+    def entrypoint(self) -> str:
+        """Where Prefect finds the flow: `flows/jobs.py:<function>`, its name with `_`."""
+        return f"flows/jobs.py:{self.flow.replace('-', '_')}"
+
+    @property
+    def job(self) -> str:
+        """The job's name in a deadman message the flow sends: its flow, unprefixed."""
+        return self.flow.removeprefix(FLOW_PREFIX)
+
+    @property
+    def mode(self) -> str:
+        """The `pipeline_run` mode the row runs."""
+        return self.args[0]
+
+
+DEPLOYMENTS: tuple[Deployment, ...] = (
+    # Follows nothing. It and the daily job's `feeds` stage overlap at 09:00 today, and
+    # still do (spec §4.9).
+    Deployment(
+        flow="backlotter-hourly",
+        args=("hourly",),
+        cron="0 * * * *",
+        timeout_seconds=1800,
+        deadman_env="HEALTHCHECK_HOURLY_URL",
+    ),
+    # Follows nothing: its release-date pass writes rows the sweep cards hours later, in
+    # the sweep's own last phases.
+    Deployment(
+        flow="backlotter-providers",
+        args=("providers",),
+        cron="0 4 * * *",
+        timeout_seconds=1800,
+        deadman_env="HEALTHCHECK_PROVIDERS_URL",
+    ),
+    # 05:00, not the 07:00 the v0.3.0 runbook and ADR-0003 give. Four hours, not the
+    # 36000 the runbook set in August and the spec assumed: Coolify holds 14400.
+    Deployment(
+        flow="backlotter-sweep",
+        args=("sweep",),
+        cron="0 5 * * *",
+        timeout_seconds=14400,
+        deadman_env="HEALTHCHECK_SWEEP_URL",
+    ),
+    Deployment(
+        flow="backlotter-purge",
+        args=("purge",),
+        cron="0 7 * * *",
+        timeout_seconds=300,
+        deadman_env="HEALTHCHECK_PURGE_URL",
+    ),
+    # After the sweep, so the films it admits are in the retrieval index before the link
+    # stage runs (ADR-0013).
+    Deployment(
+        flow="backlotter-daily",
+        args=("daily",),
+        cron="0 9 * * *",
+        timeout_seconds=7200,
+        deadman_env="HEALTHCHECK_DAILY_URL",
+        runs_after=("backlotter-sweep",),
+    ),
+    # Notify reads the events the daily job published.
+    Deployment(
+        flow="backlotter-notify",
+        args=("notify",),
+        cron="0 10 * * *",
+        timeout_seconds=1800,
+        deadman_env="HEALTHCHECK_NOTIFY_URL",
+        runs_after=("backlotter-daily",),
+    ),
+    # A digest mails the rows notify queued.
+    Deployment(
+        flow="backlotter-digest-daily",
+        args=("digest", "daily"),
+        cron="30 10 * * *",
+        timeout_seconds=1800,
+        deadman_env="HEALTHCHECK_DIGEST_DAILY_URL",
+        runs_after=("backlotter-notify",),
+    ),
+    # Thursdays, the code default of `SLATE_WEEKDAY`: the app's suite holds the two
+    # together, so the weekly digest and the daily's slate day cannot drift apart.
+    Deployment(
+        flow="backlotter-digest-weekly",
+        args=("digest", "weekly"),
+        cron="30 10 * * 4",
+        timeout_seconds=1800,
+        deadman_env="HEALTHCHECK_DIGEST_WEEKLY_URL",
+        runs_after=("backlotter-notify",),
+    ),
+)
+
+BY_FLOW: Mapping[str, Deployment] = {row.flow: row for row in DEPLOYMENTS}
