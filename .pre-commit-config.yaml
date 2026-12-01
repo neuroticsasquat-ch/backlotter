@@ -7,6 +7,9 @@ minimum_pre_commit_version: "3.5.0"
 # rebuilt after a dependency change (`task build`).
 #
 # Exceptions:
+# - test-flows runs the orchestration project's tests (orchestration/, NEU-2652) on
+#   Prefect's own interpreter, and only when something under orchestration/ changed. It
+#   comes after `test`, and hooks run in order, so one test process at a time still holds.
 # - fe-format checks only the staged files under frontend/src/, and only --check: format
 #   what you touch, not the files with known prettier drift on main (AGENTS.md, *Frontend*).
 #   CI doesn't run prettier at all.
@@ -20,7 +23,7 @@ repos:
         entry: task lint
         language: system
         pass_filenames: false
-        files: \.py$|^pyproject\.toml$|^uv\.lock$
+        files: \.py$|^pyproject\.toml$|^uv\.lock$|^orchestration/(pyproject\.toml|uv\.lock)$
         exclude: ^frontend/
 
       - id: format
@@ -28,7 +31,7 @@ repos:
         entry: task format:check
         language: system
         pass_filenames: false
-        files: \.py$|^pyproject\.toml$|^uv\.lock$
+        files: \.py$|^pyproject\.toml$|^uv\.lock$|^orchestration/(pyproject\.toml|uv\.lock)$
         exclude: ^frontend/
 
       - id: typecheck
@@ -36,7 +39,7 @@ repos:
         entry: task typecheck
         language: system
         pass_filenames: false
-        files: \.py$|^pyproject\.toml$|^uv\.lock$
+        files: \.py$|^pyproject\.toml$|^uv\.lock$|^orchestration/(pyproject\.toml|uv\.lock)$
         exclude: ^frontend/
 
       - id: test
@@ -44,8 +47,15 @@ repos:
         entry: task test
         language: system
         pass_filenames: false
-        files: \.py$|^pyproject\.toml$|^uv\.lock$
+        files: \.py$|^pyproject\.toml$|^uv\.lock$|^orchestration/(pyproject\.toml|uv\.lock)$
         exclude: ^frontend/
+
+      - id: test-flows
+        name: pytest orchestration (backend container)
+        entry: task test:flows
+        language: system
+        pass_filenames: false
+        files: ^orchestration/
 
       - id: fe-lint
         name: oxlint (frontend container)
