@@ -1,9 +1,10 @@
 """The purge: remove every account whose pending deletion has run out, and every expired
 session (AM-22, ADR-0030).
 
-`python -m upmovies.pipeline_run purge` runs this on its own daily Coolify slot, with its own
-deadman. It is the only thing that removes an account — no route does (ADR-0030: "purging is
-never done by a request") — and the only thing that removes an expired session.
+`python -m upmovies.pipeline_run purge` runs this as its own daily job, with its own
+deadman; Prefect starts it on the worker (NEU-2658). It is the only thing that removes an
+account — no route does (ADR-0030: "purging is never done by a request") — and the only thing
+that removes an expired session.
 
 **One account, one transaction.** Each account is purged in its own session and committed on
 its own: its `app.login_attempt` rows (keyed by email, so the cascade cannot reach them) and the

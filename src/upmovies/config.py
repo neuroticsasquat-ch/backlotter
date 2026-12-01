@@ -508,7 +508,7 @@ class Settings(BaseSettings):
     # meant runtime, which cancelled live multi-hour sweeps on any restart.
     ingest_stale_run_minutes: int = Field(default=30, alias="INGEST_STALE_RUN_MINUTES")
 
-    # Uptime Kuma push URLs, the deadman for the Coolify scheduled tasks (see
+    # Uptime Kuma push URLs, the deadman for each scheduled job (see
     # upmovies.pipeline_run). Optional: unset → the ping is a no-op, so local/dev runs of
     # `python -m upmovies.pipeline_run` don't need them. `daily` runs the full chain
     # (tmdb → feeds → link → synthesize); `hourly` runs the light feeds-only pass; `sweep`
@@ -538,8 +538,9 @@ class Settings(BaseSettings):
         default=None, alias="HEALTHCHECK_DIGEST_WEEKLY_URL"
     )
     # `purge` removes accounts past their pending-deletion date and expired sessions (AM-22,
-    # ADR-0030), on its own slot with its own deadman: until it runs nothing is ever purged, and
-    # nothing else would notice — the terms' 30-day promise would break silently.
+    # ADR-0030), as its own job with its own deadman, started by Prefect on the worker (NEU-2658):
+    # if it stops, nothing is ever purged, and nothing else would notice — the terms' 30-day
+    # promise would break silently.
     healthcheck_purge_url: str | None = Field(default=None, alias="HEALTHCHECK_PURGE_URL")
     # The product's one slate day (DC-2). The daily slot reads it — on this weekday a daily
     # reader gets the slate after their cards — and it documents the day the weekly
