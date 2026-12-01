@@ -50,6 +50,10 @@ Every mode reports a crash — and only a crash — to the error tracker: a stag
 Per-item failures the pipelines log and carry on past are breadcrumbs, not events (ADR-0025).
 `raise-test-error` raises `PipelineTestError` so the runbook can prove that path end to end.
 
+Every mode but `raise-test-error` first refuses to run on an image that disagrees with the
+schema (NEU-2656, `upmovies.schema_revision`): it logs both revisions, pings its own deadman down
+and exits 1, before any configuration guard and without opening a run row.
+
 Entry point: `python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest
 {daily|weekly}|purge|raise-test-error}`.
 """
@@ -117,6 +121,7 @@ from upmovies.llm import Gateway, validate_stage_configuration
 from upmovies.logging_config import configure_logging
 from upmovies.mail import MailGateway, validate_mail_configuration
 from upmovies.news.fetcher import run_feeds_ingest
+from upmovies.schema_revision import find_mismatch
 from upmovies.synthesize.pipeline import run_synthesize_ingest
 from upmovies.telemetry import init_sentry, pipeline_integrations, record_handled_exception
 
@@ -762,6 +767,24 @@ MODES: tuple[str, ...] = ("daily", "hourly", "sweep", "providers", "notify", "di
 # slots do not join it: they are what mails.
 _NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify", "purge"})
 
+# Every scheduled job's deadman, by mode and cadence: what the schema check pings, since it runs
+# before a job's own runner has read its setting (NEU-2656). Only `digest` has a cadence.
+_DEADMANS: dict[tuple[str, DigestCadence | None], Callable[[Settings], str | None]] = {
+    ("daily", None): lambda s: s.healthcheck_daily_url,
+    ("hourly", None): lambda s: s.healthcheck_hourly_url,
+    ("sweep", None): lambda s: s.healthcheck_sweep_url,
+    ("providers", None): lambda s: s.healthcheck_providers_url,
+    ("notify", None): lambda s: s.healthcheck_notify_url,
+    ("digest", "daily"): lambda s: s.healthcheck_digest_daily_url,
+    ("digest", "weekly"): lambda s: s.healthcheck_digest_weekly_url,
+    ("purge", None): lambda s: s.healthcheck_purge_url,
+}
+
+
+def _deadman(settings: Settings, mode: str, cadence: DigestCadence | None) -> str | None:
+    return _DEADMANS[(mode, cadence)](settings)
+
+
 # Daily chain: TMDB refresh → per-film feed pass → LLM link/cluster → summarize. `feeds`
 # forces per_film=true; the light per_film=false pass runs hourly (run_hourly).
 # Lambdas (not bare references) so each runner is resolved from module globals at call time
@@ -932,6 +955,27 @@ async def run_purge(settings: Settings) -> bool:
         return True
 
 
+# The schema check's deadman message, the same words on every job's monitor (spec §4.3).
+SCHEMA_MISMATCH = "the image and the schema disagree: redeploy the worker"
+
+
+async def _refuses_on_a_schema_mismatch(settings: Settings, deadman: str | None) -> bool:
+    """Ping `deadman` down and return True when the database's revision is not this image's head.
+
+    In either direction: an image behind the schema runs old code against new tables, and one
+    ahead of it runs new code against tables the API has not migrated yet. A crash here (a
+    database that does not answer) pings down with its summary and escapes, like any crash
+    before a run row exists.
+    """
+    async with _pings_down_on_crash(deadman):
+        mismatch = await find_mismatch(settings.database_url)
+    if mismatch is None:
+        return False
+    log.error("%s (%s)", SCHEMA_MISMATCH, mismatch)
+    await _ping(deadman, "down", SCHEMA_MISMATCH)
+    return True
+
+
 class PipelineTestError(RuntimeError):
     """Raised by the `raise-test-error` mode. Its own type, so Bugsink groups every trigger into
     one issue that no real failure can be mistaken for."""
@@ -987,6 +1031,15 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
         raise PipelineTestError(
             "upmovies.pipeline_run.raise-test-error: deliberate test error (NEU-1623)"
         )
+    if mode not in MODES:
+        expected = ", ".join(repr(m) for m in MODES[:-1])
+        print(f"unknown mode {mode!r}: expected {expected} or {MODES[-1]!r}", file=sys.stderr)
+        return 2
+    # Before every guard and every run row (NEU-2656, spec §4.3): an image that disagrees with
+    # the schema runs nothing, so nothing it would read or write can be wrong. In an event loop
+    # of its own, ahead of the job's, so a refusal never builds the job at all.
+    if asyncio.run(_refuses_on_a_schema_mismatch(settings, _deadman(settings, mode, cadence))):
+        return 1
     # The same guard the app's lifespan runs, for the process that actually pays for the
     # failure: a scheduled task is a separate `python -m upmovies.pipeline_run` invocation,
     # so the app having booted proves nothing about the env this one was handed (AGENTS.md's
@@ -1031,10 +1084,8 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
         job = run_digest(settings, cadence)
     elif mode == "purge":
         job = run_purge(settings)
-    else:
-        expected = ", ".join(repr(m) for m in MODES[:-1])
-        print(f"unknown mode {mode!r}: expected {expected} or {MODES[-1]!r}", file=sys.stderr)
-        return 2
+    else:  # the usage check above admits only the modes in `MODES`
+        raise AssertionError(f"no arm for mode {mode!r}")
     # One span per scheduled task, current before `asyncio.run` so every task it starts
     # inherits it: the span `_finalize_failed` records a crashed stage on. A no-op unless the
     # task's command is wrapped in `opentelemetry-instrument` (README, errors and observability).

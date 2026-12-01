@@ -25,6 +25,7 @@ pytest_plugins = [
     "tests.fixtures.public",
     "tests.fixtures.mail",
     "tests.fixtures.turnstile",
+    "tests.fixtures.schema_revision",
 ]
 
 from upmovies.config import Settings  # noqa: E402
