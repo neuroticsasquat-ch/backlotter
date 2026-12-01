@@ -2,16 +2,21 @@
 the sequential daily/hourly chains driven by the Coolify scheduled tasks."""
 
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
+from functools import cache
 
 import pytest
+import respx
 import sentry_sdk
+from alembic.script import ScriptDirectory
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import StatusCode
 from sentry_sdk.envelope import Envelope
 from sqlalchemy import select
 
 from tests.fixtures.gateway import DEFAULT_ROUTING, StubGateway
+from tests.fixtures.schema_revision import run_sql
 from upmovies import pipeline_run, telemetry
 from upmovies.app.services.digest_sender import DigestSendResult
 from upmovies.app.services.notify_service import NotifyResult
@@ -36,6 +41,7 @@ from upmovies.link.pipeline import run_link_ingest
 from upmovies.llm import StageConfigurationError
 from upmovies.mail import MailConfigurationError
 from upmovies.news.models import Story
+from upmovies.schema_revision import MIGRATIONS_DIR, image_heads
 
 
 async def _run_row(session, run_id) -> IngestRun:
@@ -1832,3 +1838,149 @@ def test_main_runs_the_purge_arm_without_llm_or_mail_configuration(monkeypatch):
     monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=True))
 
     assert pipeline_run.main(["purge"]) == 0
+
+
+# --- the schema check: nothing runs on an image that disagrees with the schema (NEU-2656) ---
+
+# Every scheduled job's invocation and the setting naming its deadman.
+_JOBS = [
+    (["daily"], "healthcheck_daily_url"),
+    (["hourly"], "healthcheck_hourly_url"),
+    (["sweep"], "healthcheck_sweep_url"),
+    (["providers"], "healthcheck_providers_url"),
+    (["notify"], "healthcheck_notify_url"),
+    (["digest", "daily"], "healthcheck_digest_daily_url"),
+    (["digest", "weekly"], "healthcheck_digest_weekly_url"),
+    (["purge"], "healthcheck_purge_url"),
+]
+
+# A revision no image carries, so the database reads as migrated past this one.
+_FOREIGN_REVISION = "ffffffffffff"
+
+
+def _image_head() -> str:
+    [head] = image_heads()
+    return head
+
+
+@cache
+def _the_revision_before_head() -> str:
+    """The database one migration behind this image: the image is ahead of the schema."""
+    previous = ScriptDirectory(str(MIGRATIONS_DIR)).get_revision(_image_head()).down_revision
+    assert isinstance(previous, str)
+    return previous
+
+
+@pytest.fixture
+def every_deadman_its_own(monkeypatch):
+    """The routing unroutable, so the configuration guards would refuse first if they ran
+    first, and every job's deadman a URL of its own."""
+    settings = get_settings().model_copy(
+        update={
+            **DEFAULT_ROUTING,
+            "summary_provider": "deepseek",
+            "summary_model": "deepseek-v4-flash",
+            "deepseek_api_key": None,
+            **{setting: f"https://hc.invalid/{setting}" for _, setting in _JOBS},
+        }
+    )
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("no job may start on an image that disagrees with the schema")
+
+    for runner in ("daily", "hourly", "sweep", "providers", "notify", "digest", "purge"):
+        monkeypatch.setattr(f"upmovies.pipeline_run.run_{runner}", must_not_run)
+
+
+@pytest.mark.parametrize(("argv", "deadman"), _JOBS, ids=[" ".join(a) for a, _ in _JOBS])
+def test_a_job_on_an_image_that_disagrees_with_the_schema_refuses(
+    every_deadman_its_own, stamp_revision, argv, deadman
+):
+    stamp_revision(_FOREIGN_REVISION)
+
+    with respx.mock(assert_all_called=False) as mock:
+        pushes = mock.get(url__startswith="https://hc.invalid/").respond(200)
+        assert pipeline_run.main(argv) == 1
+
+    [push] = pushes.calls
+    assert push.request.url.path == f"/{deadman}"
+    assert push.request.url.params["status"] == "down"
+    assert push.request.url.params["msg"] == (
+        "the image and the schema disagree: redeploy the worker"
+    )
+    assert run_sql("SELECT count(*) FROM ingest.ingest_run") == 0
+
+
+@pytest.mark.parametrize(
+    "database",
+    [
+        pytest.param(_FOREIGN_REVISION, id="the-database-ahead"),
+        pytest.param("before-head", id="the-image-ahead"),
+    ],
+)
+async def test_a_refusal_logs_both_revisions(stamp_revision, caplog, monkeypatch, database):
+    if database == "before-head":
+        database = _the_revision_before_head()
+    stamp_revision(database)
+    pings: list[tuple[str | None, str, str]] = []
+
+    async def fake_ping(url, status, msg, **kwargs):
+        pings.append((url, status, msg))
+
+    monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
+
+    with caplog.at_level(logging.ERROR, logger=pipeline_run.__name__):
+        refused = await pipeline_run._refuses_on_a_schema_mismatch(get_settings(), "https://hc")
+
+    assert refused is True
+    assert f"image {_image_head()}, database {database}" in caplog.text
+    assert pings == [("https://hc", "down", pipeline_run.SCHEMA_MISMATCH)]
+
+
+def test_a_job_on_the_image_the_schema_is_at_runs(monkeypatch, stamp_revision):
+    stamp_revision(_image_head())
+    settings = get_settings().model_copy(update=DEFAULT_ROUTING)
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_hourly", _stub_daily(ok=True))
+
+    assert pipeline_run.main(["hourly"]) == 0
+
+
+def test_a_job_on_a_database_alembic_never_stamped_runs(test_engine, monkeypatch):
+    """The suite's own case: `create_all` builds no `app.alembic_version`."""
+    assert run_sql("SELECT to_regclass('app.alembic_version')") is None
+    settings = get_settings().model_copy(update=DEFAULT_ROUTING)
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_hourly", _stub_daily(ok=True))
+
+    assert pipeline_run.main(["hourly"]) == 0
+
+
+def test_the_test_error_mode_raises_whatever_the_schema_says(stamp_revision):
+    stamp_revision(_FOREIGN_REVISION)
+
+    with pytest.raises(pipeline_run.PipelineTestError, match="raise-test-error"):
+        pipeline_run.main(["raise-test-error"])
+
+
+def test_a_check_that_cannot_reach_the_database_pings_down_and_escapes(monkeypatch):
+    settings = get_settings().model_copy(
+        update={**DEFAULT_ROUTING, "healthcheck_hourly_url": "https://hc/hourly"}
+    )
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    pings: list[tuple[str | None, str, str]] = []
+
+    async def fake_ping(url, status, msg, **kwargs):
+        pings.append((url, status, msg))
+
+    async def unreachable(database_url):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
+    monkeypatch.setattr(pipeline_run, "find_mismatch", unreachable)
+
+    with pytest.raises(OSError, match="connection refused"):
+        pipeline_run.main(["hourly"])
+
+    assert pings == [("https://hc/hourly", "down", "OSError: connection refused")]

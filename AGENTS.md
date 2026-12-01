@@ -49,6 +49,27 @@ exits non-zero, so the gate fails closed.
 - Coolify runs the command **in the running container**, so an image that carries a changed gate
   must be deployed before a changed command is set.
 
+### The schema check and the migration rule
+
+The API migrates at start (`alembic upgrade head` in the `prod` command); once jobs run in a worker
+of their own, the two deploy separately. So every `python -m upmovies.pipeline_run` mode except
+`raise-test-error` first compares `app.alembic_version` with the head the image's `migrations/`
+carries (NEU-2656, `src/upmovies/schema_revision.py`, spec §4.3, ADR-0031 decision 7). On any
+difference, in either direction, the job logs both revisions, pings its own deadman down with
+`the image and the schema disagree: redeploy the worker`, and exits 1, before any configuration
+guard and without opening a run row. It is strict: nothing runs on an image that disagrees with the
+schema. A database with no `app.alembic_version` passes (the suite's, built by `create_all`). The
+deploy gate does not run the check.
+
+- **A migration must leave the previous image's jobs working.** Add first; remove in a later
+  release, once the worker has moved. The check stops a job *starting* on a stale image; only this
+  rule protects a run already mid-flight when the API migrates.
+- **What it costs, accepted.** A migration merged while the worker's deploy is refused stops every
+  later job until the worker is redeployed; the hourly job's down ping, within the hour, is the
+  alarm. A job started in the seconds between a worker deploy finishing and the API's migration
+  finishing also refuses. While jobs still run in the API container the check always passes,
+  because that container migrated at start.
+
 ### Watch paths
 
 A merge that changes nothing the image holds must not deploy: with the gate on, every needless
@@ -389,7 +410,7 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   process-wide *and* that an import shared the daily chain's budget; it carries a dated
   correction — the chain was always a separate process, so no process-wide limiter reaches it.
 - **Long-running container holds the env it was created with.** After any env change: `docker compose up -d --force-recreate upmovies-backend` and `printenv` to confirm.
-- **Migrations:** add model column first (tests get it via `create_all`), then `task makemigration -- "msg"`, review, `task migrate`. Autogenerate never emits `CheckConstraint` — write every `ck_*` by hand, and give any hand-named constraint the same `name=` in the model: the parity test (`tests/integration/test_migrations.py`) compares names, so a mismatch fails `task test`.
+- **Migrations:** add model column first (tests get it via `create_all`), then `task makemigration -- "msg"`, review, `task migrate`. Autogenerate never emits `CheckConstraint` — write every `ck_*` by hand, and give any hand-named constraint the same `name=` in the model: the parity test (`tests/integration/test_migrations.py`) compares names, so a mismatch fails `task test`. And a migration must leave the previous image's jobs working: add first, remove in a later release ([the migration rule](#the-schema-check-and-the-migration-rule)).
 
 
 ## Frontend (`frontend/`)

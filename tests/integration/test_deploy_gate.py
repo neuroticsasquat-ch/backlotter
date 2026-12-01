@@ -96,3 +96,11 @@ async def test_a_database_that_does_not_answer_escapes_so_the_gate_fails_closed(
             await deploy_gate.check(get_settings())
     finally:
         await nowhere.dispose()
+
+
+async def test_a_schema_the_image_disagrees_with_does_not_refuse_it(session, stamp_revision):
+    """The schema check is the jobs', not the gate's (NEU-2656): a deploy is how an image that
+    disagrees with the schema gets replaced, so the gate refusing over it would keep it."""
+    stamp_revision("ffffffffffff")
+
+    assert await deploy_gate.check(get_settings()) == 0
