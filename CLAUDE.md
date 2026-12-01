@@ -45,15 +45,27 @@ run `task deps:lock`, then `task build` (or `task deps:add -- <pkg>` / `task dep
 then `task build`); an edit without re-locking fails the build. The Taskfile, compose file and hooks
 follow `~/projects/tbc-localdev-infra/CONVENTIONS.md`.
 
+**Two Python environments, never one** (NEU-2652, ADR-0031 decision 4). Prefect pins a FastAPI older
+than the app's, so it is its own uv project, `orchestration/` (its own `pyproject.toml` and
+`uv.lock`), synced into **`/opt/prefect-venv`** in the image. `python` is the app's; Prefect is
+always called by its full path, `/opt/prefect-venv/bin/prefect`. The app never imports Prefect, and a
+flow never imports `upmovies`. `prefect` is pinned exactly to the tag in ops `prefect/Dockerfile` and
+follows it, never leads it (Dependabot ignores it). A dependency change there is
+`task deps:lock:flows`, then `task build`. Ruff lints `orchestration/` from the root config;
+`task typecheck` checks it in a second pyright pass on Prefect's interpreter; `task test` never
+collects its tests.
+
 | What | Command |
 |---|---|
 | Build / start / stop / restart | `task build` / `task up` / `task down` / `task restart` |
 | Add / remove a dependency | `task deps:add -- <pkg>` / `task deps:add-dev -- <pkg>` / `task deps:remove -- <pkg>` |
 | Re-lock deps after a `pyproject.toml` edit | `task deps:lock` |
+| Re-lock Prefect's environment after an `orchestration/pyproject.toml` edit | `task deps:lock:flows` |
 | Shell in container | `task shell` |
 | Logs | `task logs` |
 | Full suite | `task test` |
 | Unit / integration only | `task test:unit` / `task test:integration` |
+| Orchestration (Prefect) tests, on `/opt/prefect-venv` | `task test:flows` (`-- -k <name>` to scope) |
 | Single test | `task test -- tests/unit/path/test_x.py::test_name` (`--` forwards to pytest) |
 | Lint / format / format check / typecheck | `task lint` / `task format` / `task format:check` / `task typecheck` |
 | Coverage (HTML in `./htmlcov`) | `task coverage` |
@@ -78,9 +90,14 @@ suite in its container (Node 22, as CI): on the host's newer Node about 150 jsdo
 A `changes` path filter gates `python` (anything outside `frontend/`: ruff check, `ruff format
 --check`, pyright, a single Alembic head, `alembic upgrade head && alembic check`, pytest, against
 Postgres 17 set up by `.github/ci/setup.sh` with `.github/ci/env`), `image` (the prod stage builds
-and doesn't run as root) and `js` (`frontend/`: lint, typecheck, test, build). `ci` is the one
-required check. The ruff and pyright scope is set in `pyproject.toml`, so CI and the tasks run them
-bare. `dependencies.yml` runs the `updates/dependencies` branch.
+and doesn't run as root), `js` (`frontend/`: lint, typecheck, test, build) and `orchestration`
+(`orchestration/`, the root `pyproject.toml`/`uv.lock`, `.python-version`: ruff, pyright on
+Prefect's interpreter, pytest — written in `ci.yml`, since the shared `python.yml` checks one
+environment). `ci` is the one required check. The ruff and pyright scope is set in
+`pyproject.toml`, so CI and the tasks run them bare. The exceptions are `orchestration/`'s: the
+second `task typecheck` pass and the `orchestration` job name it on the command line, because it
+is checked on Prefect's interpreter with its own config. `dependencies.yml` runs the
+`updates/dependencies` branch.
 
 ## Architecture
 

@@ -68,6 +68,13 @@ tasks:
     # Dependabot's (NEU-2236). `--pull always`, so a cached image can't go stale the same way.
     cmds:
       - docker run --rm --pull always -v "$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.13-trixie-slim uv lock {{.CLI_ARGS}}
+  # orchestration/ is a second uv project, Prefect's (NEU-2652, ADR-0031). Its prefect pin
+  # follows the tag in ops prefect/Dockerfile and never leads it. Same throwaway container
+  # as deps:lock, for the same reasons.
+  deps:lock:flows:
+    desc: Re-resolve orchestration/uv.lock, Prefect's environment (then `task build`)
+    cmds:
+      - docker run --rm --pull always -v "$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.13-trixie-slim uv lock --project orchestration {{.CLI_ARGS}}
   logs:
     desc: Follow backend logs
     cmds:
@@ -120,6 +127,13 @@ tasks:
     desc: Run only the integration tests
     cmds:
       - "{{.EXEC}} pytest tests/integration {{.CLI_ARGS}}"
+  # Prefect's own interpreter (NEU-2652, ADR-0031): /opt/prefect-venv, not the app's system
+  # Python. orchestration/pyproject.toml's pytest config scopes it and puts `flows` on the
+  # path; the root config's testpaths keep `task test` out of orchestration/.
+  test:flows:
+    desc: "Run the orchestration project's tests on Prefect's interpreter (task test:flows [-- -k <name>])"
+    cmds:
+      - "{{.EXEC}} /opt/prefect-venv/bin/python -m pytest orchestration/tests {{.CLI_ARGS}}"
   # No paths: what ruff and pyright check is set in pyproject.toml, so these and CI's
   # shared python.yml (which runs them bare) can't disagree.
   lint:
@@ -134,10 +148,13 @@ tasks:
     desc: 'Check ruff formatting without writing (task format:check [-- <paths>])'
     cmds:
       - "{{.EXEC}} ruff format --check {{.CLI_ARGS}}"
+  # Two passes: the app on its own interpreter (the root config covers src and tests), then
+  # orchestration/ with its own config and Prefect's interpreter (NEU-2652).
   typecheck:
-    desc: Run pyright static type check
+    desc: Run pyright over the app, then over orchestration/
     cmds:
       - "{{.EXEC}} pyright {{.CLI_ARGS}}"
+      - "{{.EXEC}} pyright -p orchestration --pythonpath /opt/prefect-venv/bin/python"
   coverage:
     desc: 'Run pytest with coverage (HTML report in ./htmlcov)'
     cmds:

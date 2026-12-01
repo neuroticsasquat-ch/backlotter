@@ -246,9 +246,11 @@ Scripts that need to run in production must be copied into the image. Add `COPY 
 | Full test suite | `task test` |
 | Unit tests only | `task test:unit` |
 | Integration tests | `task test:integration` |
+| Orchestration (Prefect) tests | `task test:flows` |
 | Lint | `task lint` |
 | Format | `task format` |
-| Typecheck | `task typecheck` |
+| Typecheck (app, then `orchestration/`) | `task typecheck` |
+| Re-lock Prefect's environment | `task deps:lock:flows` |
 | Coverage | `task coverage` |
 | Run migrations | `task migrate` |
 | New migration | `task makemigration -- "message"` |
