@@ -1,5 +1,8 @@
 """Builders for TMDB-shaped payloads used by the ingestion tests."""
 
+import gzip
+import json
+from collections.abc import Iterable
 from typing import Any
 
 
@@ -255,3 +258,22 @@ def make_release_dates(tmdb_id: int, *releases: tuple[str, int, str]) -> dict[st
             {"iso_3166_1": country, "release_dates": rows} for country, rows in by_country.items()
         ],
     }
+
+
+def make_movie_export(ids: Iterable[int], *, video: Iterable[int] = ()) -> bytes:
+    """A gzipped TMDB daily movie export (`movie_ids_MM_DD_YYYY.json.gz`) listing `ids`,
+    with the ones in `video` marked as such."""
+    videos = set(video)
+    lines = (
+        json.dumps(
+            {
+                "adult": False,
+                "id": tmdb_id,
+                "original_title": f"Movie {tmdb_id}",
+                "popularity": 1.0,
+                "video": tmdb_id in videos,
+            }
+        )
+        for tmdb_id in ids
+    )
+    return gzip.compress("\n".join(lines).encode() + b"\n")

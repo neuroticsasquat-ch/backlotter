@@ -1,6 +1,7 @@
 """The one-line detail the entrypoint writes to `ingest_run.detail`."""
 
 from collections import Counter
+from datetime import date
 
 from upmovies.ingest.sweep import (
     CollectionEventResult,
@@ -9,6 +10,7 @@ from upmovies.ingest.sweep import (
     CreditDetachmentResult,
     CreditEventResult,
     EnumerateResult,
+    ExportDiffResult,
     FieldEventResult,
     RefreshResult,
     ReleaseEventResult,
@@ -441,3 +443,61 @@ def test_an_ordinary_enumerate_line_is_unchanged_when_nothing_was_reused():
 
     assert detail.startswith("enumerate: 29712 seeds (3 missing), ")
     assert "reused" not in detail
+
+
+# --- the export diff (NEU-2704) ------------------------------------------------------
+
+
+def _detail(enumerated: EnumerateResult) -> str:
+    return sweep_detail(
+        enumerated,
+        RefreshResult(),
+        FieldEventResult(),
+        CreditEventResult(),
+        CreditDetachmentResult(),
+        ReleaseEventResult(),
+        CompanyEventResult(),
+        CollectionEventResult(),
+        ConfirmEventResult(),
+    )
+
+
+def test_the_export_clause_reports_read_new_fetched_and_admitted_next_to_enumerate():
+    exported = ExportDiffResult(
+        day=date(2026, 12, 1),
+        ids_read=1_280_874,
+        new=698,
+        video=30,
+        fetched=640,
+        reached=20,
+        admitted=12,
+        left_export=3,
+        missing=1,
+    )
+
+    parts = _detail(EnumerateResult(seed_people=10, export=exported)).split("; ")
+
+    assert parts[1] == (
+        "export 2026-12-01: 1280874 ids, 698 new (30 video), 640 fetched, 20 reached, "
+        "12 admitted, 3 left the export (1 missing)"
+    )
+
+
+def test_a_failed_diff_says_so_and_why():
+    exported = ExportDiffResult(error="the 2026-12-01 export carried 5 ids, under the floor")
+
+    detail = _detail(EnumerateResult(export=exported))
+
+    assert "export: failed (the 2026-12-01 export carried 5 ids, under the floor)" in detail
+
+
+def test_a_switched_off_diff_reads_off():
+    assert "export: off" in _detail(EnumerateResult())
+
+
+def test_export_failures_count_in_the_enumerate_failed_total():
+    enumerated = EnumerateResult(
+        person_failures=1, candidate_failures=2, export=ExportDiffResult(failures=4)
+    )
+
+    assert _detail(enumerated).split("; ")[0].endswith("7 failed")

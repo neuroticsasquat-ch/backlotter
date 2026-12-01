@@ -178,12 +178,19 @@ services:
       # (NEU-1372) has since read the knee off `film_credit_change`; retuning from its findings
       # is a Coolify change rather than a redeploy.
       SWEEP_CREDIT_QUARANTINE_HOURS: "${SWEEP_CREDIT_QUARANTINE_HOURS:-72}"
-      # Credits snapshots (spec §4.4, NEU-2651): how long the enumerate phase reuses a seed
-      # person's saved credits instead of asking TMDB again, which is what lets a sweep that
-      # died partway be rerun by hand without repeating the whole walk. Refused at boot unless
-      # at least 0 and under 24: at a day the next scheduled sweep would reuse this one's
-      # answers and stop walking the seed set. `0` turns reuse off; snapshots are still written.
+      # Credits snapshots (spec §4.4, NEU-2651): how long the enumerate phase reuses the saved
+      # credits of a person due a walk today, which is what lets a sweep that died partway be
+      # rerun by hand without repeating the whole walk. Refused at boot unless at least 0 and
+      # under 24: at a day the next scheduled sweep would reuse this one's answers and skip the
+      # weekly walk of the people due. `0` turns resume off; snapshots are still written.
       SWEEP_ENUMERATE_REUSE_HOURS: "${SWEEP_ENUMERATE_REUSE_HOURS:-12}"
+      # The staggered weekly person walk (NEU-2704, ADR-0013 as amended 2026-12-01): each
+      # person is asked again on their own day of this cycle, a seventh of the set a day, and a
+      # person with no snapshot the day they appear. `1` is the daily walk of everyone.
+      SWEEP_ENUMERATE_REWALK_DAYS: "${SWEEP_ENUMERATE_REWALK_DAYS:-7}"
+      # Diff TMDB's daily movie export for new films and for catalog films that left it
+      # (NEU-2704). `false` leaves new films to the weekly walk, up to a cycle late.
+      SWEEP_EXPORT_DIFF_ENABLED: "${SWEEP_EXPORT_DIFF_ENABLED:-true}"
       # Tier-A short-circuit (ADR-0017, D-5, NEU-1371): how far either direction will look to
       # pair a trade story with a credit attachment, so a story that breaks a casting while
       # the credit is quarantined publishes it instead of the sweep carding it again days

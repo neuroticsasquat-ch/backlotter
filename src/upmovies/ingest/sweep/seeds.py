@@ -31,7 +31,7 @@ from upmovies.app.follow_queries import followed_people
 from upmovies.catalog.models import Film, FilmCredit, Person
 from upmovies.catalog.queries import active_film_clause, seed_grade_credit_clause
 from upmovies.catalog.seed_grade import crew_role, is_top_billed
-from upmovies.ingest.tmdb.schemas import TMDBPersonMovieCredits
+from upmovies.ingest.tmdb.schemas import TMDBMovieDetails, TMDBPersonMovieCredits
 
 SessionFactory = Callable[[], AsyncSession]
 
@@ -134,6 +134,14 @@ async def load_known_film_tmdb_ids(session: AsyncSession) -> set[int]:
     return set((await session.execute(select(Film.tmdb_id))).scalars().all())
 
 
+async def load_live_film_tmdb_ids(session: AsyncSession) -> set[int]:
+    """Every `catalog.film` TMDB id not already tombstoned as **missing**: the films whose
+    leaving TMDB's export is worth a request to confirm (NEU-2704). A tombstoned film is
+    re-checked by the refresh phase's dormant cadence instead (NEU-1124)."""
+    stmt = select(Film.tmdb_id).where(Film.tmdb_missing_at.is_(None))
+    return set((await session.execute(stmt)).scalars().all())
+
+
 def seed_attachments(
     person_id: int, credits: TMDBPersonMovieCredits, *, followed: bool = False
 ) -> list[SeedAttachment]:
@@ -167,6 +175,45 @@ def seed_attachments(
             attachments.append(
                 SeedAttachment(crew_entry.id, crew_entry.title, person_id, FOLLOWED_ROLE)
             )
+    return attachments
+
+
+def film_attachments(
+    details: TMDBMovieDetails, *, enumerated: set[int], followed: set[int]
+) -> list[SeedAttachment]:
+    """The enumerated people one film reaches through its own credits, at the roles
+    `seed_attachments` would give them.
+
+    The export diff's half of the same rule (ADR-0013 as amended 2026-12-01, NEU-2704). The
+    person walk reads a person's filmography and keeps the films; the diff reads a new film's
+    credits and keeps the people. A credit counts only when its person is in the enumerated
+    set, and at the role it carries on *this* film: seed grade, or `followed` for a followed
+    person's other credits. So the two paths reach a film with the same tally, and the
+    corroboration threshold and the tranches judge it the same way whichever found it. The
+    walk's judge loop folds these into its own tallies too, because a snapshot older than the
+    film cannot name it.
+
+    No release-date check here, unlike `seed_attachments`: the judge drops a dated film off
+    the details themselves, which is the same fetch."""
+    attachments: list[SeedAttachment] = []
+    credits = details.credits
+    if credits is None:
+        return attachments
+    for cast in credits.cast:
+        if cast.id not in enumerated:
+            continue
+        if is_top_billed(cast.order):
+            attachments.append(SeedAttachment(details.id, details.title, cast.id, "cast"))
+        elif cast.id in followed:
+            attachments.append(SeedAttachment(details.id, details.title, cast.id, FOLLOWED_ROLE))
+    for crew in credits.crew:
+        if crew.id not in enumerated:
+            continue
+        role = crew_role(crew.job)
+        if role is not None:
+            attachments.append(SeedAttachment(details.id, details.title, crew.id, role))
+        elif crew.id in followed:
+            attachments.append(SeedAttachment(details.id, details.title, crew.id, FOLLOWED_ROLE))
     return attachments
 
 

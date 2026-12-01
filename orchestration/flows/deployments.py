@@ -12,9 +12,10 @@ carries `args` where tvbf's carries a module: backlotter has one module,
 
 The crons, commands and timeouts are Coolify's scheduled tasks as read from
 `coolify-db` on 2026-12-01 (NEU-2654's comment): the port moves where a number lives,
-not what it is, and tightening a timeout is not in scope. A timeout covers the command,
-not the wait before it. `runs_after` is recorded here and acted on by the wait
-(spec §4.10, NEU-2655).
+not what it is, and tightening a timeout is not in scope. The one later change is the
+sweep's cron, moved to 07:30 by NEU-2704, whose deploy moves Coolify's task with it. A
+timeout covers the command, not the wait before it. `runs_after` is recorded here and
+acted on by the wait (spec §4.10, NEU-2655).
 
 Every row is inactive until its cutover ticket sets it (spec §4.16): Prefect knows the
 eight jobs and starts none of them. `active` defaults to False, so a row added later
@@ -94,12 +95,15 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=1800,
         deadman_env="HEALTHCHECK_PROVIDERS_URL",
     ),
-    # 05:00, not the 07:00 the v0.3.0 runbook and ADR-0003 give. Four hours, not the
-    # 36000 the runbook set in August and the spec assumed: Coolify holds 14400.
+    # 07:30, after TMDB publishes the day's movie export at about 07:17 UTC, so the export
+    # diff reads today's file rather than yesterday's (NEU-2704, ADR-0013 as amended
+    # 2026-12-01). It was 05:00 until then. The diff downloads after the person walk, about
+    # 20 minutes in, which is more margin again. Four hours, not the 36000 the runbook set in
+    # August and the spec assumed: Coolify holds 14400.
     Deployment(
         flow="backlotter-sweep",
         args=("sweep",),
-        cron="0 5 * * *",
+        cron="30 7 * * *",
         timeout_seconds=14400,
         deadman_env="HEALTHCHECK_SWEEP_URL",
     ),

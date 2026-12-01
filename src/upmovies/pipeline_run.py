@@ -7,7 +7,7 @@ rather than duplicating the wiring.
 
 `run_sweep` is deliberately **not** one of `run_daily`'s stages (spec §6.1, ADR-0013): the
 daily chain is fail-fast, so a TMDB hiccup partway through a ~45-minute sweep would abort
-feeds, link *and* synthesize for the day. It runs on its own Coolify slot roughly two hours
+feeds, link *and* synthesize for the day. It runs on its own Coolify slot, at 07:30 UTC,
 ahead of the daily one, so films it admits are in the retrieval index for that day's link
 pass, and carries its own deadman URL — a sweep that stops running would otherwise be
 invisible in the daily check's ping.
@@ -108,6 +108,7 @@ from upmovies.ingest.sweep import (
     validate_sweep_configuration,
 )
 from upmovies.ingest.tmdb.client import TMDBClient
+from upmovies.ingest.tmdb.export import MovieExportSource
 from upmovies.ingest.tmdb.service import run_tmdb_ingest
 from upmovies.ingest.videos import run_video_poll, videos_detail
 from upmovies.link.pipeline import run_link_ingest
@@ -289,6 +290,8 @@ async def run_sweep_stage(run_id: UUID, settings: Settings) -> None:
                 corroboration_threshold=settings.sweep_corroboration_threshold,
                 tranches=AdmissionTranches.from_settings(settings),
                 reuse_hours=settings.sweep_enumerate_reuse_hours,
+                rewalk_days=settings.sweep_enumerate_rewalk_days,
+                export_source=MovieExportSource() if settings.sweep_export_diff_enabled else None,
                 failure_threshold=settings.ingest_consecutive_failure_threshold,
             )
             # Unconditional, even when enumerate gave up. Refresh is the phase the whole

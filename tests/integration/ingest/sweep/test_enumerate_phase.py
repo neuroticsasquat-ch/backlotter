@@ -14,7 +14,12 @@ import respx
 from sqlalchemy import func, select
 
 from tests.fixtures.catalog import add_credit, add_film
-from tests.fixtures.tmdb import make_credit_entry, make_details, make_person_movie_credits
+from tests.fixtures.tmdb import (
+    make_credit_entry,
+    make_details,
+    make_movie_export,
+    make_person_movie_credits,
+)
 from upmovies.catalog.models import Film, FilmAlternativeTitle, FilmCredit, Person
 from upmovies.ingest.models import IngestRun, SweepCreditsSnapshot
 from upmovies.ingest.sweep import (
@@ -30,6 +35,8 @@ from upmovies.ingest.sweep import (
     run_sweep_enumerate,
     sweep_detail,
 )
+from upmovies.ingest.sweep.snapshots import RewalkSchedule
+from upmovies.ingest.tmdb.export import MovieExportSource, export_url
 from upmovies.ingest.tmdb.schemas import TMDBMovieDetails
 from upmovies.ingest.tmdb.upsert import upsert_film
 
@@ -38,6 +45,10 @@ EXCLUDED = frozenset({"Released", "Canceled"})
 TODAY = date(2026, 8, 10)
 DORMANCY_DAYS = 365
 REUSE_HOURS = 12
+# The tests written before the weekly walk run the daily one, which is what a one-day cycle is
+# (`RewalkSchedule`); the ones after NEU-2704 pass `WEEK` and say so.
+DAILY = 1
+WEEK = 7
 DATED = TODAY + timedelta(days=90)
 
 DIRECTORS_ONLY = AdmissionTranches(enabled=True, directors=True)
@@ -80,6 +91,8 @@ async def _run(session_factory, tmdb_client, run_id, **overrides):
             "tranches": AdmissionTranches(),
             "corroboration_threshold": 1,
             "reuse_hours": REUSE_HOURS,
+            "rewalk_days": DAILY,
+            "export_source": None,
             **overrides,
         },
     )
@@ -1191,7 +1204,8 @@ async def test_a_completed_loop_prunes_stale_snapshots(
 ):
     """What stops rows of people who have left the seed set from accumulating."""
     await _seed_director(session)
-    await _add_snapshot(session, 99, age_hours=REUSE_HOURS + 1)
+    # Past the one-day cycle `_run` walks on, and inside it.
+    await _add_snapshot(session, 99, age_hours=24 * DAILY + 1)
     await _add_snapshot(session, 98, age_hours=1)
     _mock_credits(10)
 
@@ -1222,3 +1236,300 @@ async def test_a_reused_person_neither_resets_nor_advances_the_abort_guard(
 
     assert result.aborted is True, "the reused person between the two failures reset nothing"
     assert (result.people_reused, result.person_failures) == (1, 2)
+
+
+# --- the staggered weekly walk (NEU-2704) -------------------------------------------------
+
+
+def _schedule(rewalk_days: int = WEEK) -> RewalkSchedule:
+    return RewalkSchedule(
+        now=datetime.now(UTC), today=TODAY, rewalk_days=rewalk_days, reuse_hours=REUSE_HOURS
+    )
+
+
+def _people(*, due: bool, count: int, start: int = 20) -> list[int]:
+    """`count` person ids whose walk day is (or is not) `TODAY` in a weekly cycle."""
+    schedule = _schedule()
+    return [p for p in range(start, start + 50) if schedule.is_walk_day(p) == due][:count]
+
+
+async def _seed_cast(session, person_ids, *, film_tmdb_id: int = 1):
+    film = await add_film(session, film_tmdb_id, release_date=DATED)
+    for person_id in person_ids:
+        await add_credit(
+            session, film, person_id, credit_type="cast", department="Acting", credit_order=0
+        )
+    await session.commit()
+
+
+@respx.mock
+async def test_the_weekly_walk_asks_only_the_people_due_and_the_people_without_a_snapshot(
+    session, session_factory, tmdb_client, run_id
+):
+    due_today, not_due, stale, new = (
+        _people(due=True, count=1)[0],
+        *_people(due=False, count=2),
+        _people(due=False, count=3)[2],
+    )
+    await _seed_cast(session, [due_today, not_due, stale, new])
+    reused_attachment = {"tmdb_id": 300, "title": "Snapshot film", "role": "cast"}
+    await _add_snapshot(session, due_today, age_hours=48)
+    await _add_snapshot(session, not_due, age_hours=72, attachments=[reused_attachment])
+    await _add_snapshot(session, stale, age_hours=24 * WEEK + 1)
+    routes = {p: _mock_credits(p) for p in (due_today, not_due, stale, new)}
+    _mock_details(300)
+
+    result = await _run(session_factory, tmdb_client, run_id, rewalk_days=WEEK)
+
+    assert {p: r.call_count for p, r in routes.items()} == {
+        due_today: 1,
+        not_due: 0,
+        stale: 1,
+        new: 1,
+    }, "due today, past a whole cycle, and never asked are walked; the rest are read back"
+    assert result.people_reused == 1
+    assert result.candidates_found == 1, "a reused snapshot still reaches its candidates"
+
+
+@respx.mock
+@pytest.mark.parametrize(("reuse_hours", "asked"), [(REUSE_HOURS, 0), (0, 1)])
+async def test_the_reuse_window_still_resumes_a_dead_run_for_the_people_due_today(
+    session, session_factory, tmdb_client, run_id, reuse_hours, asked
+):
+    """A run that died after asking a person on their walk day: the rerun inside
+    `SWEEP_ENUMERATE_REUSE_HOURS` reads them back, and `0` still turns resume off."""
+    person_id = _people(due=True, count=1)[0]
+    await _seed_cast(session, [person_id])
+    await _add_snapshot(session, person_id, age_hours=1)
+    route = _mock_credits(person_id)
+
+    result = await _run(
+        session_factory, tmdb_client, run_id, rewalk_days=WEEK, reuse_hours=reuse_hours
+    )
+
+    assert route.call_count == asked
+    assert result.people_reused == 1 - asked
+
+
+@respx.mock
+async def test_the_weekly_walk_prunes_only_snapshots_older_than_the_cycle(
+    session, session_factory, tmdb_client, run_id
+):
+    """A snapshot a few days old is still some person's answer until their walk day."""
+    await _seed_director(session)
+    await _add_snapshot(session, 99, age_hours=24 * WEEK + 1)
+    await _add_snapshot(session, 98, age_hours=24 * 3)
+    _mock_credits(10)
+
+    await _run(session_factory, tmdb_client, run_id, rewalk_days=WEEK)
+
+    assert set(await _snapshots(session)) == {10, 98}
+
+
+# --- the export diff (NEU-2704) ------------------------------------------------------------
+
+EXPORT = MovieExportSource(min_ids=1, timeout=1)
+YESTERDAY = TODAY - timedelta(days=1)
+# Ids present in both days' files, so a fixture's handful of changes stays inside the 95%
+# floor the diff holds each file to.
+STEADY = list(range(5000, 5100))
+
+
+def _mock_exports(today_ids, yesterday_ids, *, video=(), today_body: bytes | None = None):
+    respx.get(export_url(TODAY)).mock(
+        return_value=httpx.Response(
+            200, content=today_body or make_movie_export([*STEADY, *today_ids], video=video)
+        )
+    )
+    respx.get(export_url(YESTERDAY)).mock(
+        return_value=httpx.Response(200, content=make_movie_export([*STEADY, *yesterday_ids]))
+    )
+
+
+def _mock_new_film(tmdb_id: int, *, directed_by: int | None = None, **overrides):
+    crew = (
+        []
+        if directed_by is None
+        else [{"id": directed_by, "name": "D", "credit_id": f"d{tmdb_id}", "job": "Director"}]
+    )
+    return respx.get(f"{BASE_URL}/movie/{tmdb_id}").mock(
+        return_value=httpx.Response(
+            200,
+            json=make_details(
+                tmdb_id,
+                release_date="",
+                status="Planned",
+                credits={"cast": [], "crew": crew},
+                **overrides,
+            ),
+        )
+    )
+
+
+@respx.mock
+async def test_the_diff_admits_a_new_film_its_credits_tie_to_an_enumerated_person(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_director(session)
+    await session.commit()
+    _mock_credits(10)
+    _mock_exports(today_ids=[1, 700, 701, 702], yesterday_ids=[1], video=[702])
+    admitted = _mock_new_film(700, directed_by=10)
+    unreached = _mock_new_film(701, directed_by=999)
+    video = respx.get(f"{BASE_URL}/movie/702").mock(return_value=httpx.Response(500))
+
+    result = await _run(
+        session_factory, tmdb_client, run_id, tranches=DIRECTORS_ONLY, export_source=EXPORT
+    )
+
+    assert result.export is not None
+    assert (result.export.day, result.export.ids_read) == (TODAY, len(STEADY) + 4)
+    assert (result.export.new, result.export.video) == (3, 1)
+    assert (result.export.fetched, result.export.reached, result.export.admitted) == (2, 1, 1)
+    assert (admitted.call_count, unreached.call_count, video.call_count) == (1, 1, 0)
+    assert result.admitted == 1
+    film = (await session.execute(select(Film).where(Film.tmdb_id == 700))).scalar_one()
+    assert film.title == "Movie 700"
+    assert (await _run_row(session, run_id)).items_processed == 1
+
+
+@respx.mock
+async def test_a_new_film_the_walk_already_reached_is_fetched_once(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_director(session)
+    await session.commit()
+    _mock_credits(10, crew=[make_credit_entry(700, job="Director")])
+    _mock_exports(today_ids=[700], yesterday_ids=[])
+    route = _mock_new_film(700, directed_by=10)
+
+    result = await _run(
+        session_factory, tmdb_client, run_id, tranches=DIRECTORS_ONLY, export_source=EXPORT
+    )
+
+    assert route.call_count == 1, "the walk's judge loop fetches it; the diff does not"
+    assert result.export is not None
+    assert (result.export.new, result.export.fetched) == (1, 0)
+    assert result.admitted == 1
+
+
+@respx.mock
+async def test_a_catalog_film_that_left_the_export_is_tombstoned_only_on_a_404(
+    session, session_factory, tmdb_client, run_id
+):
+    await _seed_director(session)
+    await add_film(session, 2, release_date=DATED)
+    await session.commit()
+    _mock_credits(10)
+    _mock_exports(today_ids=[], yesterday_ids=[1, 2])
+    gone = respx.get(f"{BASE_URL}/movie/1").mock(return_value=httpx.Response(404))
+    still_there = _mock_new_film(2)
+
+    result = await _run(session_factory, tmdb_client, run_id, export_source=EXPORT)
+
+    assert result.export is not None
+    assert (result.export.left_export, result.export.missing) == (2, 1)
+    assert (gone.call_count, still_there.call_count) == (1, 1)
+    films = {
+        f.tmdb_id: f
+        for f in (
+            await session.execute(select(Film).execution_options(populate_existing=True))
+        ).scalars()
+    }
+    assert films[1].tmdb_missing_at is not None
+    assert films[2].tmdb_missing_at is None, "a disappearance is a hint; only a 404 is missing"
+
+
+async def _a_failed_diff_writes_nothing(session, session_factory, tmdb_client, run_id, **mocks):
+    """The shared body of the two failure tests below: film 1 has left today's export, so a
+    diff that trusted the file would ask about it and tombstone it on the 404."""
+    await _seed_director(session)
+    await session.commit()
+    _mock_credits(10, crew=[make_credit_entry(100, job="Director")])
+    walked = _mock_details(100)
+    _mock_exports(today_ids=[], yesterday_ids=[1], **mocks)
+    gone = respx.get(f"{BASE_URL}/movie/1").mock(return_value=httpx.Response(404))
+
+    result = await _run(
+        session_factory,
+        tmdb_client,
+        run_id,
+        tranches=DIRECTORS_ONLY,
+        export_source=MovieExportSource(min_ids=len(STEADY), timeout=1),
+    )
+
+    assert result.export is not None and result.export.error
+    assert (result.export.left_export, result.export.missing) == (0, 0)
+    assert gone.call_count == 0
+    film = (
+        await session.execute(
+            select(Film).where(Film.tmdb_id == 1).execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert film.tmdb_missing_at is None
+    assert walked.call_count == 1 and result.admitted == 1, "the walk's candidates still run"
+    return result
+
+
+@respx.mock
+async def test_a_truncated_export_fails_the_diff_and_tombstones_nothing(
+    session, session_factory, tmdb_client, run_id
+):
+    whole = make_movie_export(STEADY)
+
+    result = await _a_failed_diff_writes_nothing(
+        session, session_factory, tmdb_client, run_id, today_body=whole[: len(whole) // 2]
+    )
+
+    assert result.export is not None
+    assert "did not decompress cleanly" in (result.export.error or "")
+
+
+@respx.mock
+async def test_an_implausibly_small_export_fails_the_diff_and_tombstones_nothing(
+    session, session_factory, tmdb_client, run_id
+):
+    result = await _a_failed_diff_writes_nothing(
+        session, session_factory, tmdb_client, run_id, today_body=make_movie_export(STEADY[:10])
+    )
+
+    assert result.export is not None
+    assert "under the floor" in (result.export.error or "")
+
+
+@respx.mock
+async def test_a_walked_candidates_own_credits_count_people_whose_snapshot_predates_it(
+    session, session_factory, tmdb_client, run_id
+):
+    """Under the weekly walk a person off their walk day is read from a snapshot that cannot
+    name a film created since. The candidate's own credits, in the same fetch, still count
+    them: here the director is what admits the film, and the tally is two people."""
+    walked, read_back = _people(due=True, count=1)[0], _people(due=False, count=1)[0]
+    await _seed_cast(session, [walked, read_back])
+    await _add_snapshot(session, read_back, age_hours=72)
+    _mock_credits(walked, cast=[make_credit_entry(700, order=0)])
+    respx.get(f"{BASE_URL}/movie/700").mock(
+        return_value=httpx.Response(
+            200,
+            json=make_details(
+                700,
+                release_date="",
+                status="Planned",
+                credits={
+                    "cast": [{"id": walked, "name": "C", "credit_id": "c700", "order": 0}],
+                    "crew": [
+                        {"id": read_back, "name": "D", "credit_id": "d700", "job": "Director"}
+                    ],
+                },
+            ),
+        )
+    )
+
+    result = await _run(
+        session_factory, tmdb_client, run_id, rewalk_days=WEEK, tranches=DIRECTORS_ONLY
+    )
+
+    assert result.people_reused == 1
+    assert result.admitted == 1
+    assert result.attachment_histogram == Counter({2: 1})
+    assert result.role_histogram == Counter({"cast": 1, "director": 1})
