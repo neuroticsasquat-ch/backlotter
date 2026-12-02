@@ -39,12 +39,10 @@ _GATEWAY_ENV = (
     "DEEPSEEK_API_KEY",
     "LINK_PROVIDER",
     "CLUSTER_PROVIDER",
-    "SOURCE_JUDGE_PROVIDER",
     "SUMMARY_PROVIDER",
     "RESOLVE_PROVIDER",
     "LINK_MODEL",
     "CLUSTER_MODEL",
-    "SOURCE_JUDGE_MODEL",
     "SUMMARY_MODEL",
     "RESOLVE_MODEL",
 )
@@ -75,7 +73,7 @@ async def test_stages_on_one_provider_share_a_single_client(monkeypatch):
     """One lifecycle, N pooled clients — N being providers, not stages. Three link-pipeline
     stages on Anthropic must not open three connection pools."""
     async with Gateway(_settings(monkeypatch)) as gw:
-        assert gw.for_stage("link") is gw.for_stage("cluster") is gw.for_stage("source_judge")
+        assert gw.for_stage("link") is gw.for_stage("cluster") is gw.for_stage("resolve")
 
 
 async def test_repeated_lookups_return_the_same_client(monkeypatch):
@@ -97,7 +95,6 @@ async def test_each_stage_resolves_its_own_configured_provider(monkeypatch):
     async with Gateway(settings) as gw:
         assert gw.provider_for("link") == "anthropic"
         assert gw.provider_for("cluster") == "deepinfra"
-        assert gw.provider_for("source_judge") == "anthropic"
         assert gw.provider_for("summarize") == "deepseek"
         assert isinstance(gw.for_stage("link"), AnthropicClient)
         assert isinstance(gw.for_stage("cluster"), OpenAICompatClient)
@@ -254,7 +251,15 @@ def test_stages_are_the_ones_the_schema_allows():
     """The set is closed and enforced in the schema (`ck_run_llm_usage_stage`, CONTEXT.md); a
     stage added here and not there would resolve a provider for calls no telemetry row can
     name. `resolve` is the closed-set person tiebreak (D-22, NEU-1364)."""
-    assert STAGES == ("link", "cluster", "source_judge", "summarize", "resolve")
+    assert STAGES == ("link", "cluster", "summarize", "resolve")
+
+
+async def test_the_retired_source_judge_stage_is_unknown_to_the_gateway(monkeypatch):
+    """The schema still allows `source_judge` so past cost rows stand (NEU-2686); the gateway
+    no longer routes it, so asking for it is the unknown-stage error, not a silent default."""
+    async with Gateway(_settings(monkeypatch)) as gw:
+        with pytest.raises(ValueError, match="unknown stage 'source_judge'"):
+            gw.for_stage("source_judge")
 
 
 # --- boot-time validation (NEU-981, spec §7) ------------------------------------

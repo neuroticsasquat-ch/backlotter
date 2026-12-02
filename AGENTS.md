@@ -425,7 +425,7 @@ Single-container FastAPI service. Python 3.13, SQLAlchemy 2 (async) + asyncpg, A
 - `public/` — API surfaces: feed (flat + grouped), film detail, calendar, sitemap
 - `routers/` — FastAPI routers (public, admin, auth, etc.)
 - `llm/` — LLM gateway, adapters (Anthropic, DeepInfra, DeepSeek), pricing
-- `link/` — Story→film linking, retrieval, clustering, source gate
+- `link/` — Story→film linking, retrieval, clustering
 - `synthesize/` — Event summarization
 
 DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `create_all` from models; prod uses Alembic migrations. The suite proves the two agree: `tests/integration/test_migrations.py` builds a scratch DB with `alembic upgrade head`, diffs it against the `create_all` schema, and round-trips the head revision.

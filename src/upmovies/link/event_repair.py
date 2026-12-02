@@ -1,6 +1,6 @@
 """Shared core for retroactive source cleanups: reject a set of stories and repair the
-events they belonged to. Used by both `blocked_cleanup` (admin-blocked domains) and
-`google_cleanup` (paused Google News sources) so the event-repair rules live in one place.
+events they belonged to. Used by `google_cleanup` (paused Google News sources), and before
+NEU-2686 by the cleanup of admin-blocked domains, so the event-repair rules live in one place.
 
 Repair rules: an event whose sources were *all* rejected is deleted (its `event_story` and
 `event_summary` cascade); a mixed event keeps its surviving sources, has its `occurred_at`

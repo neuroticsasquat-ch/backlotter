@@ -98,8 +98,8 @@ from upmovies.link.resolve.scoring import (
 )
 from upmovies.link.resolve.tiebreak import TiebreakQuestion, TiebreakReply, ask_tiebreak
 from upmovies.llm.types import CallLog, Completer, StageGateway, Usage
+from upmovies.news.domain import domain_for_story
 from upmovies.news.models import PERSON_KIND, ResolutionCache, Story, StoryPerson
-from upmovies.news.source_quality import domain_for_story
 
 log = logging.getLogger(__name__)
 
@@ -108,9 +108,8 @@ SessionFactory = Callable[[], AsyncSession]
 DEFAULT_MENTIONS_PER_RUN = 500
 
 # Mirrors `RESOLVE_MODEL` in `config.py`, which carries the derivation. A default here rather
-# than a required argument for the same reason `run_link_ingest` defaults `source_judge_model`:
-# the pipelines are called by tests and by the admin re-runner as well as by `pipeline_run`,
-# and a stage nobody's band reaches never spends it.
+# than a required argument because the pipelines are called by tests and by the admin
+# re-runner as well as by `pipeline_run`, and a stage nobody's band reaches never spends it.
 DEFAULT_RESOLVE_MODEL = "claude-sonnet-4-6"
 
 
@@ -308,7 +307,7 @@ async def run_mention_pass(
         # Owned by the loop rather than by the decision, so a call that crashed the mention
         # still becomes an `ingest.llm_call` row: the `finally` below writes whatever was
         # recorded through its own session, which the failed mention's rollback cannot take
-        # with it (NEU-975, the same arrangement `source_stage` uses).
+        # with it (NEU-975).
         calls = CallLog()
         try:
             async with session_factory() as s:

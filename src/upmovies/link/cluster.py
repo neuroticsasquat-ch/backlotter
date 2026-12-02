@@ -31,13 +31,6 @@ from upmovies.news.models import (
     StoryEntity,
     StoryPerson,
 )
-from upmovies.news.source_quality import (
-    best_tier,
-    domain_for_story,
-    downgrade_confidence,
-    effective_tier,
-    get_source_domains,
-)
 from upmovies.news.subject_key import normalize_name, recorded_subject_names
 
 log = logging.getLogger(__name__)
@@ -796,7 +789,6 @@ async def apply_cluster_decisions(
     *,
     plan: ClusterPlan,
     raw: str,
-    unresolved_tier: str = "acceptable",
     dedup_days: int = 14,
     release_change_window_days: int = 14,
     story_confirm_days: int = 14,
@@ -812,22 +804,6 @@ async def apply_cluster_decisions(
     )
     by_id = {s.id: s for s in stories}
     story_ids = plan.unclustered_story_ids  # n (1-based) -> story_ids[n - 1]
-
-    # Source-quality tiers for the stories in this plan (NEU-454). One query; the gate reads
-    # `resolved_url or url` and skips unresolved Google redirects (neutral default).
-    domain_by_sid = {
-        s.id: domain_for_story(url=s.url, resolved_url=s.resolved_url) for s in stories
-    }
-    tier_rows = await get_source_domains(session, [d for d in domain_by_sid.values() if d])
-
-    def _tier_for(sid: UUID) -> str:
-        domain = domain_by_sid.get(sid)
-        row = tier_rows.get(domain) if domain else None
-        return effective_tier(
-            llm_tier=row.llm_tier if row else None,
-            admin_override=row.admin_override if row else "none",
-            unresolved_default=unresolved_tier,
-        )
 
     groups = parse_cluster_groups(raw, n_stories=len(story_ids))
     if groups is None:
@@ -1025,9 +1001,6 @@ async def apply_cluster_decisions(
                     event.subject_key = [*(event.subject_key or []), *new_cast]
                     recorded_cast.update(new_cast)
             else:
-                conf = downgrade_confidence(
-                    conf, best_tier((_tier_for(sid) for sid in group_sids), default=unresolved_tier)
-                )
                 occurred = min(
                     (by_id[sid].published_at or by_id[sid].fetched_at) for sid in group_sids
                 )
@@ -1211,7 +1184,6 @@ async def cluster_film_events(
     film_id: UUID,
     attach_limit: int,
     max_tokens: int = _DEFAULT_MAX_TOKENS,
-    unresolved_tier: str = "acceptable",
     dedup_days: int = 14,
     release_change_window_days: int = 14,
     story_confirm_days: int = 14,
@@ -1236,7 +1208,6 @@ async def cluster_film_events(
             session,
             plan=plan,
             raw=result.text,
-            unresolved_tier=unresolved_tier,
             dedup_days=dedup_days,
             release_change_window_days=release_change_window_days,
             story_confirm_days=story_confirm_days,

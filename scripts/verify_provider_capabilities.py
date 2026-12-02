@@ -31,17 +31,25 @@ import json
 import pathlib
 import sys
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from uuid import uuid4
 
 import httpx
 
 from upmovies.config import get_settings
+from upmovies.link.linker import (
+    StoryCandidates,
+    apply_retrieval_link_decisions,
+    build_retrieval_link_request,
+)
+from upmovies.link.retrieval.index import indexed_film
+from upmovies.link.retrieval.select import CandidateSet, ScoredCandidate
 from upmovies.llm.gateway import credential_for
 from upmovies.llm.openai_compat import _text_from, _to_wire, _usage_from
 from upmovies.llm.pricing import price, rates_for
 from upmovies.llm.registry import DEEPINFRA, DEEPSEEK, base_url_for
 from upmovies.llm.types import Prompt, Usage
-from upmovies.news.source_quality import build_judge_request, judge_output_parses
+from upmovies.news.models import Story
 from upmovies.synthesize.summarizer import EventInput, build_summary_request, parse_summary
 from upmovies.synthesize.summary_eval import load_summary_cases
 
@@ -57,15 +65,73 @@ DEFAULT_MODELS = {
 # is whether caching reports *at all*, and a probe that lands under a floor answers nothing.
 _PREFIX_TARGET_CHARS = 24_000
 
-# A real domain sample for the JSON-compliance probe — the source_judge stage's actual input
-# shape. Mixed tiers on purpose, so the model has genuine work to do rather than a rubber stamp.
-_JUDGE_ITEMS = [
-    {"domain": "variety.com", "headline": "Studio sets 2027 release for untitled sci-fi film"},
-    {"domain": "deadline.com", "headline": "Director in talks to helm adaptation"},
-    {"domain": "movie-news-daily.example", "headline": "10 MOVIES YOU MUST SEE (NUMBER 7!)"},
-    {"domain": "hollywoodreporter.com", "headline": "Cinematographer joins production"},
-    {"domain": "filmscoop.example", "headline": "Rumor: sequel casting shortlist leaks"},
+# A literal batch for the JSON-compliance probe, in the `link` stage's real input shape: each
+# story with its own candidate films. The last story names no listed film, so the right answer
+# for it is `film: null` and the model has genuine work to do rather than a rubber stamp.
+# (headline, dek, candidate titles)
+_LINK_STORIES = [
+    (
+        "Studio sets 2027 release for 'The Long Night'",
+        "The sci-fi thriller will open wide next spring.",
+        ["The Long Night", "Long Night's Journey", "The Night Shift"],
+    ),
+    (
+        "Director in talks to helm 'Glass Harbor' adaptation",
+        "The novel's rights were picked up last year.",
+        ["Glass Harbor", "Harbor Lights"],
+    ),
+    (
+        "Cinematographer joins 'Red Meridian'",
+        "Production begins in Budapest in March.",
+        ["Red Meridian", "Meridian", "The Red Line"],
+    ),
+    (
+        "'Paper Kingdoms' wraps filming",
+        "The ensemble drama shot for twelve weeks.",
+        ["Paper Kingdoms", "Kingdom of Paper Moons"],
+    ),
+    (
+        "Box office: holiday weekend sets a record",
+        "Theaters reported their best December in a decade.",
+        ["The Holiday Record", "Weekend at the Box"],
+    ),
 ]
+_LINK_FLOOR = 0.7
+_LINK_RUN_DATE = date(2026, 12, 2)
+# Ids fixed once per process: the reply names stories by id, so the batch it is graded against
+# must carry the same ids as the batch the prompt was built from.
+_LINK_IDS = [(uuid4(), [uuid4() for _ in films]) for _, _, films in _LINK_STORIES]
+
+
+def _link_batch() -> list[StoryCandidates]:
+    """A fresh batch of transient stories, same ids every time. Fresh per run because grading
+    applies the decisions, which mutates the stories it is handed."""
+    batch = []
+    for (title, dek, films), (story_id, film_ids) in zip(_LINK_STORIES, _LINK_IDS, strict=True):
+        story = Story(
+            id=story_id,
+            source="Probe",
+            url=f"https://e/{story_id}",
+            title=title,
+            raw={"summary": dek},
+        )
+        scored = tuple(
+            ScoredCandidate(film=indexed_film(film_id=fid, title=t, year=2026), score=1.0)
+            for t, fid in zip(films, film_ids, strict=True)
+        )
+        batch.append(StoryCandidates(story=story, candidates=CandidateSet(scored=scored, limit=10)))
+    return batch
+
+
+def _link_output_parses(text: str) -> bool:
+    """The `link` stage's own rule: a reply is compliant when the decisions apply without
+    raising, which is exactly what `link_retrieval_story_batch` records as `parse_ok`."""
+    try:
+        apply_retrieval_link_decisions(raw=text, batch=_link_batch(), floor=_LINK_FLOOR)
+    except Exception:
+        return False
+    return True
+
 
 _COMPLIANCE_RUNS = 10
 
@@ -214,7 +280,7 @@ async def probe_response_format(client: httpx.AsyncClient, provider: str, model:
 
 
 async def probe_json_compliance(client: httpx.AsyncClient, provider: str, model: str) -> None:
-    """The real `source_judge` prompt, graded by that stage's own `judge_output_parses`.
+    """The real `link` prompt, graded by that stage's own parse rule (`_link_output_parses`).
 
     Run twice — as production builds it, and again with `response_format` — because the
     difference between the two is the only thing that says whether setting it is worth doing."""
@@ -222,7 +288,7 @@ async def probe_json_compliance(client: httpx.AsyncClient, provider: str, model:
         f"\n{'=' * 78}\n3. JSON COMPLIANCE ({_COMPLIANCE_RUNS} runs each) — {provider} / {model}"
         f"\n{'=' * 78}"
     )
-    base = build_judge_request(_JUDGE_ITEMS)
+    base = build_retrieval_link_request(_link_batch(), _LINK_RUN_DATE)
     totals = Usage()
 
     for label, wants_json in (("as production builds it", False), ("with response_format", True)):
@@ -238,7 +304,7 @@ async def probe_json_compliance(client: httpx.AsyncClient, provider: str, model:
             payload = response.json()
             totals += _usage_from(payload.get("usage") or {})
             text = _text_from(payload)
-            if judge_output_parses(text):
+            if _link_output_parses(text):
                 ok += 1
             else:
                 failures.append(text)

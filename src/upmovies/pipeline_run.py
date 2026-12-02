@@ -205,9 +205,9 @@ async def _resolve_client(settings: Settings) -> AsyncIterator[TMDBClient | None
 
 async def run_link_stage(run_id: UUID, settings: Settings) -> None:
     try:
-        # One gateway, four stages: `link`, `source_judge`, `cluster` and `resolve` all run
-        # inside `run_link_ingest` and each resolves its own provider from it. This used to be
-        # one `AnthropicClient` opened here and threaded down to all three (NEU-980, spec §5.3).
+        # One gateway, three stages: `link`, `cluster` and `resolve` all run inside
+        # `run_link_ingest` and each resolves its own provider from it. This used to be one
+        # `AnthropicClient` opened here and threaded down to every stage (NEU-980, spec §5.3).
         #
         # The TMDB client is the fourth pass's and not the `resolve` stage's: person resolution
         # (D-21) is deterministic Python over `/search/person`, and it runs here rather than
@@ -229,9 +229,6 @@ async def run_link_stage(run_id: UUID, settings: Settings) -> None:
                 batch_size=settings.link_batch_size,
                 floor=settings.link_confidence_floor,
                 cluster_max_tokens=settings.link_cluster_max_tokens,
-                source_gate_enabled=settings.source_gate_enabled,
-                source_judge_model=settings.source_judge_model,
-                unresolved_tier=settings.source_unresolved_tier,
                 dedup_days=settings.link_singular_dedup_days,
                 release_change_window_days=settings.link_release_change_window_days,
                 story_confirm_days=settings.sweep_story_confirm_days,

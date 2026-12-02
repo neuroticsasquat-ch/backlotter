@@ -77,10 +77,12 @@ class IngestRun(Base):
 
 class RunLLMUsage(Base):
     """Per-stage LLM token usage + estimated dollar cost for one ingest run. A `link`-kind run
-    writes a `link` and a `cluster` row, plus a `source_judge` or `resolve` row on a run whose
-    band of unknown domains or ambiguous mentions was not empty; a `synthesize`-kind run writes
-    a `summarize` row. One row per (run, stage) — `record_llm_usage` UPSERTs on the unique
-    constraint."""
+    writes a `link` and a `cluster` row, plus a `resolve` row on a run whose band of ambiguous
+    mentions was not empty; a `synthesize`-kind run writes a `summarize` row. One row per
+    (run, stage) — `record_llm_usage` UPSERTs on the unique constraint.
+
+    The stage constraint also allows `source_judge`, a retired stage (NEU-2686) kept so past
+    rows stand."""
 
     __tablename__ = "run_llm_usage"
     __table_args__ = (
