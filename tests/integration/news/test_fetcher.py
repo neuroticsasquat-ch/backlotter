@@ -13,9 +13,8 @@ from tests.fixtures.news.sample_feeds import (
 )
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.runs import create_run
-from upmovies.news.feeds import FeedSource
-from upmovies.news.fetcher import run_feeds_ingest
-from upmovies.news.models import Story
+from upmovies.news.fetcher import NO_ENABLED_FEEDS_ERROR, run_feeds_ingest
+from upmovies.news.models import Feed, Story
 
 RSS_URL = "https://deadline.com/feed"
 ATOM_URL = "https://variety.com/feed"
@@ -54,14 +53,34 @@ async def _stories(session) -> list[Story]:
     return list(result.scalars().all())
 
 
-async def _run(session, sources, recency_days=36500):
+async def _feeds(session) -> list[Feed]:
+    result = await session.execute(
+        select(Feed).order_by(Feed.name), execution_options={"populate_existing": True}
+    )
+    return list(result.scalars().all())
+
+
+async def _run_row(session, run_id) -> IngestRun:
+    return (
+        await session.execute(
+            select(IngestRun).where(IngestRun.id == run_id),
+            execution_options={"populate_existing": True},
+        )
+    ).scalar_one()
+
+
+async def _run(session, feeds, recency_days=36500):
+    """Make `feeds` — `(name, url)` pairs, all enabled — into rows, then run. The suite builds
+    its schema with `create_all`, so the migration's seed is never here (AF-3)."""
+    for name, url in feeds:
+        if (await session.execute(select(Feed).where(Feed.name == name))).first() is None:
+            session.add(Feed(name=name, url=url))
     run_id = await create_run(session, kind="feeds")
     await session.commit()
     result = await run_feeds_ingest(
         session_factory=lambda: session,
         run_id=run_id,
         recency_days=recency_days,
-        sources=sources,
     )
     return run_id, result
 
@@ -73,7 +92,7 @@ async def test_inserts_new_stories_from_multiple_feeds(session):
 
     _, result = await _run(
         session,
-        [FeedSource("Deadline", RSS_URL), FeedSource("Variety", ATOM_URL)],
+        [("Deadline", RSS_URL), ("Variety", ATOM_URL)],
     )
 
     assert result.feeds_processed == 2
@@ -92,7 +111,7 @@ async def test_inserts_new_stories_from_multiple_feeds(session):
 async def test_duplicate_urls_are_deduped_within_a_feed(session):
     respx.get(DUPE_URL).mock(return_value=_xml(RSS_FEED_WITH_DUPLICATE_URLS))
 
-    _, result = await _run(session, [FeedSource("Collider", DUPE_URL)])
+    _, result = await _run(session, [("Collider", DUPE_URL)])
 
     assert result.stories_inserted == 1
     assert len(await _stories(session)) == 1
@@ -101,7 +120,7 @@ async def test_duplicate_urls_are_deduped_within_a_feed(session):
 @respx.mock
 async def test_rerun_does_not_reinsert_existing_urls(session):
     respx.get(RSS_URL).mock(return_value=_xml(RSS_FEED))
-    sources = [FeedSource("Deadline", RSS_URL)]
+    sources = [("Deadline", RSS_URL)]
 
     await _run(session, sources)
     _, second = await _run(session, sources)
@@ -117,19 +136,14 @@ async def test_one_failing_feed_does_not_fail_the_run(session):
 
     run_id, result = await _run(
         session,
-        [FeedSource("Broken", BAD_URL), FeedSource("Variety", ATOM_URL)],
+        [("Broken", BAD_URL), ("Variety", ATOM_URL)],
     )
 
     assert result.feeds_failed == 1
     assert result.feeds_processed == 1
     assert {s.url for s in await _stories(session)} == {"https://variety.com/2026/film/trailer-1"}
 
-    row = (
-        await session.execute(
-            select(IngestRun).where(IngestRun.id == run_id),
-            execution_options={"populate_existing": True},
-        )
-    ).scalar_one()
+    row = await _run_row(session, run_id)
     assert row.status == "succeeded"
 
 
@@ -140,7 +154,7 @@ async def test_malformed_feed_handled_gracefully(session):
 
     _, result = await _run(
         session,
-        [FeedSource("Garbage", BAD_URL), FeedSource("Variety", ATOM_URL)],
+        [("Garbage", BAD_URL), ("Variety", ATOM_URL)],
     )
 
     # Malformed content yields no entries but must not crash or abort the run.
@@ -152,7 +166,7 @@ async def test_malformed_feed_handled_gracefully(session):
 async def test_requests_send_identifying_user_agent(session):
     route = respx.get(RSS_URL).mock(return_value=_xml(RSS_FEED))
 
-    await _run(session, [FeedSource("Deadline", RSS_URL)])
+    await _run(session, [("Deadline", RSS_URL)])
 
     # Some feed hosts (e.g. Empire via onebauer/CloudFront) 403 the bare
     # `python-httpx/...` default UA, so the fetcher must identify itself.
@@ -164,14 +178,9 @@ async def test_requests_send_identifying_user_agent(session):
 async def test_run_finalized_succeeded_with_progress_counts(session):
     respx.get(RSS_URL).mock(return_value=_xml(RSS_FEED))
 
-    run_id, _ = await _run(session, [FeedSource("Deadline", RSS_URL)])
+    run_id, _ = await _run(session, [("Deadline", RSS_URL)])
 
-    row = (
-        await session.execute(
-            select(IngestRun).where(IngestRun.id == run_id),
-            execution_options={"populate_existing": True},
-        )
-    ).scalar_one()
+    row = await _run_row(session, run_id)
     assert row.status == "succeeded"
     assert row.finished_at is not None
     assert row.items_processed == 2
@@ -193,10 +202,99 @@ async def test_stale_dated_entries_dropped_keeping_recent_and_undated(session):
         )
     )
 
-    _, result = await _run(session, [FeedSource("Gate", GATE_URL)], recency_days=14)
+    _, result = await _run(session, [("Gate", GATE_URL)], recency_days=14)
 
     assert result.stories_inserted == 2
     assert {s.url for s in await _stories(session)} == {
         "https://gate.example/recent",
         "https://gate.example/undated",
     }
+
+
+@respx.mock
+async def test_a_disabled_feed_is_not_requested(session):
+    session.add(Feed(name="Variety", url=ATOM_URL, enabled=False))
+    await session.commit()
+    disabled = respx.get(ATOM_URL).mock(return_value=_xml(ATOM_FEED))
+    respx.get(RSS_URL).mock(return_value=_xml(RSS_FEED))
+
+    _, result = await _run(session, [("Deadline", RSS_URL)])
+
+    assert not disabled.called
+    assert result.feeds_processed == 1
+    assert {s.source for s in await _stories(session)} == {"Deadline"}
+
+
+@respx.mock
+async def test_an_inserted_story_carries_its_feed_name_and_id(session):
+    respx.get(RSS_URL).mock(return_value=_xml(RSS_FEED))
+
+    await _run(session, [("Deadline", RSS_URL)])
+
+    (feed,) = await _feeds(session)
+    stories = await _stories(session)
+    assert stories
+    assert all(s.source == "Deadline" and s.feed_id == feed.id for s in stories)
+
+
+@respx.mock
+async def test_each_feed_row_records_its_own_fetch_outcome(session):
+    long_ago = datetime(2026, 1, 1, tzinfo=UTC)
+    session.add(Feed(name="Broken", url=BAD_URL, last_succeeded_at=long_ago))
+    await session.commit()
+    respx.get(BAD_URL).mock(return_value=httpx.Response(500))
+    respx.get(ATOM_URL).mock(return_value=_xml(ATOM_FEED))
+
+    await _run(session, [("Variety", ATOM_URL)])
+
+    broken, variety = await _feeds(session)
+    assert broken.last_fetch_status == "failed"
+    assert broken.last_fetched_at is not None
+    assert broken.last_fetch_error is not None
+    assert broken.last_fetch_error.startswith("HTTPStatusError: ")
+    assert "500" in broken.last_fetch_error
+    assert broken.last_succeeded_at == long_ago
+
+    assert variety.last_fetch_status == "ok"
+    assert variety.last_fetched_at is not None
+    assert variety.last_succeeded_at == variety.last_fetched_at
+    assert variety.last_fetch_error is None
+
+
+@respx.mock
+async def test_a_recovered_feed_clears_its_error(session):
+    session.add(
+        Feed(name="Variety", url=ATOM_URL, last_fetch_status="failed", last_fetch_error="boom")
+    )
+    await session.commit()
+    respx.get(ATOM_URL).mock(return_value=_xml(ATOM_FEED))
+
+    await _run(session, [])
+
+    (variety,) = await _feeds(session)
+    assert variety.last_fetch_status == "ok"
+    assert variety.last_fetch_error is None
+
+
+@respx.mock
+async def test_a_fetch_error_is_cut_to_500_characters(session):
+    respx.get(BAD_URL).mock(side_effect=httpx.ConnectError("x" * 2000))
+
+    await _run(session, [("Broken", BAD_URL)])
+
+    (broken,) = await _feeds(session)
+    assert broken.last_fetch_error is not None
+    assert len(broken.last_fetch_error) == 500
+
+
+async def test_a_run_with_no_enabled_feed_finalizes_failed(session):
+    session.add(Feed(name="Variety", url=ATOM_URL, enabled=False))
+    await session.commit()
+
+    run_id, result = await _run(session, [])
+
+    assert result.feeds_processed == 0
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error == NO_ENABLED_FEEDS_ERROR
+    assert row.finished_at is not None
