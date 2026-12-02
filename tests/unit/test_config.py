@@ -715,6 +715,20 @@ def test_account_deletion_grace_defaults_to_fourteen_days(monkeypatch):
     assert Settings().account_deletion_grace_days == 14  # type: ignore[call-arg]
 
 
+def test_the_waitlist_is_open_by_default(monkeypatch):
+    """WL-16: open is the state every deployment runs in until billing ships, so nothing has
+    to be set by hand in Coolify."""
+    _set_required(monkeypatch)
+    monkeypatch.delenv("WAITLIST_OPEN", raising=False)
+    assert Settings().waitlist_open is True  # type: ignore[call-arg]
+
+
+def test_waitlist_open_reads_from_env(monkeypatch):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("WAITLIST_OPEN", "false")
+    assert Settings().waitlist_open is False  # type: ignore[call-arg]
+
+
 def test_a_zero_day_deletion_grace_is_refused(monkeypatch):
     """A grace of zero would be the immediate delete ADR-0030 replaced."""
     _set_required(monkeypatch)

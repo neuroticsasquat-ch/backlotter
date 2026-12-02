@@ -253,6 +253,9 @@ services:
       # somebody has to add by hand.
       TURNSTILE_SECRET: "${TURNSTILE_SECRET:-}"
       SIGNUP_OPEN: "${SIGNUP_OPEN:-true}"
+      # The waitlist's own switch (WL-16), independent of SIGNUP_OPEN. Seeded open, the state
+      # every deployment runs in until billing ships.
+      WAITLIST_OPEN: "${WAITLIST_OPEN:-true}"
       # Per-IP rate limiting (D-19, NEU-1344). Every bucket is listed even though the code
       # carries the same defaults, for the Coolify gotcha above: a variable absent at first
       # deploy is one somebody has to add by hand later, and two of these are the knobs an

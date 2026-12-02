@@ -358,6 +358,33 @@ async def test_the_challenge_is_verified_even_while_signup_is_closed(client, tur
     assert r.json()["detail"] == "invalid_turnstile"
 
 
+# --- signup policy (WL-17, NEU-2625) ----------------------------------------------------
+
+
+async def test_the_signup_policy_answers_without_a_session(client):
+    """Public, like the signup it describes: no cookie is sent and none is set."""
+    r = await client.get("/auth/signup-policy")
+
+    assert r.status_code == 200
+    assert r.json() == {"invite_required": False, "waitlist_open": True}
+    assert not r.cookies.jar
+
+
+@pytest.mark.parametrize(
+    ("signup_open", "waitlist_open"),
+    [(True, True), (False, True), (True, False), (False, False)],
+)
+async def test_the_signup_policy_reports_each_switch_on_its_own(client, signup_open, waitlist_open):
+    """WL-16: the two switches are independent, so each field follows its own and only its
+    own — signup can reopen while the waitlist stays, and the waitlist can close while
+    signup is still invite-only."""
+    with _settings_override(signup_open=signup_open, waitlist_open=waitlist_open):
+        r = await client.get("/auth/signup-policy")
+
+    assert r.status_code == 200
+    assert r.json() == {"invite_required": not signup_open, "waitlist_open": waitlist_open}
+
+
 @pytest.mark.asyncio
 async def test_login_succeeds_with_correct_credentials(client, make_invite):
     invite = await make_invite()

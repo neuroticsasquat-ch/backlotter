@@ -40,6 +40,15 @@ class SignupRequest(BaseModel):
     invite_code: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class SignupPolicyOut(BaseModel):
+    """`GET /auth/signup-policy`'s answer (WL-17): what the signup page has to know before it
+    renders, read from the two switches in `config.py` rather than learned from a refused
+    `POST /auth/signup`."""
+
+    invite_required: bool
+    waitlist_open: bool
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
