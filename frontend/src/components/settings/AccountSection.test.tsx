@@ -11,6 +11,7 @@ const user = (overrides: Partial<AuthedUser> = {}): AuthedUser => ({
   is_admin: false,
   email_verified: true,
   entitled: false,
+  onboarded: false,
   created_at: "2026-09-18T00:00:00Z",
   csrf_token: "test-csrf",
   ...overrides,

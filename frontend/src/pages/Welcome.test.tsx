@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,7 +9,7 @@ import type { Follow } from "@/api/types";
 import { http, HttpResponse } from "msw";
 import { env } from "@/env";
 import { server } from "@/test/msw/server";
-import { meHandler } from "@/test/msw/me";
+import { meHandler, onboardingCompleteHandler } from "@/test/msw/me";
 import { entitySearchHandlers, followGraphHandlers } from "@/test/msw/follows";
 import { heldResponse } from "@/test/msw/search";
 import { activeImportKey, followsKey, importJobKey } from "@/api/query-keys";
@@ -45,15 +46,21 @@ function WelcomeProbe() {
 function renderWelcome(
   opts: {
     entitled?: boolean;
+    onboarded?: boolean;
+    /** What `POST /me/onboarding/complete` answers with instead of the marked account. */
+    onboardingStatus?: number;
     follows?: Follow[];
     extraHandlers?: Parameters<typeof server.use>;
     entry?: string;
     client?: QueryClient;
+    strict?: boolean;
   } = {},
 ) {
   const graph = followGraphHandlers({ follows: opts.follows ?? [] });
+  const onboarding = onboardingCompleteHandler({ status: opts.onboardingStatus });
   server.use(
-    meHandler({ entitled: opts.entitled ?? true }),
+    meHandler({ entitled: opts.entitled ?? true, onboarded: opts.onboarded ?? false }),
+    onboarding.handler,
     ...graph.handlers,
     popularPeopleHandler(POPULAR),
     ...entitySearchHandlers({ people: [{ id: 138, name: "Quentin Tarantino" }] }),
@@ -65,14 +72,15 @@ function renderWelcome(
     { path: "/", Component: () => <p>Timeline</p> },
     { path: "/feed", Component: () => <p>Global feed</p> },
   ]);
-  render(
+  const tree = (
     <QueryClientProvider client={qc}>
       <AuthProvider>
         <Stub initialEntries={[opts.entry ?? "/welcome"]} />
       </AuthProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return graph;
+  render(opts.strict ? <StrictMode>{tree}</StrictMode> : tree);
+  return { ...graph, onboarding: onboarding.calls, client: qc };
 }
 
 const testClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -324,6 +332,70 @@ describe("Welcome", () => {
     await userEvent.upload(await screen.findByLabelText(/letterboxd export file/i), zip());
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/lost track of that import/i);
+  });
+
+  describe("the last step marks the account (IO-12)", () => {
+    const reachDone = async (control: RegExp) => {
+      await userEvent.click(await screen.findByRole("button", { name: control }));
+      await screen.findByRole("heading", { name: /follow a few people/i });
+      await userEvent.click(screen.getByRole("button", { name: control }));
+      await screen.findByRole("heading", { name: /that is everything/i });
+    };
+
+    it.each([
+      ["continuing", /^continue$/i],
+      ["skipping", /skip this step/i],
+    ])(
+      "posts once on reaching it by %s, and the account then reads onboarded",
+      async (_, control) => {
+        const { onboarding, client } = renderWelcome({ strict: true });
+
+        await reachDone(control);
+
+        await waitFor(() =>
+          expect(client.getQueryData<{ onboarded: boolean }>(["me"])?.onboarded).toBe(true),
+        );
+        expect(onboarding.count).toBe(1);
+        expect(onboarding.csrf).toEqual(["test-csrf"]);
+      },
+    );
+
+    it("posts nothing on the steps before it", async () => {
+      const { onboarding } = renderWelcome();
+
+      await userEvent.click(await screen.findByRole("button", { name: /^continue$/i }));
+      await screen.findByRole("heading", { name: /follow a few people/i });
+
+      expect(onboarding.count).toBe(0);
+    });
+
+    it("posts nothing for an account that has already finished (IO-11)", async () => {
+      const { onboarding } = renderWelcome({ onboarded: true });
+
+      await reachDone(/^continue$/i);
+
+      expect(onboarding.count).toBe(0);
+    });
+
+    it("renders the last step as usual when the mark fails, and says nothing", async () => {
+      const { onboarding } = renderWelcome({ onboardingStatus: 500 });
+
+      await reachDone(/^continue$/i);
+
+      await waitFor(() => expect(onboarding.count).toBe(1));
+      expect(screen.getByRole("link", { name: /go to my timeline/i })).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("points an account that follows nothing at Settings, not back here", async () => {
+      renderWelcome();
+
+      await reachDone(/^continue$/i);
+
+      expect(
+        screen.getByText(/you can import a watchlist from settings whenever you like/i),
+      ).toBeInTheDocument();
+    });
   });
 
   it("renders the locked state for an account without a grant, and starts no steps (D-41)", async () => {

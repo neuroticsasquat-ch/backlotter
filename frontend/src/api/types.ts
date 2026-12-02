@@ -13,6 +13,10 @@ export interface AuthedUser {
   // response, so a grant made mid-session takes effect on the next `/me` rather than
   // needing a sign-out.
   entitled: boolean;
+  // Derived server-side from `onboarded_at` on the same terms (IO-7): whether the account has
+  // reached the last `/welcome` step. Sign-in lands on `/welcome` only while it is entitled and
+  // this is false (IO-10), and `DoneStep` is what sets it (IO-12).
+  onboarded: boolean;
   created_at: string;
   csrf_token: string;
 }
