@@ -548,6 +548,8 @@ _PINNED_PROD_FALLBACKS = (
     ("RATE_LIMIT_ICS", "rate_limit_ics"),
     ("RATE_LIMIT_DIGEST_UNSUBSCRIBE", "rate_limit_digest_unsubscribe"),
     ("RATE_LIMIT_EXPORT", "rate_limit_export"),
+    ("RATE_LIMIT_WAITLIST", "rate_limit_waitlist"),
+    ("RATE_LIMIT_WAITLIST_REMOVE", "rate_limit_waitlist_remove"),
     # The watch-provider poll's age window (NEU-1374). Tuning constants in the §4.5 sense —
     # they set what the poll costs and how quickly a home release is noticed — so they fail the
     # same way a stale K does: silently, with a green deploy.

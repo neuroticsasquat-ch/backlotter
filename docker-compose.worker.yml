@@ -105,6 +105,7 @@ services:
       RATE_LIMIT_DIGEST_UNSUBSCRIBE: "${RATE_LIMIT_DIGEST_UNSUBSCRIBE:-300/300}"
       RATE_LIMIT_EXPORT: "${RATE_LIMIT_EXPORT:-3/0.2}"
       RATE_LIMIT_WAITLIST: "${RATE_LIMIT_WAITLIST:-5/0.083}"
+      RATE_LIMIT_WAITLIST_REMOVE: "${RATE_LIMIT_WAITLIST_REMOVE:-300/300}"
       SSR_ORIGIN_SECRET: "${SSR_ORIGIN_SECRET:-}"
       GIT_SHA: "${SOURCE_COMMIT:-unknown}"
       # The shared server (ops docs/runbooks/prefect-server.md): http://prefect-server:4200/api,

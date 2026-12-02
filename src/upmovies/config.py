@@ -599,6 +599,11 @@ class Settings(BaseSettings):
     # The visitor waitlist join (WL-9). The same as `signup` and for the same reason: it is
     # an anonymous write behind a bot check, and nobody joins a waitlist more than once.
     rate_limit_waitlist: str = Field(default="5/0.083", alias="RATE_LIMIT_WAITLIST")
+    # The waitlist's remove link (WL-13). Wide for `digest_unsubscribe`'s reason: the launch
+    # notice goes to the whole list at once, and mailbox providers POST its one-click link from
+    # a few shared servers, so a tight bucket would drop removals a holder asked for. The tokens
+    # are 256-bit, so the bucket guards the database against a flood, not against guessing.
+    rate_limit_waitlist_remove: str = Field(default="300/300", alias="RATE_LIMIT_WAITLIST_REMOVE")
     # The secret the SSR Worker signs its API calls with (`X-Backlotter-Origin`), which is what
     # lets it name the visitor it is rendering for instead of being metered as one caller.
     # `None` by default — and an unset secret means the header is ignored entirely, never that

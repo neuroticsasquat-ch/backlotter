@@ -6,9 +6,10 @@ address as that account (`join_as_visitor`). Signup keeps it by adopting the bar
 new address (`adopt_on_signup`). Email change (WL-11) keeps it too, from M3, and takes the same
 lock on the new address that these two do.
 
-Joining sends no mail (WL-5). Nothing here commits but `join_as_visitor`, which is the whole of
-its route's transaction. `adopt_on_signup` flushes into signup's transaction, so the entry
-changes hands in the same commit that creates the account, or not at all.
+Joining sends no mail (WL-5). Nothing here commits but `join_as_visitor` and `remove_by_token`,
+each the whole of its route's transaction. `adopt_on_signup` flushes into signup's
+transaction, so the entry changes hands in the same commit that creates the account, or not at
+all.
 
 Both take a transaction-scoped lock on the address first (`waitlist_repo.lock_address`). Without
 it, a join that read the address as free while a signup for it was still uncommitted would write
@@ -46,3 +47,13 @@ async def adopt_on_signup(db: AsyncSession, *, user_id: UUID, email: str) -> Non
     wait. No commit: called inside signup's transaction, after the user row exists."""
     await waitlist_repo.lock_address(db, email=email)
     await waitlist_repo.adopt_bare(db, email=email, user_id=user_id)
+
+
+async def remove_by_token(db: AsyncSession, *, token: str) -> None:
+    """Delete the entry whose remove link carries `token`, and commit (WL-13).
+
+    Says nothing about whether there was one: deleting the row is what makes a second click
+    on the same link an unknown token, and both must answer alike. No address lock: a delete
+    by token cannot write the bare entry beside an account that the lock exists to prevent."""
+    await waitlist_repo.delete_by_remove_token(db, remove_token=token)
+    await db.commit()
