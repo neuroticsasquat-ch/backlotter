@@ -51,7 +51,7 @@ export default [
       layout("components/RequireAdmin.tsx", [
         layout("components/layout/AdminLayout.tsx", [
           route("admin/ingest", "pages/AdminIngest.tsx"),
-          route("admin/sources", "pages/AdminSources.tsx"),
+          route("admin/feeds", "pages/AdminFeeds.tsx"),
           route("admin/users", "pages/AdminUsers.tsx"),
           route("admin/resolution", "pages/AdminResolution.tsx"),
           route("admin/invites", "pages/AdminInvites.tsx"),

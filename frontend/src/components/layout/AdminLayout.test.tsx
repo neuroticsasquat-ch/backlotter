@@ -11,7 +11,7 @@ function renderAt(path: string) {
         element: <AdminLayout />,
         children: [
           { path: "ingest", element: <div>Ingestion page</div> },
-          { path: "sources", element: <div>Sources page</div> },
+          { path: "feeds", element: <div>Feeds page</div> },
         ],
       },
     ],
@@ -20,14 +20,15 @@ function renderAt(path: string) {
   render(<RouterProvider router={router} />);
 }
 
-it("renders both admin tabs with correct hrefs", () => {
+it("renders the admin tabs with correct hrefs", () => {
   renderAt("/admin/ingest");
   expect(screen.getByRole("link", { name: "Ingestion" })).toHaveAttribute("href", "/admin/ingest");
-  expect(screen.getByRole("link", { name: "Sources" })).toHaveAttribute("href", "/admin/sources");
+  expect(screen.getByRole("link", { name: "Feeds" })).toHaveAttribute("href", "/admin/feeds");
+  expect(screen.queryByRole("link", { name: "Sources" })).not.toBeInTheDocument();
 });
 
 it("marks the active tab based on the current route", () => {
-  renderAt("/admin/sources");
-  expect(screen.getByRole("link", { name: "Sources" })).toHaveAttribute("aria-current", "page");
+  renderAt("/admin/feeds");
+  expect(screen.getByRole("link", { name: "Feeds" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("link", { name: "Ingestion" })).not.toHaveAttribute("aria-current");
 });

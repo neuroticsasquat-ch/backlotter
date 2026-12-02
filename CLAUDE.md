@@ -347,7 +347,7 @@ issue.
 - `routes/` — SSR route modules (loader + component + meta, co-located tests).
 - `pages/` — client-only SPA pages (Login, Signup, admin).
 - `api/` — `public.ts` (pure fetchers for SSR loaders), `client.ts` (`apiFetch`/`ApiError`/CSRF for
-  the SPA), `types.ts`, one module per authenticated domain (`auth.ts`, `runs.ts`, `sources.ts`,
+  the SPA), `types.ts`, one module per authenticated domain (`auth.ts`, `runs.ts`, `feeds.ts`,
   `moderation.ts`) with TanStack Query hooks alongside their fetchers.
 - `components/` — `AuthContext.tsx` (`useAuth`), `RequireAuth`/`RequireAdmin` guards, `layout/`
   (header/nav/admin shells), `ui/` (primitives), feature folders (`feed/`, `film/`, `calendar/`,
