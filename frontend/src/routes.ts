@@ -47,7 +47,12 @@ export default [
       // The account pages sit behind entitlement as well as sign-in (D-41). The gate renders
       // the locked panel instead of redirecting, so an ungranted account is told what it is
       // missing rather than bounced.
-      layout("components/follow/RequireEntitled.tsx", [route("me/follows", "pages/MyFollows.tsx")]),
+      layout("components/follow/RequireEntitled.tsx", [
+        route("me/follows", "pages/MyFollows.tsx"),
+        // Imports have their own page, so a subscriber need not replay onboarding to bring a
+        // watchlist in (IO-1). It is also where a TMDB approval started here returns (IO-4).
+        route("me/import", "pages/ImportWatchlist.tsx"),
+      ]),
       layout("components/RequireAdmin.tsx", [
         layout("components/layout/AdminLayout.tsx", [
           route("admin/ingest", "pages/AdminIngest.tsx"),

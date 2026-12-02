@@ -10,13 +10,16 @@ import { POLL_INTERVAL_MS } from "@/api/imports";
 import type { ImportJob } from "@/api/types";
 import { TmdbConnect } from "./TmdbConnect";
 
-const START_URL = `${env.apiBaseUrl}/me/import/tmdb/start`;
+const START_URL = `${env.apiBaseUrl}/me/import/tmdb/start?from=welcome`;
 
-function renderPanel(job: ImportJob | null = null) {
+function renderPanel(
+  job: ImportJob | null = null,
+  props: Partial<Parameters<typeof TmdbConnect>[0]> = {},
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <TmdbConnect job={job} />
+      <TmdbConnect job={job} from="welcome" heading="Import from TMDB instead" {...props} />
     </QueryClientProvider>,
   );
 }
@@ -34,6 +37,24 @@ describe("TmdbConnect", () => {
     // with a click handler would pass a looser check and be wrong.
     const connect = await screen.findByRole("link", { name: /connect tmdb/i });
     expect(connect).toHaveAttribute("href", START_URL);
+  });
+
+  // IO-4: the approval returns to the page that started it, and the backend builds the
+  // return address from this parameter.
+  it("names the page the approval should return to", async () => {
+    renderPanel(null, { from: "import" });
+
+    expect(await screen.findByRole("link", { name: /connect tmdb/i })).toHaveAttribute(
+      "href",
+      `${env.apiBaseUrl}/me/import/tmdb/start?from=import`,
+    );
+  });
+
+  it("drops its own label when the page heads it instead (IO-2)", async () => {
+    renderPanel(null, { heading: undefined });
+
+    expect(await screen.findByRole("link", { name: /connect tmdb/i })).toBeInTheDocument();
+    expect(screen.queryByText(/import from tmdb instead/i)).not.toBeInTheDocument();
   });
 
   it("offers no unlink, because a one-shot import leaves nothing linked (NEU-1357 §4)", () => {

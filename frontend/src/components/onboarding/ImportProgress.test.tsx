@@ -48,6 +48,17 @@ describe("ImportProgress", () => {
     expect(screen.getByText(/10 of 40 films checked/i)).toBeInTheDocument();
   });
 
+  // IO-13: "library" is not a reader's word for anything of theirs.
+  it("talks about films and a watchlist, never a library", () => {
+    render(
+      <ImportProgress job={makeImportJob({ status: "running", rows_total: 40, rows_done: 10 })} />,
+    );
+
+    expect(screen.getByText("Importing your films…")).toBeInTheDocument();
+    expect(screen.getByText(/a long watchlist takes a few minutes/i)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/library/i);
+  });
+
   it("does not divide by a row count a queued job does not have yet", () => {
     render(
       <ImportProgress job={makeImportJob({ status: "queued", rows_total: 0, rows_done: 0 })} />,

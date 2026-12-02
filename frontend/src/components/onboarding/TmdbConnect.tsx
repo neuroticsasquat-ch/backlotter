@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { TMDB_SOURCE, tmdbStartUrl, useImportJob } from "@/api/imports";
+import { TMDB_SOURCE, type TmdbReturnPage, tmdbStartUrl, useImportJob } from "@/api/imports";
 import type { ImportJob } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { formatEventDate } from "@/lib/format";
@@ -19,12 +19,22 @@ import { readTmdbImport } from "@/lib/tmdb-import";
  * broken it is replaced by what the user actually wants to know — that the import happened,
  * which account it read, and how to run it again.
  *
- * Mounted in `/welcome` step 1 today and built to be dropped into the settings page when that
- * page lands (NEU-1382). Note that the *return* leg is `/welcome` either way: `TMDB_REDIRECT_URL`
- * is one backend setting, so TMDB sends every approval back to the same page whichever one
- * started it.
+ * Mounted in `/welcome` step 1, on `/me/import` and on the settings page. `from` is the page the
+ * approval returns to (IO-4), which has to be one that finishes the return (`useTmdbReturn`).
+ *
+ * `heading` is the control's own label, in a frame of its own. A page that already puts the
+ * control under a heading of its own — `/me/import`'s TMDB block (IO-2) — leaves it out, and
+ * the frame goes with it.
  */
-export function TmdbConnect({ job }: { job: ImportJob | null }) {
+export function TmdbConnect({
+  job,
+  from,
+  heading,
+}: {
+  job: ImportJob | null;
+  from: TmdbReturnPage;
+  heading?: string;
+}) {
   // Read once, at mount. A TMDB import started in *this* session arrives as `job` instead, so
   // the stored id only ever has to answer for previous visits — which makes a lazy initializer
   // both correct and the only render-pure way to touch storage.
@@ -42,8 +52,8 @@ export function TmdbConnect({ job }: { job: ImportJob | null }) {
       : null;
 
   return (
-    <div className="mt-4 rounded-lg border border-border p-4">
-      <p className="text-sm font-medium text-foreground">Import from TMDB instead</p>
+    <div className={heading ? "mt-4 rounded-lg border border-border p-4" : "mt-1"}>
+      {heading && <p className="text-sm font-medium text-foreground">{heading}</p>}
       <p className="mt-1 text-xs text-muted-foreground">
         Connect your TMDB account and we will read your TMDB watchlist, then show you the films on
         it before anything is followed. You approve it on TMDB — we never see your password, and we
@@ -59,7 +69,7 @@ export function TmdbConnect({ job }: { job: ImportJob | null }) {
       )}
 
       <Button asChild type="button" variant="outline" size="sm" className="mt-3">
-        <a href={tmdbStartUrl()}>{previous ? "Import again" : "Connect TMDB"}</a>
+        <a href={tmdbStartUrl(from)}>{previous ? "Import again" : "Connect TMDB"}</a>
       </Button>
     </div>
   );
