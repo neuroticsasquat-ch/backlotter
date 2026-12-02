@@ -10,8 +10,8 @@ against a hand-built index with no session at all.
 index: released, canceled and dormant films stay out. That is a product decision about what
 the site tracks, not a prefix-size workaround, so shrinking the prompt does not get to widen
 it. Dormancy (ADR-0015) is the one thing that moves the boundary over time, and it moves it
-for every other consumer of the clause in the same breath — `news.fetcher`'s per-film query
-list and the sweep's seed-person query — so they cannot drift apart on what "active" means.
+for every other consumer of the clause in the same breath — the sweep's seed-person query —
+so they cannot drift apart on what "active" means.
 
 **Only titles are indexed** — `film.title`, `film.original_title`, and
 `catalog.film_alternative_title`. Collection name and talent are deliberately absent from

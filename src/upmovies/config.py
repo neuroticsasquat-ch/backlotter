@@ -90,8 +90,8 @@ class Settings(BaseSettings):
     # How long an undated film may stay quiescent — no `catalog.film_field_change` row and
     # no linked story — before `active_film_clause` drops it from the working set (ADR-0015).
     # Placeholder: deliberately long, so almost nothing goes dormant until the M4 tuning
-    # ticket sets it from the discovery probe. Erring long costs per-film queries; erring
-    # short silently stops following live films.
+    # ticket sets it from the discovery probe. Erring long costs index size and seed-person
+    # queries; erring short silently stops following live films.
     sweep_dormancy_days: int = Field(default=365, ge=1, alias="SWEEP_DORMANCY_DAYS")
     # How often the sweep's refresh phase still re-fetches a dormant film. Dormancy is not
     # an exemption from refreshing — detecting the change that revives a film requires
@@ -253,7 +253,7 @@ class Settings(BaseSettings):
     provider_poll_min_age_days: int = Field(default=14, ge=0, alias="PROVIDER_POLL_MIN_AGE_DAYS")
     provider_poll_max_age_days: int = Field(default=365, ge=1, alias="PROVIDER_POLL_MAX_AGE_DAYS")
 
-    # The sweep's master switch, in the manner of NEWS_GOOGLE_ENABLED: off means it still
+    # The sweep's master switch: off means it still
     # enumerates and still reports, but writes nothing (spec §7.3). Kept separate from the
     # three tranche flags below so a rollback is one move and does not disturb the ramp.
     sweep_enabled: bool = Field(default=False, alias="SWEEP_ENABLED")
@@ -486,17 +486,6 @@ class Settings(BaseSettings):
     url_resolve_max_attempts: int = Field(default=3, alias="URL_RESOLVE_MAX_ATTEMPTS")
     url_resolve_delay_seconds: float = Field(default=1.0, alias="URL_RESOLVE_DELAY_SECONDS")
     feed_recency_days: int = Field(default=3, alias="FEED_RECENCY_DAYS")
-    # NEU-717 master gate: when off, no Google News at all (broad queries + per-film),
-    # regardless of feeds_per_film_enabled. Paused by default on a trial basis.
-    news_google_enabled: bool = Field(default=False, alias="NEWS_GOOGLE_ENABLED")
-    feeds_per_film_enabled: bool = Field(default=True, alias="FEEDS_PER_FILM_ENABLED")
-    feeds_per_film_throttle_seconds: float = Field(
-        default=1.0, alias="FEEDS_PER_FILM_THROTTLE_SECONDS"
-    )
-    per_film_title_filter_enabled: bool = Field(default=True, alias="PER_FILM_TITLE_FILTER_ENABLED")
-    per_film_title_match_min_ratio: float = Field(
-        default=0.4, alias="PER_FILM_TITLE_MATCH_MIN_RATIO"
-    )
 
     ingest_consecutive_failure_threshold: int = Field(
         default=10, alias="INGEST_CONSECUTIVE_FAILURE_THRESHOLD"
@@ -511,7 +500,7 @@ class Settings(BaseSettings):
     # Uptime Kuma push URLs, the deadman for each scheduled job (see
     # upmovies.pipeline_run). Optional: unset → the ping is a no-op, so local/dev runs of
     # `python -m upmovies.pipeline_run` don't need them. `daily` runs the full chain
-    # (tmdb → feeds → link → synthesize); `hourly` runs the light feeds-only pass; `sweep`
+    # (tmdb → feeds → link → synthesize); `hourly` runs the same feeds pass alone; `sweep`
     # runs the undated-film pass as its own job ahead of daily, with its own deadman
     # because a sweep that stops running is invisible in the daily chain's ping (§6.1).
     healthcheck_daily_url: str | None = Field(default=None, alias="HEALTHCHECK_DAILY_URL")

@@ -3,9 +3,7 @@
 Two normalizations feed the retrieval scorer:
 
 * **Tokenization** (`significant_tokens`) — lowercase, Unicode-aware word split, dropping
-  single characters and stopwords, after collapsing runs of initials (see below). This is
-  the canonical implementation; `news/title_match` scores its per-film Google News filter
-  with the same tokens.
+  single characters and stopwords, after collapsing runs of initials (see below).
 * **Squash-fold** (`squash_fold`) — lowercase and strip *all* punctuation and whitespace,
   so ``"Naga Bandham"`` and ``"Nagabandham"`` both fold to ``nagabandham``. Applied as a
   substring test (`squash_fold_matches`), it converts the corpus's one genuine retrieval
@@ -17,7 +15,7 @@ tracked film *F.A.S.T.* was unreachable for exactly this reason — every letter
 is dropped by the ``len > 1`` rule, and the headline that named it spelled it the same
 dotted way, so the story side emitted no ``fast`` either. Collapsing inside
 `significant_tokens`, before the word split, is what makes titles and story text move
-together by construction; a retrieval-local fork would drift from `news/title_match`.
+together by construction.
 
 Two guards keep it narrow. The run is **letters only** — admitting digits chews `7/4/2026`
 and `9.4/10` into tokens, destroying the year and, measured, costing candidates. And the

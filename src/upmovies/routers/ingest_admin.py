@@ -10,7 +10,7 @@ import asyncio
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,11 +44,10 @@ async def trigger_tmdb(
 async def trigger_feeds(
     settings: Settings = Depends(get_settings),
     session: AsyncSession = Depends(get_session),
-    per_film: bool | None = Query(default=None),
 ) -> dict[str, str]:
     run_id = await create_run(session, kind="feeds")
     await session.commit()
-    asyncio.create_task(run_feeds_stage(run_id, settings, per_film))
+    asyncio.create_task(run_feeds_stage(run_id, settings))
     return {"run_id": str(run_id)}
 
 

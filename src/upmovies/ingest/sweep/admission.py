@@ -2,9 +2,9 @@
 
 Two levels, deliberately kept apart (spec §7.3, §7.4):
 
-- **`enabled`** is the master switch, in the manner of `NEWS_GOOGLE_ENABLED`. Off means the
-  sweep still runs and still reports what it found — the one-move rollback if precision
-  collapses, with dormancy left to drain the working set on its own.
+- **`enabled`** is the master switch. Off means the sweep still runs and still reports what
+  it found — the one-move rollback if precision collapses, with dormancy left to drain the
+  working set on its own.
 - **`directors` / `writers` / `cast`** ramp admission one seed grade at a time. The
   retrieval-health guard (ADR-0010) gets to react to a 1,446-person expansion before a
   7,519-person one, and if precision does collapse we learn *which* grade caused it rather

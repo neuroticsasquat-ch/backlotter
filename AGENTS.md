@@ -202,11 +202,11 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all e
 
 | Mode | Runs after (waits up to 45 minutes) | What it does |
 |---|---|---|
-| `hourly` | — | the light feeds pass (`per_film=false`) |
+| `hourly` | — | the feeds pass, the same one the daily chain runs (AF-13) |
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
 | `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
-| `daily` | `sweep` | tmdb → feeds(per-film) → link → synthesize, fail-fast |
+| `daily` | `sweep` | tmdb → feeds → link → synthesize, fail-fast |
 | `notify` | `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
 | `digest weekly` | `notify`, weekly on `SLATE_WEEKDAY` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |

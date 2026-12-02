@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.db import SessionLocal
 from upmovies.ingest.models import IngestRun, RunLLMUsage
-from upmovies.news.feeds import is_google_source
+from upmovies.link.google_cleanup import GOOGLE_SOURCE_PREFIX
 from upmovies.news.models import EventStory, Story
 
 log = logging.getLogger("audit_source_roi")
@@ -124,7 +124,7 @@ class SourceStats:
     @property
     def outlet_overlap_pct(self) -> float | None:
         """None for trade RSS sources (outlet is always NULL there)."""
-        if not is_google_source(self.source):
+        if not self.source.startswith(GOOGLE_SOURCE_PREFIX):
             return None
         if self.outlet_total == 0:
             return 0.0
@@ -189,7 +189,7 @@ async def _load_story_stats(
     # Outlet overlap: per Google source, count stories whose outlet is a direct-pull domain.
     # We pull outlet values per source, then filter in Python (set is small).
     for src, st in out.items():
-        if not is_google_source(src):
+        if not src.startswith(GOOGLE_SOURCE_PREFIX):
             continue
         outlet_stmt = select(Story.outlet).where(
             Story.source == src, Story.outlet.is_not(None)
