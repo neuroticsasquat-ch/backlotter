@@ -24,10 +24,10 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
 - **`CONTEXT.md`** — the domain glossary. Terms there are *enforced in code* (e.g. `provenance` vs
   `news_backed`, "total stage failure" vs partial failure). When naming a concept in code, tests, or
   a PR, use the glossary's term and avoid the listed synonyms.
-- **`docs/adr/`** — 31 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
+- **`docs/adr/`** — 32 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
   (0026–0027) the web app, (0028) overload handling, (0029) the entity-page edge cache,
-  (0030) account deletion and (0031) Prefect and the deploy gate, which is accepted and not
-  yet built. Read
+  (0030) account deletion, (0031) Prefect and the deploy gate, and (0032) admin-managed feeds.
+  0032 is accepted and not yet built. Read
   the ones touching your area; flag explicitly if your change contradicts one.
 - **`docs/specs/NEU-*.md`** — per-ticket specs (`specs_dir: docs`). Implementation work is spec-driven.
   A ticket with a backend and a frontend half may have two specs; the frontend one carries a
@@ -123,13 +123,15 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   delivery (ADR-0021) — scheduled after the daily chain because it reads what that chain
   published; `digest {daily|weekly}` mails each
   user on that cadence the digest rows `notify` queued, with the "your slate" section weekly
-  and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), on one slot per cadence after `notify`;
-  `purge` removes accounts past their pending-deletion date and expired sessions, on its own
-  daily slot (AM-22, ADR-0030), and makes no model call and sends no mail. Coolify starts
-  `notify` and the digests, in the API's container; Prefect starts `hourly`, `providers`,
-  `purge`, `sweep` and `daily` on the worker (NEU-2658, NEU-2659, NEU-2660, ADR-0031), each on
-  its row in `orchestration/flows/deployments.py`. `daily` waits for the sweep, up to 45
-  minutes; the others wait for no job. Each
+  and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), as one job per cadence after `notify`;
+  `purge` removes accounts past their pending-deletion date and expired sessions, as its own
+  daily job (AM-22, ADR-0030), and makes no model call and sends no mail. Prefect starts all
+  eight on the `backlotter-worker` resource (ADR-0031; cut over by NEU-2658 to NEU-2661), each on
+  its row in `orchestration/flows/deployments.py`, the one place a schedule is written; Coolify
+  schedules none. `daily` waits for the sweep, `notify` for `daily`, and each digest for
+  `notify`, up to 45 minutes; the others wait for no job. The worker's deploys are gated on live
+  runs and, once the cutover's last Coolify tasks are deleted, the API's are not, so a run started from an `/admin/ingest/*` trigger, which lives in
+  the API process, can be ended by a merge (`AGENTS.md` → *The scheduled jobs*). Each
   pings an Uptime Kuma push deadman (`?status=up` on success, `?status=down&msg=` on
   failure, no start ping — NEU-1582).
 

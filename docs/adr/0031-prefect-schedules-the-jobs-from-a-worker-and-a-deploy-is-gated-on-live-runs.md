@@ -1,8 +1,9 @@
 # ADR-0031 — Prefect schedules the jobs from a worker of their own, and a deploy is gated on live runs
 
 **Status:** Accepted 2026-11-30 (bl: Prefect Adoption,
-`../specs/bl-prefect-adoption-project-spec.md`). Not yet built: nothing changes in production
-until that project's tickets land. Supersedes [ADR-0003](0003-ingestion-scheduling-coolify-in-process.md)'s
+`../specs/bl-prefect-adoption-project-spec.md`). Built by that project's tickets: Prefect
+starts every job since the cutover's last stage (NEU-2661, 2026-12-01), and the API's gate is
+cleared once that stage's Coolify tasks are deleted. Supersedes [ADR-0003](0003-ingestion-scheduling-coolify-in-process.md)'s
 choice of scheduler and its accepted consequence that a deploy may end a run. ADR-0003's
 other decisions stand: a job is one command, its stages run in sequence in one process, and
 a deadman is the alert.

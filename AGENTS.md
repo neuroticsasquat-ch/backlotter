@@ -35,14 +35,24 @@ Production deploys are **not** triggered by `task` commands. The flow is:
    ```
 
    (Exact container access may vary by Coolify setup; use the Coolify UI or host SSH as needed.)
+   A scheduled job's mode is the exception: start it from Prefect, or exec into the
+   `backlotter-worker` container instead, never the API's (see
+   [Running a job by hand](#running-a-job-by-hand)).
 
 ### The deploy gate
 
 A deploy replaces the container every job runs in, so a deploy mid-run kills that run with no
-traceback, no finalized row and no down ping. The API resource's **pre-deployment command** is
-`python -m upmovies.deploy_gate`, with the container set to `upmovies-backend` (NEU-2649, ADR-0031
-decision 1, `docs/specs/bl-prefect-adoption-project-spec.md` §4.2); the worker's is the same command
-with the container `backlotter-worker`, from its first deploy (NEU-2657). It exits **1**, logging
+traceback, no finalized row and no down ping. The worker's **pre-deployment command** is
+`python -m upmovies.deploy_gate`, with the container set to `backlotter-worker`, from its first
+deploy (NEU-2657, ADR-0031 decision 1, `docs/specs/bl-prefect-adoption-project-spec.md` §4.2). **The
+API has none.** It carried the same command, with the container `upmovies-backend`, from NEU-2649
+while Coolify still started jobs in its container, and the cutover's last step cleared it once no
+Coolify scheduled task was left for any backlotter resource (NEU-2661, spec §4.1, §4.16).
+**Until then the API keeps its gate**: the cutover disables the last three tasks at its merge and
+deletes them only after each has one green run on Prefect, the weekly digest's on the next
+Thursday, so a rollback that re-enables them finds the gate still there. Check the API resource's
+pre-deployment command in Coolify before relying on either answer below.
+The gate exits **1**, logging
 `deploy refused: a <kind> run is in flight (<id>)`, while any `ingest.ingest_run` row is live
 (`running`, heard from inside `INGEST_STALE_RUN_MINUTES`: the complement of the stale-run
 cleanup's rule), and **0** with `no run in flight; the deploy may proceed` otherwise. An error
@@ -51,12 +61,21 @@ exits non-zero, so the gate fails closed.
 - **A refused deploy is not retried.** Coolify marks it `failed`, keeps the old container running,
   and posts the failure to `#alerts`. That post is the prompt to **redeploy by hand** once the run
   ends; the next merge outside a run also carries the change.
-- A backend merge during a run does not deploy: the hourly job's few minutes each hour, providers
-  from 04:00 UTC, the sweep from 07:30 to about 09:00 UTC (05:00 to about 08:00 until NEU-2704).
+- A backend merge during a run deploys the API and is refused on the worker: the hourly job's few
+  minutes each hour, providers from 04:00 UTC, the purge at 07:00, the sweep from 07:30 to about
+  09:00 UTC, then the daily job, notify and the digests, usually done by about 11:00 but, when a
+  job waits or runs long, until past noon. Redeploy the worker by hand once the run ends.
+- **A run started from an admin trigger is not protected.** `POST /admin/ingest/tmdb`, `feeds`,
+  `link` and `synthesize` run their stage inside the API process, and the API has no gate, so a
+  merge during such a run ends it (spec §4.13). Its row stays `running`, and refuses the worker's
+  deploys until its heartbeat is `INGEST_STALE_RUN_MINUTES` old; the stale-run cleanup cancels it
+  later. Start the stage again once the deploy is done.
 - A run that died without finalizing refuses deploys until its heartbeat is `INGEST_STALE_RUN_MINUTES` (30) old, and
   the instant between two stages of `daily` has no live row. Both gaps are accepted (ADR-0031).
 - Coolify runs the command **in the running container**, so an image that carries a changed gate
   must be deployed before a changed command is set.
+- **A rollback that puts a job back on Coolify puts the API's gate back too**, before the task is
+  re-enabled: a job in the API's container is ended by the API's next deploy otherwise.
 
 ### The worker resource
 
@@ -110,12 +129,9 @@ deploy gate does not run the check.
   release, once the worker has moved. The check stops a job *starting* on a stale image; only this
   rule protects a run already mid-flight when the API migrates.
 - **What it costs, accepted.** A migration merged while the worker's deploy is refused stops every
-  job the worker starts until the worker is redeployed; that job's down ping is the alarm. The
-  hourly job runs on the worker (NEU-2659), so that is within the hour, and the sweep and the
-  daily job run there too (NEU-2660). A job started in the
-  seconds between a worker deploy finishing and the API's migration finishing also refuses. A job
-  still on Coolify, in the API container, always passes the check, because that container
-  migrated at start.
+  job until the worker is redeployed, since every job runs on the worker; that job's down ping is
+  the alarm, and the hourly job makes it within the hour. A job started in the seconds between a
+  worker deploy finishing and the API's migration finishing also refuses.
 
 ### Watch paths
 
@@ -150,24 +166,63 @@ resource** (the API, and the worker when it exists) carries the same *Watch path
 - **Change these lines everywhere at once**: on every resource in the same sitting, and in the
   record in ops `docs/runbooks/monorepo-backlotter.md`.
 
-### Coolify scheduled tasks
+### The scheduled jobs
 
 Eight jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
-Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). Coolify still starts three of them,
-`notify` and the two digests, in the API's deployed container. **Prefect starts `hourly`,
-`providers`, `purge`, `sweep` and `daily`, on the worker** (the cutover's stages 1 to 3,
-NEU-2658, NEU-2659 and NEU-2660, spec §4.16): see their notes below. The rest move in stage 4.
+Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all eight, and
+[the worker](#the-worker-resource) runs them** (ADR-0031, `docs/specs/bl-prefect-adoption-project-spec.md`
+§4.16; the cutover's four stages were NEU-2658 to NEU-2661). Coolify schedules no backlotter job.
 
-| Mode | Cadence | What it does |
+- **The table.** `orchestration/flows/deployments.py` holds one row per job: its flow
+  (`backlotter-<job>`, deployment `scheduled`, pool `backlotter-jobs`), its arguments, its cron in
+  UTC, its timeout, its deadman variable and the job it runs after. **It is the one place in the
+  repository a schedule is written**; this file, `CLAUDE.md` and the README name a job and point
+  there. The worker registers every row at start (`flows.register`), so a changed row reaches
+  Prefect when the worker deploys.
+- **The run.** Prefect's scheduler creates a run at the row's cron, and the worker runs
+  `opentelemetry-instrument python -m upmovies.pipeline_run <args>` (`orchestration/flows/command.py`)
+  in its own container, on its own copy of the environment. A run that starts more than 30 minutes
+  late is cancelled as missed, runs nothing and pings nothing, so its deadman fires (spec §4.8).
+  A run started by hand is never missed.
+- **The wait.** A row with a *runs after* asks Prefect for a run of that flow that is pending,
+  running, or scheduled and late, and waits while one exists, **up to 45 minutes**; then it logs a
+  warning and runs anyway (spec §4.10, NEU-2655). An upstream that failed, crashed or was missed
+  never holds it. Its flow log says how long it waited and for which flow. The wait sees only
+  runs Prefect started: a job started any other way is invisible to it.
+- **The environment is the worker's.** Every `HEALTHCHECK_*_URL`, the `MAIL_*` settings, the
+  sweep's tranches and tuning and every LLM key are read from the worker's Coolify environment, so
+  a retune is made in both resources' UIs and proved equal with the hash command in
+  [The worker resource](#the-worker-resource).
+- **To roll back**, set `BACKLOTTER_SCHEDULES_ACTIVE=false` on the worker and redeploy it, which
+  pauses every row at once, then re-enable every job's Coolify task (or re-create it once
+  deleted), with the API's gate put back first (see [The deploy gate](#the-deploy-gate)). Moving
+  one job back instead is a PR that sets its row `active=False`, with every row that waits for it,
+  since a Prefect run behind a Coolify upstream waits for nothing, and changes
+  `orchestration/tests/test_deployments.py`, which holds every row active.
+
+| Mode | Runs after (waits up to 45 minutes) | What it does |
 |---|---|---|
-| `hourly` | hourly, from the worker, on its row in `orchestration/flows/deployments.py` | the light feeds pass (`per_film=false`) |
-| `sweep` | daily, from the worker, on its row in `orchestration/flows/deployments.py`: ahead of `daily` and after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
-| `daily` | daily, from the worker, on its row in `orchestration/flows/deployments.py`, **after** `sweep` (waits up to 45 minutes) | tmdb → feeds(per-film) → link → synthesize, fail-fast |
-| `providers` | daily, from the worker, on its row in `orchestration/flows/deployments.py` | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
-| `notify` | daily, **after** `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
-| `digest daily` | daily, **after** `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
-| `digest weekly` | weekly on `SLATE_WEEKDAY`, **after** `notify` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
-| `purge` | daily, from the worker, on its row in `orchestration/flows/deployments.py` | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
+| `hourly` | — | the light feeds pass (`per_film=false`) |
+| `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
+| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
+| `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
+| `daily` | `sweep` | tmdb → feeds(per-film) → link → synthesize, fail-fast |
+| `notify` | `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
+| `digest daily` | `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
+| `digest weekly` | `notify`, weekly on `SLATE_WEEKDAY` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
+
+#### Running a job by hand
+
+- **A whole job, as scheduled:** *Run* on its deployment in the Prefect UI
+  (`backlotter-<job>/scheduled`). It waits as a scheduled run does, and later runs see it.
+- **Anything else** (a mode with different arguments, a script): `docker exec` into the
+  `backlotter-worker` container. A job started there is invisible to every wait.
+- **One stage:** the admin triggers (`POST /admin/ingest/tmdb`, `feeds`, `link`, `synthesize`)
+  are unchanged. **A run started this way lives in the API process, and the API has no deploy
+  gate, so a merge can end it** ([The deploy gate](#the-deploy-gate)).
+- **Never start a scheduled job in the API container.** Nothing there protects it from a deploy,
+  and no wait sees it (spec §4.13, §4.14).
+- The `task` targets in localdev are unchanged.
 
 **A sweep that died partway is rerun by hand, and resumes** (NEU-2651, spec §4.4). Nothing
 reruns it: press *Run* on `backlotter-sweep/scheduled` in the Prefect UI, or let the next 07:30
@@ -196,48 +251,22 @@ which is why the sweep runs at 07:30, not 05:00: earlier, the diff reads yesterd
 new films arrive a day late. All three are seeded in both compose files, so a retune is a
 Coolify edit in both resources' UIs, per the gotcha below.
 
-**Coolify does not start the sweep or the daily job** (NEU-2660, the cutover's stage 3). Prefect's
-scheduler starts `backlotter-sweep/scheduled` and `backlotter-daily/scheduled`, and
-[the worker](#the-worker-resource) runs each `pipeline_run` mode
-(`orchestration/flows/command.py`) in its own container, on its own copy of the environment. Their
-crons and timeouts are their rows in `orchestration/flows/deployments.py`, the one place they are
-written. The two moved in one PR because a flow's wait sees only runs Prefect started:
+**The sweep and the daily job** (moved together in stage 3, NEU-2660, because a flow's wait sees
+only runs Prefect started):
 
-- **The daily job waits for the sweep, up to 45 minutes** (spec §4.10, NEU-2655). At 09:00 it
-  asks Prefect for a sweep run that is pending, running, or scheduled and late, and while one
-  exists it waits; at 09:45 it logs a warning and runs anyway, and a sweep that failed or crashed
-  never holds it. Its flow log says how long it waited and for which flow. A sweep that overruns
-  09:45 therefore still overlaps the daily job's link stage, and the films it admits after that
-  reach the next day's link pass.
+- **The daily job waits for the sweep.** At 09:00 it waits while a sweep run is in flight, and at
+  09:45 it runs anyway. A sweep that overruns 09:45 therefore still overlaps the daily job's link
+  stage, and the films it admits after that reach the next day's link pass.
 - **The sweep waits for nothing.** Its timeout is its row's 14400 s, carried from Coolify.
-- **Their environment is the worker's.** `HEALTHCHECK_SWEEP_URL`, `HEALTHCHECK_DAILY_URL`,
-  `SWEEP_ENABLED`, the `SWEEP_ADMIT_*` tranches, the `SWEEP_*` and `LINK_RETRIEVAL_*` tuning and
-  every LLM key are read from **the worker's** Coolify environment, so a retune is made in both
-  resources' UIs and proved equal with the hash command in [The worker resource](#the-worker-resource).
-  A worker left on a compose seed runs a sweep that admits nothing and reports green.
-- **`notify` is still held by the clock** until stage 4: it runs at 10:00 on Coolify, and a daily
-  job that waited for the sweep ends correspondingly later.
-- **To roll back**, revert the two rows and let the worker redeploy, then re-enable the two Coolify
-  tasks (or re-create them once deleted). Revert them together: a Prefect daily job left behind a
-  Coolify sweep waits for nothing, and is ordered after it only by the clock.
+- **A worker left on a compose seed runs a sweep that admits nothing and reports green**:
+  `SWEEP_ENABLED` and the `SWEEP_ADMIT_*` tranches exist only in the Coolify UI.
 
-**Coolify does not start the hourly job.** Prefect's scheduler starts the deployment
-`backlotter-hourly/scheduled`, and [the worker](#the-worker-resource) runs
-`opentelemetry-instrument python -m upmovies.pipeline_run hourly` (`orchestration/flows/command.py`)
-in its own container, on its own copy of the environment (NEU-2659). Its cron and timeout are its
-row in `orchestration/flows/deployments.py`, the one place they are written; it waits for no other
-job and none waits for it, and it still overlaps the daily job's `feeds` stage at 09:00. So
-`HEALTHCHECK_HOURLY_URL` is read from **the worker's** Coolify environment, and, as the job that
-runs most often, it is the first to fail on a bad value there (the gotchas below) or on a schema the
-worker's image disagrees with ([the migration rule](#the-schema-check-and-the-migration-rule)).
-To roll back, revert its row and let the worker redeploy, then re-enable the Coolify task (or
-re-create it once deleted). `BACKLOTTER_SCHEDULES_ACTIVE=false` on the worker also works, but it
-stops every job the worker starts, so every one of their Coolify tasks has to come back with it.
+**The hourly job** waits for no other job and none waits for it, and it overlaps the daily job's
+`feeds` stage at 09:00. As the job that runs most often, it is the first to fail on a bad value in
+the worker's environment (the gotchas below) or on a schema the worker's image disagrees with
+([the migration rule](#the-schema-check-and-the-migration-rule)).
 
-**Coolify does not start `providers` either** (NEU-2659). Prefect starts
-`backlotter-providers/scheduled` on the worker, on the same terms as the hourly job: its cron and
-timeout are its row, it waits for no other job and none waits for it, and
-`HEALTHCHECK_PROVIDERS_URL` is read from the worker's environment. It stays out of the daily chain
+**`providers`** waits for no other job and none waits for it. It stays out of the daily chain
 for the sweep's reasons (a TMDB hiccup in a long catalog pass must not abort feeds, link and
 synthesize), and it reads a working set the sweep has already dropped — films *past* their
 theatrical release. The `PROVIDER_POLL_*` window is seeded in both compose files and turned in
@@ -272,32 +301,31 @@ to create and no new environment variable, and `ingest_run.detail` carries `prov
   `first seen` of zero is every film looking undated. Look at the `release dates:` clause and
   the sweep's refresh before suspecting the gate.
 
-**`notify` is a new slot and must be added in the Coolify UI**, with
-`HEALTHCHECK_NOTIFY_URL` set in the same edit. Three things are
-specific to it:
+**`notify`** (stage 4, NEU-2661, with both digests, so each digest's wait sees its run). Three
+things are specific to it:
 
 - **Order matters.** It reads the events the daily chain publishes, so it has to run *after* that
-  chain, not beside it. Until stage 4 moves it, a clock holds that order: `notify` at 10:00 on
-  Coolify, the daily job from 09:00 on the worker. It is deliberately not a fifth stage of the chain: the chain is fail-fast,
+  chain, not beside it: its row runs after the daily job, and waits for it up to 45 minutes. It
+  is deliberately not a fifth stage of the chain: the chain is fail-fast,
   and a link-stage outage must not mean nobody hears about the release dates the tmdb stage did
   card.
 - **The first run queues nothing, by design.** The window is "published since the last
   *successful* notify run", and on a cold start there is no such run — so the first one
   establishes the watermark and queues nothing rather than queueing the entire back catalogue.
-  Schedule it before announcing anything to users, and expect the slot's first green tick to
+  Schedule it before announcing anything to users, and expect the job's first green tick to
   report `cold start`.
-- **This slot sends no mail** (ADR-0021, NEU-1470). It decides and writes `queued` digest rows;
-  the digest slots below mail them. So it needs no `MAIL_*` configuration and is exempt from
+- **This job sends no mail** (ADR-0021, NEU-1470). It decides and writes `queued` digest rows;
+  the digest jobs below mail them. So it needs no `MAIL_*` configuration and is exempt from
   the mail guard (`_NO_MODEL_CALL_MODES`), like the sweep and the poll. There is no alert mail
   and no Web Push any more: the digest is the only delivery.
 
-**`digest daily` and `digest weekly` are two more slots to add in the Coolify UI** (NEU-1381),
-with `HEALTHCHECK_DIGEST_DAILY_URL` and `HEALTHCHECK_DIGEST_WEEKLY_URL` set in the same edit —
-two checks, because a push monitor has one interval. They are the slots that send
-mail, so they carry the mail prerequisites:
+**`digest daily` and `digest weekly`** (NEU-1381; on Prefect since stage 4, NEU-2661) have a
+deadman each, `HEALTHCHECK_DIGEST_DAILY_URL` and `HEALTHCHECK_DIGEST_WEEKLY_URL`, because a push
+monitor has one interval. They are the jobs that send mail, so they carry the mail
+prerequisites, read from the worker's environment:
 
-- **`MAIL_PROVIDER=resend` plus its key and `MAIL_FROM` have to be real** before the slots are
-  turned on — with the default `noop` provider a run goes green and transmits nothing, which is
+- **`MAIL_PROVIDER=resend` plus its key and `MAIL_FROM` have to be real** on the worker — with the
+  default `noop` provider a run goes green and transmits nothing, which is
   exactly what a staging environment wants and exactly what production must not be left on.
   `PUBLIC_BASE_URL` and `TMDB_IMAGE_BASE` are load-bearing too: a mail carries absolute links
   and absolute image URLs, with no page around them to resolve a relative path against.
@@ -312,24 +340,26 @@ mail, so they carry the mail prerequisites:
 
 And specific to their schedule and contents:
 
-- **Run them after `notify`, on the same day.** The digest mails the `digest` rows the
-  decision pass queued; a slot that runs before it mails yesterday's.
-- **The weekly slot must run on `SLATE_WEEKDAY` (DC-2, NEU-1462).** That setting (default
-  `thursday`, seeded in `docker-compose.prod.yml`) is the product's one slate day: the
-  `digest daily` slot reads it and puts the slate after a daily reader's cards on that
+- **They run after `notify`, on the same day.** The digest mails the `digest` rows the
+  decision pass queued; a digest that ran before it would mail yesterday's. Each row runs after
+  `notify` and waits for it up to 45 minutes.
+- **The weekly digest must run on `SLATE_WEEKDAY` (DC-2, NEU-1462).** That setting (default
+  `thursday`, seeded in both compose files) is the product's one slate day: the
+  `digest daily` job reads it and puts the slate after a daily reader's cards on that
   weekday — and mails a daily reader with an empty queue and a non-empty slate, as the weekly
-  does. The weekly slot always carries the slate whatever day it runs, because the repo cannot
-  see the Coolify schedule, so nothing fails if the two disagree: daily and weekly readers
-  simply get their slates on different days. If the weekly slot is scheduled on another day,
-  move it, or set `SLATE_WEEKDAY` to match in the Coolify UI (the compose value is a seed, per
-  the gotcha below). Keep the day fixed once chosen: the slate's `new` / `moved` markers look
+  does. The weekly digest always carries the slate whatever day it runs.
+  `tests/unit/test_orchestration_deployments.py::test_the_weekly_digest_runs_on_the_default_slate_weekday`
+  holds its row's cron weekday to the code default, so moving the slate day is a change to both
+  in one PR. The test cannot see the Coolify UI: a `SLATE_WEEKDAY` set there away from the default
+  splits the two again, and daily and weekly readers get their slates on different days. Keep
+  the day fixed once chosen: the slate's `new` / `moved` markers look
   back seven days, which is "since the previous slate day" only while the slate runs weekly on
   one weekday.
 - **Nothing here has a watermark.** The backlog is the `queued` rows, so a failed run leaves
-  exactly what did not go out for the next slot, and a first run is not a cold start — it
+  exactly what did not go out for the next run, and a first run is not a cold start — it
   mails whatever the notify pass has queued since it was turned on.
 - **`digest_cadence = off` rows accumulate.** The decision pass keeps queueing for a user who
-  has turned the digest off, and neither slot reads them; switching back to `weekly` gets
+  has turned the digest off, and neither digest reads them; switching back to `weekly` gets
   everything since in one mail. Nothing prunes that backlog.
 - **`API_BASE_URL` must be the API's public origin (DC-10, NEU-1463).** Every digest carries
   `List-Unsubscribe: <{API_BASE_URL}/digest/unsubscribe/{token}>` plus RFC 8058's one-click
@@ -343,16 +373,9 @@ And specific to their schedule and contents:
   shared IPs. The send creates a settings row for a reader it is about to mail who has none —
   the token lives there — so rows appear for weekly readers who never opened their settings.
 
-**Coolify does not start the purge job.** Prefect's scheduler starts the deployment
-`backlotter-purge/scheduled`, and [the worker](#the-worker-resource) runs
-`opentelemetry-instrument python -m upmovies.pipeline_run purge` (`orchestration/flows/command.py`)
-in its own container, on its own copy of the environment (NEU-2658). Its cron and timeout are its
-row in `orchestration/flows/deployments.py`, the one place they are written; it waits for no other job and
-none waits for it. So `HEALTHCHECK_PURGE_URL` is read from **the worker's** Coolify environment. If
-the schedule stops, nothing is ever purged and only the purge's deadman notices: the terms' "within
-30 days" promise rests on it. To roll back, set `BACKLOTTER_SCHEDULES_ACTIVE=false` on the worker
-and redeploy it (or revert the row), then re-enable the Coolify task, or re-create it once
-deleted. Specific to it:
+**The purge** (the first job Prefect started, stage 1, NEU-2658) waits for no other job and none
+waits for it. If the schedule stops, nothing is ever purged and only the purge's deadman notices:
+the terms' "within 30 days" promise rests on it. Specific to it:
 
 - **It sends no mail and makes no model call**, so it is in `_NO_MODEL_CALL_MODES` and needs no
   `MAIL_*` or LLM configuration. No mail goes out at the purge (ADR-0030); the only deletion mail
@@ -361,7 +384,7 @@ deleted. Specific to it:
   and the expired sessions, are still removed. The run's `detail` reads
   `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
 - **A restore wins a race.** The delete re-checks the date, so an owner who restores while the
-  slot is running keeps the account, and it is counted as neither purged nor failed.
+  job is running keeps the account, and it is counted as neither purged nor failed.
 
 Scripts that need to run in production must be copied into the image. Add `COPY scripts/ scripts/` to the `Dockerfile` for both `dev` and `prod` targets; otherwise the file is only available in local dev via bind-mount.
 
@@ -447,8 +470,8 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   one daily pass plus one skipped or shifted one; NEU-1372 measured a nominal 72h holding for
   ~94h). `validate_sweep_configuration` refuses the boot for that reason — in `pipeline_run` only,
   not the API, so a bad value in the worker's environment fails the **hourly job** (and its push
-  deadman) within the hour rather than taking the site down, and one in the API's alone fails the
-  next job Coolify starts there; its message names the ceiling and the lookback that
+  deadman) within the hour rather than taking the site down, and one in the API's alone fails no
+  job, since none runs there; its message names the ceiling and the lookback that
   would admit the value. Raising the window means raising `SWEEP_EVENT_LOOKBACK_DAYS` *first*, in
   the same edit of each resource's environment; both are seeded in `docker-compose.prod.yml`. `0` disables the hold and is
   exempt. `SWEEP_CREDIT_DWELL_DAYS` rounds up the same way but is deliberately **not** guarded —

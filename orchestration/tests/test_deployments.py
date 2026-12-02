@@ -26,17 +26,12 @@ def test_every_row_has_a_timeout() -> None:
     assert all(row.timeout_seconds > 0 for row in DEPLOYMENTS)
 
 
-def test_only_the_cut_over_rows_are_active() -> None:
-    # Each row is set active by its cutover ticket (spec §4.16); until then Coolify still
-    # runs the job and Prefect starts none of it. Stage 1 moved the purge (NEU-2658), stage 2
-    # the hourly job and providers (NEU-2659), stage 3 the sweep and the daily job (NEU-2660).
-    assert [row.flow for row in DEPLOYMENTS if row.active] == [
-        "backlotter-hourly",
-        "backlotter-providers",
-        "backlotter-sweep",
-        "backlotter-purge",
-        "backlotter-daily",
-    ]
+def test_every_row_is_active() -> None:
+    # Each row was set active by its cutover ticket (spec §4.16): stage 1 the purge
+    # (NEU-2658), stage 2 the hourly job and providers (NEU-2659), stage 3 the sweep and the
+    # daily job (NEU-2660), stage 4 notify and the two digests (NEU-2661). Coolify schedules
+    # no backlotter job, so a row left inactive is a job nothing starts.
+    assert [row.flow for row in DEPLOYMENTS if not row.active] == []
 
 
 def test_every_active_row_waits_only_for_active_rows() -> None:

@@ -25,7 +25,7 @@ services:
     #
     # **The seeds below are not production's values.** Coolify reads a `${NAME:-seed}` once and
     # then shadows the file, and SWEEP_ENABLED, the SWEEP_ADMIT_* tranches, MAIL_PROVIDER and
-    # every HEALTHCHECK_*_URL live only in the API's Coolify UI. This resource's environment is
+    # every HEALTHCHECK_*_URL live only in each resource's Coolify UI. This resource's environment is
     # the API's, copied in Coolify's developer view, and a value changed later in one
     # resource's UI must be changed in the other's (AGENTS.md, *The worker resource*).
     environment:

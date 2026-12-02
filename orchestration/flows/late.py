@@ -7,7 +7,7 @@ Prefect never expires a late run, and a worker that comes back after an outage r
 whole backlog: a daily chain scheduled for 09:00 could start in the evening, after the
 jobs that read what it publishes. So a run the scheduler created that starts later than
 its tolerance does nothing and is recorded as missed. The job's deadman then goes silent
-and fires, as it does today when a Coolify task is missed. A run started by hand is never
+and fires, as it did when a Coolify task was missed. A run started by hand is never
 missed. Every flow calls this first.
 """
 
