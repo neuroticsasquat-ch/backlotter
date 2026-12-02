@@ -5,9 +5,10 @@ Turning Google off stops *new* Google stories, but the DB still holds ones inges
 cluster them and re-fill the site). This rejects both, stamping `link_note = "google-paused"`,
 and repairs their events via the shared `reject_stories_and_repair_events` core.
 
-Selected by `story.source` prefix (every Google label starts with `GOOGLE_SOURCE_PREFIX`), the
-SQL mirror of `is_google_source`. Pure DB I/O — the caller owns the commit; `apply=False` is a
-dry run that changes nothing.
+Selected by `story.source` prefix (every Google label starts with `GOOGLE_SOURCE_PREFIX`).
+Google News is no longer fetched (ADR-0032), so the prefix lives here, with its one remaining
+user. Pure DB I/O — the caller owns the commit; `apply=False` is a dry run that changes
+nothing.
 """
 
 from dataclasses import dataclass
@@ -16,8 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.link.event_repair import reject_stories_and_repair_events
-from upmovies.news.feeds import GOOGLE_SOURCE_PREFIX
 from upmovies.news.models import Story
+
+GOOGLE_SOURCE_PREFIX = "Google News:"  # every Google `story.source` label starts with this
 
 
 @dataclass

@@ -115,8 +115,8 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   `deps.get_mailer` hands to routes.
 - **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge}`**
   — the scheduled jobs, a *separate process* that re-runs the stage and mail validation
-  (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds(per-film) →
-  link → synthesize, sequential and fail-fast; `hourly` = light feeds pass; `sweep` runs as its own
+  (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds →
+  link → synthesize, sequential and fail-fast; `hourly` = the same feeds pass alone; `sweep` runs as its own
   job ahead of daily and is deliberately **not** in the daily chain (ADR-0013); `providers`
   is the D-27 watch-provider poll, a job of its own for the same reasons; `notify` is M7's
   decision pass (D-31) alone — it queues digest rows and sends nothing, the digest being the only

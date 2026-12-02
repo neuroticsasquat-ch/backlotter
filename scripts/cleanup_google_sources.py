@@ -1,6 +1,6 @@
 """One-off: retroactively drop the Google-News backlog after NEU-717 paused Google ingestion.
 
-Turning Google off (`NEWS_GOOGLE_ENABLED=false`) stops new Google stories, but earlier ones
+Turning Google off stops new Google stories, but earlier ones
 remain in the DB: `linked` ones still show on the site, and `pending` ones would be clustered
 by the next link run. This rejects both (stamping `link_note = "google-paused"`), deletes
 events left with no surviving source, and re-summarizes mixed events. Dry-run by default —

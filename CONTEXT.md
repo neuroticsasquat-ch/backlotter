@@ -256,12 +256,6 @@ A curated RSS/Atom source from an established entertainment outlet (e.g. Variety
 hard-coded in `news/feeds.py`. The canonical, always-on spine of news ingestion.
 _Avoid_: source (too vague), publisher (that's the resolved outlet, see below).
 
-**Google source**:
-A story ingested via a Google News search rather than a trade feed — either a broad topic
-**query** (casting / release date / trailer / greenlight) or a **per-film search** keyed on a
-tracked film's title. Paused on a trial basis behind `NEWS_GOOGLE_ENABLED`.
-_Avoid_: aggregator feed.
-
 **Outlet**:
 The real publisher behind a story. For a trade feed it's the feed itself; for a Google source
 it must be *resolved* by decoding the Google redirect URL to a publisher domain.
@@ -664,12 +658,12 @@ _Avoid_: initial sync, backfill, seeding (that's the person set).
 
 **Dormant**:
 An undated film that has been quiet for N days — no `film_field_change` row *and* no linked
-story. Dormant films leave `active_film_clause`, and with it the candidate retrieval index, the
-per-film query list, and the seed-person query; they keep their page, their events, and a
+story. Dormant films leave `active_film_clause`, and with it the candidate retrieval index and
+the seed-person query; they keep their page, their events, and a
 **reduced-cadence refresh**. That last part is not a concession: detecting the change that
 revives a film requires re-fetching it, so a dormancy that stopped the refresh would be a
 one-way door. Keyed on **quiescence**, never on age — a film can be real and quiet for a year.
-Dormancy is load-bearing for three separate cost curves at once, which is why N is measured
+Dormancy is load-bearing for two separate cost curves at once, which is why N is measured
 rather than picked.
 _Avoid_: inactive (that's `active_film_clause`'s whole predicate), stale, archived, retired,
 abandoned.
@@ -690,7 +684,7 @@ dormancy term (`in_play_clause`). Three callers ask it: the sweep's refresh phas
 only in-play films because a trailer for a film that has opened is not news (NEU-1532); and the
 release-date pass, which reads exactly the films that are *not* in play, because an upcoming
 home-release date is the one beat an opened film still owes. Everywhere the working set is
-being *spent* — the retrieval index, the per-film query list, the seed-person query — the word
+being *spent* — the retrieval index, the seed-person query — the word
 is **active**, and dormancy is part of what it means.
 _Avoid_: active (that's the composed predicate), live, current, open.
 

@@ -141,7 +141,9 @@ async def test_tmdb_stage_passes_excluded_statuses(session, monkeypatch):
     assert captured["excluded_statuses"] == frozenset({"Released", "Canceled"})
 
 
-async def test_feeds_stage_passes_per_film_settings(session, monkeypatch):
+async def test_feeds_stage_passes_only_the_recency_window(session, monkeypatch):
+    """Daily and hourly make the same feeds call (AF-13): nothing but the recency window
+    varies a run."""
     captured: dict = {}
 
     async def fake(**kwargs):
@@ -153,38 +155,8 @@ async def test_feeds_stage_passes_per_film_settings(session, monkeypatch):
 
     await pipeline_run.run_feeds_stage(run_id, get_settings())
 
-    assert captured["per_film_enabled"] is True  # config default
-    assert captured["per_film_throttle"] == 1.0
-
-
-async def test_feeds_stage_per_film_override_wins_over_config(session, monkeypatch):
-    captured: dict = {}
-
-    async def fake(**kwargs):
-        captured.update(kwargs)
-
-    monkeypatch.setattr("upmovies.pipeline_run.run_feeds_ingest", fake)
-    run_id = await create_run(session, kind="feeds")
-    await session.commit()
-
-    await pipeline_run.run_feeds_stage(run_id, get_settings(), per_film_override=False)
-
-    assert captured["per_film_enabled"] is False
-
-
-async def test_feeds_stage_per_film_override_none_uses_config(session, monkeypatch):
-    captured: dict = {}
-
-    async def fake(**kwargs):
-        captured.update(kwargs)
-
-    monkeypatch.setattr("upmovies.pipeline_run.run_feeds_ingest", fake)
-    run_id = await create_run(session, kind="feeds")
-    await session.commit()
-
-    await pipeline_run.run_feeds_stage(run_id, get_settings(), per_film_override=None)
-
-    assert captured["per_film_enabled"] is True  # config default
+    assert set(captured) == {"session_factory", "run_id", "recency_days"}
+    assert captured["recency_days"] == get_settings().feed_recency_days
 
 
 # --- orchestration: run_daily / run_hourly -------------------------------------
@@ -487,12 +459,12 @@ async def _noop() -> None:
     return None
 
 
-async def test_run_hourly_runs_feeds_per_film_false(session, monkeypatch):
-    captured: dict = {}
+async def test_run_hourly_runs_the_feeds_stage(session, monkeypatch):
+    called: list[object] = []
     pings: list[str] = []
 
-    async def fake_feeds(run_id, settings, per_film_override=None):
-        captured["per_film_override"] = per_film_override
+    async def fake_feeds(run_id, settings):
+        called.append(run_id)
         async with pipeline_run.SessionLocal() as s:
             await finalize_run(s, run_id, status="succeeded")
             await s.commit()
@@ -506,14 +478,14 @@ async def test_run_hourly_runs_feeds_per_film_false(session, monkeypatch):
     ok = await pipeline_run.run_hourly(get_settings())
 
     assert ok is True
-    assert captured["per_film_override"] is False
+    assert len(called) == 1
     assert pings == ["up"]
 
 
 async def test_run_hourly_pings_fail_on_failure(session, monkeypatch):
     pings: list[str] = []
 
-    async def fake_feeds(run_id, settings, per_film_override=None):
+    async def fake_feeds(run_id, settings):
         async with pipeline_run.SessionLocal() as s:
             await finalize_run(s, run_id, status="failed")
             await s.commit()

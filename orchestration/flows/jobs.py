@@ -61,7 +61,7 @@ def run_job(
 
 @flow(name="backlotter-hourly", retries=0)
 def backlotter_hourly() -> State:
-    """The hourly light feeds pass."""
+    """The hourly feeds pass, the same one the daily chain runs."""
     return run_job(BY_FLOW["backlotter-hourly"])
 
 

@@ -62,7 +62,7 @@ def spy_stage(monkeypatch):
     async def fake_tmdb(run_id, settings):
         called.append(("tmdb", run_id))
 
-    async def fake_feeds(run_id, settings, per_film_override=None):
+    async def fake_feeds(run_id, settings):
         called.append(("feeds", run_id))
 
     monkeypatch.setattr(ingest_admin, "run_tmdb_stage", fake_tmdb)
@@ -92,25 +92,18 @@ async def test_trigger_feeds_creates_run_and_returns_id(client, session, spy_sta
     assert row.status == "running"
 
 
-# --- per_film query param threads through to the stage runner ------------------
+# --- the retired per_film query param is ignored --------------------------------
 
 
-@pytest.mark.parametrize(
-    ("query", "expected"),
-    [("?per_film=true", True), ("?per_film=false", False), ("", None)],
-)
-async def test_trigger_feeds_per_film_override(client, session, monkeypatch, query, expected):
-    captured: dict = {}
-
-    async def fake_feeds(run_id, settings, per_film_override=None):
-        captured["per_film_override"] = per_film_override
-
-    monkeypatch.setattr(ingest_admin, "run_feeds_stage", fake_feeds)
-
+@pytest.mark.parametrize("query", ["", "?per_film=true", "?per_film=false"])
+async def test_trigger_feeds_ignores_the_retired_per_film_param(client, session, spy_stage, query):
+    # Google News is no longer fetched (NEU-2681): `per_film` is an unknown parameter, and the
+    # stage runner is called with the run and settings alone, as without it.
     r = await client.post(f"/admin/ingest/feeds{query}", headers=_admin_header())
     assert r.status_code == 202
+    run_id = uuid.UUID(r.json()["run_id"])
     await asyncio.sleep(0.05)
-    assert captured["per_film_override"] is expected
+    assert ("feeds", run_id) in spy_stage
 
 
 # --- status endpoint -----------------------------------------------------------

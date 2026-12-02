@@ -176,21 +176,12 @@ async def run_tmdb_stage(run_id: UUID, settings: Settings) -> None:
         await _finalize_failed(run_id, e)
 
 
-async def run_feeds_stage(
-    run_id: UUID, settings: Settings, per_film_override: bool | None = None
-) -> None:
+async def run_feeds_stage(run_id: UUID, settings: Settings) -> None:
     try:
         await run_feeds_ingest(
             session_factory=_session_factory,
             run_id=run_id,
             recency_days=settings.feed_recency_days,
-            google_enabled=settings.news_google_enabled,
-            per_film_enabled=per_film_override
-            if per_film_override is not None
-            else settings.feeds_per_film_enabled,
-            per_film_throttle=settings.feeds_per_film_throttle_seconds,
-            per_film_title_filter_enabled=settings.per_film_title_filter_enabled,
-            per_film_title_match_min_ratio=settings.per_film_title_match_min_ratio,
         )
     except Exception as e:
         log.exception("feeds ingest crashed")
@@ -792,13 +783,13 @@ def _deadman(settings: Settings, mode: str, cadence: DigestCadence | None) -> st
     return _DEADMANS[(mode, cadence)](settings)
 
 
-# Daily chain: TMDB refresh → per-film feed pass → LLM link/cluster → summarize. `feeds`
-# forces per_film=true; the light per_film=false pass runs hourly (run_hourly).
+# Daily chain: TMDB refresh → feeds → LLM link/cluster → summarize. The `feeds` step is the
+# same pass `run_hourly` makes (AF-13); the daily chain keeps it so link sees fresh stories.
 # Lambdas (not bare references) so each runner is resolved from module globals at call time
-# — keeps the sequence uniformly monkeypatchable and lets `feeds` pin per_film=true.
+# — keeps the sequence uniformly monkeypatchable.
 _DAILY_STAGES: list[tuple[str, StageRunner]] = [
     ("tmdb", lambda rid, s: run_tmdb_stage(rid, s)),
-    ("feeds", lambda rid, s: run_feeds_stage(rid, s, per_film_override=True)),
+    ("feeds", lambda rid, s: run_feeds_stage(rid, s)),
     ("link", lambda rid, s: run_link_stage(rid, s)),
     ("synthesize", lambda rid, s: run_synthesize_stage(rid, s)),
 ]
@@ -848,13 +839,13 @@ async def run_daily(settings: Settings) -> bool:
 
 
 async def run_hourly(settings: Settings) -> bool:
-    """Run the light hourly feeds pass (per_film=false). Returns True iff it succeeded.
+    """Run the hourly feeds pass. Returns True iff it succeeded.
     Pings the hourly deadman up on success, down on failure."""
     started = time.monotonic()
     async with _pings_down_on_crash(settings.healthcheck_hourly_url):
         await _clear_stale_runs(settings)
         outcome = await _run_tracked_stage(
-            "feeds", lambda rid, s: run_feeds_stage(rid, s, per_film_override=False), settings
+            "feeds", lambda rid, s: run_feeds_stage(rid, s), settings
         )
         if outcome.status != "succeeded":
             log.error("hourly feeds pipeline failed: ended %s", outcome.status)

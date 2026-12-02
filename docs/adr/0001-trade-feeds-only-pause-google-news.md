@@ -1,6 +1,6 @@
 # Pause Google News ingestion; rely on curated in-code trade feeds
 
-**Status:** accepted
+**Status:** accepted; superseded by [ADR-0032](0032-feeds-are-admin-managed-rows-and-the-only-trust-decision.md)
 
 ## Context
 
