@@ -412,7 +412,7 @@ async def _resolve_one(
     if story is None or story.film_id is None or story.link_status != "linked":
         return None
 
-    domain = domain_for_story(url=story.url, resolved_url=story.resolved_url)
+    domain = domain_for_story(story.url)
     cached = await _cached_decision(
         session,
         domain=domain,
@@ -743,10 +743,9 @@ async def _cached_decision(
     """The cached answer for this (domain, name, film), as a `Decision` the write path cannot
     tell from a freshly scored one.
 
-    No domain, no cache: an unresolved Google-News redirect has no publisher to key on
-    (`domain_for_story`), and keying those on `google.com` would pool every outlet's house
-    style for a name into one entry. Such a mention is scored every run, which is the cost of
-    not knowing who published it.
+    No domain, no cache: a URL with no registrable domain (`domain_for_story`) has no
+    publisher to key on. Such a mention is scored every run, which is the cost of not knowing
+    who published it.
 
     A cached row with no `person_id` is a cached *negative* (INV-8, D-24) and is as much an
     answer as a hit. This pass writes none — it caches accepts only — but D-24 blesses the

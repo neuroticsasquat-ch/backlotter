@@ -1,8 +1,7 @@
 # ADR-0032 — Feeds are admin-managed rows, and an enabled feed is the only trust decision
 
 **Status:** Accepted 2026-12-01 (bl: Admin-Managed Feeds,
-`../specs/bl-admin-managed-feeds-project-spec.md`). Not yet built: nothing changes in
-production until that project's tickets land. Supersedes
+`../specs/bl-admin-managed-feeds-project-spec.md`). Supersedes
 [ADR-0001](0001-trade-feeds-only-pause-google-news.md): the pause it made reversible is now
 permanent, and the source-quality machinery it left running is removed.
 

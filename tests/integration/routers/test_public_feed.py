@@ -118,30 +118,33 @@ async def test_feed_empty_returns_empty_list(client):
     assert body["total"] == 0
 
 
-async def test_feed_source_label_uses_resolved_outlet(client, make_film, add_event):
-    film = await make_film(slug="resolve-feed-2026")
+async def test_feed_source_chip_is_the_story_source_and_url(client, make_film, add_event):
+    """Each source chip's label is the story's `source` (its feed's name) and its link is the
+    story's `url` (AF-16)."""
+    film = await make_film(slug="source-chip-feed-2026")
     await add_event(
         film=film,
         summary="Casting.",
         sources=(
             {
-                "url": "https://news.google.com/rss/articles/abc",
-                "source": "Google News: per-film",
-                "title": "Cast Revealed - Deadline",
-                "outlet": "Deadline",
+                "url": "https://deadline.com/cast-revealed",
+                "source": "Deadline",
+                "title": "Cast Revealed",
             },
             {
                 "url": "https://variety.com/trade",
                 "source": "Variety",
                 "title": "Trade story",
-                "outlet": None,
             },
         ),
     )
 
     item = (await client.get("/feed")).json()["items"][0]
-    labels = {s["source"] for s in item["sources"]}
-    assert labels == {"Deadline", "Variety"}  # google resolved; trade falls back to source
+    chips = {s["source"]: s["url"] for s in item["sources"]}
+    assert chips == {
+        "Deadline": "https://deadline.com/cast-revealed",
+        "Variety": "https://variety.com/trade",
+    }
 
 
 async def test_feed_caps_sources_at_three_distinct_outlets_newest_first(

@@ -73,10 +73,6 @@ class Story(Base):
             "link_status IN ('pending', 'linked', 'rejected')",
             name="ck_story_link_status",
         ),
-        CheckConstraint(
-            "resolve_state IN ('none', 'pending', 'resolved', 'failed')",
-            name="ck_story_resolve_state",
-        ),
         {"schema": "news"},
     )
 
@@ -90,7 +86,6 @@ class Story(Base):
     feed_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("news.feed.id", ondelete="RESTRICT"), nullable=True
     )
-    outlet: Mapped[str | None] = mapped_column(Text, nullable=True)
     url: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -105,9 +100,6 @@ class Story(Base):
     linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     link_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     raw: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    resolved_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    resolve_state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'none'"))
-    resolve_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

@@ -1,8 +1,8 @@
 """Repair events whose `occurred_at` predates their own earliest surviving story.
 
 Fixes the drift NEU-968 left behind: `occurred_at` was stamped once at event creation and
-never recomputed, so events repaired by the Google-pause / blocked-domain cleanups kept
-pointing at stories that had been purged. Because `occurred_at` orders the public film
+never recomputed, so events repaired by the earlier source cleanups kept pointing at
+stories that had been purged. Because `occurred_at` orders the public film
 timeline, those events display and sort by a date no story supports. Measured on production
 2026-08-05: 31 of 199 events, drifting by up to 19 days.
 

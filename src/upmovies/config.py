@@ -473,9 +473,6 @@ class Settings(BaseSettings):
     # `Gateway` owns that one-line mapping rather than renaming a live env var.
     summary_provider: Provider = Field(default="anthropic", alias="SUMMARY_PROVIDER")
     summary_prompt_version: str = Field(default="9", alias="SUMMARY_PROMPT_VERSION")
-    url_resolve_per_run: int = Field(default=500, alias="URL_RESOLVE_PER_RUN")
-    url_resolve_max_attempts: int = Field(default=3, alias="URL_RESOLVE_MAX_ATTEMPTS")
-    url_resolve_delay_seconds: float = Field(default=1.0, alias="URL_RESOLVE_DELAY_SECONDS")
     feed_recency_days: int = Field(default=3, alias="FEED_RECENCY_DAYS")
 
     ingest_consecutive_failure_threshold: int = Field(
