@@ -38,8 +38,6 @@ services:
       LINK_MODEL: "${LINK_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
       CLUSTER_PROVIDER: "${CLUSTER_PROVIDER:-deepinfra}"
       CLUSTER_MODEL: "${CLUSTER_MODEL:-deepseek-ai/DeepSeek-V4-Pro}"
-      SOURCE_JUDGE_PROVIDER: "${SOURCE_JUDGE_PROVIDER:-deepinfra}"
-      SOURCE_JUDGE_MODEL: "${SOURCE_JUDGE_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
       SUMMARY_PROVIDER: "${SUMMARY_PROVIDER:-deepinfra}"
       SUMMARY_MODEL: "${SUMMARY_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
       RESOLVE_PROVIDER: "${RESOLVE_PROVIDER:-deepinfra}"

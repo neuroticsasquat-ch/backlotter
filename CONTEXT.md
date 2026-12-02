@@ -12,8 +12,9 @@ at the end. A term both sides use has one entry, wherever it sits.
 **Stage**:
 One of the four named steps at which the pipeline consults a model: **link** (story → film),
 **cluster** (linked stories → event), **summarize** (event → published summary), and
-**source_judge** (unknown outlet domain → trust tier). Each has its own quality bar and is
-configured independently. The set is closed, and enforced as such in the schema.
+**resolve** (an ambiguous person mention → the right person). Each has its own quality bar and
+is configured independently. The set is closed, and enforced as such in the schema, which also
+allows the retired `source_judge` so its past cost rows stand.
 _Avoid_: step, phase, pass.
 
 **Logical call**:
@@ -46,7 +47,7 @@ _Avoid_: host, vendor, reseller, backend.
 **Gateway**:
 The one object a pipeline holds instead of a client: it answers "which **provider** serves this
 **stage**, and what do I call it with". It exists because a pipeline is not a stage — one
-`run_link_ingest` spans link, source_judge and cluster — so a single client threaded down could
+`run_link_ingest` spans link, cluster and resolve — so a single client threaded down could
 never carry three independently configured providers. Its clients are pooled per provider, not
 per stage, and it **never falls back**: a stage whose provider has no credential fails, because
 answering it from another provider would attribute that provider's cost, latency and coverage
@@ -128,8 +129,7 @@ _Avoid_: retryable (that's the opposite), transient.
 A stage whose failed item is re-selected unconditionally on the next run, so declaring a total
 stage failure takes more than one failed candidate. **cluster** and **summarize** are both.
 Without that denominator, one permanently bad film or event on an otherwise empty backlog
-would fail the whole chain every day and publish nothing at all. **source_judge** is neither:
-it is a link sub-stage that keeps no counters and is not guarded.
+would fail the whole chain every day and publish nothing at all.
 _Avoid_: idempotent (that's about re-running, not about failures).
 
 ### Candidate retrieval
@@ -262,24 +262,6 @@ _Avoid_: source (too vague), publisher (that's the resolved outlet, see below).
 The real publisher behind a story. For a trade feed it's the feed itself; for a Google source
 it must be *resolved* by decoding the Google redirect URL to a publisher domain.
 _Avoid_: publisher, site.
-
-### Trust & gating
-
-**Source-quality gate**:
-The link-stage sub-stage that, per story, resolves the outlet domain, LLM-judges the trust
-tier of any unknown domain, and hard-drops admin-blocked stories before they can form or join
-an event.
-_Avoid_: source filter.
-
-**Effective tier**:
-The trust tier the gate actually acts on for a domain: `blocked`, `trusted`, `acceptable`, or
-`low`. Precedence is admin override, then the cached LLM verdict, then a neutral default.
-_Avoid_: rating, score.
-
-**Admin override**:
-A manual per-domain trust decision (`none` / `block` / `allow` / `trust`) set from the admin
-Sources page. Wins over the LLM verdict.
-_Avoid_: manual rating.
 
 ### Story lifecycle
 
@@ -783,14 +765,14 @@ _Avoid_: retracted (the world retracted the credit; the event is superseded), hi
 withdrawn, cancelled.
 
 **Tier-A source**:
-A **trade feed** — Deadline, Variety, THR, TheWrap, Screen Daily, studio PR. The only sources
-whose story may card a beat on its own, and then only when the story's person **resolution**
-cleared threshold. A TMDB-only change never cards one: it may publish to the feed after quarantine,
-as unconfirmed, but it is evidence, not confirmation. A Tier-A story matching a credit in
+A **trade feed**, which is every source of stories: each one comes from a feed an admin
+enabled. The term is kept only to say why a story may card a beat on its own — and then only
+when the story's person **resolution** cleared threshold — while a TMDB-only change never does:
+it may publish to the feed after quarantine, as unconfirmed, but it is evidence, not
+confirmation. A Tier-A story matching a credit in
 quarantine releases it immediately and merges into the news event rather than surfacing later
 as a stale duplicate.
-_Avoid_: trusted (that is the source-quality gate's effective tier for *any* domain), verified
-source, primary source.
+_Avoid_: trusted, verified source, primary source.
 
 ### Person resolution
 

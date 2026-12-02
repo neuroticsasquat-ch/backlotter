@@ -43,6 +43,9 @@ report cached tokens cannot be evaluated at all (design §10). Run against
 | **2. `response_format` honoured** | **Yes, but gated** — HTTP 400 `"Prompt must contain the word 'json' in some form"` when the prompt never says "json"; honoured once it does, and does *not* force an object (returned a top-level array) | **Yes, unconditionally** — prose without the field, JSON with it, no prompt requirement; forces a top-level **object** |
 | **3. JSON compliance, real `source_judge` prompt, 10 runs** | 10/10 without `response_format`; 10/10 with | 10/10 without `response_format`; **0-2/10 with**, across three runs |
 
+Probe 3 now runs on the `link` prompt; the figures above were measured on the domain-judge
+prompt before NEU-2686 removed it.
+
 **Neither provider needs reporting back as un-evaluable** — criterion 1 passes on both, so the
 gateway's cost comparison is falsifiable on both.
 
@@ -70,12 +73,12 @@ far above the stage's own 256 so the probe measures the *need* rather than the c
 
 Identical, so **plain wins** on having one less moving part — and it keeps the standing position
 that no builder sets `json_object`. Note this is the one stage where `response_format` would have
-been *safe* (it wants a top-level object, unlike the array-shaped `link` and `source_judge`); it
+been *safe* (it wants a top-level object, unlike the array-shaped `link` and the removed domain judge); it
 is declined because it is unnecessary, not because it is dangerous.
 
 The token figures also settle a separate worry: 12–27 completion tokens against a 256-token
 ceiling is ~10x headroom, so reasoning tokens do **not** threaten this stage. Reasoning effort
-varies by prompt — the ~440-token average below came from the `source_judge` prompt, and does not
+varies by prompt — the ~440-token average below came from the domain-judge prompt, and does not
 generalize.
 
 Also observed, and relevant to NEU-985's latency numbers: these are reasoning models. A DeepSeek

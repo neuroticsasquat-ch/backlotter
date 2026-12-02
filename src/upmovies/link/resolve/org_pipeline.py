@@ -74,6 +74,7 @@ from upmovies.news.catalog_events import (
     COLLECTION_REMOVED_EVENT_TYPE,
     COMPANY_REMOVED_EVENT_TYPE,
 )
+from upmovies.news.domain import domain_for_story
 from upmovies.news.models import (
     RESOLVED_MENTION_PATHS,
     Event,
@@ -82,7 +83,6 @@ from upmovies.news.models import (
     Story,
     StoryEntity,
 )
-from upmovies.news.source_quality import domain_for_story
 
 log = logging.getLogger(__name__)
 

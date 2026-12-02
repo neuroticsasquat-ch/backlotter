@@ -244,6 +244,31 @@ async def test_apply_creates_new_event(session):
     assert [el.story_id for el in links] == [s1.id]
 
 
+async def test_apply_gives_a_new_event_the_confidence_the_model_gave(session):
+    """NEU-2686: no source-quality tier can force `rumored` any more. A story from a domain
+    the gate used to rate `low` (mshale.com was the canonical example) keeps the model's
+    `confirmed`."""
+    film = Film(tmdb_id=1, title="Runner")
+    session.add(film)
+    await session.flush()
+    s1 = await _linked_story(session, film, "https://www.mshale.com/runner")
+    await session.commit()
+
+    plan = ClusterPlan(film_id=film.id, existing_event_ids=[], unclustered_story_ids=[s1.id])
+    raw = json.dumps(
+        {
+            "events": [
+                {"existing": None, "type": "trailer", "confidence": "confirmed", "stories": [1]}
+            ]
+        }
+    )
+    await apply_cluster_decisions(session, plan=plan, raw=raw)
+    await session.commit()
+
+    event = (await session.execute(select(Event).where(Event.film_id == film.id))).scalar_one()
+    assert event.confidence == "confirmed"
+
+
 async def test_apply_attaches_to_existing_by_plan_index(session):
     film = Film(tmdb_id=1, title="Runner")
     session.add(film)

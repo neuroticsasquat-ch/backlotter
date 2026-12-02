@@ -38,7 +38,6 @@ from upmovies.llm.registry import ANTHROPIC
 _PROVIDER_ENV = {
     "link": "LINK_PROVIDER",
     "cluster": "CLUSTER_PROVIDER",
-    "source_judge": "SOURCE_JUDGE_PROVIDER",
     "summarize": "SUMMARY_PROVIDER",
 }
 

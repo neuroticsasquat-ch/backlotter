@@ -64,9 +64,9 @@ def _elapsed_ms(started: float) -> int:
 def _text_from(payload: Mapping[str, Any]) -> str:
     """The assistant's message content, or "" when the response carries none.
 
-    Empty rather than an exception on purpose: the four stages already disagree about what a
-    useless response means — `link` raises, `cluster` catches, `summarize` recovers,
-    `source_judge` warns — and unifying that is an explicit non-goal (spec §12). Handing each
+    Empty rather than an exception on purpose: three stages already disagree about what a
+    useless response means — `link` raises, `cluster` catches, `summarize` recovers — and
+    unifying that is an explicit non-goal (spec §12). Handing each
     one an empty string lets its own parser reach its own verdict."""
     choices = payload.get("choices") or []
     if not choices:

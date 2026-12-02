@@ -115,7 +115,6 @@ def test_settings_summary_overrides_from_env(monkeypatch):
 _PROVIDER_ENV = (
     "LINK_PROVIDER",
     "CLUSTER_PROVIDER",
-    "SOURCE_JUDGE_PROVIDER",
     "SUMMARY_PROVIDER",
     "DEEPINFRA_API_KEY",
     "DEEPSEEK_API_KEY",
@@ -135,7 +134,6 @@ def test_settings_defaults_every_stage_to_anthropic(monkeypatch):
     s = Settings()  # type: ignore[call-arg]
     assert s.link_provider == "anthropic"
     assert s.cluster_provider == "anthropic"
-    assert s.source_judge_provider == "anthropic"
     assert s.summary_provider == "anthropic"
 
 
@@ -150,9 +148,7 @@ def test_settings_reads_per_stage_providers_from_env(monkeypatch):
     assert s.link_provider == "anthropic"  # untouched stages stay put
 
 
-@pytest.mark.parametrize(
-    "key", ["LINK_PROVIDER", "CLUSTER_PROVIDER", "SOURCE_JUDGE_PROVIDER", "SUMMARY_PROVIDER"]
-)
+@pytest.mark.parametrize("key", ["LINK_PROVIDER", "CLUSTER_PROVIDER", "SUMMARY_PROVIDER"])
 def test_settings_rejects_an_unknown_provider(monkeypatch, key):
     """What the `Literal` buys: a typo fails the container at boot rather than the stage at
     its first call, halfway through a nightly publish."""

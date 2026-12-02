@@ -60,10 +60,10 @@ class Prompt:
     * DeepSeek **rejects the request with a 400** unless the word "json" appears somewhere in
       the prompt. That is a non-retryable failure, so switching this on for a prompt that
       never says "json" turns every call at that stage into a dropped chunk.
-    * DeepInfra honours it unconditionally but forces a top-level **object**. Two of the four
-      stages want a top-level array (`link` and `source_judge` both parse with
-      `_extract_json_array`), and on the real `source_judge` prompt that took compliance from
-      10/10 down to 0-2/10 across three runs: the model answers for one domain instead of
+    * DeepInfra honours it unconditionally but forces a top-level **object**. `link` wants a
+      top-level array (it parses with `_extract_json_array`), and on the domain-judge prompt,
+      since removed (NEU-2686), an array-shaped prompt like it, that took compliance from
+      10/10 down to 0-2/10 across three runs: the model answers for one item instead of
       five, or emits a JSON-Schema stub.
 
     Both providers score 10/10 on that prompt with the field left alone. So this is a lever for

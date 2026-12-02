@@ -54,8 +54,8 @@ class StageKind(StrEnum):
 
 
 # The classification is a property of the stage, not of any one tally, so it lives here once
-# rather than being restated at every construction site (NEU-988). `source_judge` is absent on
-# purpose: it is a `link` sub-stage that keeps no counters and is not guarded (CONTEXT.md). Any
+# rather than being restated at every construction site (NEU-988). `resolve` is absent on
+# purpose: it answers only a narrow band, keeps no counters and is not guarded. Any
 # stage named to `total_failure_error` that is missing here raises rather than defaulting, so
 # adding a fourth guarded stage forces the lossy/self-healing call instead of inheriting one.
 STAGE_KINDS: Mapping[str, StageKind] = {

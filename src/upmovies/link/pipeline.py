@@ -53,7 +53,6 @@ from upmovies.link.retrieval.select import (
     CandidateSet,
     select_candidates,
 )
-from upmovies.link.source_stage import run_source_quality_stage
 from upmovies.llm.types import CallLog, StageGateway, Usage
 from upmovies.news.models import EventStory, Story
 
@@ -211,7 +210,6 @@ async def _cluster_stage_sequential(
     film_ids: Sequence[UUID],
     attach_limit: int,
     cluster_max_tokens: int,
-    unresolved_tier: str = "acceptable",
     dedup_days: int = 14,
     release_change_window_days: int = 14,
     story_confirm_days: int = 14,
@@ -236,7 +234,6 @@ async def _cluster_stage_sequential(
                     film_id=film_id,
                     attach_limit=attach_limit,
                     max_tokens=cluster_max_tokens,
-                    unresolved_tier=unresolved_tier,
                     dedup_days=dedup_days,
                     release_change_window_days=release_change_window_days,
                     story_confirm_days=story_confirm_days,
@@ -297,12 +294,9 @@ async def run_link_ingest(
     batch_size: int,
     floor: float,
     cluster_max_tokens: int = 8192,  # see `link_cluster_max_tokens` (config.py) for why 8192
-    unresolved_tier: str = "acceptable",
     dedup_days: int = 14,
     release_change_window_days: int = 14,
     story_confirm_days: int = 14,
-    source_gate_enabled: bool = False,
-    source_judge_model: str = "claude-haiku-4-5",
     retrieval_threshold: float = DEFAULT_SCORE_THRESHOLD,
     retrieval_max_candidates: int = DEFAULT_CANDIDATE_LIMIT,
     retrieval_max_zero_candidate_rate: float = MAX_ZERO_CANDIDATE_RATE,
@@ -380,32 +374,6 @@ async def run_link_ingest(
         )
         await s.commit()
 
-    # --- Source-quality sub-stage: resolve domains, judge unknowns, drop admin-blocked ---
-    if source_gate_enabled:
-        source_result, source_usage = await run_source_quality_stage(
-            session_factory=session_factory,
-            gateway=gateway,
-            run_id=run_id,
-            judge_model=source_judge_model,
-            unresolved_tier=unresolved_tier,
-        )
-        async with _owned_session(session_factory) as s:
-            await record_llm_usage(
-                s,
-                run_id,
-                stage="source_judge",
-                provider=gateway.provider_for("source_judge"),
-                model=source_judge_model,
-                usage=source_usage,
-            )
-            await s.commit()
-        log.info(
-            "source-gate: resolved %d, judged %d, blocked %d",
-            source_result.resolved,
-            source_result.judged,
-            source_result.blocked,
-        )
-
     # --- Stage 2: cluster + classify, per film with unclustered linked stories ---
     async with _owned_session(session_factory) as s:
         clustered = exists().where(EventStory.story_id == Story.id)
@@ -441,7 +409,6 @@ async def run_link_ingest(
         film_ids=film_ids,
         attach_limit=attach_limit,
         cluster_max_tokens=cluster_max_tokens,
-        unresolved_tier=unresolved_tier,
         dedup_days=dedup_days,
         release_change_window_days=release_change_window_days,
         story_confirm_days=story_confirm_days,

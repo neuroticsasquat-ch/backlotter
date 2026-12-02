@@ -1,8 +1,8 @@
 """Which provider answers which stage, and one lifecycle over the clients that do it.
 
 `run_link_stage` used to open a single `AnthropicClient` and pass it down, and that one
-instance backed **three** call sites — link, cluster and source_judge all run inside
-`run_link_ingest` (as does `resolve`, which arrived after the gateway). Per-stage providers
+instance backed every call site in `run_link_ingest` — link and cluster then, and `resolve`
+since. Per-stage providers
 cannot be threaded through one client instance, which
 is the structural reason this module exists rather than a settings lookup at each call site
 (design §5.3). The two pipelines now take a gateway, and each stage resolves its own completer
@@ -10,8 +10,8 @@ from it.
 
 Clients are pooled by **provider, not by stage**: the default configuration is every stage on
 Anthropic, and that must stay one connection pool rather than one per stage. They are also built on
-first use, so a stage nobody asks for costs nothing — a run with no unknown domains to judge
-needs no `source_judge` credential.
+first use, so a stage nobody asks for costs nothing — a run whose resolution band stays empty
+never builds the `resolve` client.
 
 What lazy building does *not* buy is isolation. A stage resolves before its own per-item loop,
 outside the `try` that isolates a failed chunk, so a `MissingCredentialError` propagates out of
@@ -43,15 +43,16 @@ from upmovies.llm.types import Completer
 # line — `ingest.llm_call` and `run_llm_usage` both check-constrain `stage` to the same set, so
 # a stage added here and not there would resolve a provider for calls no telemetry row could
 # name. (`ingest.runs.STAGE_KINDS` is a different, narrower list: it classifies the three
-# stages the total-failure guard reads counters for, and neither `source_judge` nor `resolve`
-# keeps any.)
+# stages the total-failure guard reads counters for, and `resolve` keeps none.) The check
+# constraints also still allow one retired stage name (NEU-2686, `ingest/models.py`), so past
+# rows stand.
 #
 # `resolve` is the closed-set person tiebreak (D-22), and it is the one stage that is *not*
 # reached for every unit of its pass: the resolution pass is deterministic Python, and only
 # the narrow band its scoring cannot separate is asked (D-21). A stage that answers ≤10% of
 # mentions still needs its own priced, credentialled `(provider, model)` — the lazy build
 # below is what keeps that from costing a deployment anything when the band stays empty.
-STAGES: tuple[str, ...] = ("link", "cluster", "source_judge", "summarize", "resolve")
+STAGES: tuple[str, ...] = ("link", "cluster", "summarize", "resolve")
 
 
 def stage_providers(settings: Settings) -> dict[str, str]:
@@ -63,7 +64,6 @@ def stage_providers(settings: Settings) -> dict[str, str]:
     return {
         "link": settings.link_provider,
         "cluster": settings.cluster_provider,
-        "source_judge": settings.source_judge_provider,
         "summarize": settings.summary_provider,
         "resolve": settings.resolve_provider,
     }
@@ -81,7 +81,6 @@ def stage_models(settings: Settings) -> dict[str, str]:
     return {
         "link": settings.link_model,
         "cluster": settings.cluster_model,
-        "source_judge": settings.source_judge_model,
         "summarize": settings.summary_model,
         "resolve": settings.resolve_model,
     }

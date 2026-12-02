@@ -59,9 +59,9 @@ def test_both_kinds_are_named_neither_is_the_absence_of_the_other():
 
 
 def test_every_guarded_stage_is_classified():
-    """The guarded stages, and only those. `source_judge` is a link sub-stage that keeps no
-    counters and is not guarded (CONTEXT.md), so it is deliberately absent — the loud
-    lookup below is what forces that decision if it ever grows counters."""
+    """The guarded stages, and only those. `resolve` answers only a narrow band, keeps no
+    counters and is not guarded, so it is deliberately absent — the loud lookup below is what
+    forces that decision if it ever grows counters."""
     assert STAGE_KINDS == {
         "link": StageKind.LOSSY,
         "cluster": StageKind.SELF_HEALING,
@@ -71,8 +71,8 @@ def test_every_guarded_stage_is_classified():
 
 def test_unclassified_stage_fails_loudly_rather_than_defaulting():
     """NEU-988: a stage added later must not pick up a rule by omission."""
-    with pytest.raises(ValueError, match="source_judge"):
-        total_failure_error(source_judge=StageCounts(processed=0, failed=1))
+    with pytest.raises(ValueError, match="resolve"):
+        total_failure_error(resolve=StageCounts(processed=0, failed=1))
 
 
 def test_total_failure_error_names_only_the_stages_that_failed_totally():

@@ -364,3 +364,9 @@ async def test_delete_removes_an_empty_feed(admin_authed_client, session):
 async def test_delete_unknown_feed(admin_authed_client):
     r = await admin_authed_client.delete(f"/admin/feeds/{uuid4()}")
     assert (r.status_code, r.json()["detail"]) == (404, "feed_not_found")
+
+
+async def test_the_retired_sources_api_is_gone(admin_authed_client):
+    """NEU-2686: feeds are the only trust decision, so `/admin/sources` no longer exists."""
+    resp = await admin_authed_client.get("/admin/sources")
+    assert resp.status_code == 404

@@ -468,10 +468,6 @@ class Settings(BaseSettings):
     # so it is the one stage where the cheaper model is the false economy.
     resolve_model: str = Field(default="claude-sonnet-4-6", alias="RESOLVE_MODEL")
     resolve_provider: Provider = Field(default="anthropic", alias="RESOLVE_PROVIDER")
-    source_gate_enabled: bool = Field(default=True, alias="SOURCE_GATE_ENABLED")
-    source_judge_model: str = Field(default="claude-haiku-4-5", alias="SOURCE_JUDGE_MODEL")
-    source_judge_provider: Provider = Field(default="anthropic", alias="SOURCE_JUDGE_PROVIDER")
-    source_unresolved_tier: str = Field(default="acceptable", alias="SOURCE_UNRESOLVED_TIER")
     summary_model: str = Field(default="claude-haiku-4-5", alias="SUMMARY_MODEL")
     # Named for the setting beside it, not for the stage: the stage is `summarize`, and
     # `Gateway` owns that one-line mapping rather than renaming a live env var.

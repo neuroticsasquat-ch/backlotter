@@ -139,7 +139,7 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
 
 `app/` auth & accounts (models/repos/services) · `catalog/` Film/TMDB spine · `news/` stories, feeds,
 events · `ingest/` run tracking + TMDB ingest + `sweep/` · `link/` story→film linking, `retrieval/`,
-clustering, source gate · `synthesize/` event summarization · `llm/` gateway + provider adapters +
+clustering · `synthesize/` event summarization · `llm/` gateway + provider adapters +
 pricing · `mail/` transactional mail: gateway + Resend adapter + Jinja templates · `public/` read
 models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
 
@@ -157,10 +157,11 @@ models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
   same `name=` in the model), and round-trips the head revision.
 - **Pipelines** take `(session_factory, run_id, …)`, commit per item, and always finalize their run —
   `failed` on crash — because `routers/ingest_admin.py` reuses the same runners.
-- **LLM gateway** resolves a provider per *stage* (link, cluster, summarize, source_judge, resolve),
-  never per model, and **never falls back** — answering one stage from another provider would
+- **LLM gateway** resolves a provider per *stage* (link, cluster, summarize, resolve), never per
+  model, and **never falls back** — answering one stage from another provider would
   misattribute cost and latency. The set is closed: `ingest.llm_call` and `ingest.run_llm_usage`
-  check-constrain `stage` to the same list, so a new stage needs a migration too.
+  check-constrain `stage` to those four plus the retired `source_judge` (NEU-2686), so past rows
+  stand, and a new stage needs a migration too.
 - **Rate limiting** is one dependency, `Depends(rate_limit("<bucket>"))` (`app/rate_limit.py`):
   per-IP token buckets, in-process, keyed on `request.client.host` — which is the real caller only
   because both CMDs pass `--proxy-headers`. A request signed with `SSR_ORIGIN_SECRET` names its

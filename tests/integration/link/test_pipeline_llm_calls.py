@@ -12,13 +12,13 @@ from upmovies.ingest.models import LLMCall, RunLLMUsage
 from upmovies.ingest.runs import create_run
 from upmovies.link.pipeline import run_link_ingest
 from upmovies.llm import CallResult, Usage
-from upmovies.news.models import SourceDomain, Story
+from upmovies.news.models import Story
 
 _USAGE = Usage(input_tokens=100, output_tokens=10, cache_read_input_tokens=900)
 
 
 class _FakeClient:
-    """Answers all three `link`-run call sites, routing on the prompt the way the production
+    """Answers both `link`-run call sites, routing on the prompt the way the production
     fakes do. `fail_titles` makes the link call for a batch containing that title blow up."""
 
     def __init__(self, *, fail_titles: frozenset[str] = frozenset()):
@@ -28,20 +28,6 @@ class _FakeClient:
     async def complete_call(self, *, model, prompt, calls):
         self.n_calls += 1
         instructions = prompt.stable_prefix
-        if "source-quality rater" in instructions:
-            items = json.loads(prompt.user)
-            return calls.record(
-                CallResult(
-                    text=json.dumps(
-                        [
-                            {"domain": i["domain"], "tier": "acceptable", "reason": "ok"}
-                            for i in items
-                        ]
-                    ),
-                    usage=_USAGE,
-                    latency_ms=7,
-                )
-            )
         if "entity-linking classifier" in instructions:
             stories = json.loads(prompt.user)["stories"]
             if any(s["title"] in self._fail_titles for s in stories):
@@ -110,7 +96,7 @@ async def _calls(session, run_id) -> list[LLMCall]:
     )
 
 
-async def _run(session, client, **kwargs):
+async def _run(session, client):
     run_id = await create_run(session, kind="link")
     await session.commit()
     await run_link_ingest(
@@ -122,7 +108,6 @@ async def _run(session, client, **kwargs):
         recency_days=45,
         batch_size=10,
         floor=0.7,
-        **kwargs,
     )
     return run_id
 
@@ -135,12 +120,12 @@ async def test_every_call_in_a_link_run_writes_exactly_one_row(session):
     await session.commit()
 
     client = _FakeClient()
-    run_id = await _run(session, client, source_gate_enabled=True)
+    run_id = await _run(session, client)
 
     rows = await _calls(session, run_id)
     assert len(rows) == client.n_calls
-    # One call each: link the batch, judge the unknown domain, cluster the film.
-    assert sorted(r.stage for r in rows) == ["cluster", "link", "source_judge"]
+    # One call each: link the batch, cluster the film. No `source_judge` row (NEU-2686).
+    assert sorted(r.stage for r in rows) == ["cluster", "link"]
     assert {r.provider for r in rows} == {"anthropic"}
     assert {r.ok for r in rows} == {True}
     assert {r.parse_ok for r in rows} == {True}
@@ -150,7 +135,6 @@ async def test_every_call_in_a_link_run_writes_exactly_one_row(session):
     assert by_stage["cluster"].model == "claude-sonnet-4-6"
     assert by_stage["link"].latency_ms == 11
     assert by_stage["cluster"].latency_ms == 13
-    assert by_stage["source_judge"].latency_ms == 7
 
 
 async def test_per_call_tokens_reconcile_with_the_stage_aggregate(session):
@@ -160,14 +144,6 @@ async def test_per_call_tokens_reconcile_with_the_stage_aggregate(session):
     # Two batches of one story each, so `link` makes two calls that must sum to one aggregate.
     await _story(session, "https://variety.com/1")
     await _story(session, "https://variety.com/2")
-    session.add(
-        SourceDomain(
-            domain="variety.com",
-            admin_override="none",
-            first_seen_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
-        )
-    )
     await session.commit()
 
     run_id = await create_run(session, kind="link")
