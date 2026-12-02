@@ -98,7 +98,7 @@ export function Welcome() {
 
 function StepIndicator({ current }: { current: Step }) {
   return (
-    <ol className="mt-6 flex gap-2" aria-label="Onboarding progress">
+    <ol className="mt-6 flex gap-2" aria-label="Setup progress">
       {STEPS.map((label, index) => (
         <li
           key={label}
@@ -144,8 +144,8 @@ function DoneStep() {
 
 /** D-41: a signed-in account without a grant is told what it is missing rather than walked
  *  into three steps whose first request would 403. The copy is the onboarding route's own —
- *  this user came here to set something up, so "come back and we will" is the honest answer,
- *  not the follows page's "your follows are not open yet". */
+ *  this user came here to set something up, so saying when the steps will come is the honest
+ *  answer, not the follows page's "your follows are not open yet". */
 function LockedWelcome({ tmdbError }: { tmdbError: string | null }) {
   return (
     <LockedPanel heading="We are not open to everyone yet">
@@ -159,13 +159,13 @@ function LockedWelcome({ tmdbError }: { tmdbError: string | null }) {
         </p>
       )}
       <p className="mt-2 text-sm text-muted-foreground">
-        Following people and importing your library are part of the subscription, and access is
+        Following people and importing a watchlist are part of the subscription, and access is
         limited while we build that tier. There is nothing to buy yet — your account is ready and
         waiting for a grant.
       </p>
       <p className="mt-2 text-sm text-muted-foreground">
-        When your access arrives, come back here and we will set your timeline up in two steps.
-        Everything you have followed before is kept in the meantime.
+        When your access arrives, your next sign-in starts with two quick steps to set your timeline
+        up. Everything you have followed before is kept in the meantime.
       </p>
     </LockedPanel>
   );

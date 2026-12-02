@@ -10,7 +10,7 @@ import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection
 import { DigestSection } from "@/components/settings/DigestSection";
 import { DisplayNameForm } from "@/components/settings/DisplayNameForm";
 import { ExportSection } from "@/components/settings/ExportSection";
-import { LibrarySection } from "@/components/settings/LibrarySection";
+import { FollowsSection } from "@/components/settings/FollowsSection";
 import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
 import { SessionsSection } from "@/components/settings/SessionsSection";
 import { SettingsGroup } from "@/components/settings/SettingsGroup";
@@ -61,7 +61,7 @@ export function Settings() {
           <>
             <DigestSection unsubscribed={unsubscribed} />
             <CalendarSection />
-            <LibrarySection />
+            <FollowsSection />
           </>
         ) : (
           <LockedDeliverySection />

@@ -144,7 +144,7 @@ function renderCalendar(calendar: CalendarResponse = publicCalendar, path = "/ca
     },
     { path: "/elsewhere", Component: () => <h1>Elsewhere</h1> },
     { path: "/film/:slug", Component: () => null },
-    { path: "/welcome", Component: () => <h1>Welcome</h1> },
+    { path: "/me/import", Component: () => <h1>Import a watchlist</h1> },
   ]);
   return render(
     <QueryClientProvider client={qc}>
@@ -377,7 +377,7 @@ describe("calendar view — entitled", () => {
 });
 
 describe("calendar view — the three My films states", () => {
-  it("reads no dated follows as empty, and offers the other tab and onboarding", async () => {
+  it("reads no dated follows as empty, and offers the other tab and an import", async () => {
     server.use(meHandler({ entitled: true }), emptyMyFilmsCalendarHandler());
     renderCalendar(publicCalendar, MY_FILMS);
 
@@ -385,7 +385,12 @@ describe("calendar view — the three My films states", () => {
       await screen.findByText(/none of the films you follow has a theatrical date yet/i),
     ).toBeVisible();
     expect(screen.queryByText(/couldn't load your films calendar/i)).toBeNull();
-    expect(screen.getByRole("link", { name: /get started/i })).toHaveAttribute("href", "/welcome");
+    // In place of "Get started" (IO-14), with the hint worded to match (IO-13).
+    expect(screen.getByRole("link", { name: "Import a watchlist" })).toHaveAttribute(
+      "href",
+      "/me/import",
+    );
+    expect(screen.getByText(/or import a watchlist to fill this in/i)).toBeVisible();
 
     // A link to the same kind under All releases: the other calendar is at another address.
     const browse = screen.getByRole("link", { name: /browse all releases/i });
