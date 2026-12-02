@@ -32,6 +32,7 @@ services:
       DATABASE_URL: "${DATABASE_URL}"
       ADMIN_TOKEN: "${ADMIN_TOKEN}"
       TMDB_API_KEY: "${TMDB_API_KEY}"
+      TMDB_BASE_URL: "${TMDB_BASE_URL:-https://api.themoviedb.org/3}"
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
       DEEPINFRA_API_KEY: "${DEEPINFRA_API_KEY}"
       LINK_PROVIDER: "${LINK_PROVIDER:-deepinfra}"

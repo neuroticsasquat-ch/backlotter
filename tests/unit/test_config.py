@@ -592,6 +592,9 @@ _PINNED_PROD_FALLBACKS = (
     # The credits-snapshot window (NEU-2651). A stale fallback would make a resumed sweep
     # reuse for longer or shorter than the code says, silently.
     ("SWEEP_ENUMERATE_REUSE_HOURS", "sweep_enumerate_reuse_hours"),
+    # Where TMDB calls go (NEU-2698). Coolify points it at tmdb-proxy; a fallback that drifted
+    # from TMDB's own address would send a resource with no Coolify value somewhere else.
+    ("TMDB_BASE_URL", "tmdb_base_url"),
 )
 
 
