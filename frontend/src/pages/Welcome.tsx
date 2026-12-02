@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { completeOnboarding } from "@/api/auth";
 import { useImportJob } from "@/api/imports";
 import { useFollows } from "@/api/me";
+import { useAuth } from "@/components/AuthContext";
 import { LockedPanel, useFollowAccess } from "@/components/follow/access";
 import { ImportProgress } from "@/components/onboarding/ImportProgress";
 import { ImportStep } from "@/components/onboarding/ImportStep";
@@ -16,11 +19,12 @@ type Step = 0 | 1 | 2;
 /**
  * `/welcome` — the three steps between a new account and a timeline worth reading (D-17).
  *
- * Progress is component state and nothing else: there is no server-side notion of "onboarded",
- * so the route is re-enterable from the header at any time and re-entering it starts at step 1
- * again. That is the intended behaviour, not a gap — the two steps are an import and a set of
- * follows, both of which are idempotent and both of which a returning user may legitimately
- * want to do a second time.
+ * Progress through the steps is component state, and re-entering the route starts at step 1
+ * again. What the server keeps is only whether the account has ever reached the last step: its
+ * `onboarded` record (IO-7), which `DoneStep` sets (IO-12) and which decides whether sign-in
+ * lands here (IO-10). The route stays open to an account that has finished (IO-11) — nothing
+ * redirects it — because the two steps are an import and a set of follows, both idempotent,
+ * and walking them again is harmless.
  *
  * Every step is skippable on its own, so the flow never holds an account hostage to a file it
  * does not have (D-17). Skipping and continuing differ only in the copy on the control; both
@@ -124,6 +128,7 @@ function StepIndicator({ current }: { current: Step }) {
 function DoneStep() {
   const { data } = useFollows();
   const count = data?.items.length ?? 0;
+  useMarkOnboarded();
 
   return (
     <section aria-labelledby="done-step-heading">
@@ -133,13 +138,39 @@ function DoneStep() {
       <p className="mt-1 text-sm text-muted-foreground">
         {count > 0
           ? `You follow ${count} ${count === 1 ? "thing" : "things"}. Your timeline covers every film they touch, from the first announcement to the day you can watch it at home.`
-          : "You have not followed anything yet, so your timeline is empty for now. Follow buttons live on every film page, and you can come back here whenever you like."}
+          : "You have not followed anything yet, so your timeline is empty for now. Follow buttons live on every film page, and you can import a watchlist from Settings whenever you like."}
       </p>
       <Button asChild className="mt-6">
         <Link to="/">Go to my timeline</Link>
       </Button>
     </section>
   );
+}
+
+/**
+ * Reaching the last step, by continuing or by skipping, is finishing (IO-6), so arriving here
+ * marks the account (IO-12): once, and only while it is not yet marked, since an account that
+ * has finished may walk the steps again (IO-11) and a second mark would change nothing. The
+ * reply is the account, written into `["me"]` so the change is seen without a refetch.
+ *
+ * A failure says nothing and is not retried: the steps are done either way, and the account
+ * simply stays unmarked, so its next sign-in offers them again. The ref holds the one attempt
+ * across StrictMode's replayed effect, which would otherwise post twice.
+ */
+function useMarkOnboarded() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const attempted = useRef(false);
+  const pending = Boolean(user && !user.onboarded);
+
+  useEffect(() => {
+    if (!pending || attempted.current) return;
+    attempted.current = true;
+    completeOnboarding().then(
+      (account) => qc.setQueryData(["me"], account),
+      () => {},
+    );
+  }, [pending, qc]);
 }
 
 /** D-41: a signed-in account without a grant is told what it is missing rather than walked

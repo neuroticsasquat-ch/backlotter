@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
+import { makeAuthedUser } from "@/test/msw/me";
 import { Login } from "./Login";
 
 function renderAt(path: string) {
@@ -20,6 +21,7 @@ function renderAt(path: string) {
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<div>home feed</div>} />
             <Route path="/welcome" element={<div>onboarding</div>} />
+            <Route path="/me/settings" element={<div>settings page</div>} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
@@ -106,21 +108,12 @@ describe("Login", () => {
   });
 });
 
-/** A `/auth/login` that answers with a whole account, so a test can say what `entitled` is —
- *  the older cases above post a minimal payload and get `undefined`, which is the unentitled
- *  path and is what they mean. */
-const loginAs = (opts: { entitled: boolean }) =>
+/** A `/auth/login` that answers with a whole account, so a test can say what `entitled` and
+ *  `onboarded` are — the older cases above post a minimal payload and get `undefined`, which
+ *  is the unentitled path and is what they mean. */
+const loginAs = (opts: { entitled: boolean; onboarded?: boolean }) =>
   http.post(`${env.apiBaseUrl}/auth/login`, () =>
-    HttpResponse.json({
-      id: "u1",
-      email: "a@b.com",
-      display_name: "A",
-      is_admin: false,
-      email_verified: true,
-      entitled: opts.entitled,
-      created_at: new Date().toISOString(),
-      csrf_token: "test-csrf",
-    }),
+    HttpResponse.json(makeAuthedUser({ entitled: opts.entitled, onboarded: opts.onboarded })),
   );
 
 const loggedOutMe = () =>
@@ -128,83 +121,53 @@ const loggedOutMe = () =>
     HttpResponse.json({ detail: "auth_required" }, { status: 401 }),
   );
 
+/** Counts reads of the follow list. Sign-in decides its landing from the reply alone (IO-10),
+ *  so every landing test asserts this stays at zero — an empty list here would otherwise make
+ *  a regression to the old follows-based rule pass. */
+const followsReads = () => {
+  const reads = { count: 0 };
+  const handler = http.get(`${env.apiBaseUrl}/me/follows`, () => {
+    reads.count += 1;
+    return HttpResponse.json({ items: [] });
+  });
+  return { handler, reads };
+};
+
 const signIn = async () => {
   await userEvent.type(screen.getByLabelText(/email/i), "a@b.com");
   await userEvent.type(screen.getByLabelText(/password/i), "hunter2hunter2");
   await userEvent.click(screen.getByRole("button", { name: /log in/i }));
 };
 
-describe("Login landing (NEU-1358)", () => {
-  it("sends a granted account with an empty follow graph to onboarding", async () => {
-    server.use(
-      loggedOutMe(),
-      loginAs({ entitled: true }),
-      http.get(`${env.apiBaseUrl}/me/follows`, () => HttpResponse.json({ items: [] })),
-    );
+describe("Login landing (IO-10)", () => {
+  it.each([
+    ["an entitled account that has not finished the steps", true, false, "onboarding"],
+    ["an entitled account that has finished them, even following nothing", true, true, "home feed"],
+    ["an account without a grant (D-41)", false, false, "home feed"],
+  ])("lands %s on the right page", async (_, entitled, onboarded, landing) => {
+    const follows = followsReads();
+    server.use(loggedOutMe(), loginAs({ entitled, onboarded }), follows.handler);
     renderAt("/login");
     await signIn();
 
-    await waitFor(() => expect(screen.getByText("onboarding")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(landing)).toBeInTheDocument());
+    expect(follows.reads.count).toBe(0);
   });
 
-  it("leaves an account that already follows something on the timeline", async () => {
-    server.use(
-      loggedOutMe(),
-      loginAs({ entitled: true }),
-      http.get(`${env.apiBaseUrl}/me/follows`, () =>
-        HttpResponse.json({
-          items: [
-            {
-              entity_type: "person",
-              entity_id: "525",
-              source: "manual",
-              created_at: "2026-09-01T00:00:00Z",
-            },
-          ],
-        }),
-      ),
-    );
-    renderAt("/login");
-    await signIn();
+  it.each([
+    [true, false],
+    [true, true],
+    [false, false],
+  ])(
+    "keeps an explicit ?next= ahead of the landing (entitled %s, onboarded %s)",
+    async (entitled, onboarded) => {
+      server.use(loggedOutMe(), loginAs({ entitled, onboarded }));
+      renderAt("/login?next=%2Fme%2Fsettings");
+      await signIn();
 
-    await waitFor(() => expect(screen.getByText("home feed")).toBeInTheDocument());
-  });
-
-  it("does not send an ungranted account to a page that would only lock it (D-41)", async () => {
-    // No `/me/follows` handler at all: an unentitled account must not ask for it, and MSW is
-    // configured to error on an unhandled request, so this failing would fail the test.
-    server.use(loggedOutMe(), loginAs({ entitled: false }));
-    renderAt("/login");
-    await signIn();
-
-    await waitFor(() => expect(screen.getByText("home feed")).toBeInTheDocument());
-  });
-
-  it("keeps an explicit ?next= ahead of the onboarding landing", async () => {
-    server.use(
-      loggedOutMe(),
-      loginAs({ entitled: true }),
-      http.get(`${env.apiBaseUrl}/me/follows`, () => HttpResponse.json({ items: [] })),
-    );
-    renderAt("/login?next=%2F");
-    await signIn();
-
-    await waitFor(() => expect(screen.getByText("home feed")).toBeInTheDocument());
-  });
-
-  it("falls back to the timeline when the follows read fails", async () => {
-    server.use(
-      loggedOutMe(),
-      loginAs({ entitled: true }),
-      http.get(`${env.apiBaseUrl}/me/follows`, () =>
-        HttpResponse.json({ detail: "entitlement_required" }, { status: 403 }),
-      ),
-    );
-    renderAt("/login");
-    await signIn();
-
-    await waitFor(() => expect(screen.getByText("home feed")).toBeInTheDocument());
-  });
+      await waitFor(() => expect(screen.getByText("settings page")).toBeInTheDocument());
+    },
+  );
 });
 
 /** The 409 `/auth/login` answers for an account pending deletion with the right password
@@ -246,25 +209,15 @@ describe("Login — an account pending deletion (AM-21)", () => {
       pendingLogin(),
       http.post(`${env.apiBaseUrl}/auth/restore`, async ({ request }) => {
         seen.push(await request.json());
-        return HttpResponse.json({
-          id: "u1",
-          email: "a@b.com",
-          display_name: "A",
-          is_admin: false,
-          email_verified: true,
-          entitled: true,
-          created_at: new Date().toISOString(),
-          csrf_token: "test-csrf",
-        });
+        return HttpResponse.json(makeAuthedUser({ entitled: true, onboarded: false }));
       }),
-      http.get(`${env.apiBaseUrl}/me/follows`, () => HttpResponse.json({ items: [] })),
     );
     renderAt("/login");
     await signIn();
 
     await userEvent.click(await screen.findByRole("button", { name: "Restore account" }));
 
-    // The landing a login with the same account gets: entitled, nothing followed → onboarding.
+    // The landing a login with the same account gets: entitled, not onboarded → `/welcome`.
     await waitFor(() => expect(screen.getByText("onboarding")).toBeInTheDocument());
     expect(seen).toEqual([{ email: "a@b.com", password: "hunter2hunter2" }]);
     expect(success).toHaveBeenCalledTimes(1);
