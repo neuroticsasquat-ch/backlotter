@@ -42,9 +42,6 @@ OBSERVED = datetime(2026, 7, 1, tzinfo=UTC)
 async def tmdb_client():
     async with TMDBClient(
         base_url=BASE_URL,
-        api_key="test-key",
-        rate_calls=100,
-        rate_window=1,
         retry_max_attempts=2,
         retry_base_delay=0.01,
     ) as client:

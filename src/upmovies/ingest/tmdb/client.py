@@ -1,9 +1,15 @@
-"""Async TMDB v3 client with sliding-window rate limiting and bounded retry/backoff.
-Self-contained (no DB); callers parse nothing — methods return typed DTOs."""
+"""Async TMDB v3 client with bounded retry/backoff, reached through tmdb-proxy.
+Self-contained (no DB); callers parse nothing — methods return typed DTOs.
+
+No rate limiter and no credential live here. tmdb-proxy holds both: the one TMDB credential and
+the one TMDB budget shared with tvbf (ops ADR-0012, "TMDB traffic from the VM goes through one
+proxy"). The proxy queues a request until the budget allows it, and answers 429 only once the
+request has waited past its deadline. This client's part is to retry that 429 a bounded number
+of times (NEU-2701)."""
 
 import asyncio
-import time
-from collections import deque
+import logging
+import re
 from typing import Any, Literal
 
 import httpx
@@ -30,7 +36,8 @@ from upmovies.ingest.tmdb.schemas import (
     TMDBVideos,
     TMDBWatchProviders,
 )
-from upmovies.logging_config import redact_api_key
+
+logger = logging.getLogger(__name__)
 
 
 class TMDBNotFound(httpx.HTTPStatusError):
@@ -63,9 +70,10 @@ class TMDBAuthRejected(httpx.HTTPStatusError):
 TMDB_INVALID_API_KEY = 7
 """TMDB's own `status_code` for a dead API key, which it also answers 401 for.
 
-Read so that the one 401 meaning *our deployment is broken* is not reported to a user as
-"you did not approve" — they would retry the approve screen forever against a key that is the
-actual fault. Every other 401 from that endpoint is the token."""
+The key is tmdb-proxy's now, not this app's, but TMDB's answer reaches here unchanged. Read so
+that the one 401 meaning *our deployment is broken* is not reported to a user as "you did not
+approve": they would retry the approve screen forever against a key that is the actual fault.
+Every other 401 from that endpoint is the token."""
 
 
 def _is_rejected_token(resp: httpx.Response) -> bool:
@@ -79,65 +87,52 @@ def _is_rejected_token(resp: httpx.Response) -> bool:
     return not (isinstance(body, dict) and body.get("status_code") == TMDB_INVALID_API_KEY)
 
 
-class RateLimiter:
-    """Sliding-window token bucket. Allows up to `calls` calls per `window_seconds`."""
-
-    def __init__(self, calls: int, window_seconds: float):
-        self._calls = calls
-        self._window = window_seconds
-        self._timestamps: deque[float] = deque()
-        self._lock = asyncio.Lock()
-
-    async def acquire(self) -> None:
-        async with self._lock:
-            now = time.monotonic()
-            while self._timestamps and now - self._timestamps[0] >= self._window:
-                self._timestamps.popleft()
-            if len(self._timestamps) >= self._calls:
-                wait = self._window - (now - self._timestamps[0])
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                    now = time.monotonic()
-                    while self._timestamps and now - self._timestamps[0] >= self._window:
-                        self._timestamps.popleft()
-            self._timestamps.append(time.monotonic())
-
-
-_SHARED_LIMITERS: dict[tuple[int, float], RateLimiter] = {}
-
-
-def _shared_limiter(calls: int, window: float) -> RateLimiter:
-    """The process's one limiter for these limits, created on first ask.
-
-    Keyed rather than a bare singleton so a test that builds a client at its own tiny window
-    cannot leave that window behind for whatever runs next (NEU-1399).
-    """
-    key = (calls, window)
-    if key not in _SHARED_LIMITERS:
-        _SHARED_LIMITERS[key] = RateLimiter(calls, window)
-    return _SHARED_LIMITERS[key]
-
-
-def reset_shared_limiters() -> None:
-    """Drop every shared window. Tests only."""
-    _SHARED_LIMITERS.clear()
-
-
 TMDBPriority = Literal["interactive", "bulk"]
 """The tmdb-proxy lane a client's requests queue in (ops `ops-tmdb-proxy-project-spec.md`,
 decision 8). `interactive` is for a call a person is waiting on; everything else is `bulk`."""
 
 TMDB_CLIENT_NAME = "backlotter"
 """This app's caller name at tmdb-proxy, sent as `X-TMDB-Client` on every request. The proxy
-answers 400 to a request without it, so it is sent even when `TMDB_BASE_URL` points straight at
-TMDB, which ignores it."""
+answers 400 to a request without it."""
+
+
+RETRY_BACKOFF_CAP_SECONDS = 30.0
+"""The longest the client waits between two attempts when no usable `Retry-After` says how long
+(ops `ops-tmdb-proxy-project-spec.md`, *Cutover* step 3)."""
+
+_DELTA_SECONDS = re.compile(r"[0-9]+")
+
+
+def _retry_after_seconds(resp: httpx.Response) -> int | None:
+    """The response's `Retry-After` as whole seconds, or `None` when it has none we can read.
+
+    Only the delta-seconds form counts, which is the one tmdb-proxy sends. An HTTP-date, a
+    fraction or anything else is unreadable rather than an error: before NEU-2701 a value like
+    `abc` raised `ValueError` out of the retry loop, failing the request it was meant to retry.
+    """
+    value = resp.headers.get("Retry-After", "").strip()
+    return int(value) if _DELTA_SECONDS.fullmatch(value) else None
+
+
+def _is_proxy_429(resp: httpx.Response) -> bool:
+    """Whether a 429 is tmdb-proxy's own (the shared budget is spent) rather than TMDB's.
+
+    The proxy marks every answer of its own with `"proxy": true` in the body, and it never
+    passes TMDB's 429 through, so in practice every 429 here is the proxy's. TMDB's is still
+    told apart, for a client pointed straight at TMDB."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("proxy") is True
 
 
 class TMDBClient:
-    """Async context manager over httpx. The v3 API key is sent as the `api_key`
-    query param on every request via the client's default params.
+    """Async context manager over httpx, pointed at tmdb-proxy by `TMDB_BASE_URL`.
 
-    Every request also carries `X-TMDB-Client: backlotter`, and `X-TMDB-Priority: interactive`
+    It sends no credential: the proxy adds its own to every request (ops ADR-0012).
+
+    Every request carries `X-TMDB-Client: backlotter`, and `X-TMDB-Priority: interactive`
     when the client was built with that priority. The lane is chosen when the client is built,
     not per method, so a flow a person waits on builds its own interactive client and code
     shared with bulk work uses whichever client it is handed (NEU-2698). Without the header the
@@ -145,60 +140,45 @@ class TMDBClient:
     interactive flows it lists to an interactive client; a new flow a person waits on joins
     that list.
 
-    **Build production clients with `TMDBClient.from_settings(settings)`**, which hands them
-    the process-wide limiter so every concurrent consumer shares one TMDB budget. The raw
-    constructor gives the client a window of its own — that is for tests, and for a caller
-    that deliberately wants an independent budget. `tests/unit/ingest/tmdb/test_client.py`
-    pins the production call sites to the classmethod, because a new one built the old way
-    would silently reintroduce the doubling (NEU-1399).
+    **Build production clients with `TMDBClient.from_settings(settings)`**, the one place the
+    base URL, the retry budget and the lane are read from settings. The raw constructor is for
+    tests, and `tests/unit/ingest/tmdb/test_client.py` fails if a `src/` or `scripts/` call
+    site uses it.
+
+    Retries are bounded by `retry_max_attempts`, which counts every attempt: a timeout, a 5xx
+    and a 429 each spend one. A 429 waits for its `Retry-After`; everything else, and a 429
+    without a readable one, backs off at `retry_base_delay * 2**n`, capped at
+    `RETRY_BACKOFF_CAP_SECONDS`. The last failure raises as it would have without a retry.
     """
 
     def __init__(
         self,
         base_url: str,
-        api_key: str,
-        rate_calls: int,
-        rate_window: float,
         retry_max_attempts: int = 5,
         retry_base_delay: float = 0.5,
         timeout: float = 30.0,
         *,
-        limiter: RateLimiter | None = None,
         priority: TMDBPriority = "bulk",
     ):
         self._base_url = base_url.rstrip("/")
-        self._limiter = limiter or RateLimiter(rate_calls, rate_window)
         self._retry_max = retry_max_attempts
         self._retry_base = retry_base_delay
         headers = {"X-TMDB-Client": TMDB_CLIENT_NAME}
         if priority == "interactive":
             headers["X-TMDB-Priority"] = "interactive"
-        self._client = httpx.AsyncClient(
-            timeout=timeout, params={"api_key": api_key}, headers=headers
-        )
+        self._priority = priority
+        self._client = httpx.AsyncClient(timeout=timeout, headers=headers)
 
     @classmethod
     def from_settings(cls, settings: Settings, *, priority: TMDBPriority = "bulk") -> "TMDBClient":
-        """Build a client sharing this process's TMDB window.
-
-        Sharing is defined as *clients built from the app settings share* — the actual intent —
-        rather than *clients whose numbers happen to match*, which would make test isolation
-        rest on no two suites picking the same limits.
+        """Build a production client from the app settings.
 
         `priority="interactive"` is for the flows a person waits on: the TMDB approve start and
-        callback, the TMDB watchlist import task and the Letterboxd import. Both lanes share the
-        one local window; the lane only matters at tmdb-proxy.
+        callback, the TMDB watchlist import task and the Letterboxd import.
         """
         return cls(
             base_url=settings.tmdb_base_url,
-            api_key=settings.tmdb_api_key,
-            rate_calls=settings.tmdb_rate_limit_requests,
-            rate_window=settings.tmdb_rate_limit_window_seconds,
             retry_max_attempts=settings.tmdb_retry_max_attempts,
-            limiter=_shared_limiter(
-                settings.tmdb_rate_limit_requests,
-                settings.tmdb_rate_limit_window_seconds,
-            ),
             priority=priority,
         )
 
@@ -208,51 +188,70 @@ class TMDBClient:
     async def __aexit__(self, *exc: object) -> None:
         await self._client.aclose()
 
+    def _backoff(self, attempt: int) -> float:
+        return min(self._retry_base * (2**attempt), RETRY_BACKOFF_CAP_SECONDS)
+
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         attempt = 0
         while True:
-            await self._limiter.acquire()
             try:
                 resp = await self._client.request(method, url, **kwargs)
             except (httpx.TimeoutException, httpx.NetworkError):
                 if attempt + 1 >= self._retry_max:
                     raise
-                await asyncio.sleep(self._retry_base * (2**attempt))
+                await asyncio.sleep(self._backoff(attempt))
                 attempt += 1
                 continue
 
-            if resp.status_code == 429:
-                retry_after = resp.headers.get("Retry-After")
-                wait = (
-                    float(retry_after)
-                    if retry_after is not None
-                    else self._retry_base * (2**attempt)
-                )
+            if resp.status_code == httpx.codes.TOO_MANY_REQUESTS:
+                if attempt + 1 >= self._retry_max:
+                    self._log_429(resp, wait=None, attempt=attempt)
+                    self._raise_for_status(resp)
+                retry_after = _retry_after_seconds(resp)
+                wait = self._backoff(attempt) if retry_after is None else retry_after
+                self._log_429(resp, wait=wait, attempt=attempt)
                 await asyncio.sleep(wait)
-                continue  # 429 does not count against the retry budget
+                attempt += 1
+                continue
 
             if 500 <= resp.status_code < 600:
                 if attempt + 1 >= self._retry_max:
                     self._raise_for_status(resp)
-                await asyncio.sleep(self._retry_base * (2**attempt))
+                await asyncio.sleep(self._backoff(attempt))
                 attempt += 1
                 continue
 
             self._raise_for_status(resp)
             return resp
 
-    def _raise_for_status(self, resp: httpx.Response) -> None:
-        """`resp.raise_for_status()`, but with the API key scrubbed and 404 given its own type.
+    def _log_429(self, resp: httpx.Response, *, wait: float | None, attempt: int) -> None:
+        """One WARNING per 429, saying whose it was.
 
-        httpx builds its message from the full request URL, which carries `api_key=` — so the
-        stock call leaks a live credential into every log line that formats the exception. The
-        message is composed here instead, at the one point where a key-bearing URL can enter an
-        exception at all (NEU-1124).
+        The proxy's 429 means the shared TMDB budget stayed spent for the whole of its wait, so
+        the budget or the load needs looking at in ops. TMDB's means TMDB itself throttled us,
+        which behind the proxy should not happen at all. The two are different alerts.
         """
+        cause = (
+            f"tmdb-proxy budget exhausted on the {self._priority} lane"
+            if _is_proxy_429(resp)
+            else "TMDB throttled the request"
+        )
+        outcome = "giving up" if wait is None else f"retrying in {wait:g}s"
+        logger.warning(
+            "%s (429 on %s %s), attempt %d of %d, %s",
+            cause,
+            resp.request.method,
+            resp.request.url.path,
+            attempt + 1,
+            self._retry_max,
+            outcome,
+        )
+
+    def _raise_for_status(self, resp: httpx.Response) -> None:
+        """`resp.raise_for_status()`, with a 404 given its own type (`TMDBNotFound`)."""
         if not resp.is_error:
             return
-        url = redact_api_key(str(resp.request.url))
-        message = f"{resp.status_code} {resp.reason_phrase} for url '{url}'"
+        message = f"{resp.status_code} {resp.reason_phrase} for url '{resp.request.url}'"
         error = TMDBNotFound if resp.status_code == httpx.codes.NOT_FOUND else httpx.HTTPStatusError
         raise error(message, request=resp.request, response=resp)
 
@@ -406,9 +405,8 @@ class TMDBClient:
     # --- v3 user authorization and the account lists (D-16) ---------------------------------
     #
     # The only endpoints here that act for a *user* rather than for the catalog. They are on
-    # this client rather than a second one because they want the same window, the same retry
-    # policy and the same key-scrubbing: an import competing with the daily pass for TMDB's
-    # budget is exactly what the shared limiter exists to arbitrate (NEU-1399).
+    # this client rather than a second one because they want the same retry policy and the
+    # same proxy headers; a flow that uses them builds an interactive client (NEU-2698).
 
     async def create_request_token(self) -> str:
         """A fresh request token for the approve flow. The user approves it on themoviedb.org;

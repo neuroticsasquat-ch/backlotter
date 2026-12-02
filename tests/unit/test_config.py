@@ -20,7 +20,7 @@ from upmovies.mail.registry import MAIL_PROVIDERS
 _REQUIRED_ENV = {
     "DATABASE_URL": "postgresql+asyncpg://a:b@c:5432/d",
     "ADMIN_TOKEN": "xxx",
-    "TMDB_API_KEY": "tmdb-xxx",
+    "TMDB_BASE_URL": "http://tmdb-proxy:8000/3",
     "ANTHROPIC_API_KEY": "anthropic-xxx",
 }
 
@@ -30,25 +30,16 @@ def _set_required(monkeypatch):
         monkeypatch.setenv(key, value)
 
 
-def test_settings_reads_tmdb_api_key_from_env(monkeypatch):
+def test_settings_reads_tmdb_base_url_from_env(monkeypatch):
     _set_required(monkeypatch)
     s = Settings()  # type: ignore[call-arg]
-    assert s.tmdb_api_key == "tmdb-xxx"
+    assert s.tmdb_base_url == "http://tmdb-proxy:8000/3"
 
 
 def test_settings_has_sensible_tmdb_defaults(monkeypatch):
     _set_required(monkeypatch)
-    for key in (
-        "TMDB_BASE_URL",
-        "TMDB_RATE_LIMIT_REQUESTS",
-        "TMDB_RATE_LIMIT_WINDOW_SECONDS",
-        "TMDB_RETRY_MAX_ATTEMPTS",
-    ):
-        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("TMDB_RETRY_MAX_ATTEMPTS", raising=False)
     s = Settings()  # type: ignore[call-arg]
-    assert s.tmdb_base_url == "https://api.themoviedb.org/3"
-    assert s.tmdb_rate_limit_requests == 10
-    assert s.tmdb_rate_limit_window_seconds == 1
     assert s.tmdb_retry_max_attempts == 5
 
 
@@ -262,10 +253,15 @@ def test_settings_reads_provider_credentials_from_env(monkeypatch):
     assert s.deepseek_api_key == "ds-xxx"
 
 
-def test_settings_requires_tmdb_api_key(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", _REQUIRED_ENV["DATABASE_URL"])
-    monkeypatch.setenv("ADMIN_TOKEN", _REQUIRED_ENV["ADMIN_TOKEN"])
-    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+@pytest.mark.parametrize("value", [None, ""])
+def test_settings_requires_a_tmdb_base_url(monkeypatch, value: str | None):
+    """No default, and not empty either: the prod compose file passes `${TMDB_BASE_URL}`, which
+    a resource with no Coolify value fills with the empty string (NEU-2701)."""
+    _set_required(monkeypatch)
+    if value is None:
+        monkeypatch.delenv("TMDB_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("TMDB_BASE_URL", value)
     with pytest.raises(ValidationError):
         Settings()  # type: ignore[call-arg]
 
@@ -592,9 +588,6 @@ _PINNED_PROD_FALLBACKS = (
     # The credits-snapshot window (NEU-2651). A stale fallback would make a resumed sweep
     # reuse for longer or shorter than the code says, silently.
     ("SWEEP_ENUMERATE_REUSE_HOURS", "sweep_enumerate_reuse_hours"),
-    # Where TMDB calls go (NEU-2698). Coolify points it at tmdb-proxy; a fallback that drifted
-    # from TMDB's own address would send a resource with no Coolify value somewhere else.
-    ("TMDB_BASE_URL", "tmdb_base_url"),
 )
 
 

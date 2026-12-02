@@ -147,9 +147,6 @@ def _client() -> TMDBClient:
     settings = get_settings()
     return TMDBClient(
         base_url=settings.tmdb_base_url,
-        api_key="test-key",
-        rate_calls=1000,
-        rate_window=1,
         retry_max_attempts=1,
         retry_base_delay=0.01,
     )

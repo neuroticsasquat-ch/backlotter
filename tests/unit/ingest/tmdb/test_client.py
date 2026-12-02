@@ -1,8 +1,9 @@
 import ast
 import json
-import time
+import logging
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -20,12 +21,12 @@ from tests.fixtures.tmdb import (
     make_watch_providers,
 )
 from upmovies.config import Settings
+from upmovies.ingest.tmdb import client as tmdb_client_module
 from upmovies.ingest.tmdb.client import (
-    RateLimiter,
+    RETRY_BACKOFF_CAP_SECONDS,
     TMDBAuthRejected,
     TMDBClient,
     TMDBNotFound,
-    reset_shared_limiters,
 )
 from upmovies.ingest.tmdb.schemas import (
     TMDBCredits,
@@ -40,25 +41,13 @@ BASE_URL = "https://api.themoviedb.org/3"
 def _client(retry_max_attempts: int = 3) -> TMDBClient:
     return TMDBClient(
         base_url=BASE_URL,
-        api_key="test-key",
-        rate_calls=20,
-        rate_window=1,
         retry_max_attempts=retry_max_attempts,
         retry_base_delay=0.01,
     )
 
 
-async def test_rate_limiter_enforces_rate():
-    limiter = RateLimiter(calls=3, window_seconds=1)
-    start = time.monotonic()
-    for _ in range(6):
-        await limiter.acquire()
-    elapsed = time.monotonic() - start
-    assert elapsed >= 1.0, f"6 calls at 3/s should take >= 1s, took {elapsed:.3f}s"
-
-
 @respx.mock
-async def test_discover_movies_parses_response_and_sends_api_key_and_page():
+async def test_discover_movies_parses_response_and_sends_the_page_and_no_api_key():
     route = respx.get(f"{BASE_URL}/discover/movie").mock(
         return_value=httpx.Response(
             200,
@@ -77,7 +66,8 @@ async def test_discover_movies_parses_response_and_sends_api_key_and_page():
     assert result.total_pages == 3
     assert [m.id for m in result.results] == [1, 2]
     params = route.calls.last.request.url.params
-    assert params.get("api_key") == "test-key"
+    # No credential of our own: tmdb-proxy adds the one TMDB credential (NEU-2701).
+    assert "api_key" not in params
     assert params.get("page") == "1"
     assert params.get("sort_by") == "popularity.desc"
 
@@ -168,6 +158,141 @@ async def test_client_does_not_retry_on_404():
     assert route.call_count == 1
 
 
+# --- the bounded 429 retry (NEU-2701) ---------------------------------------------------------
+
+
+@pytest.fixture
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Every wait the client asks for, recorded instead of slept, so a 30 s cap is asserted
+    without spending 30 s."""
+    recorded: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        recorded.append(delay)
+
+    # The client module's own `asyncio` name, not the `asyncio` module: the event loop and
+    # everything else in the process keep the real `sleep`.
+    monkeypatch.setattr(tmdb_client_module, "asyncio", SimpleNamespace(sleep=fake_sleep))
+    return recorded
+
+
+def _paced_client(retry_max_attempts: int) -> TMDBClient:
+    """The production base delay, 0.5 s, so the backoff reads as the spec writes it."""
+    return TMDBClient(
+        base_url=BASE_URL, retry_max_attempts=retry_max_attempts, retry_base_delay=0.5
+    )
+
+
+PROXY_429_BODY = {
+    "status_code": 25,
+    "status_message": "tmdb-proxy: budget exhausted",
+    "proxy": True,
+}
+
+
+@respx.mock
+async def test_a_numeric_retry_after_is_waited_out(sleeps: list[float]):
+    respx.get(f"{BASE_URL}/movie/7").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "3"}, json=PROXY_429_BODY),
+            httpx.Response(200, json={"id": 7, "title": "ok"}),
+        ]
+    )
+    async with _paced_client(retry_max_attempts=5) as c:
+        assert (await c.movie_details(7)).id == 7
+    assert sleeps == [3]
+
+
+@respx.mock
+async def test_an_unreadable_retry_after_backs_off_rather_than_raising(sleeps: list[float]):
+    """Before NEU-2701 `float("abc")` raised `ValueError` out of the retry loop."""
+    route = respx.get(f"{BASE_URL}/movie/7").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "abc"}),
+            httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}),
+            httpx.Response(200, json={"id": 7, "title": "ok"}),
+        ]
+    )
+    async with _paced_client(retry_max_attempts=5) as c:
+        assert (await c.movie_details(7)).id == 7
+    assert route.call_count == 3
+    assert sleeps == [0.5, 1.0]
+
+
+@respx.mock
+async def test_header_less_429s_back_off_exponentially_to_a_30_second_cap(sleeps: list[float]):
+    respx.get(f"{BASE_URL}/movie/7").mock(
+        side_effect=[httpx.Response(429)] * 8 + [httpx.Response(200, json={"id": 7, "title": "ok"})]
+    )
+    async with _paced_client(retry_max_attempts=9) as c:
+        assert (await c.movie_details(7)).id == 7
+    assert sleeps == [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+    assert max(sleeps) == RETRY_BACKOFF_CAP_SECONDS
+
+
+@respx.mock
+async def test_429s_stop_after_max_attempts_and_raise(sleeps: list[float]):
+    """Before NEU-2701 a 429 did not count against the retry budget, so a header-less one
+    retried every 0.5 s forever."""
+    route = respx.get(f"{BASE_URL}/movie/7").mock(
+        return_value=httpx.Response(429, json=PROXY_429_BODY)
+    )
+    async with _paced_client(retry_max_attempts=3) as c:
+        with pytest.raises(httpx.HTTPStatusError) as excinfo:
+            await c.movie_details(7)
+    assert excinfo.value.response.status_code == 429
+    assert route.call_count == 3
+    assert sleeps == [0.5, 1.0]
+
+
+@respx.mock
+async def test_429s_and_server_errors_share_one_retry_budget(sleeps: list[float]):
+    route = respx.get(f"{BASE_URL}/movie/7").mock(
+        side_effect=[httpx.Response(503), httpx.Response(429), httpx.Response(503)]
+    )
+    async with _paced_client(retry_max_attempts=3) as c:
+        with pytest.raises(httpx.HTTPStatusError):
+            await c.movie_details(7)
+    assert route.call_count == 3
+
+
+@respx.mock
+async def test_the_proxys_429_is_logged_as_budget_exhaustion(
+    sleeps: list[float], caplog: pytest.LogCaptureFixture
+):
+    respx.get(f"{BASE_URL}/movie/7").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "2"}, json=PROXY_429_BODY),
+            httpx.Response(200, json={"id": 7, "title": "ok"}),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger="upmovies.ingest.tmdb.client"):
+        async with _paced_client(retry_max_attempts=5) as c:
+            await c.movie_details(7)
+    [record] = caplog.records
+    assert "tmdb-proxy budget exhausted on the bulk lane" in record.getMessage()
+    assert "/3/movie/7" in record.getMessage()
+    assert "TMDB throttled" not in record.getMessage()
+
+
+@respx.mock
+async def test_tmdbs_own_429_is_logged_as_throttling(
+    sleeps: list[float], caplog: pytest.LogCaptureFixture
+):
+    respx.get(f"{BASE_URL}/movie/7").mock(
+        side_effect=[
+            httpx.Response(429, json={"status_code": 25, "status_message": "Over the limit."}),
+            httpx.Response(200, json={"id": 7, "title": "ok"}),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger="upmovies.ingest.tmdb.client"):
+        async with _paced_client(retry_max_attempts=5) as c:
+            await c.movie_details(7)
+    [record] = caplog.records
+    assert "TMDB throttled the request" in record.getMessage()
+    assert "budget exhausted" not in record.getMessage()
+
+
 @respx.mock
 async def test_movie_details_captures_raw_payload_including_unmodeled_keys():
     payload = {
@@ -199,8 +324,6 @@ async def test_movie_details_sends_append_to_response_with_release_dates():
     params = route.calls.last.request.url.params
     atr = params.get("append_to_response", "")
     assert "release_dates" in atr.split(",")
-    # The request-level append_to_response must not clobber the client's default api_key auth.
-    assert params.get("api_key") == "test-key"
 
 
 @respx.mock
@@ -334,7 +457,7 @@ async def test_movie_details_parses_appended_release_dates_block_and_captures_in
 
 @respx.mock
 async def test_person_movie_credits_parses_cast_and_crew_roles():
-    route = respx.get(f"{BASE_URL}/person/42/movie_credits").mock(
+    respx.get(f"{BASE_URL}/person/42/movie_credits").mock(
         return_value=httpx.Response(
             200,
             json=make_person_movie_credits(
@@ -351,7 +474,6 @@ async def test_person_movie_credits_parses_cast_and_crew_roles():
     assert credits.id == 42
     assert [(e.id, e.order) for e in credits.cast] == [(1, 0)]
     assert [(e.id, e.job) for e in credits.crew] == [(2, "Director")]
-    assert route.calls.last.request.url.params.get("api_key") == "test-key"
 
 
 @respx.mock
@@ -449,28 +571,6 @@ async def test_tmdb_not_found_is_still_caught_as_an_httpx_error():
 
 
 @respx.mock
-async def test_404_message_does_not_leak_the_api_key():
-    """v3 auth puts the key in the query string, so httpx's stock message quotes a live
-    credential into every log line and Sentry event that formats the exception."""
-    respx.get(f"{BASE_URL}/movie/9999").mock(return_value=httpx.Response(404))
-    async with _client() as c:
-        with pytest.raises(TMDBNotFound) as excinfo:
-            await c.movie_details(9999)
-    assert "test-key" not in str(excinfo.value)
-    assert "api_key=REDACTED" in str(excinfo.value)
-
-
-@respx.mock
-async def test_5xx_message_does_not_leak_the_api_key():
-    respx.get(f"{BASE_URL}/movie/500").mock(return_value=httpx.Response(503))
-    async with _client(retry_max_attempts=2) as c:
-        with pytest.raises(httpx.HTTPStatusError) as excinfo:
-            await c.movie_details(500)
-    assert "test-key" not in str(excinfo.value)
-    assert "api_key=REDACTED" in str(excinfo.value)
-
-
-@respx.mock
 async def test_search_movie_sends_the_query_and_the_primary_release_year():
     route = respx.get(f"{BASE_URL}/search/movie").mock(
         return_value=httpx.Response(
@@ -508,75 +608,11 @@ async def test_search_movie_omits_the_year_when_there_is_none():
     assert route.calls.last.request.url.params.get("primary_release_year") is None
 
 
-def _shared_settings() -> Settings:
-    """Settings at a window small enough to prove sharing in about a second.
-
-    The rest comes from the environment as everywhere else; only the TMDB capacity and window
-    move, and `TMDB_RATE_LIMIT_REQUESTS` has to be overridden explicitly because
-    `tests/conftest.py` sets it to 100000 to keep the shared window inert for the rest of the
-    suite.
-    """
-    return Settings(  # type: ignore[call-arg]
-        TMDB_RATE_LIMIT_REQUESTS="2",
-        TMDB_RATE_LIMIT_WINDOW_SECONDS="1",
-        TMDB_BASE_URL=BASE_URL,
-    )
-
-
-@respx.mock
-async def test_clients_from_settings_share_one_rate_limit_window():
-    """Three requests across two `from_settings` clients spend one 2-per-second budget.
-
-    Asserts the wait rather than the wiring, on the real clock, the way
-    `test_rate_limiter_enforces_rate` does — the point of NEU-1399 is the behaviour, and an
-    identity check on `_limiter` would still pass if `_request` stopped consulting it.
-    """
-    reset_shared_limiters()
-    respx.get(f"{BASE_URL}/movie/1").mock(
-        return_value=httpx.Response(200, json=make_details(tmdb_id=1))
-    )
-    settings = _shared_settings()
-
-    start = time.monotonic()
-    async with TMDBClient.from_settings(settings) as a, TMDBClient.from_settings(settings) as b:
-        await a.movie_details(1)
-        await a.movie_details(1)
-        await b.movie_details(1)
-    elapsed = time.monotonic() - start
-
-    assert elapsed >= 1.0, (
-        f"3 requests across two shared clients at 2/s should wait, took {elapsed:.3f}s"
-    )
-
-
-@respx.mock
-async def test_directly_constructed_clients_keep_independent_windows():
-    """The raw constructor is still a budget of its own — no existing caller changed behaviour."""
-    reset_shared_limiters()
-    respx.get(f"{BASE_URL}/movie/1").mock(
-        return_value=httpx.Response(200, json=make_details(tmdb_id=1))
-    )
-
-    def independent() -> TMDBClient:
-        return TMDBClient(base_url=BASE_URL, api_key="test-key", rate_calls=2, rate_window=1)
-
-    start = time.monotonic()
-    async with independent() as a, independent() as b:
-        await a.movie_details(1)
-        await a.movie_details(1)
-        await b.movie_details(1)
-    elapsed = time.monotonic() - start
-
-    # Loose on purpose. The only thing this has to separate is "no wait" from "waited out a
-    # 1 s window", so anything under a second discriminates; the headroom above three mocked
-    # requests goes to a loaded CI box, not to precision this assertion does not need.
-    assert elapsed < 0.9, f"two independent 2/s windows should not wait, took {elapsed:.3f}s"
-
-
 def test_production_call_sites_build_clients_through_from_settings():
-    """Sharing only happens through `from_settings`, so nothing but a structural check stops a
-    future consumer from constructing a client the old way and silently reintroducing the
-    doubling — no behavioural test would fail (NEU-1399, D-6)."""
+    """`from_settings` is the one production constructor: it reads the base URL and the retry
+    budget from settings and takes the lane. A client built raw would skip all three, and no
+    behavioural test would notice (NEU-1399 D-6, kept by NEU-2701 once the shared limiter it
+    first guarded was gone)."""
     root = Path(__file__).resolve().parents[4]
     offenders = [
         f"{path.relative_to(root)}:{n}"
@@ -587,8 +623,8 @@ def test_production_call_sites_build_clients_through_from_settings():
         if "TMDBClient(" in line
     ]
     assert not offenders, (
-        "build TMDB clients with `TMDBClient.from_settings(settings)` so they share the "
-        f"process-wide rate limiter: {', '.join(offenders)}"
+        "build TMDB clients with `TMDBClient.from_settings(settings)` so they take the base "
+        f"URL and retry budget from settings: {', '.join(offenders)}"
     )
 
 
@@ -859,35 +895,6 @@ async def test_search_person_returns_empty_for_a_name_tmdb_does_not_know():
     )
     async with _client() as c:
         assert await c.search_person("Nobody At All") == []
-
-
-@respx.mock
-async def test_search_person_goes_through_the_rate_limiter():
-    """Three searches on a 2-per-second client wait, the way every other endpoint does.
-
-    Asserted on the clock rather than by inspecting `_limiter`, matching
-    `test_rate_limiter_enforces_rate`: what NEU-1361 owes is that the one external call
-    person resolution makes spends the shared TMDB budget, and an identity check would
-    still pass if `search_person` bypassed `_request`.
-    """
-    respx.get(f"{BASE_URL}/search/person").mock(
-        return_value=httpx.Response(200, json=make_person_search_page(results=[]))
-    )
-    client = TMDBClient(
-        base_url=BASE_URL,
-        api_key="test-key",
-        rate_calls=2,
-        rate_window=1,
-        retry_base_delay=0.01,
-    )
-    start = time.monotonic()
-    async with client as c:
-        await c.search_person("One")
-        await c.search_person("Two")
-        await c.search_person("Three")
-    elapsed = time.monotonic() - start
-
-    assert elapsed >= 1.0, f"3 searches at 2/s should wait, took {elapsed:.3f}s"
 
 
 @respx.mock

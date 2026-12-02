@@ -53,7 +53,7 @@ def _settings(**overrides: object) -> Settings:
     base: dict[str, object] = {
         "DATABASE_URL": "postgresql+asyncpg://u:p@h/db",
         "ADMIN_TOKEN": "t",
-        "TMDB_API_KEY": "k",
+        "TMDB_BASE_URL": "http://tmdb-proxy:8000/3",
         "ANTHROPIC_API_KEY": "k",
     }
     base.update(overrides)

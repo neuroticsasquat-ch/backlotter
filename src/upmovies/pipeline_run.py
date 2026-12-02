@@ -332,8 +332,8 @@ async def run_sweep_stage(run_id: UUID, settings: Settings) -> None:
         # its own: the sanity holds (D-8) read `/person/{id}` for birth and death dates. It is
         # a second `async with` rather than an extension of the one above because the phase
         # order is load-bearing — this must run after `run_field_change_events`, which reads
-        # the changes refresh wrote — and the process-wide limiter means the two clients share
-        # one TMDB budget regardless (NEU-1399). Lazily, once per person, and only for people
+        # the changes refresh wrote — and tmdb-proxy holds the one TMDB budget whichever client
+        # asks (ops ADR-0012). Lazily, once per person, and only for people
         # about to be carded, so most passes make no request here at all.
         async with TMDBClient.from_settings(settings) as client:
             attached = await run_credit_attachment_events(
@@ -489,8 +489,8 @@ async def run_providers_stage(run_id: UUID, settings: Settings) -> None:
     Three phases, sequenced here the way the sweep's are, and *not* folded into one loop over
     the films: each carries its own abort guard, so a TMDB outage on one endpoint costs that
     endpoint's pass and leaves the others' work committed. Sequential rather than concurrent
-    because they share this process's one TMDB window (NEU-1399) — overlapping them would buy
-    no throughput and would interleave two films' writes under one run.
+    because they share one TMDB budget at tmdb-proxy (ops ADR-0012) — overlapping them would
+    buy no throughput and would interleave two films' writes under one run.
 
     **Why the halves differ** (NEU-1532, D-1532.3). Once a film has opened, the only beats left
     for it are home media and streaming: a trailer is no longer news, and a US digital date

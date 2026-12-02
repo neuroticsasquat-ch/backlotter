@@ -45,7 +45,7 @@ class MailConfigurationError(RuntimeError):
     template tree that is not there.
 
     Raised at startup so a misconfiguration fails the container rather than the signup (spec
-    §7) — the same class of guard as `TMDB_API_KEY` being required for the app to boot, and
+    §7) — the same class of guard as `TMDB_BASE_URL` being required for the app to boot, and
     the same one `StageConfigurationError` is for LLM routing."""
 
 

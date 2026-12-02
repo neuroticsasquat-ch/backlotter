@@ -26,7 +26,7 @@ from upmovies.llm.retry import RetryPolicy
 _REQUIRED_ENV = {
     "DATABASE_URL": "postgresql+asyncpg://a:b@c:5432/d",
     "ADMIN_TOKEN": "xxx",
-    "TMDB_API_KEY": "tmdb-xxx",
+    "TMDB_BASE_URL": "http://tmdb-proxy:8000/3",
     "ANTHROPIC_API_KEY": "anthropic-xxx",
 }
 

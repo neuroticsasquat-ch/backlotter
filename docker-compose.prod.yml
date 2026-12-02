@@ -6,12 +6,11 @@ services:
     environment:
       DATABASE_URL: "${DATABASE_URL}"
       ADMIN_TOKEN: "${ADMIN_TOKEN}"
-      TMDB_API_KEY: "${TMDB_API_KEY}"
-      # Where TMDB API calls go (NEU-2698). Coolify sets it to `http://tmdb-proxy:8000/3`, the
-      # shared tmdb-proxy on the `coolify` network, in this resource and in backlotter-worker's.
-      # The fallback is TMDB itself, so removing the Coolify value is the rollback: the client
-      # still sends its own `api_key`, which the proxy strips and TMDB reads.
-      TMDB_BASE_URL: "${TMDB_BASE_URL:-https://api.themoviedb.org/3}"
+      # Where TMDB API calls go: `http://tmdb-proxy:8000/3`, the shared tmdb-proxy on the
+      # `coolify` network, set in Coolify for this resource and for backlotter-worker's. No
+      # fallback: the proxy holds the one TMDB credential and this app sends none, so TMDB itself
+      # is no longer a route (NEU-2701, ops ADR-0012). Unset, the container fails at boot.
+      TMDB_BASE_URL: "${TMDB_BASE_URL}"
       # Kept populated even though no stage routes here today: rollback off DeepInfra is then
       # eight Coolify env vars and a restart, with no redeploy and no key to go and find.
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"

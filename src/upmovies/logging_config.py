@@ -5,24 +5,15 @@ Both entrypoints configure the root logger identically, so the configuration liv
 rather than being restated in two `basicConfig` calls that can drift — and, more to the point,
 so the redacting filter cannot be installed on one of them and forgotten on the other.
 
-Depends on nothing else in the package, which is what lets `ingest.tmdb.client` reuse
-`redact_api_key` for its own exception messages without an import cycle.
+There was a second redaction here, of TMDB's `api_key` query param (NEU-1124). It went with the
+key itself: TMDB calls go through tmdb-proxy, which holds the credential, so no URL this app
+builds carries one (NEU-2701).
 """
 
 import logging
 import re
 
-_API_KEY_PARAM = re.compile(r"(api_key=)[^&\s'\"]+")
 _PUSH_TOKEN = re.compile(r"(/api/push/)[^/?#&\s'\"]+")
-
-
-def redact_api_key(text: str) -> str:
-    """Replace the value of any `api_key` query param in `text` with `REDACTED`.
-
-    TMDB v3 auth puts the key in the query string, so every URL built against it carries a
-    live credential (NEU-1124).
-    """
-    return _API_KEY_PARAM.sub(r"\1REDACTED", text)
 
 
 def redact_push_token(text: str) -> str:
@@ -39,9 +30,9 @@ class RedactingFilter(logging.Filter):
 
     A filter rather than a rule about how *we* log, because the loudest leak was never our
     code: `httpx` logs `HTTP Request: GET <full url>` at INFO on every request, and
-    `LOG_LEVEL` defaults to INFO — so a single sweep wrote the TMDB key to stdout, and to
-    Sentry, some nine thousand times. Redacting at the handler covers that, the library that
-    does the same thing next year, and the log lines nobody has written yet.
+    `LOG_LEVEL` defaults to INFO — so a single sweep once wrote the TMDB key to stdout, and to
+    Sentry, some nine thousand times (NEU-1124). Redacting at the handler covers that, the
+    library that does the same thing next year, and the log lines nobody has written yet.
 
     Rewrites `record.msg` and drops `record.args` because the credential can be in either;
     collapsing them into the final message is the only way to scrub both with one pass.
@@ -49,7 +40,7 @@ class RedactingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        redacted = redact_push_token(redact_api_key(message))
+        redacted = redact_push_token(message)
         if redacted != message:
             record.msg = redacted
             record.args = ()

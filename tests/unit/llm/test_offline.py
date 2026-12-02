@@ -12,7 +12,7 @@ from upmovies.llm.offline import require_anthropic_stage, stage_label
 _BASE = {
     "DATABASE_URL": "postgresql+asyncpg://u:p@h/db",
     "ADMIN_TOKEN": "t",
-    "TMDB_API_KEY": "t",
+    "TMDB_BASE_URL": "http://tmdb-proxy:8000/3",
     "ANTHROPIC_API_KEY": "t",
 }
 
