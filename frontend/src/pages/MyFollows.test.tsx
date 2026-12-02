@@ -8,6 +8,7 @@ import type { Follow } from "@/api/types";
 import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
 import { entitySearchHandlers, followGraphHandlers, makeFollow } from "@/test/msw/follows";
+import { popularPeopleHandler } from "@/test/msw/imports";
 import { delay, http, HttpResponse } from "msw";
 import { env } from "@/env";
 import { MyFollows } from "./MyFollows";
@@ -17,9 +18,31 @@ import { MyFollows } from "./MyFollows";
 const follow = (overrides: Partial<Follow> = {}): Follow =>
   makeFollow({ name: "Christopher Nolan", ...overrides });
 
-function renderPage(follows: Follow[] = []) {
-  const graph = followGraphHandlers({ follows });
-  server.use(meHandler({ entitled: true }), ...graph.handlers, ...entitySearchHandlers());
+/** The faces `GET /people/popular` answers with in every test. Registered for the whole file,
+ *  so a test that never opens "Suggested people" proves by passing that it never asked. */
+const POPULAR = [
+  { id: 525, name: "Christopher Nolan", known_for_department: "Directing" },
+  { id: 1245, name: "Scarlett Johansson" },
+  { id: 6193, name: "Leonardo DiCaprio" },
+];
+
+function renderPage(follows: Follow[] = [], popular = POPULAR) {
+  const graph = followGraphHandlers({
+    follows,
+    catalog: Object.fromEntries(popular.map((p) => [`person:${p.id}`, { name: p.name }])),
+  });
+  // Counts the calls and falls through to the real answer below it: a resolver that returns
+  // nothing hands the request on to the next matching handler.
+  const popularRequests: string[] = [];
+  server.use(
+    meHandler({ entitled: true }),
+    ...graph.handlers,
+    ...entitySearchHandlers(),
+    http.get(`${env.apiBaseUrl}/people/popular`, ({ request }) => {
+      popularRequests.push(request.url);
+    }),
+    popularPeopleHandler(popular),
+  );
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Stub = createRoutesStub([{ path: "/me/follows", Component: MyFollows }]);
   render(
@@ -29,7 +52,7 @@ function renderPage(follows: Follow[] = []) {
       </AuthProvider>
     </QueryClientProvider>,
   );
-  return graph;
+  return { ...graph, popularRequests };
 }
 
 /** The follows list itself, told apart by its label from the add box's results list, which is
@@ -66,7 +89,9 @@ describe("MyFollows", () => {
 
     expect(await screen.findByText("Christopher Nolan")).toBeInTheDocument();
     expect(await rowNames()).toHaveLength(4);
-    for (const heading of [/people/i, /companies/i, /collections/i, /studios \(/i]) {
+    // Anchored: the "Suggested people" section below the list is a heading of its own (IO-16)
+    // and not a group of the list.
+    for (const heading of [/^people/i, /companies/i, /collections/i, /studios \(/i]) {
       expect(screen.queryByRole("heading", { name: heading })).not.toBeInTheDocument();
     }
   });
@@ -487,5 +512,111 @@ describe("MyFollows", () => {
 
     const list = await followsList();
     expect(within(list).getAllByRole("button", { name: /unfollow/i })).toHaveLength(2);
+  });
+
+  // --- Suggested people (IO-16) ---------------------------------------------
+
+  describe("Suggested people", () => {
+    const toggle = () => screen.findByRole("button", { name: "Suggested people" });
+    const grid = () => screen.findByRole("list", { name: "Suggested people" });
+
+    it("sits collapsed below the list, and asks for nobody until it is opened", async () => {
+      const { popularRequests } = renderPage([follow({ entity_id: "999" })]);
+
+      const list = await followsList();
+      const control = await toggle();
+      expect(control).toHaveAttribute("aria-expanded", "false");
+      // Below the list, not above it: open above, it would push the list down on every visit.
+      expect(list.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.queryByRole("list", { name: "Suggested people" })).toBeNull();
+      expect(popularRequests).toHaveLength(0);
+
+      await userEvent.click(control);
+      expect(control).toHaveAttribute("aria-expanded", "true");
+      await grid();
+      expect(popularRequests).toHaveLength(1);
+    });
+
+    it("is there for an account that follows nothing, collapsed as well", async () => {
+      const { popularRequests } = renderPage([]);
+
+      await screen.findByText(/you do not follow anything yet/i);
+      expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+      expect(popularRequests).toHaveLength(0);
+    });
+
+    it("leaves out the people the account already follows", async () => {
+      renderPage([follow()]);
+
+      await userEvent.click(await toggle());
+      const tiles = within(await grid()).getAllByRole("button");
+      expect(tiles.map((tile) => tile.getAttribute("aria-label"))).toEqual([
+        "Follow Scarlett Johansson",
+        "Follow Leonardo DiCaprio",
+      ]);
+    });
+
+    it("keeps a tile followed from here in place, and drops it on the next opening", async () => {
+      const graph = renderPage([]);
+
+      const control = await toggle();
+      await userEvent.click(control);
+      await userEvent.click(
+        within(await grid()).getByRole("button", { name: "Follow Scarlett Johansson" }),
+      );
+
+      // Into the list above…
+      expect(
+        await within(await followsList()).findByRole("link", { name: "Scarlett Johansson" }),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(graph.follows).toHaveLength(1));
+      // …and still in the grid, pressed, so the follow can be undone where it was made.
+      const tile = within(await grid()).getByRole("button", {
+        name: "Unfollow Scarlett Johansson",
+      });
+      expect(tile).toHaveAttribute("aria-pressed", "true");
+
+      await userEvent.click(control);
+      await userEvent.click(control);
+      const names = within(await grid())
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label"));
+      expect(names).toEqual(["Follow Christopher Nolan", "Follow Leonardo DiCaprio"]);
+    });
+
+    it("says so when the account already follows everyone it would suggest", async () => {
+      renderPage(POPULAR.map((p) => follow({ entity_id: String(p.id), name: p.name })));
+
+      await userEvent.click(await toggle());
+      expect(
+        await screen.findByText("You already follow everyone we would suggest."),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "Suggested people" })).toBeNull();
+    });
+
+    it("says it could not load them when the request fails", async () => {
+      renderPage([]);
+      server.use(
+        http.get(`${env.apiBaseUrl}/people/popular`, () =>
+          HttpResponse.json({ detail: "boom" }, { status: 500 }),
+        ),
+      );
+
+      await userEvent.click(await toggle());
+      expect(await screen.findByText(/we could not load these/i)).toBeInTheDocument();
+    });
+
+    it("opens and closes from the keyboard", async () => {
+      renderPage([]);
+      const control = await toggle();
+
+      control.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(control).toHaveAttribute("aria-expanded", "true");
+      await grid();
+      await userEvent.keyboard(" ");
+      expect(control).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("list", { name: "Suggested people" })).toBeNull();
+    });
   });
 });
