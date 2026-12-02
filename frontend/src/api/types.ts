@@ -385,17 +385,20 @@ export interface CalendarResponse {
   offset: number;
 }
 
-export type SourceTier = "trusted" | "acceptable" | "low";
-export type SourceOverride = "none" | "block" | "allow" | "trust";
-
-/** One resolved publisher domain in the source-quality gate (NEU-454). `llm_tier` is the
- *  cached LLM verdict (null until judged); `admin_override` is the human lever that wins
- *  over it. Mirrors the backend `SourceDomainOut`. */
-export interface SourceDomain {
-  domain: string;
-  llm_tier: SourceTier | null;
-  llm_reason: string | null;
-  admin_override: SourceOverride;
+/** One trade feed an admin manages on the Feeds page (ADR-0032, AF-6). The `last_*` columns
+ *  record the scheduled fetches only, never the save-time check; `story_count` is the stories
+ *  that cite the feed, and any at all keep it from being deleted. Mirrors the backend `FeedOut`. */
+export interface Feed {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  last_fetched_at: string | null;
+  last_fetch_status: "ok" | "failed" | null;
+  last_fetch_error: string | null;
+  last_succeeded_at: string | null;
+  story_count: number;
+  created_at: string;
   updated_at: string;
 }
 

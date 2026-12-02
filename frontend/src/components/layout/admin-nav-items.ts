@@ -2,7 +2,7 @@
  *  here when a new admin page is introduced. */
 export const ADMIN_NAV_ITEMS = [
   { label: "Ingestion", href: "/admin/ingest" },
-  { label: "Sources", href: "/admin/sources" },
+  { label: "Feeds", href: "/admin/feeds" },
   { label: "Users", href: "/admin/users" },
   { label: "Resolution", href: "/admin/resolution" },
   { label: "Invites", href: "/admin/invites" },
