@@ -34,8 +34,9 @@ _RAW_KEYS = ("title", "link", "summary", "published", "updated", "id", "author",
 
 # Identify ourselves to feed hosts. Some (e.g. Empire's onebauer/CloudFront host)
 # reject the bare `python-httpx/...` default UA with a 403, and politely-behaved
-# feed readers are expected to send a contactable User-Agent anyway.
-_USER_AGENT = (
+# feed readers are expected to send a contactable User-Agent anyway. The admin save-time URL
+# check sends the same one (AF-8), so a host that refuses it refuses the check too.
+USER_AGENT = (
     "UpcomingMoviesBot/1.0 (+https://github.com/neuroticsasquat-ch/upcoming-movies-backend)"
 )
 
@@ -84,10 +85,24 @@ def _published_at(entry: Any) -> datetime | None:
     return datetime(parsed[0], parsed[1], parsed[2], parsed[3], parsed[4], parsed[5], tzinfo=UTC)
 
 
+class ParsedFeed(NamedTuple):
+    """One body, parsed. `is_feed` is false when feedparser recognised no RSS/Atom format at
+    all (an HTML page, junk), which the save-time URL check reports apart from a real feed
+    with nothing in it (AF-8)."""
+
+    is_feed: bool
+    entries: list[StoryEntry]
+
+
 def parse_feed(source: str, content: str | bytes) -> list[StoryEntry]:
     """Parse one feed's body into normalized entries. Tolerant of junk — feedparser
     returns no entries for unparseable content rather than raising. Entries missing a
     url or title are dropped (both are NOT NULL, and url is the dedupe key)."""
+    return parse_feed_document(source, content).entries
+
+
+def parse_feed_document(source: str, content: str | bytes) -> ParsedFeed:
+    """`parse_feed`, also saying whether the body was a feed at all."""
     parsed = feedparser.parse(content)
     entries: list[StoryEntry] = []
     for entry in parsed.entries:
@@ -104,7 +119,7 @@ def parse_feed(source: str, content: str | bytes) -> list[StoryEntry]:
                 raw={k: entry[k] for k in _RAW_KEYS if k in entry},
             )
         )
-    return entries
+    return ParsedFeed(is_feed=bool(parsed.get("version")), entries=entries)
 
 
 def drop_stale(entries: Sequence[StoryEntry], *, cutoff: datetime) -> list[StoryEntry]:
@@ -216,7 +231,7 @@ async def run_feeds_ingest(
             await s.commit()
 
     async with httpx.AsyncClient(
-        timeout=timeout, follow_redirects=True, headers={"User-Agent": _USER_AGENT}
+        timeout=timeout, follow_redirects=True, headers={"User-Agent": USER_AGENT}
     ) as client:
         # Per-feed isolation: one bad feed never aborts the run.
         for feed in feeds:

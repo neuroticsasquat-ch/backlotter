@@ -6,7 +6,7 @@ from tests.fixtures.news.sample_feeds import (
     RSS_FEED,
     RSS_FEED_WITH_LINKLESS_ITEM,
 )
-from upmovies.news.fetcher import parse_feed
+from upmovies.news.fetcher import parse_feed, parse_feed_document
 
 
 def test_parse_rss_returns_normalized_entries():
@@ -38,3 +38,10 @@ def test_parse_skips_entries_without_a_url():
 
 def test_parse_malformed_feed_returns_empty_list():
     assert parse_feed("Whatever", MALFORMED_FEED) == []
+
+
+def test_parse_feed_document_tells_a_feed_from_junk():
+    assert parse_feed_document("Deadline", RSS_FEED).is_feed
+    assert parse_feed_document("Variety", ATOM_FEED).is_feed
+    junk = parse_feed_document("Whatever", MALFORMED_FEED)
+    assert (junk.is_feed, junk.entries) == (False, [])

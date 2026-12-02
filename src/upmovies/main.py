@@ -26,6 +26,7 @@ from upmovies.routers import (
     debug_admin,
     digest,
     digest_admin,
+    feeds_admin,
     follows,
     health,
     imports,
@@ -141,6 +142,7 @@ def create_app() -> FastAPI:
     app.include_router(credit_holds_admin.router)
     app.include_router(debug_admin.router)
     app.include_router(digest_admin.router)
+    app.include_router(feeds_admin.router)
     app.include_router(invites_admin.router)
     app.include_router(moderation_admin.router)
     app.include_router(resolution_admin.router)
