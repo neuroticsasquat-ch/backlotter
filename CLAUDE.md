@@ -27,8 +27,7 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
 - **`docs/adr/`** — 32 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
   (0026–0027) the web app, (0028) overload handling, (0029) the entity-page edge cache,
   (0030) account deletion, (0031) Prefect and the deploy gate, and (0032) admin-managed feeds.
-  0032 is accepted and not yet built. Read
-  the ones touching your area; flag explicitly if your change contradicts one.
+  Read the ones touching your area; flag explicitly if your change contradicts one.
 - **`docs/specs/NEU-*.md`** — per-ticket specs (`specs_dir: docs`). Implementation work is spec-driven.
   A ticket with a backend and a frontend half may have two specs; the frontend one carries a
   `-frontend` suffix when the names collided. `docs/plans/`, `docs/superpowers/` (the retired

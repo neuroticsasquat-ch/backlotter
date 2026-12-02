@@ -202,7 +202,7 @@ async def _resolve_one_organisation(
     if story is None or story.film_id is None or story.link_status != "linked":
         return None
 
-    domain = domain_for_story(url=story.url, resolved_url=story.resolved_url)
+    domain = domain_for_story(story.url)
     cached = await _cached_decision(
         session,
         domain=domain,
@@ -468,9 +468,8 @@ async def _cached_decision(
     """The cached answer for this (domain, name, film, kind), as an `OrgDecision` the write
     path cannot tell from a freshly scored one.
 
-    No domain, no cache: an unresolved Google-News redirect has no publisher to key on, and
-    keying those on `google.com` would pool every outlet's house style for a name into one
-    entry. `kind` is in the key because "Blumhouse" the studio and "Blumhouse" the franchise
+    No domain, no cache: a URL with no registrable domain has no publisher to key on.
+    `kind` is in the key because "Blumhouse" the studio and "Blumhouse" the franchise
     are two questions with two answers, and one entry could only hold one of them.
 
     A cached row with no id is a cached *negative* (INV-8, D-24) and is as much an answer as a

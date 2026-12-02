@@ -15,18 +15,9 @@ def test_normalize_domain_none_or_hostless():
     assert normalize_domain("not a url") is None
 
 
-def test_domain_for_story_prefers_resolved():
-    d = domain_for_story(
-        url="https://news.google.com/rss/articles/XYZ", resolved_url="https://variety.com/x"
-    )
-    assert d == "variety.com"
-
-
-def test_domain_for_story_unresolved_google_is_none():
-    # An unresolved Google redirect must NOT be tagged as google.com.
-    d = domain_for_story(url="https://news.google.com/rss/articles/XYZ", resolved_url=None)
-    assert d is None
-
-
 def test_domain_for_story_direct_publisher():
-    assert domain_for_story(url="https://deadline.com/x", resolved_url=None) == "deadline.com"
+    assert domain_for_story("https://deadline.com/x") == "deadline.com"
+
+
+def test_domain_for_story_hostless_is_none():
+    assert domain_for_story("not a url") is None

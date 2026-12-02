@@ -27,7 +27,6 @@ from upmovies.ingest.runs import (
 from upmovies.llm.types import CallLog, StageGateway, Usage
 from upmovies.news.catalog_events import CREDIT_EVENT_TYPES
 from upmovies.news.models import Event, EventStory, EventSummary, Story
-from upmovies.news.resolve import resolve_google_news_url
 from upmovies.news.visibility import visible_events
 from upmovies.synthesize.deterministic import DETERMINISTIC_MODEL
 from upmovies.synthesize.store import upsert_summary
@@ -36,7 +35,6 @@ from upmovies.synthesize.summarizer import (
     StoryInput,
     summarize_event,
 )
-from upmovies.synthesize.url_resolution import Resolver, ResolveResult, run_url_resolution
 
 log = logging.getLogger(__name__)
 
@@ -231,10 +229,6 @@ async def run_synthesize_ingest(
     run_id: UUID,
     model: str,
     prompt_version: str,
-    url_resolve_per_run: int = 500,
-    url_resolve_max_attempts: int = 3,
-    url_resolve_delay_seconds: float = 1.0,
-    url_resolve_resolver: Resolver = resolve_google_news_url,
 ) -> SynthesizeResult:
     async with _owned_session(session_factory) as s:
         pending = await _select_pending(s)
@@ -260,18 +254,6 @@ async def run_synthesize_ingest(
         )
         await s.commit()
 
-    try:
-        resolve_result = await run_url_resolution(
-            session_factory=session_factory,
-            resolver=url_resolve_resolver,
-            per_run=url_resolve_per_run,
-            max_attempts=url_resolve_max_attempts,
-            delay_seconds=url_resolve_delay_seconds,
-        )
-    except Exception:
-        log.exception("url-resolution stage failed")
-        resolve_result = ResolveResult(marked=0, resolved=0, failed=0, pending=0)
-
     error = total_failure_error(
         summarize=StageCounts(processed=new + refreshed, failed=failed),
     )
@@ -283,8 +265,6 @@ async def run_synthesize_ingest(
             error=error,
             detail=(
                 f"summarized {new + refreshed} ({new} new, {refreshed} refreshed); {failed} failed"
-                f"; urls marked {resolve_result.marked}, resolved {resolve_result.resolved},"
-                f" failed {resolve_result.failed}, pending {resolve_result.pending}"
             ),
         )
         await s.commit()

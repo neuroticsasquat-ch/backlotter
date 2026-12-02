@@ -4,8 +4,6 @@ Pure functions: no DB, no network."""
 
 import tldextract
 
-from upmovies.news.resolve import is_google_news_url
-
 # Disable the network suffix-list fetch; rely on tldextract's bundled snapshot so this is
 # deterministic and never hits the network (test rule + offline container safety).
 _EXTRACT = tldextract.TLDExtract(suffix_list_urls=())
@@ -20,10 +18,7 @@ def normalize_domain(value: str | None) -> str | None:
     return registered.lower() or None
 
 
-def domain_for_story(*, url: str, resolved_url: str | None) -> str | None:
-    """The story's outlet domain. Prefer the resolved outlet URL; an UNRESOLVED
-    Google-News redirect returns None (we won't tag it as `google.com`)."""
-    target = resolved_url or url
-    if is_google_news_url(target):
-        return None
-    return normalize_domain(target)
+def domain_for_story(url: str) -> str | None:
+    """The story's outlet domain: the registrable domain of its URL. None when the URL has
+    none."""
+    return normalize_domain(url)

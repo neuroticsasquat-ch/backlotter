@@ -677,7 +677,7 @@ async def test_a_story_covered_card_is_in_the_news_with_its_marker_and_first_out
 ):
     """The feed's split (`EXISTS(event_story)`, not provenance): a story-covered card is In the
     news, with its beat label, its Unconfirmed marker when rumored and the first source in
-    `EventOut.sources` order — newest distinct outlet — linked by its resolved URL. A catalog
+    `EventOut.sources` order — newest distinct outlet — linked by its URL. A catalog
     card is Not yet reported, where neither the marker nor "via TMDB" is repeated (FB-20)."""
     user = await subscriber()
     film = await make_film(slug="heat-2", title="Heat 2")
@@ -694,10 +694,8 @@ async def test_a_story_covered_card_is_in_the_news_with_its_marker_and_first_out
                 "published_at": NEWER_DAY - timedelta(days=2),
             },
             {
-                "source": "Google News",
-                "outlet": "Variety",
-                "url": "https://news.google.example/b",
-                "resolved_url": "https://variety.example/b",
+                "source": "Variety",
+                "url": "https://variety.example/b",
                 "published_at": NEWER_DAY - timedelta(days=1),
             },
         ),

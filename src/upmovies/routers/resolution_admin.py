@@ -22,6 +22,7 @@ from upmovies.deps import get_session, require_current_admin
 from upmovies.link.resolve import queue
 from upmovies.link.resolve.scoring import Path
 from upmovies.news.models import PERSON_KIND
+from upmovies.public.sources import outlet_label
 
 router = APIRouter(
     prefix="/admin/resolution",
@@ -51,7 +52,8 @@ class ResolutionStoryOut(BaseModel):
     id: UUID
     title: str
     url: str
-    outlet: str | None
+    # The feed's name (`outlet_label`), the one place a story's display label comes from.
+    outlet: str
 
 
 class ResolutionFilmOut(BaseModel):
@@ -140,7 +142,10 @@ def _to_out(row: queue.DecisionRow) -> ResolutionDecisionOut:
         id=row.id,
         kind=row.kind,
         story=ResolutionStoryOut(
-            id=row.story.id, title=row.story.title, url=row.story.url, outlet=row.story.outlet
+            id=row.story.id,
+            title=row.story.title,
+            url=row.story.url,
+            outlet=outlet_label(row.story),
         ),
         film=(
             ResolutionFilmOut(id=row.film.id, tmdb_id=row.film.tmdb_id, title=row.film.title)

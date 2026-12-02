@@ -12,7 +12,6 @@ def _dt(day: int) -> datetime:
 def _story(
     *,
     source: str = "Deadline",
-    outlet: str | None = None,
     published_at: datetime | None = None,
     id: UUID | None = None,
     url: str | None = None,
@@ -21,7 +20,6 @@ def _story(
     return Story(
         id=id,
         source=source,
-        outlet=outlet,
         url=url or f"https://x/{source}/{published_at}",
         title=title,
         published_at=published_at,
@@ -32,12 +30,8 @@ def test_source_cap_default_is_three():
     assert SOURCE_CAP == 3
 
 
-def test_outlet_label_prefers_resolved_outlet():
-    assert outlet_label(_story(outlet="Deadline", source="Google News: per-film")) == "Deadline"
-
-
-def test_outlet_label_falls_back_to_source_when_outlet_none():
-    assert outlet_label(_story(outlet=None, source="Deadline")) == "Deadline"
+def test_outlet_label_is_the_story_source():
+    assert outlet_label(_story(source="Deadline")) == "Deadline"
 
 
 def test_cap_sources_returns_distinct_outlets_newest_first():
@@ -69,17 +63,6 @@ def test_cap_sources_dedupes_outlet_keeping_most_recent():
     result = cap_sources(stories)
     assert [outlet_label(s) for s in result] == ["Deadline", "Variety"]
     assert result[0].url == "https://d/new"  # kept the most-recent Deadline
-
-
-def test_cap_sources_dedupe_key_uses_outlet_label_fallback():
-    # one row resolves via outlet, the other via source — same publisher, dedupe to one
-    stories = [
-        _story(source="Deadline", outlet=None, published_at=_dt(1)),
-        _story(source="Google News: per-film", outlet="Deadline", published_at=_dt(5)),
-    ]
-    result = cap_sources(stories)
-    assert [outlet_label(s) for s in result] == ["Deadline"]
-    assert result[0].published_at == _dt(5)
 
 
 def test_cap_sources_null_published_at_sorts_last():
@@ -114,18 +97,5 @@ def test_cap_sources_normalizes_outlet_for_dedupe():
     assert [outlet_label(s) for s in result] == ["The Hollywood Reporter", "Variety"]
 
 
-def test_source_url_prefers_resolved():
-    s = Story(
-        source="Google News: per-film",
-        url="https://news.google.com/rss/articles/X",
-        title="t",
-        resolved_url="https://variety.com/real",
-    )
-    assert source_url(s) == "https://variety.com/real"
-
-
-def test_source_url_falls_back_to_google_when_unresolved():
-    s = Story(
-        source="Google News: per-film", url="https://news.google.com/rss/articles/X", title="t"
-    )
-    assert source_url(s) == "https://news.google.com/rss/articles/X"
+def test_source_url_is_the_story_url():
+    assert source_url(_story(url="https://variety.com/real")) == "https://variety.com/real"

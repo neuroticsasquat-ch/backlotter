@@ -256,11 +256,11 @@ A curated RSS/Atom source from an established entertainment outlet (e.g. Variety
 a `news.feed` row an admin manages on the Feeds page. Every enabled feed is fetched on every
 pass, and each story points at its feed (`story.feed_id`). The canonical, always-on spine of
 news ingestion.
-_Avoid_: source (too vague), publisher (that's the resolved outlet, see below).
+_Avoid_: source (too vague), publisher (that's the **Outlet**, below).
 
 **Outlet**:
-The real publisher behind a story. For a trade feed it's the feed itself; for a Google source
-it must be *resolved* by decoding the Google redirect URL to a publisher domain.
+The real publisher behind a story, which is its feed: a story's outlet label is its `source`
+(the feed's name) and its link is its own `url`.
 _Avoid_: publisher, site.
 
 ### Story lifecycle

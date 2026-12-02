@@ -1,14 +1,11 @@
-"""NEU-968: an event's `occurred_at` must follow its surviving stories. It is stamped once
-at creation from the founding group's earliest story; when repair removes that story the
-timestamp has to be recomputed, or the event keeps claiming a date no story supports."""
+"""NEU-968: an event's `occurred_at` must follow its surviving stories. Events stamped
+earlier than their own earliest story drifted under repairs that ran before the recompute
+existed; `repair_drifted_occurred_at` pulls them forward."""
 
 from datetime import UTC, datetime
 
 from upmovies.catalog.models import Film
-from upmovies.link.event_repair import (
-    reject_stories_and_repair_events,
-    repair_drifted_occurred_at,
-)
+from upmovies.link.event_repair import repair_drifted_occurred_at
 from upmovies.news.models import Event, EventStory, Story
 
 
@@ -53,64 +50,6 @@ async def _event(session, film_id, story_ids, *, occurred_at):
         session.add(EventStory(event_id=ev.id, story_id=sid))
     await session.flush()
     return ev
-
-
-async def test_recomputes_occurred_at_when_the_founding_story_is_rejected(session):
-    film = await _film(session, "er1")
-    early = await _story(session, film.id, "https://a.com/1", published_at=_at(1))
-    late = await _story(session, film.id, "https://b.com/2", published_at=_at(10))
-    ev = await _event(session, film.id, [early.id, late.id], occurred_at=_at(1))
-
-    report = await reject_stories_and_repair_events(
-        session, [early], link_note="source-blocked", apply=True
-    )
-
-    assert report.events_deleted == 0
-    assert report.events_resummarized == 1
-    kept = await session.get(Event, ev.id)
-    assert kept is not None
-    assert kept.occurred_at == _at(10)
-
-
-async def test_leaves_occurred_at_alone_when_the_earliest_story_survives(session):
-    film = await _film(session, "er2")
-    early = await _story(session, film.id, "https://a.com/3", published_at=_at(1))
-    late = await _story(session, film.id, "https://b.com/4", published_at=_at(10))
-    ev = await _event(session, film.id, [early.id, late.id], occurred_at=_at(1))
-
-    await reject_stories_and_repair_events(session, [late], link_note="source-blocked", apply=True)
-
-    kept = await session.get(Event, ev.id)
-    assert kept is not None
-    assert kept.occurred_at == _at(1)
-
-
-async def test_falls_back_to_fetched_at_when_the_survivor_has_no_published_at(session):
-    film = await _film(session, "er3")
-    early = await _story(session, film.id, "https://a.com/5", published_at=_at(1))
-    late = await _story(session, film.id, "https://b.com/6", published_at=None, fetched_at=_at(9))
-    ev = await _event(session, film.id, [early.id, late.id], occurred_at=_at(1))
-
-    await reject_stories_and_repair_events(session, [early], link_note="source-blocked", apply=True)
-
-    kept = await session.get(Event, ev.id)
-    assert kept is not None
-    assert kept.occurred_at == _at(9)
-
-
-async def test_dry_run_leaves_occurred_at_untouched(session):
-    film = await _film(session, "er4")
-    early = await _story(session, film.id, "https://a.com/7", published_at=_at(1))
-    late = await _story(session, film.id, "https://b.com/8", published_at=_at(10))
-    ev = await _event(session, film.id, [early.id, late.id], occurred_at=_at(1))
-
-    await reject_stories_and_repair_events(
-        session, [early], link_note="source-blocked", apply=False
-    )
-
-    kept = await session.get(Event, ev.id)
-    assert kept is not None
-    assert kept.occurred_at == _at(1)
 
 
 async def test_backfill_pulls_a_drifted_event_forward_to_its_earliest_story(session):

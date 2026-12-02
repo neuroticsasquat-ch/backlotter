@@ -3,7 +3,6 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-import upmovies.synthesize.pipeline as pipeline_mod
 from tests.fixtures.gateway import StubGateway
 from upmovies.catalog.models import Film
 from upmovies.ingest.models import IngestRun
@@ -12,7 +11,6 @@ from upmovies.llm import CallResult
 from upmovies.news.models import Event, EventStory, EventSummary, Story
 from upmovies.synthesize.pipeline import _select_pending, run_synthesize_ingest
 from upmovies.synthesize.store import upsert_summary
-from upmovies.synthesize.url_resolution import ResolveResult, mark_displayed_eligible
 
 
 async def test_synthesize_is_a_valid_ingest_kind(session):
@@ -252,10 +250,7 @@ async def test_summarizes_new_event_and_finalizes(session):
         )
     ).scalar_one()
     assert run.status == "succeeded"
-    assert (
-        run.detail == "summarized 1 (1 new, 0 refreshed); 0 failed; "
-        "urls marked 0, resolved 0, failed 0, pending 0"
-    )
+    assert run.detail == "summarized 1 (1 new, 0 refreshed); 0 failed"
 
 
 async def test_rerun_is_noop_when_nothing_pending(session):
@@ -434,115 +429,6 @@ async def test_summary_request_mapping(session):
     assert len(client.requests) == 1  # one call per pending event
     assert client.requests[0]["model"] == "claude-haiku-4-5"
     assert client.requests[0]["prompt"].max_tokens == 256  # == summarizer._MAX_TOKENS
-
-
-async def test_synthesize_invokes_url_resolution_for_run_events(session, monkeypatch):
-    film = await _film(session)
-    event = await _event_with_story(
-        session, film, url="https://news.google.com/rss/articles/CBMiwire"
-    )
-    await session.commit()
-    run_id = await _create_run(session, kind="synthesize")
-    await session.commit()
-
-    called = {}
-
-    async def fake_resolution(*, session_factory, **kwargs):
-        called["invoked"] = True
-        async with session_factory() as s:
-            await mark_displayed_eligible(s)
-            await s.commit()
-        return ResolveResult(marked=1, resolved=0, failed=0, pending=1)
-
-    monkeypatch.setattr(pipeline_mod, "run_url_resolution", fake_resolution)
-
-    await _run(session, run_id)
-
-    assert called.get("invoked")
-    story = (
-        await session.execute(
-            select(Story)
-            .join(EventStory, EventStory.story_id == Story.id)
-            .where(EventStory.event_id == event.id)
-        )
-    ).scalar_one()
-    await session.refresh(story)
-    assert story.resolve_state == "pending"
-
-
-async def test_synthesize_resolution_crash_keeps_summary(session, monkeypatch):
-    film = await _film(session)
-    event = await _event_with_story(session, film, dek="Star cast.")
-    await session.commit()
-    run_id = await _create_run(session, kind="synthesize")
-    await session.commit()
-
-    async def boom(*, session_factory, **kwargs):
-        raise RuntimeError("decode blew up")
-
-    monkeypatch.setattr(pipeline_mod, "run_url_resolution", boom)
-
-    result = await _run(session, run_id)
-
-    assert result.new == 1  # summary still produced despite the resolution crash
-    summary = (
-        await session.execute(select(EventSummary).where(EventSummary.event_id == event.id))
-    ).scalar_one_or_none()
-    assert summary is not None
-
-    run = (
-        await session.execute(
-            select(IngestRun).where(IngestRun.id == run_id),
-            execution_options={"populate_existing": True},
-        )
-    ).scalar_one()
-    assert run.status == "succeeded"  # resolution crash did not fail the run
-
-
-async def test_detail_reports_marked_google_news_story(session):
-    film = await _film(session)
-    event = Event(
-        film_id=film.id,
-        event_type="casting",
-        confidence="confirmed",
-        occurred_at=datetime.now(UTC),
-    )
-    session.add(event)
-    await session.flush()
-    story = Story(
-        source="Google News: per-film",
-        url="https://news.google.com/rss/articles/CBMipipe",
-        title="Star cast.",
-        published_at=datetime.now(UTC),
-    )
-    session.add(story)
-    await session.flush()
-    session.add(EventStory(event_id=event.id, story_id=story.id))
-    await session.commit()
-
-    run_id = await _create_run(session, kind="synthesize")
-    await session.commit()
-
-    async def fake_resolver(client, url):
-        return "https://variety.com/real"
-
-    await run_synthesize_ingest(
-        session_factory=lambda: session,
-        gateway=StubGateway(FakeSummaryClient()),
-        run_id=run_id,
-        model="claude-haiku-4-5",
-        prompt_version="1",
-        url_resolve_delay_seconds=0.0,
-        url_resolve_resolver=fake_resolver,
-    )
-
-    run = (
-        await session.execute(
-            select(IngestRun).where(IngestRun.id == run_id),
-            execution_options={"populate_existing": True},
-        )
-    ).scalar_one()
-    assert "urls marked 1, resolved 1" in run.detail
 
 
 async def test_credit_subject_keys_reach_the_summarizer(session):

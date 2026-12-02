@@ -259,9 +259,6 @@ async def run_synthesize_stage(run_id: UUID, settings: Settings) -> None:
                 run_id=run_id,
                 model=settings.summary_model,
                 prompt_version=settings.summary_prompt_version,
-                url_resolve_per_run=settings.url_resolve_per_run,
-                url_resolve_max_attempts=settings.url_resolve_max_attempts,
-                url_resolve_delay_seconds=settings.url_resolve_delay_seconds,
             )
     except Exception as e:
         log.exception("synthesize ingest crashed")

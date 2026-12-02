@@ -40,8 +40,7 @@ ORG_CANDIDATE_OUT = {**ORG_CANDIDATE, "person_id": None}
 
 async def _story(session: AsyncSession, film=None, **overrides) -> Story:
     fields: dict = {
-        "source": "deadline",
-        "outlet": "Deadline",
+        "source": "Deadline",
         "url": f"https://deadline.com/{overrides.pop('slug', 'a-story')}",
         "title": "A trade story",
         "film_id": film.id if film is not None else None,
