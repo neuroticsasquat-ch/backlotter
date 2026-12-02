@@ -39,3 +39,13 @@ def new_unsubscribe_token() -> str:
     every digest — and a mailbox provider POSTs to it with no cookie. It can only ever turn a
     digest off, which is why it neither expires nor rotates in v1."""
     return secrets.token_urlsafe(32)
+
+
+def new_waitlist_remove_token() -> str:
+    """The token in a waitlist entry's remove link (WL-13).
+
+    Same generator and width as `new_unsubscribe_token` above, for its reason: an
+    unauthenticated bearer credential in a URL, which the launch notice will carry in its
+    `List-Unsubscribe` header, and which a mailbox provider POSTs to with no cookie. Issued when
+    the entry is created and never rotated: all it can do is delete that one entry."""
+    return secrets.token_urlsafe(32)

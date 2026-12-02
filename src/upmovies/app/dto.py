@@ -20,6 +20,12 @@ from upmovies.catalog.headline_release import HeadlineRelease, HeadlineReleaseKi
 # two cannot drift: a rename that admitted a newline would reopen exactly what signup closed.
 DisplayName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
+# A solved Turnstile challenge, as a request body carries it (NEU-1343, D-18). 2048 is the
+# ceiling Cloudflare documents for the response value; the bound is here so a megabyte of body is
+# refused before it reaches an outbound call. One type for every route that takes one — signup
+# and the waitlist join (WL-9) — so the two are validated alike.
+TurnstileToken = Annotated[str, Field(min_length=1, max_length=2048)]
+
 
 class SignupRequest(BaseModel):
     email: EmailStr
@@ -28,9 +34,8 @@ class SignupRequest(BaseModel):
     # The solved Turnstile challenge, verified server-side before anything is written
     # (NEU-1343, D-18). Required, and required whatever `SIGNUP_OPEN` says: the invite code
     # was never a bot check — it was a *scarcity* check, and it stopped being either the
-    # moment signup opened. 2048 is the ceiling Cloudflare documents for the response value;
-    # the bound is here so a megabyte of body is refused before it reaches an outbound call.
-    turnstile_token: str = Field(min_length=1, max_length=2048)
+    # moment signup opened.
+    turnstile_token: TurnstileToken
     # Optional since NEU-1343: an invite is the admin comp path, not the gate. Supplied, it
     # is still validated and consumed exactly as before — a code that is unknown, spent or
     # issued to another address fails the signup rather than being ignored, because someone
@@ -38,6 +43,13 @@ class SignupRequest(BaseModel):
     # account instead would hide a mistake worth seeing. Required again when `SIGNUP_OPEN`
     # is off, which is that setting's whole job.
     invite_code: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class WaitlistJoinRequest(BaseModel):
+    """`POST /waitlist`'s body (WL-9): an address and a solved challenge, nothing else (WL-4)."""
+
+    email: EmailStr
+    turnstile_token: TurnstileToken
 
 
 class SignupPolicyOut(BaseModel):

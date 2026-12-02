@@ -10,6 +10,7 @@ from sqlalchemy import (  # noqa: I001
     Index,
     Integer,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import CITEXT, INET, JSONB
@@ -560,3 +561,49 @@ class Notification(Base):
     # by a person looking at a row that did not go out, and the provider's own message is the
     # most useful thing to put in front of them.
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class WaitlistEntry(Base):
+    """One person waiting to be told that subscriptions are open (WL-1, WL-7).
+
+    An entry is **bare** — a visitor's address in `email`, no account — or **held** by an
+    account through `user_id`, never both: `ck_waitlist_entry_one_holder`. A held entry stores
+    no address of its own. Its address is the account's current one, read through the join, so
+    an email change has nothing to keep in step.
+
+    The invariant the writers keep (WL-8) is *an address held by an account never has a bare
+    entry*. The visitor join, signup and email change each enforce it in the transaction they
+    already have; `waitlist_service` holds the rule.
+
+    `remove_token` is the bearer credential of the remove link (WL-13), stored as issued, like
+    `app.invite.code`. `user_id` cascades, so a purged account takes its entry with it.
+
+    Every constraint is named, so `tests/integration/test_migrations.py` can hold the migration
+    to this model by name."""
+
+    __tablename__ = "waitlist_entry"
+    __table_args__ = (
+        CheckConstraint(
+            "(email IS NULL) <> (user_id IS NULL)", name="ck_waitlist_entry_one_holder"
+        ),
+        UniqueConstraint("email", name="uq_waitlist_entry_email"),
+        UniqueConstraint("user_id", name="uq_waitlist_entry_user_id"),
+        UniqueConstraint("remove_token", name="uq_waitlist_entry_remove_token"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    # CITEXT to match `app.user.email`, so "is this address on the list" and "does an account
+    # hold this address" are asked in the same case-insensitive terms.
+    email: Mapped[str | None] = mapped_column(CITEXT(), nullable=True)
+    user_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("app.user.id", ondelete="CASCADE", name="fk_waitlist_entry_user_id"),
+        nullable=True,
+    )
+    remove_token: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
