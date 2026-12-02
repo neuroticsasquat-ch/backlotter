@@ -5,9 +5,9 @@ import { TmdbConnect } from "@/components/onboarding/TmdbConnect";
 import { linkClass, sectionClass, sectionHeadingClass } from "./styles";
 
 /** The subscriber surfaces this page is the way back to, plus the TMDB connect control
- *  NEU-1359 asked to be mounted here as well as in onboarding. The approval still returns to
- *  `/welcome` whichever page started it — `TMDB_REDIRECT_URL` is one backend setting — so the
- *  import's progress is reported there, not here. */
+ *  NEU-1359 asked to be mounted here as well as in onboarding. This page cannot finish an
+ *  approval, so the control sends it to `/me/import`, which can and reports the import's
+ *  progress (IO-4). */
 export function LibrarySection() {
   const headingId = useId();
   return (
@@ -35,7 +35,7 @@ export function LibrarySection() {
           </span>
         </li>
       </ul>
-      <TmdbConnect job={null} />
+      <TmdbConnect job={null} from="import" heading="Import from TMDB instead" />
     </section>
   );
 }

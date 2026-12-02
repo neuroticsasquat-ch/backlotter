@@ -158,7 +158,11 @@ describe("Settings", () => {
         "/welcome",
       );
       // The TMDB connect control, mounted here as NEU-1359 asked (settings *and* onboarding).
-      expect(screen.getByRole("link", { name: /connect tmdb/i })).toBeInTheDocument();
+      // Its approval returns to the import page, the one that can finish it (IO-4).
+      expect(screen.getByRole("link", { name: /connect tmdb/i })).toHaveAttribute(
+        "href",
+        `${env.apiBaseUrl}/me/import/tmdb/start?from=import`,
+      );
       // The calendar feed is its own ticket's section (NEU-1384).
       expect(screen.getByRole("heading", { name: /calendar/i })).toBeInTheDocument();
     });
