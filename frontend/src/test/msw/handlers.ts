@@ -2,6 +2,7 @@ import { HttpResponse, http } from "msw";
 import { env } from "@/env";
 import { entityEventsDefaults } from "./entity-events";
 import { makeSession } from "./sessions";
+import { signupPolicyHandler } from "./signup-policy";
 
 const base = env.apiBaseUrl;
 
@@ -16,6 +17,11 @@ export const handlers = [
   http.post(`${base}/auth/verify`, () => new HttpResponse(null, { status: 204 })),
   http.post(`${base}/auth/reset/request`, () => new HttpResponse(null, { status: 202 })),
   http.post(`${base}/auth/reset`, () => new HttpResponse(null, { status: 204 })),
+
+  // The signup policy (WL-17), open: `/signup` and `/login` read it on every mount, and open
+  // signup is the page the tests that are not about invite-only were written against.
+  // `test/msw/signup-policy.ts` builds the invite-only and failing cases.
+  signupPolicyHandler(),
 
   // The settings page's account changes (NEU-1382). Same reasoning: the refusals — a wrong
   // password, an address already taken — are what a test overrides to see.

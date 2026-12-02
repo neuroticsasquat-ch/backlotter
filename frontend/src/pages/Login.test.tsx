@@ -9,6 +9,7 @@ import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
 import { makeAuthedUser } from "@/test/msw/me";
+import { inviteOnlyPolicy } from "@/test/msw/signup-policy";
 import { Login } from "./Login";
 
 function renderAt(path: string) {
@@ -247,5 +248,40 @@ describe("Login — an account pending deletion (AM-21)", () => {
     await signIn();
 
     expect(await screen.findByText(/something went wrong/i)).toBeInTheDocument();
+  });
+
+  describe("the signup line (WL-18)", () => {
+    it("points an invitee at /signup when signup is invite-only", async () => {
+      server.use(inviteOnlyPolicy());
+      renderAt("/login");
+      const link = await screen.findByRole("link", { name: /create your account/i });
+      expect(link).toHaveAttribute("href", "/signup");
+      expect(link.parentElement).toHaveTextContent("Have an invite? Create your account");
+      expect(screen.queryByRole("link", { name: /^sign up$/i })).not.toBeInTheDocument();
+    });
+
+    it('keeps "New here? Sign up" when signup is open', async () => {
+      renderAt("/login");
+      // Wait for the policy to be read, so this is the open answer and not the loading one.
+      await waitFor(() =>
+        expect(screen.getByRole("link", { name: /^sign up$/i })).toHaveAttribute("href", "/signup"),
+      );
+      expect(screen.getByText(/new here\?/i)).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /create your account/i })).not.toBeInTheDocument();
+    });
+
+    it('keeps "New here? Sign up" when the policy read fails (WL-17)', async () => {
+      let read = false;
+      server.use(
+        http.get(`${env.apiBaseUrl}/auth/signup-policy`, () => {
+          read = true;
+          return HttpResponse.json({ detail: "internal_error" }, { status: 500 });
+        }),
+      );
+      renderAt("/login");
+      await waitFor(() => expect(read).toBe(true));
+      expect(screen.getByRole("link", { name: /^sign up$/i })).toHaveAttribute("href", "/signup");
+      expect(screen.queryByRole("link", { name: /create your account/i })).not.toBeInTheDocument();
+    });
   });
 });

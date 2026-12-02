@@ -48,6 +48,13 @@ export interface UserSettings {
   updated_at: string;
 }
 
+/** `GET /auth/signup-policy` (WL-17): the two switches the signup and login pages render
+ *  from. Public and read from settings, so it says nothing a refused signup would not. */
+export interface SignupPolicy {
+  invite_required: boolean;
+  waitlist_open: boolean;
+}
+
 /** One live session of the caller's account, mirroring the backend `SessionOut` (AM-6). `id` is
  *  the session's public handle (AM-5), never its cookie. `user_agent` is the raw header, named
  *  by `lib/user-agent.ts` (AM-8); `ip` is where the session signed in, not where it is now. */
