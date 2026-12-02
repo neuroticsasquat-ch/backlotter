@@ -205,6 +205,7 @@ def test_the_documented_buckets_are_the_registered_ones():
         "digest_unsubscribe",
         "export",
         "waitlist",
+        "waitlist_remove",
     }
 
 

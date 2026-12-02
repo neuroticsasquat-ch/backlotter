@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,3 +52,9 @@ async def adopt_bare(db: AsyncSession, *, email: str, user_id: UUID) -> None:
         .where(WaitlistEntry.email == email)
         .values(user_id=user_id, email=None)
     )
+
+
+async def delete_by_remove_token(db: AsyncSession, *, remove_token: str) -> None:
+    """Delete the entry, bare or held, whose remove link carries `remove_token`. A token that
+    names no entry deletes nothing. The account a held entry belongs to is not touched."""
+    await db.execute(delete(WaitlistEntry).where(WaitlistEntry.remove_token == remove_token))

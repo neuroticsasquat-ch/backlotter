@@ -11,7 +11,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
-from upmovies.app.models import WaitlistEntry
+from upmovies.app.models import User, WaitlistEntry
 from upmovies.app.rate_limit import MemoryStore, get_rate_limit_store
 from upmovies.app.turnstile import TurnstileUnavailable
 from upmovies.config import get_settings
@@ -186,3 +186,112 @@ async def test_the_join_draws_on_the_waitlist_bucket(client):
 
     assert [r.status_code for r in answers] == [204, 204, 429]
     assert answers[2].json()["bucket"] == "waitlist"
+
+
+# --- The remove link (NEU-2628, WL-13) ---------------------------------------------------------
+
+
+async def _join(client, session, email: str = "visitor@example.com") -> WaitlistEntry:
+    await client.post("/waitlist", json=_body(email))
+    [entry] = await _entries(session)
+    return entry
+
+
+async def _tokens(client, session, *emails: str) -> dict[str, str]:
+    """Visitors join; each address's remove token."""
+    for email in emails:
+        await client.post("/waitlist", json=_body(email))
+    return {e.email: e.remove_token for e in await _entries(session) if e.email}
+
+
+async def _open(client, token: str) -> httpx.Response:
+    return await client.get(f"/waitlist/remove/{token}", follow_redirects=False)
+
+
+async def test_posting_a_live_token_removes_the_entry(client, session):
+    entry = await _join(client, session)
+
+    r = await client.post(f"/waitlist/remove/{entry.remove_token}")
+
+    assert r.status_code == 204
+    assert r.content == b""
+    assert await _entries(session) == []
+
+
+async def test_opening_a_live_link_removes_the_entry_and_lands_on_the_waitlist(client, session):
+    entry = await _join(client, session)
+
+    r = await _open(client, entry.remove_token)
+
+    assert r.status_code == 302
+    assert r.headers["location"].endswith("/waitlist?removed=1")
+    assert r.headers["location"].startswith(get_settings().public_base_url.rstrip("/"))
+    assert await _entries(session) == []
+
+
+async def test_an_unknown_token_answers_as_a_live_one_does(client, session):
+    """A second click on a working link is an unknown token, and must still land on "you're
+    off the waitlist", so neither method can tell a caller whether the token named anyone."""
+    tokens = await _tokens(client, session, "post@example.com", "get@example.com")
+
+    posted = await client.post(f"/waitlist/remove/{tokens['post@example.com']}")
+    posted_again = await client.post(f"/waitlist/remove/{tokens['post@example.com']}")
+    posted_never_issued = await client.post("/waitlist/remove/not-a-token")
+    opened = await _open(client, tokens["get@example.com"])
+    opened_again = await _open(client, tokens["get@example.com"])
+    opened_never_issued = await _open(client, "not-a-token")
+
+    assert _answer(posted) == _answer(posted_again) == _answer(posted_never_issued)
+    assert _answer(opened) == _answer(opened_again) == _answer(opened_never_issued)
+    assert (posted.status_code, opened.status_code) == (204, 302)
+    assert await _entries(session) == []
+
+
+async def test_a_held_entry_is_removed_and_its_account_is_untouched(client, session, make_user):
+    user = await make_user(email="member@example.com")
+    entry = await _join(client, session, "member@example.com")
+    assert entry.user_id == user.id
+    await session.refresh(user)
+    before = {c.key: getattr(user, c.key) for c in User.__table__.columns}
+
+    r = await client.post(f"/waitlist/remove/{entry.remove_token}")
+
+    assert r.status_code == 204
+    assert await _entries(session) == []
+    await session.refresh(user)
+    assert {c.key: getattr(user, c.key) for c in User.__table__.columns} == before
+
+
+async def test_the_link_still_works_with_the_waitlist_closed(client, session):
+    """WL-16: closing the waitlist stops joins, never a removal."""
+    tokens = await _tokens(client, session, "post@example.com", "get@example.com")
+
+    with _settings_override(waitlist_open=False):
+        posted = await client.post(f"/waitlist/remove/{tokens['post@example.com']}")
+        opened = await _open(client, tokens["get@example.com"])
+
+    assert (posted.status_code, opened.status_code) == (204, 302)
+    assert await _entries(session) == []
+
+
+async def test_both_methods_draw_on_the_waitlist_remove_bucket(client):
+    """One bucket for both, so alternating methods buys a caller nothing."""
+    settings = get_settings().model_copy(
+        update={"rate_limit_enabled": True, "rate_limit_waitlist_remove": "2/1"}
+    )
+    store = MemoryStore(clock=lambda: 1000.0)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_rate_limit_store] = lambda: store
+    try:
+        answers = [
+            await client.post("/waitlist/remove/a"),
+            await _open(client, "b"),
+            await client.post("/waitlist/remove/c"),
+            await _open(client, "d"),
+        ]
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
+        app.dependency_overrides.pop(get_rate_limit_store, None)
+
+    assert [r.status_code for r in answers] == [204, 302, 429, 429]
+    assert {r.json()["bucket"] for r in answers[2:]} == {"waitlist_remove"}

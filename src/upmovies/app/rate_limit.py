@@ -1,4 +1,4 @@
-"""Per-IP token buckets for the public surface: one dependency, nine named buckets (D-19).
+"""Per-IP token buckets for the public surface: one dependency, ten named buckets (D-19).
 
 Open signup (NEU-1343) removed the invite gate, which was the only thing metering account
 creation. Nothing else on the anonymous surface was metered at all — the per-email login
@@ -79,6 +79,7 @@ BUCKET_SETTINGS: dict[str, str] = {
     "digest_unsubscribe": "rate_limit_digest_unsubscribe",
     "export": "rate_limit_export",
     "waitlist": "rate_limit_waitlist",
+    "waitlist_remove": "rate_limit_waitlist_remove",
 }
 
 # The buckets `RATE_LIMIT_PUBLIC_ENABLED` gates (spec §5). Only `public` is here: the flag
