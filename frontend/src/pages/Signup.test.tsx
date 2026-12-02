@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter, Routes, Route } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
+import { inviteOnlyPolicy, signupPolicyFails } from "@/test/msw/signup-policy";
 import { installFakeTurnstile, TEST_TURNSTILE_TOKEN, type FakeTurnstile } from "@/test/turnstile";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
@@ -44,9 +45,10 @@ const createdUser = () =>
     { status: 201 },
   );
 
-/** Everything the form needs bar the invite code, which is optional since NEU-1345. */
+/** Everything the form needs bar the invite code, which is optional since NEU-1345. Waits for
+ *  the form itself, which renders once the signup policy has been read (WL-17). */
 async function fillCommonFields() {
-  await userEvent.type(screen.getByLabelText(/email/i), "x@y.com");
+  await userEvent.type(await screen.findByLabelText(/email/i), "x@y.com");
   await userEvent.type(screen.getByLabelText(/username/i), "X");
   await userEvent.type(screen.getByLabelText(/password/i), "hunter2hunter2");
 }
@@ -264,12 +266,101 @@ describe("Signup", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/bot check couldn't load/i);
   });
 
-  it("shows the backlotter brand in the heading and no longer claims invite-only", async () => {
+  it("shows the open-signup heading and no invite-only line when invite_required is false", async () => {
+    // The default policy is open signup (`test/msw/handlers.ts`).
     renderAt("/signup");
     expect(
-      screen.getByRole("heading", { name: /create your backlotter account/i }),
+      await screen.findByRole("heading", { name: /create your backlotter account/i }),
     ).toBeInTheDocument();
     await waitFor(() => expect(turnstile.renderCount()).toBe(1));
     expect(screen.queryByText(/invite-only/i)).not.toBeInTheDocument();
+  });
+
+  it("renders today's form when the policy read fails (WL-17)", async () => {
+    server.use(signupPolicyFails());
+    renderAt("/signup");
+    expect(
+      await screen.findByRole("heading", { name: /create your backlotter account/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+    // Today's optional disclosure, not the invite-only page's required field.
+    expect(screen.getByRole("button", { name: /have an invite code/i })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  describe("under invite-only signup (WL-18)", () => {
+    beforeEach(() => server.use(inviteOnlyPolicy()));
+
+    it("says invite-only and offers no account form until there is a code", async () => {
+      renderAt("/signup");
+      expect(
+        await screen.findByRole("heading", { name: /backlotter is invite-only right now/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/new accounts need an invite code while we build the subscription/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText(/email/i)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+      // No bot check to pass before being told.
+      expect(turnstile.renderCount()).toBe(0);
+      expect(screen.getByRole("link", { name: /log in/i })).toHaveAttribute("href", "/login");
+    });
+
+    it("carries an entered code to the account form on Continue, without calling the API", async () => {
+      let signupCalls = 0;
+      server.use(
+        http.post(`${env.apiBaseUrl}/auth/signup`, () => {
+          signupCalls += 1;
+          return createdUser();
+        }),
+      );
+      renderAt("/signup");
+      await userEvent.click(await screen.findByRole("button", { name: /have an invite code/i }));
+      await userEvent.type(screen.getByLabelText(/invite code/i), "comp-code");
+      await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+      expect(
+        await screen.findByRole("heading", { name: /create your backlotter account/i }),
+      ).toBeInTheDocument();
+      const code = screen.getByLabelText(/invite code/i);
+      expect(code).toHaveValue("comp-code");
+      expect(code).toBeVisible();
+      expect(code).toBeRequired();
+      // A visible field, not today's disclosure.
+      expect(
+        screen.queryByRole("button", { name: /have an invite code/i }),
+      ).not.toBeInTheDocument();
+      expect(signupCalls).toBe(0);
+    });
+
+    it("goes straight to the account form with the code from ?invite=", async () => {
+      renderAt("/signup?invite=abc&email=foo%40bar.com");
+      const code = await screen.findByLabelText(/invite code/i);
+      expect(code).toHaveValue("abc");
+      expect(code).toBeRequired();
+      expect(
+        screen.getByRole("heading", { name: /create your backlotter account/i }),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText(/email/i)).toHaveValue("foo@bar.com");
+    });
+
+    it("sends the carried code with the signup", async () => {
+      let body: Record<string, unknown> | undefined;
+      server.use(
+        loggedOut(),
+        http.post(`${env.apiBaseUrl}/auth/signup`, async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return createdUser();
+        }),
+      );
+      renderAt("/signup?invite=abc");
+      await fillCommonFields();
+      await submit();
+      await waitFor(() => expect(screen.getByText("onboarding")).toBeInTheDocument());
+      expect(body).toMatchObject({ invite_code: "abc" });
+    });
   });
 });

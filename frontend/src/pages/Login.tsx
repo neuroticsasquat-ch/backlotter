@@ -5,6 +5,7 @@ import { useAuth } from "@/components/AuthContext";
 import type { AuthedUser } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/api/client";
+import { useSignupPolicy } from "@/api/signup-policy";
 import { pendingDeletionDate } from "@/lib/account-deletion";
 import { formatEventDate } from "@/lib/format";
 import { SITE_NAME } from "@/lib/seo";
@@ -17,6 +18,9 @@ export function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
+  // Only a policy known to be invite-only changes the signup line; loading or failed keeps
+  // today's (WL-17), so a failed read never hides the way in.
+  const inviteRequired = useSignupPolicy().data?.invite_required === true;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -160,10 +164,21 @@ export function Login() {
         </Link>
       </p>
       <p className="mt-2 text-sm">
-        New here?{" "}
-        <Link to="/signup" className="underline">
-          Sign up
-        </Link>
+        {inviteRequired ? (
+          <>
+            Have an invite?{" "}
+            <Link to="/signup" className="underline">
+              Create your account
+            </Link>
+          </>
+        ) : (
+          <>
+            New here?{" "}
+            <Link to="/signup" className="underline">
+              Sign up
+            </Link>
+          </>
+        )}
       </p>
     </div>
   );
