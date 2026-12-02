@@ -1,5 +1,6 @@
-"""In-process ingestion orchestration for the scheduled jobs (Coolify's notify and digests, and
-the rest on the Prefect worker, NEU-2658, NEU-2659 and NEU-2660).
+"""In-process ingestion orchestration for the scheduled jobs, all eight of which Prefect starts
+on the worker (ADR-0031; cut over by NEU-2658 to NEU-2661), each on its row in
+`orchestration/flows/deployments.py`, the one place a schedule is written.
 
 Each stage runner builds its own client + session, runs one pipeline to completion, and
 always finalizes its run (→ `failed` on an unexpected crash) — the same contract the
@@ -28,27 +29,28 @@ no model calls, and carries its own deadman so a poll that stops running does no
 green sweep. It runs **two** phases over that one working set — providers (D-27/D-28) and then
 videos (D-35) — because the video poll wants the same selection query on the same cadence, and
 a second run kind for it would open a second row saying the same thing about the same films.
-Prefect starts its job and the hourly one on the worker rather than Coolify (NEU-2659), each on
-its row in `orchestration/flows/deployments.py`.
+Neither it nor the hourly job waits for another job, and none waits for either.
 
-`run_notify` is the fifth slot: M7's decision pass (D-31), scheduled after the daily chain
+`run_notify` is the fifth job: M7's decision pass (D-31), scheduled after the daily chain
 rather than inside it. It reads the events that chain published and writes `app.notification`;
 running it as a fifth stage would tie it to the chain's fail-fast rule, so a link-stage outage
 would mean nobody hears about the release dates the tmdb stage did card. It only decides: it
 writes `queued` digest rows and sends nothing, because the digest is the only delivery
-(ADR-0021) and the digest slots do the sending. It carries its own deadman.
+(ADR-0021) and the digest jobs do the sending. It carries its own deadman. Its row runs after
+the daily job's, and waits for it up to 45 minutes (NEU-2661).
 
-`run_digest` is the sixth and seventh: M7's digest sender (D-33), on one slot per cadence.
+`run_digest` is the sixth and seventh: M7's digest sender (D-33), one job per cadence.
 It reads the `queued` digest rows the notify pass wrote for every user on that cadence and
-mails one digest each — weekly, with the "your slate" section after the timeline. Two slots rather
-than one arm with a day-of-week check because a Coolify schedule is the cadence, and a
-push monitor has one interval: each cadence pings its own deadman.
+mails one digest each — weekly, with the "your slate" section after the timeline. Two jobs rather
+than one arm with a day-of-week check because a schedule is the cadence, and a push monitor
+has one interval: each cadence pings its own deadman. Both rows run after notify's and wait for
+it; the weekly one's cron weekday is held to `SLATE_WEEKDAY`'s default by the app's suite.
 
 `run_purge` is the eighth (AM-22, ADR-0030): it removes every account whose pending deletion
-has run out, and every expired session. Its own slot and deadman rather than an arm of
+has run out, and every expired session. Its own job and deadman rather than an arm of
 `notify`, so a failed purge neither fails a mail-decision task nor hides behind one. It makes
-no model call and sends no mail. Its job is the one Prefect starts rather than Coolify
-(NEU-2658): the worker runs it, on its row in `orchestration/flows/deployments.py`.
+no model call and sends no mail. It was the first job Prefect started (NEU-2658), and it
+waits for no other.
 
 Every mode reports a crash — and only a crash — to the error tracker: a stage that
 `_finalize_failed`s, or an exception that escapes `main`, is one event tagged `pipeline_mode`.

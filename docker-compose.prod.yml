@@ -76,9 +76,10 @@ services:
       # on purpose: Coolify seeds a `${VAR:-default}` once and then shadows the file, so a later
       # edit here would never reach prod.
       OTEL_RESOURCE_ATTRIBUTES: "service.name=upcoming-movies-backend,deployment.environment=production,service.version=${SOURCE_COMMIT:-unknown}"
-      # Uptime Kuma push URLs — the deadman for the scheduled jobs that run
-      # `python -m upmovies.pipeline_run daily|hourly|sweep`: Prefect starts all three on the
-      # worker (NEU-2659, NEU-2660), so the worker's value is the one read. Optional —
+      # Uptime Kuma push URLs — the deadman for each scheduled job that runs
+      # `python -m upmovies.pipeline_run <mode>`. Prefect starts every job on the worker
+      # (ADR-0031, NEU-2658 to NEU-2661) and none runs in this container, so the worker's
+      # value is the one read; the API's is kept only so the two files match. Optional —
       # unset makes the ping a no-op (the pipeline still runs). The sweep gets its own check
       # rather than riding the daily one: it runs as its own job ahead of daily and is
       # not a stage in that chain, so a sweep that stopped running would leave the daily
@@ -89,22 +90,20 @@ services:
       # The D-27 watch-provider poll runs as a job of its own and gets a fourth check, for the
       # reason the sweep gets its own: it is not a stage in any other chain, so a poll that
       # stopped running would be invisible in every deadman that does exist (NEU-1374).
-      # Prefect starts it on the worker, not Coolify here (NEU-2659), so the worker's value is
-      # the one read.
       HEALTHCHECK_PROVIDERS_URL: "${HEALTHCHECK_PROVIDERS_URL:-}"
       HEALTHCHECK_NOTIFY_URL: "${HEALTHCHECK_NOTIFY_URL:-}"
-      # The M7 digest sender runs `digest daily` and `digest weekly` on two slots, one per
+      # The M7 digest sender runs `digest daily` and `digest weekly` as two jobs, one per
       # cadence, and each gets its own check: a push monitor has one interval, so a
       # daily check cannot also expect the weekly ping (D-33, NEU-1381).
       HEALTHCHECK_DIGEST_DAILY_URL: "${HEALTHCHECK_DIGEST_DAILY_URL:-}"
       HEALTHCHECK_DIGEST_WEEKLY_URL: "${HEALTHCHECK_DIGEST_WEEKLY_URL:-}"
       # The purge (AM-22, NEU-2601) removes accounts past their pending-deletion date on its own
-      # slot, and gets its own check: if that job stops, nothing is ever purged. Prefect starts
-      # it on the worker, not Coolify here (NEU-2658), so the worker's value is the one read.
+      # schedule, and gets its own check: if that job stops, nothing is ever purged.
       HEALTHCHECK_PURGE_URL: "${HEALTHCHECK_PURGE_URL:-}"
-      # The slate day (DC-2, NEU-1462): the daily slot puts the slate in front of a daily
-      # reader's cards on this weekday, and the weekly slot must be *scheduled* on it — Coolify's
-      # schedule is not something this file can set, so the two agree only by hand (AGENTS.md).
+      # The slate day (DC-2, NEU-1462): the daily digest puts the slate in front of a daily
+      # reader's cards on this weekday, and the weekly digest must be *scheduled* on it. Its
+      # row in orchestration/flows/deployments.py is, and the app's suite holds that cron to
+      # this seed's code default; a value set in the Coolify UI is beyond the test (AGENTS.md).
       SLATE_WEEKDAY: "${SLATE_WEEKDAY:-thursday}"
       # Candidate retrieval's T and K. Passed through so tuning them is a Coolify env change
       # rather than a redeploy. The fallbacks repeat the code defaults deliberately, same

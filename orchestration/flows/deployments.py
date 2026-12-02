@@ -17,11 +17,12 @@ sweep's cron, moved to 07:30 by NEU-2704, whose deploy moves Coolify's task with
 timeout covers the command, not the wait before it. `runs_after` is recorded here and
 acted on by the wait (spec §4.10, NEU-2655).
 
-Every row is inactive until its cutover ticket sets it (spec §4.16): until then Prefect
-knows the job and starts none of it, and Coolify still does. `active` defaults to False,
+Each row was inactive until its cutover ticket set it (spec §4.16): until then Prefect
+knew the job and started none of it, and Coolify still did. `active` defaults to False,
 so a row added later registers paused until it is set. Stage 1 set the purge (NEU-2658),
 stage 2 the hourly job and providers (NEU-2659), stage 3 the sweep and the daily job
-(NEU-2660).
+(NEU-2660), stage 4 notify and the two digests (NEU-2661). Every row is now active, and
+Coolify schedules no backlotter job.
 """
 
 from collections.abc import Mapping
@@ -135,7 +136,8 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         runs_after=("backlotter-sweep",),
         active=True,
     ),
-    # Notify reads the events the daily job published.
+    # Notify reads the events the daily job published. Prefect starts it since cutover
+    # stage 4 (NEU-2661), with both digests, so each digest's wait sees its run.
     Deployment(
         flow="backlotter-notify",
         args=("notify",),
@@ -143,6 +145,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=1800,
         deadman_env="HEALTHCHECK_NOTIFY_URL",
         runs_after=("backlotter-daily",),
+        active=True,
     ),
     # A digest mails the rows notify queued.
     Deployment(
@@ -152,6 +155,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=1800,
         deadman_env="HEALTHCHECK_DIGEST_DAILY_URL",
         runs_after=("backlotter-notify",),
+        active=True,
     ),
     # Thursdays, the code default of `SLATE_WEEKDAY`: the app's suite holds the two
     # together, so the weekly digest and the daily's slate day cannot drift apart.
@@ -162,6 +166,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=1800,
         deadman_env="HEALTHCHECK_DIGEST_WEEKLY_URL",
         runs_after=("backlotter-notify",),
+        active=True,
     ),
 )
 

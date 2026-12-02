@@ -1,6 +1,18 @@
 # Run ingestion as in-process Coolify scheduled tasks, not HTTP-polled GitHub Actions
 
-**Status:** accepted — batch-mode reasoning amended 2026-08-05, see ADR-0005
+**Status:** accepted — batch-mode reasoning amended 2026-08-05, see ADR-0005; scheduler
+superseded 2026-12-01, see ADR-0031
+
+> **Amendment (2026-12-01).** The scheduler this ADR chose is replaced, and so is its accepted
+> consequence that a deploy may end a run. Prefect now starts every job, on a worker resource of
+> its own whose deploys are refused while a run is live, and Coolify schedules no backlotter job
+> (its last tasks are deleted once their Prefect runs are green, NEU-2661): see [ADR-0031](0031-prefect-schedules-the-jobs-from-a-worker-and-a-deploy-is-gated-on-live-runs.md)
+> and the cutover in `../specs/bl-prefect-adoption-project-spec.md` §4.16 (NEU-2658 to
+> NEU-2661). The rest stands: a job is one command, `python -m upmovies.pipeline_run <mode>`, its
+> stages run in sequence in one process, and a deadman is the alert. The `/admin/ingest/*`
+> triggers still run their stage in the API process, which is now ungated, so a deploy can still
+> end a run started that way. The crons and the Coolify resource named below are history; each
+> job's schedule is its row in `orchestration/flows/deployments.py`.
 
 > **Amendment (2026-08-05).** This ADR's scheduling decision stands unchanged. Its
 > **batch-mode** reasoning does not, and was self-contradictory as written: the Decision
