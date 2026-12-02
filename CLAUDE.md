@@ -116,8 +116,8 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
 - **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge}`**
   — the scheduled jobs, a *separate process* that re-runs the stage and mail validation
   (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds(per-film) →
-  link → synthesize, sequential and fail-fast; `hourly` = light feeds pass; `sweep` runs on its own
-  slot ~2h ahead of daily and is deliberately **not** in the daily chain (ADR-0013); `providers`
+  link → synthesize, sequential and fail-fast; `hourly` = light feeds pass; `sweep` runs as its own
+  job ahead of daily and is deliberately **not** in the daily chain (ADR-0013); `providers`
   is the D-27 watch-provider poll, a job of its own for the same reasons; `notify` is M7's
   decision pass (D-31) alone — it queues digest rows and sends nothing, the digest being the only
   delivery (ADR-0021) — scheduled after the daily chain because it reads what that chain
@@ -126,9 +126,10 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), on one slot per cadence after `notify`;
   `purge` removes accounts past their pending-deletion date and expired sessions, on its own
   daily slot (AM-22, ADR-0030), and makes no model call and sends no mail. Coolify starts
-  `daily`, `sweep`, `notify` and the digests, in the API's container; Prefect starts `hourly`,
-  `providers` and `purge` on the worker (NEU-2658, NEU-2659, ADR-0031), each on its row in
-  `orchestration/flows/deployments.py`, waiting for no other job. Each
+  `notify` and the digests, in the API's container; Prefect starts `hourly`, `providers`,
+  `purge`, `sweep` and `daily` on the worker (NEU-2658, NEU-2659, NEU-2660, ADR-0031), each on
+  its row in `orchestration/flows/deployments.py`. `daily` waits for the sweep, up to 45
+  minutes; the others wait for no job. Each
   pings an Uptime Kuma push deadman (`?status=up` on success, `?status=down&msg=` on
   failure, no start ping — NEU-1582).
 

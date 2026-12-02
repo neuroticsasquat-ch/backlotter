@@ -1,5 +1,5 @@
-"""In-process ingestion orchestration for the scheduled jobs (Coolify's, and the hourly job's,
-providers' and the purge's on the Prefect worker, NEU-2658 and NEU-2659).
+"""In-process ingestion orchestration for the scheduled jobs (Coolify's notify and digests, and
+the rest on the Prefect worker, NEU-2658, NEU-2659 and NEU-2660).
 
 Each stage runner builds its own client + session, runs one pipeline to completion, and
 always finalizes its run (→ `failed` on an unexpected crash) — the same contract the
@@ -8,10 +8,11 @@ rather than duplicating the wiring.
 
 `run_sweep` is deliberately **not** one of `run_daily`'s stages (spec §6.1, ADR-0013): the
 daily chain is fail-fast, so a TMDB hiccup partway through a ~45-minute sweep would abort
-feeds, link *and* synthesize for the day. It runs on its own Coolify slot, at 07:30 UTC,
-ahead of the daily one, so films it admits are in the retrieval index for that day's link
-pass, and carries its own deadman URL — a sweep that stops running would otherwise be
-invisible in the daily check's ping.
+feeds, link *and* synthesize for the day. It runs as its own job, ahead of the daily one, so
+films it admits are in the retrieval index for that day's link pass, and carries its own
+deadman URL — a sweep that stops running would otherwise be invisible in the daily check's
+ping. Prefect starts both on the worker (NEU-2660), each on its row in
+`orchestration/flows/deployments.py`, and the daily job waits for the sweep, up to 45 minutes.
 
 `run_daily` / `run_hourly` run the stages **sequentially in one process**: because each
 stage is awaited to completion before the next begins, `synthesize` cannot start until
@@ -217,7 +218,7 @@ async def run_link_stage(run_id: UUID, settings: Settings) -> None:
         #
         # The TMDB client is the fourth pass's and not the `resolve` stage's: person resolution
         # (D-21) is deterministic Python over `/search/person`, and it runs here rather than
-        # on its own Coolify slot because it reads what clustering wrote a moment earlier. The
+        # as a scheduled job of its own because it reads what clustering wrote a moment earlier. The
         # model it does reach for — the closed-set tiebreak (D-22) — answers only the narrow
         # band that arithmetic could not separate, which is why it is a stage on the gateway
         # above rather than a second client opened beside the TMDB one.

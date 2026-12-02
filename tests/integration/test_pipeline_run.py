@@ -913,7 +913,7 @@ async def test_run_sweep_pings_fail_on_failure(session, monkeypatch):
 
 
 def test_main_runs_the_sweep_arm(monkeypatch):
-    """`python -m upmovies.pipeline_run sweep` — its own Coolify slot, ~2h ahead of daily."""
+    """`python -m upmovies.pipeline_run sweep` — its own job, ahead of daily."""
     settings = get_settings().model_copy(update=DEFAULT_ROUTING)
     monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
 

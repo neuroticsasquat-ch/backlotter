@@ -25,7 +25,7 @@ from prefect.exceptions import MissingContextError
 from prefect.logging import get_run_logger
 from prefect.states import Completed, Failed
 
-# The command Coolify's tasks run today, wrapper included (spec §4.7). The wrapper is
+# The command Coolify's tasks ran, wrapper included (spec §4.7). The wrapper is
 # what gives a run its `pipeline_run <argv>` root span in SigNoz (ADR-0025), so it is
 # not optional.
 WRAPPER = "/usr/local/bin/opentelemetry-instrument"

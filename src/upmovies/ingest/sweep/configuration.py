@@ -40,8 +40,9 @@ HOURS_PER_DAY = 24
 # a guard whose whole job is to refuse a silently-lossy setting should not itself rest on an
 # interval the data contradicts. Named for the rounding it corrects rather than for the schedule
 # — 48 is not the sweep period, and a reader looking up the cron interval here would otherwise
-# find a false answer. Not a `Settings` field: it tracks Coolify's schedule, but a wrong value in
-# the Coolify UI would re-open this bug rather than close it (NEU-1401, D-1401.1/2).
+# find a false answer. Not a `Settings` field: it tracks the sweep's schedule (its row in
+# `orchestration/flows/deployments.py` since NEU-2660), but a wrong value in the Coolify UI
+# would re-open this bug rather than close it (NEU-1401, D-1401.1/2).
 SWEEP_HOLD_ROUNDING_HOURS = 48
 
 

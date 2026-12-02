@@ -111,7 +111,8 @@ deploy gate does not run the check.
   rule protects a run already mid-flight when the API migrates.
 - **What it costs, accepted.** A migration merged while the worker's deploy is refused stops every
   job the worker starts until the worker is redeployed; that job's down ping is the alarm. The
-  hourly job runs on the worker (NEU-2659), so that is within the hour. A job started in the
+  hourly job runs on the worker (NEU-2659), so that is within the hour, and the sweep and the
+  daily job run there too (NEU-2660). A job started in the
   seconds between a worker deploy finishing and the API's migration finishing also refuses. A job
   still on Coolify, in the API container, always passes the check, because that container
   migrated at start.
@@ -152,16 +153,16 @@ resource** (the API, and the worker when it exists) carries the same *Watch path
 ### Coolify scheduled tasks
 
 Eight jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
-Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). Coolify still starts five of them, in the
-API's deployed container. **Prefect starts `hourly`, `providers` and `purge`, on the worker** (the
-cutover's stages 1 and 2, NEU-2658 and NEU-2659, spec §4.16): see their notes below. The rest
-move in later stages.
+Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). Coolify still starts three of them,
+`notify` and the two digests, in the API's deployed container. **Prefect starts `hourly`,
+`providers`, `purge`, `sweep` and `daily`, on the worker** (the cutover's stages 1 to 3,
+NEU-2658, NEU-2659 and NEU-2660, spec §4.16): see their notes below. The rest move in stage 4.
 
 | Mode | Cadence | What it does |
 |---|---|---|
 | `hourly` | hourly, from the worker, on its row in `orchestration/flows/deployments.py` | the light feeds pass (`per_film=false`) |
-| `sweep` | daily at 07:30 UTC, ahead of `daily` and after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
-| `daily` | daily | tmdb → feeds(per-film) → link → synthesize, fail-fast |
+| `sweep` | daily, from the worker, on its row in `orchestration/flows/deployments.py`: ahead of `daily` and after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
+| `daily` | daily, from the worker, on its row in `orchestration/flows/deployments.py`, **after** `sweep` (waits up to 45 minutes) | tmdb → feeds(per-film) → link → synthesize, fail-fast |
 | `providers` | daily, from the worker, on its row in `orchestration/flows/deployments.py` | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
 | `notify` | daily, **after** `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | daily, **after** `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
@@ -169,8 +170,9 @@ move in later stages.
 | `purge` | daily, from the worker, on its row in `orchestration/flows/deployments.py` | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 
 **A sweep that died partway is rerun by hand, and resumes** (NEU-2651, spec §4.4). Nothing
-reruns it: start one with `python -m upmovies.pipeline_run sweep` in the running container (as
-in step 3 above), or let the next 07:30 run take it. The enumerate phase saves each seed
+reruns it: press *Run* on `backlotter-sweep/scheduled` in the Prefect UI, or let the next 07:30
+run take it. Never start it in the API container: a run Prefect did not start is invisible to the
+daily job's wait (spec §4.13, §4.14). The enumerate phase saves each seed
 person's credits as it fetches them (`ingest.sweep_credits_snapshot`), so a rerun inside
 `SWEEP_ENUMERATE_REUSE_HOURS` (default `12`) reuses everyone the dead run reached and asks TMDB
 only for the rest. The judge loop refetches every candidate the dead run did not admit, so the
@@ -191,8 +193,33 @@ not published within two days, a truncated one, or one under the plausibility fl
 `export: failed (<why>)`, writes nothing, and leaves the walk running.
 `SWEEP_EXPORT_DIFF_ENABLED=false` switches it off. The file is published at about 07:17 UTC,
 which is why the sweep runs at 07:30, not 05:00: earlier, the diff reads yesterday's file and
-new films arrive a day late. All three are seeded in `docker-compose.prod.yml`, so a retune is a
-Coolify edit, per the gotcha below.
+new films arrive a day late. All three are seeded in both compose files, so a retune is a
+Coolify edit in both resources' UIs, per the gotcha below.
+
+**Coolify does not start the sweep or the daily job** (NEU-2660, the cutover's stage 3). Prefect's
+scheduler starts `backlotter-sweep/scheduled` and `backlotter-daily/scheduled`, and
+[the worker](#the-worker-resource) runs each `pipeline_run` mode
+(`orchestration/flows/command.py`) in its own container, on its own copy of the environment. Their
+crons and timeouts are their rows in `orchestration/flows/deployments.py`, the one place they are
+written. The two moved in one PR because a flow's wait sees only runs Prefect started:
+
+- **The daily job waits for the sweep, up to 45 minutes** (spec §4.10, NEU-2655). At 09:00 it
+  asks Prefect for a sweep run that is pending, running, or scheduled and late, and while one
+  exists it waits; at 09:45 it logs a warning and runs anyway, and a sweep that failed or crashed
+  never holds it. Its flow log says how long it waited and for which flow. A sweep that overruns
+  09:45 therefore still overlaps the daily job's link stage, and the films it admits after that
+  reach the next day's link pass.
+- **The sweep waits for nothing.** Its timeout is its row's 14400 s, carried from Coolify.
+- **Their environment is the worker's.** `HEALTHCHECK_SWEEP_URL`, `HEALTHCHECK_DAILY_URL`,
+  `SWEEP_ENABLED`, the `SWEEP_ADMIT_*` tranches, the `SWEEP_*` and `LINK_RETRIEVAL_*` tuning and
+  every LLM key are read from **the worker's** Coolify environment, so a retune is made in both
+  resources' UIs and proved equal with the hash command in [The worker resource](#the-worker-resource).
+  A worker left on a compose seed runs a sweep that admits nothing and reports green.
+- **`notify` is still held by the clock** until stage 4: it runs at 10:00 on Coolify, and a daily
+  job that waited for the sweep ends correspondingly later.
+- **To roll back**, revert the two rows and let the worker redeploy, then re-enable the two Coolify
+  tasks (or re-create them once deleted). Revert them together: a Prefect daily job left behind a
+  Coolify sweep waits for nothing, and is ordered after it only by the clock.
 
 **Coolify does not start the hourly job.** Prefect's scheduler starts the deployment
 `backlotter-hourly/scheduled`, and [the worker](#the-worker-resource) runs
@@ -205,7 +232,7 @@ runs most often, it is the first to fail on a bad value there (the gotchas below
 worker's image disagrees with ([the migration rule](#the-schema-check-and-the-migration-rule)).
 To roll back, revert its row and let the worker redeploy, then re-enable the Coolify task (or
 re-create it once deleted). `BACKLOTTER_SCHEDULES_ACTIVE=false` on the worker also works, but it
-stops every job the worker starts, so the purge's Coolify task has to come back with it.
+stops every job the worker starts, so every one of their Coolify tasks has to come back with it.
 
 **Coolify does not start `providers` either** (NEU-2659). Prefect starts
 `backlotter-providers/scheduled` on the worker, on the same terms as the hourly job: its cron and
@@ -250,7 +277,8 @@ to create and no new environment variable, and `ingest_run.detail` carries `prov
 specific to it:
 
 - **Order matters.** It reads the events the daily chain publishes, so it has to run *after* that
-  chain, not beside it. It is deliberately not a fifth stage of the chain: the chain is fail-fast,
+  chain, not beside it. Until stage 4 moves it, a clock holds that order: `notify` at 10:00 on
+  Coolify, the daily job from 09:00 on the worker. It is deliberately not a fifth stage of the chain: the chain is fail-fast,
   and a link-stage outage must not mean nobody hears about the release dates the tmdb stage did
   card.
 - **The first run queues nothing, by design.** The window is "published since the last
