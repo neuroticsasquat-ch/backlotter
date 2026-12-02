@@ -106,25 +106,15 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
               {/* Hidden rather than rendered dead for an account without access (D-41): the
                   follow buttons on a film page are the surface that argues for the
                   subscription, and they do it in context. */}
+              {/* No way back into `/welcome` here (IO-13): imports start from Settings. */}
               {user.entitled && (
-                <>
-                  <li>
-                    <Popover.Close asChild>
-                      <Link to="/me/follows" className={itemClass}>
-                        Follows
-                      </Link>
-                    </Popover.Close>
-                  </li>
-                  <li>
-                    {/* The way back into onboarding (D-17), beside the list it fills and
-                        gated with it. */}
-                    <Popover.Close asChild>
-                      <Link to="/welcome" className={itemClass}>
-                        Redo onboarding
-                      </Link>
-                    </Popover.Close>
-                  </li>
-                </>
+                <li>
+                  <Popover.Close asChild>
+                    <Link to="/me/follows" className={itemClass}>
+                      Follows
+                    </Link>
+                  </Popover.Close>
+                </li>
               )}
               {/* Not gated: the address and password on that page belong to every signed-in
                   account, and it is the one place an account without a grant can change them. */}

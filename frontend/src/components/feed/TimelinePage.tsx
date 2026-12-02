@@ -164,8 +164,13 @@ function EmptyTimeline() {
         Search for a film above, or start from what is coming out.
       </p>
       <div className="mt-4 flex flex-wrap gap-3">
+        {/* The two real actions (IO-14), the same for every entitled account, onboarded or
+            not. */}
         <Button asChild size="sm">
-          <Link to="/welcome">Get started</Link>
+          <Link to="/me/import">Import a watchlist</Link>
+        </Button>
+        <Button asChild size="sm" variant="outline">
+          <Link to="/me/follows">Find people to follow</Link>
         </Button>
         <Button asChild size="sm" variant="outline">
           <Link to="/feed">Browse all updates</Link>

@@ -79,8 +79,16 @@ describe("AccountMenu", () => {
       await openMenu();
       expect(screen.getByRole("link", { name: "Follows" })).toHaveAttribute("href", "/me/follows");
       expect(screen.queryByRole("link", { name: "Watchlist" })).toBeNull();
-      expect(screen.getByRole("link", { name: /redo onboarding/i })).toHaveAttribute(
-        "href",
+    });
+
+    /** IO-13: "Redo onboarding" is gone, with nothing in its place. Imports start from
+     *  Settings, so no item leads to `/welcome`, whatever it is called. */
+    it("offers an entitled account no way into /welcome", async () => {
+      renderMenu({ entitled: true });
+      await openMenu();
+      expect(screen.getByRole("link", { name: "Follows" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /onboarding/i })).toBeNull();
+      expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).not.toContain(
         "/welcome",
       );
     });
@@ -92,7 +100,6 @@ describe("AccountMenu", () => {
       await openMenu();
       expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Follows" })).toBeNull();
-      expect(screen.queryByRole("link", { name: /redo onboarding/i })).toBeNull();
     });
 
     it("offers Settings to every signed-in account, grant or not", async () => {

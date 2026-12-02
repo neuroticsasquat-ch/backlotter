@@ -66,6 +66,10 @@ describe("HeaderAccount", () => {
       "/me/follows",
     );
     expect(screen.queryByRole("link", { name: "Watchlist" })).not.toBeInTheDocument();
+    // IO-13: no "Redo onboarding" beside it, and nothing else leading to `/welcome`.
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).not.toContain(
+      "/welcome",
+    );
   });
 
   it("hides them from an account without a grant rather than rendering them dead (D-41)", async () => {

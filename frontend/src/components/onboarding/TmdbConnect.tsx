@@ -19,8 +19,8 @@ import { readTmdbImport } from "@/lib/tmdb-import";
  * broken it is replaced by what the user actually wants to know — that the import happened,
  * which account it read, and how to run it again.
  *
- * Mounted in `/welcome` step 1, on `/me/import` and on the settings page. `from` is the page the
- * approval returns to (IO-4), which has to be one that finishes the return (`useTmdbReturn`).
+ * Mounted in `/welcome` step 1 and on `/me/import`. `from` is the page the approval returns to
+ * (IO-4), which has to be one that finishes the return (`useTmdbReturn`).
  *
  * `heading` is the control's own label, in a frame of its own. A page that already puts the
  * control under a heading of its own — `/me/import`'s TMDB block (IO-2) — leaves it out, and

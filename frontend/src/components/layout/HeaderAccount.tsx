@@ -59,18 +59,11 @@ export function AccountArea({ variant = "menu" }: { variant?: "menu" | "inline" 
       {/* Hidden rather than rendered dead for an account without access (D-41): the follow
           buttons on a film page are the surface that argues for the subscription, and they do
           it in context. A nav entry that only ever leads to a locked panel would not. */}
+      {/* No way back into `/welcome` here (IO-13): imports start from Settings. */}
       {user.entitled && (
-        <>
-          <Link to="/me/follows" className={itemClass}>
-            Follows
-          </Link>
-          {/* The way back into onboarding (D-17). Beside the list it fills rather than
-              buried somewhere else, and gated on `entitled` with it: for an account without a
-              grant it would only ever reach the locked panel. */}
-          <Link to="/welcome" className={itemClass}>
-            Redo onboarding
-          </Link>
-        </>
+        <Link to="/me/follows" className={itemClass}>
+          Follows
+        </Link>
       )}
       {/* Not gated: the address and password on that page belong to every signed-in
           account, and it is the one place an account without a grant can change them. */}

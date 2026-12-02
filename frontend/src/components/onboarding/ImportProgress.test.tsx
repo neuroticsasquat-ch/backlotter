@@ -189,7 +189,7 @@ describe("ImportProgress", () => {
       expect(screen.queryByText("Old Classic")).not.toBeInTheDocument();
       expect(screen.queryByText("A Film Nobody Has")).not.toBeInTheDocument();
       expect(
-        screen.getByText(/upcoming and recently released films from your watchlist/i),
+        screen.getByText(/upcoming and recently released films from that watchlist/i),
       ).toBeInTheDocument();
       expect(screen.getByText(/nothing is followed until you confirm/i)).toBeInTheDocument();
     });

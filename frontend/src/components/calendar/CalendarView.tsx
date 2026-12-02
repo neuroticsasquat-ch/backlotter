@@ -396,7 +396,7 @@ function CalendarSkeleton({ label }: { label: string }) {
 }
 
 /** The request failed for some reason other than the entitlement 403, which is handled above as
- *  a lapsed grant. Deliberately not the empty-state card and deliberately without the `/welcome`
+ *  a lapsed grant. Deliberately not the empty-state card and deliberately without the `/me/import`
  *  link: sending someone off to import films because a request failed names the wrong problem. */
 function MyFilmsCalendarUnavailable({ kind }: { kind: CalendarKind }) {
   return (
@@ -423,12 +423,12 @@ function EmptyMyFilmsCalendar({ kind }: { kind: CalendarKind }) {
           : "None of the films you follow has a home release date yet."}
       </p>
       <p className="mt-2 text-sm text-muted-foreground">
-        Follow films from any film page, or import your library to fill this in.
+        Follow films from any film page, or import a watchlist to fill this in.
       </p>
       <div className="mt-4 flex flex-wrap gap-3">
         <BrowseAllReleasesLink kind={kind} />
         <Button asChild size="sm">
-          <Link to="/welcome">Get started</Link>
+          <Link to="/me/import">Import a watchlist</Link>
         </Button>
       </div>
     </div>
