@@ -55,6 +55,7 @@ class ExportAccount(BaseModel):
     # the UI asks, and this file is the account's own record (AM-11).
     entitled_until: datetime | None
     purge_after: datetime | None
+    onboarded_at: datetime | None
 
 
 class ExportSettings(BaseModel):
@@ -231,6 +232,7 @@ async def build_export(db: AsyncSession, *, user: User, now: datetime) -> Accoun
             email_verified_at=user.email_verified_at,
             entitled_until=user.entitled_until,
             purge_after=user.purge_after,
+            onboarded_at=user.onboarded_at,
         ),
         settings=(
             None

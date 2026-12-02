@@ -8,7 +8,14 @@ from sqlalchemy import func, select, update
 
 from tests.fixtures.catalog import add_film
 from upmovies.app import tokens
-from upmovies.app.models import Invite, LoginAttempt, Notification, Session, UserSettings
+from upmovies.app.models import (
+    Invite,
+    LoginAttempt,
+    Notification,
+    Session,
+    User,
+    UserSettings,
+)
 from upmovies.app.rate_limit import MemoryStore, get_rate_limit_store
 from upmovies.app.repos import (
     email_token_repo,
@@ -25,6 +32,7 @@ from upmovies.news.models import Event
 
 PASSWORD = "hunter2hunter2"  # `make_user`'s default, which `authed_client` signs up with
 BODY = {"current_password": PASSWORD}
+ONBOARDED_AT = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
 
 SECTIONS = {
     "schema_version",
@@ -123,6 +131,8 @@ async def seeded(session, authed_client, make_person, make_invite):
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
 
+    await session.execute(update(User).where(User.id == user.id).values(onboarded_at=ONBOARDED_AT))
+
     code = await make_invite()
     await session.execute(
         update(Invite)
@@ -193,7 +203,10 @@ async def test_a_seeded_account_gets_every_section_and_no_secret(authed_client, 
         "email_verified_at",
         "entitled_until",
         "purge_after",
+        "onboarded_at",
     }
+    # The raw date, as for the other timestamps (IO-7, AM-11).
+    assert datetime.fromisoformat(doc["account"]["onboarded_at"]) == ONBOARDED_AT
     assert set(doc["settings"]) == {"digest_cadence", "created_at", "updated_at"}
     assert {(f["entity_type"], f["name"], f["source"]) for f in doc["follows"]} == {
         ("person", "Brad Pitt", "manual"),

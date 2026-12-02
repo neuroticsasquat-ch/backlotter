@@ -151,6 +151,9 @@ class UserOut(BaseModel):
     # carries it, so a grant made while the user is signed in takes effect on their next
     # `GET /me` rather than needing a sign-out.
     entitled: bool
+    # Derived from `onboarded_at` on the same terms (IO-7): sign-in lands on `/welcome` only
+    # while the account is entitled and not onboarded (IO-10), a yes/no question.
+    onboarded: bool
     created_at: datetime
 
 

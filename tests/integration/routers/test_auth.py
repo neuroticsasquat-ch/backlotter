@@ -60,6 +60,7 @@ async def test_signup_creates_user_and_sets_cookies(client, make_invite):
     assert body["email"] == "Alice@example.com"
     assert body["display_name"] == "Alice"
     assert "id" in body
+    assert body["onboarded"] is False  # IO-7: a fresh account has not finished onboarding
     cookies = {c.name: c.value for c in r.cookies.jar}
     assert "upmovies_session" in cookies
     assert "csrf_token" in cookies
@@ -380,6 +381,7 @@ async def test_login_succeeds_with_correct_credentials(client, make_invite):
     assert r.status_code == 200
     body = r.json()
     assert body["email"] == "lo@example.com"
+    assert body["onboarded"] is False  # IO-7: sign-in decides `/welcome` from it (IO-10)
     assert "upmovies_session" in {c.name for c in r.cookies.jar}
 
 

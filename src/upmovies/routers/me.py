@@ -10,9 +10,10 @@ from upmovies.app.dto import (
     DisplayNameChangeRequest,
     ExportRequest,
 )
-from upmovies.app.entitlements import is_entitled
+from upmovies.app.entitlements import is_entitled, require_entitled
 from upmovies.app.errors import InvalidCredentials
 from upmovies.app.models import User
+from upmovies.app.onboarding import is_onboarded
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.services import account_service, export_service
 from upmovies.app.verification import is_verified
@@ -22,6 +23,8 @@ from upmovies.deps import get_current_user, get_mailer, get_session, require_csr
 from upmovies.mail import Mailer
 
 router = APIRouter(tags=["me"])
+
+entitled = require_entitled()
 
 
 def _authed_user_out(request: Request, user: User, settings: Settings) -> AuthedUserOut:
@@ -33,6 +36,7 @@ def _authed_user_out(request: Request, user: User, settings: Settings) -> Authed
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        onboarded=is_onboarded(user),
         created_at=user.created_at,
         csrf_token=request.cookies.get(settings.csrf_cookie_name, ""),
     )
@@ -73,6 +77,31 @@ async def update_me(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
         ) from err
+    return _authed_user_out(request, user, settings)
+
+
+@router.post(
+    "/me/onboarding/complete",
+    response_model=AuthedUserOut,
+    # The gate before the CSRF check, as the routers that apply it at router level have it:
+    # a caller without a session is told 401, not that its CSRF header is missing.
+    dependencies=[Depends(entitled), Depends(require_csrf)],
+)
+async def complete_onboarding(
+    request: Request,
+    user: User = Depends(entitled),
+    db: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> AuthedUserOut:
+    """Mark the account as having reached the last onboarding step (IO-8). No body. Entitled
+    accounts only, since onboarding is the subscriber's walk-through: an account without a
+    grant that reaches the locked panel has not finished it, and is sent to `/welcome` at its
+    first sign-in after a grant (IO-10).
+
+    Idempotent: a second call leaves the first date in place and still answers 200. The answer
+    carries the CSRF token the caller already holds, as `PATCH /me` does, so the frontend can
+    write it straight into its `["me"]` query. No rate limit, as `PATCH /me` has none."""
+    user = await account_service.complete_onboarding(db, user=user)
     return _authed_user_out(request, user, settings)
 
 
