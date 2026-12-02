@@ -349,7 +349,8 @@ blockers:
 - NEU-2683's migration only adds (a table, a nullable column, an index) and backfills.
 - NEU-2686 and NEU-2687 each drop schema in the same deploy that removes the code reading it. During the
   container swap the outgoing process may read a dropped column for a few seconds. NEU-2686 and NEU-2687
-  merge when no scheduled run is live; once ADR-0031's deploy gate is built it enforces that.
+  merge when no scheduled run is live. That is a walked manual step and stays one: the deploy
+  gate does not enforce it (§9, R1).
 - NEU-2685 (frontend) deploys after NEU-2684 is live, and NEU-2686 after NEU-2685's Worker build is live.
 
 ## 8. Owed around merge
@@ -366,4 +367,25 @@ blockers:
 
 ## 9. Revisions
 
-None yet.
+**2026-12-02, from `/personal:planit NEU-2680`.** M3's two tickets now have their own specs,
+`NEU-2686-remove-source-quality-gate.md` and `NEU-2687-remove-redirect-decode.md`, which govern
+where they differ from this document.
+
+- **R1 — The schema drops are an exception to ADR-0031's migration rule, and the gate does not
+  cover them.** §7 said the deploy gate would enforce "no scheduled run is live". As built, the
+  gate refuses the worker's deploy only; the API has no gate and it is the API that runs
+  `alembic upgrade head`. `AGENTS.md` also says to remove schema in a later release than the
+  code. Decided with Tom: both tickets keep the M3 contract and drop schema in the same deploy,
+  merged after a walked check that no run is live. NEU-2687 accepts seconds of failed story
+  reads on the outgoing API container.
+- **R2 — `scripts/audit_source_roi.py` is deleted in NEU-2687, not NEU-2686** (amends AF-17).
+  It does not depend on the gate. It depends on `GOOGLE_SOURCE_PREFIX` and `Story.outlet`.
+- **R3 — The admin resolution API keeps `story.outlet`, filled from `story.source`** (adds to
+  AF-16). The page reads that field and shows "Unknown outlet" on every trade story today.
+- **R4 — `docker-compose.prod.yml` and `docker-compose.worker.yml` lose their two
+  `SOURCE_JUDGE_*` lines** (adds to AF-17).
+- **R5 — `source_judge` stays in `src/` only in `ingest/models.py`** (sharpens AF-18): the two
+  constraint strings and a comment. Comments elsewhere are reworded.
+- **R6 — After NEU-2686, `link/cluster.py` does not call `domain_for_story`.** Its callers are
+  the two resolve pipelines (corrects §6's note on NEU-2687).
+- §6's note that NEU-2686 is labelled `planit` no longer holds: the label is cleared.
