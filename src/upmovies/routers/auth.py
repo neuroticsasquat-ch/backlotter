@@ -24,6 +24,7 @@ from upmovies.app.errors import (
     InvalidToken,
 )
 from upmovies.app.models import User
+from upmovies.app.onboarding import is_onboarded
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.services import (
     account_service,
@@ -111,6 +112,7 @@ async def signup(
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        onboarded=is_onboarded(user),
         created_at=user.created_at,
         csrf_token=csrf,
     )
@@ -159,6 +161,7 @@ async def _sign_in(
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        onboarded=is_onboarded(user),
         created_at=user.created_at,
         csrf_token=csrf,
     )
@@ -254,6 +257,7 @@ async def change_password(
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        onboarded=is_onboarded(user),
         created_at=user.created_at,
         csrf_token=csrf,
     )

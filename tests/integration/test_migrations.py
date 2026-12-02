@@ -1151,3 +1151,67 @@ async def test_the_feed_migration_seeds_the_trade_feeds_and_points_stories_at_th
         assert stories == {"Deadline": "Deadline", "Collider": None}
     finally:
         await engine.dispose()
+
+
+# --- the onboarded_at backfill (NEU-2618) ---------------------------------------------------
+
+_BEFORE_ONBOARDED_AT = "8c1f8a6e55b3"
+"""The revision immediately before `9d30712a4e99`, which adds `app.user.onboarded_at` and marks
+every account with a live grant (IO-9)."""
+
+
+@pytest.fixture
+async def onboarded_at_db_url() -> AsyncIterator[str]:
+    """A scratch database stopped one revision short of the column, on the
+    `unsubscribe_token_db_url` pattern: the thing under test is the transition."""
+    test_url = make_url(os.environ["TEST_DATABASE_URL"])
+    scratch_url = test_url.set(database=f"{test_url.database}_onboarded_at")
+    scratch_db = scratch_url.database
+    admin = create_async_engine(test_url).execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        async with admin.connect() as conn:
+            await conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
+            await conn.execute(text(f'CREATE DATABASE "{scratch_db}"'))
+        url = scratch_url.render_as_string(hide_password=False)
+        try:
+            await _alembic(url, "upgrade", _BEFORE_ONBOARDED_AT)
+            yield url
+        finally:
+            async with admin.connect() as conn:
+                await conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
+    finally:
+        await admin.dispose()
+
+
+async def test_the_onboarded_at_migration_marks_only_accounts_with_a_live_grant(
+    onboarded_at_db_url: str,
+):
+    """A live grant is marked, so an existing subscriber is not sent through onboarding again.
+    An account that never had a grant, and one whose grant has lapsed, stay NULL: each is sent
+    to `/welcome` at its first sign-in after a grant (IO-9)."""
+    engine = create_async_engine(onboarded_at_db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("""
+                INSERT INTO app."user" (email, password_hash, display_name, entitled_until) VALUES
+                  ('live@example.com', 'x', 'Live', now() + interval '30 days'),
+                  ('never@example.com', 'x', 'Never', NULL),
+                  ('lapsed@example.com', 'x', 'Lapsed', now() - interval '1 day')
+                """)
+            )
+
+        await _alembic(onboarded_at_db_url, "upgrade", "head")
+
+        async with engine.connect() as conn:
+            marked = {
+                row.email: row.onboarded_at is not None
+                for row in await conn.execute(text('SELECT email, onboarded_at FROM app."user"'))
+            }
+        assert marked == {
+            "live@example.com": True,
+            "never@example.com": False,
+            "lapsed@example.com": False,
+        }
+    finally:
+        await engine.dispose()

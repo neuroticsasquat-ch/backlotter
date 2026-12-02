@@ -14,6 +14,7 @@ from upmovies.app.errors import (
     InvalidInvite,
 )
 from upmovies.app.models import Invite, User
+from upmovies.app.onboarding import is_onboarded
 from upmovies.app.passwords import hash_password, verify_password
 from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
 from upmovies.app.services import email_change_service, invite_service
@@ -264,6 +265,20 @@ async def change_display_name(
     await user_repo.update_display_name(db, user, display_name)
     await db.commit()
     await db.refresh(user)
+    return user
+
+
+async def complete_onboarding(db: AsyncSession, *, user: User) -> User:
+    """Mark the account as having reached the last onboarding step (IO-8). Returns the user.
+
+    Only the first call writes: an account already marked keeps the date it was first marked
+    on, so a second visit to the last step, or a retried request, changes nothing.
+
+    Does not check entitlement: the route's `require_entitled()` gate does (IO-8)."""
+    if not is_onboarded(user):
+        await user_repo.mark_onboarded(db, user.id, datetime.now(UTC))
+        await db.commit()
+        await db.refresh(user)
     return user
 
 

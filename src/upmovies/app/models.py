@@ -59,6 +59,11 @@ class User(Base):
     # that holds, whatever `ACCOUNT_DELETION_GRACE_DAYS` says later. `app.deletion` is the
     # single place that turns it into a yes/no.
     purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When this account reached the last onboarding step; NULL means it has not (IO-7). Set
+    # once by `POST /me/onboarding/complete` (IO-8) and never cleared. A timestamp rather than
+    # a boolean for the reason its siblings are: the date answers "when". `app.onboarding` is
+    # the single place that turns it into a yes/no.
+    onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
