@@ -123,7 +123,7 @@ class StageConfigurationError(RuntimeError):
     The alternative is not "no error" but a *later* one — `rates_for` raises `KeyError` on an
     unknown pair by design, and the stages commit per item, so that `KeyError` lands partway
     through a nightly publish with earlier work already committed. Same class of guard as
-    `TMDB_API_KEY` being required for the app to boot at all."""
+    `TMDB_BASE_URL` being required for the app to boot at all."""
 
 
 def validate_stage_configuration(settings: Settings) -> None:

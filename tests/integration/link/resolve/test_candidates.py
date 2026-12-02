@@ -29,9 +29,6 @@ NOW = datetime(2026, 9, 17, 12, 0, tzinfo=UTC)
 def _client() -> TMDBClient:
     return TMDBClient(
         base_url=BASE,
-        api_key="test-key",
-        rate_calls=50,
-        rate_window=1,
         retry_max_attempts=1,
         retry_base_delay=0.001,
     )

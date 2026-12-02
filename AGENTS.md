@@ -520,28 +520,20 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   `RATE_LIMIT_PUBLIC_ENABLED=false` (step 3 of the rollout above); when that step comes, check
   `RATE_LIMIT_PUBLIC_*` against how many subscribers a single calendar provider may be polling
   for before assuming the browser-shaped numbers fit.
-- **The outbound TMDB rate limiter is per process, not per deployment (NEU-1399).** Clients
-  built with `TMDBClient.from_settings(settings)` share one `RateLimiter`, so the API process's
-  concurrent consumers — a Letterboxd import per upload (`routers/imports.py`), the
-  `/admin/ingest/*` triggers that spawn stage runners in-process, the TMDB account import when
-  it lands — spend a single `TMDB_RATE_LIMIT_REQUESTS` budget between them rather than one
-  each. **Build production clients with the classmethod**; the raw constructor still gives a
-  window of its own (that is what tests want), and `tests/unit/ingest/tmdb/test_client.py`
-  fails if a new `src/` or `scripts/` call site uses it. What this does *not* bound is the
-  deployment: each `python -m upmovies.pipeline_run` invocation is a separate process (ADR-0003)
-  with its own window, as is `scripts/probe_undated_candidates.py`, so the API plus a running
-  daily chain can still ask TMDB for more than the configured rate — bounded by the number of
-  live processes, not by the number of clients. That count sizes the default, 10 a second per
-  process: TMDB's soft ceiling is about 40 a second per IP, tvbf shares the IP at 20, and two
-  slots can overlap (providers with the sweep, the sweep with daily). A third concurrent process
-  can push past it, which the 429 handling below absorbs. Cross-process limiting is deliberately not
-  built: it means a shared Postgres or Redis round-trip on the hot path of every TMDB request,
-  and the failure mode here is politeness, not correctness (the client honours `Retry-After` on
-  429 without spending its retry budget). Not to be confused with the *inbound* per-IP limiter
-  in `app/rate_limit.py`, which is a different mechanism with different settings.
-  Note that `NEU-1356-letterboxd-import.md` §4 originally asserted the limiter was already
-  process-wide *and* that an import shared the daily chain's budget; it carries a dated
-  correction — the chain was always a separate process, so no process-wide limiter reaches it.
+- **There is no outbound TMDB rate limiter here, and no TMDB credential (NEU-2701).** Every TMDB
+  call goes through tmdb-proxy (`TMDB_BASE_URL=http://tmdb-proxy:8000/3`, required, no default),
+  which holds the one TMDB credential and the one TMDB budget shared with tvbf: ops ADR-0012, "TMDB
+  traffic from the VM goes through one proxy". That supersedes the per-process limiter NEU-1399
+  built (its D-1). The proxy queues a request until the budget allows it, and answers 429 with
+  `"proxy": true` only once the request has waited past its deadline. The client retries that 429
+  within `TMDB_RETRY_MAX_ATTEMPTS`, waiting out an integer `Retry-After` or backing off at
+  0.5·2ⁿ s capped at 30 s, and logs it as budget exhaustion, which is an ops matter (the budget or
+  the load), not a backlotter bug. A 429 without `"proxy": true` is TMDB throttling the proxy
+  itself. **Build production clients with `TMDBClient.from_settings(settings, priority=...)`**:
+  it is the one place the base URL, retry budget and lane come from, and
+  `tests/unit/ingest/tmdb/test_client.py` fails if a `src/` or `scripts/` call site uses the raw
+  constructor. Not to be confused with the *inbound* per-IP limiter in `app/rate_limit.py`. No
+  proxy runs locally, so local TMDB calls fail unless `.env` names one you run yourself.
 - **Long-running container holds the env it was created with.** After any env change: `docker compose up -d --force-recreate upmovies-backend` and `printenv` to confirm.
 - **Migrations:** add model column first (tests get it via `create_all`), then `task makemigration -- "msg"`, review, `task migrate`. Autogenerate never emits `CheckConstraint` — write every `ck_*` by hand, and give any hand-named constraint the same `name=` in the model: the parity test (`tests/integration/test_migrations.py`) compares names, so a mismatch fails `task test`. And a migration must leave the previous image's jobs working: add first, remove in a later release ([the migration rule](#the-schema-check-and-the-migration-rule)).
 

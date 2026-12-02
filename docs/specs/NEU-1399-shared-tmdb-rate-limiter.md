@@ -39,6 +39,12 @@ not a broken one. The cost is politeness and headroom.
 
 ## Decisions (settled in grilling, 2026-09-17)
 
+> **Superseded 2026-12-01 by NEU-2701 and ops ADR-0012** ("TMDB traffic from the VM goes through
+> one proxy"). tmdb-proxy now holds the one TMDB budget for backlotter and tvbf together, so the
+> limiter below, its settings (`TMDB_RATE_LIMIT_REQUESTS`, `TMDB_RATE_LIMIT_WINDOW_SECONDS`) and
+> `TMDB_API_KEY` are deleted. D-2 stands, as the rule that `from_settings` is the one production
+> constructor, and so does D-6's test that pins it. D-3 to D-5 went with the limiter.
+
 - **D-1 Scope: bound the process, tell the truth about the rest.** Ship the shared limiter so
   every consumer inside one process shares one window. Do not build a cross-process limiter; the
   deployment can still exceed the configured rate by the number of live processes, and the docs

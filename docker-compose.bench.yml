@@ -25,7 +25,7 @@ services:
       BENCH_OTEL: "${BENCH_OTEL:-1}"
       DATABASE_URL: "postgresql+asyncpg://root:root@tbc_postgresql_db:5432/upmovies"
       ADMIN_TOKEN: "bench-admin-token"
-      TMDB_API_KEY: "bench-tmdb-key"
+      TMDB_BASE_URL: "http://tmdb-proxy:8000/3"
       ANTHROPIC_API_KEY: "bench-anthropic-key"
       LOG_LEVEL: "INFO"
       # The in-flight cap, passed through only when set, so unset means the code's own default.

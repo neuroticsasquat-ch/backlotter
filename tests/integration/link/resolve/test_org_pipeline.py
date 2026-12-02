@@ -42,9 +42,6 @@ RESOLVE_MODEL = "deepseek-ai/DeepSeek-V4-Flash"
 def _client() -> TMDBClient:
     return TMDBClient(
         base_url=BASE,
-        api_key="test-key",
-        rate_calls=50,
-        rate_window=1,
         retry_max_attempts=1,
         retry_base_delay=0.001,
     )

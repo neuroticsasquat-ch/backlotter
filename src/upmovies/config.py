@@ -54,16 +54,11 @@ class Settings(BaseSettings):
     max_in_flight_requests: int = Field(default=30, ge=1, alias="MAX_IN_FLIGHT_REQUESTS")
     admin_token: str = Field(..., alias="ADMIN_TOKEN")
 
-    tmdb_api_key: str = Field(..., alias="TMDB_API_KEY")
-    tmdb_base_url: str = Field(default="https://api.themoviedb.org/3", alias="TMDB_BASE_URL")
-    # 10 a second, per process. TMDB retired its 40-per-10-seconds limit in 2019; what is left is
-    # a soft ceiling of about 40 a second per IP, and that IP is shared with tvbf, which paces
-    # itself at 20. Each `pipeline_run` is its own process with its own window (see the
-    # rate-limiter gotcha in AGENTS.md) and two of them can overlap — providers with the sweep,
-    # the sweep with daily — so two at 10 plus tvbf's 20 is the ceiling, not past it. A one-second
-    # window rather than 100 per 10 s, so an idle process cannot open with a 100-request burst.
-    tmdb_rate_limit_requests: int = Field(default=10, alias="TMDB_RATE_LIMIT_REQUESTS")
-    tmdb_rate_limit_window_seconds: int = Field(default=1, alias="TMDB_RATE_LIMIT_WINDOW_SECONDS")
+    # Where TMDB API calls go: tmdb-proxy, `http://tmdb-proxy:8000/3` on the `coolify` network
+    # in production. Required, with no default, because the proxy is the only route to TMDB that
+    # works: it holds the one TMDB credential and the one TMDB budget shared with tvbf, and this
+    # app holds neither (ops ADR-0012, NEU-2701). TMDB itself would answer every request 401.
+    tmdb_base_url: str = Field(..., min_length=1, alias="TMDB_BASE_URL")
     tmdb_retry_max_attempts: int = Field(default=5, alias="TMDB_RETRY_MAX_ATTEMPTS")
 
     # Where themoviedb.org sends the user back after they approve (or refuse) the import's
