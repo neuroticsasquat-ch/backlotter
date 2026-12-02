@@ -67,7 +67,7 @@ async def run_letterboxd_import(job_id: UUID, export: LetterboxdExport, settings
     Nothing awaits this task, so an exception that escaped it would be swallowed by the event
     loop and the job would poll `running` forever."""
     try:
-        async with TMDBClient.from_settings(settings) as client:
+        async with TMDBClient.from_settings(settings, priority="interactive") as client:
             await import_letterboxd(
                 session_factory=SessionLocal, client=client, job_id=job_id, export=export
             )

@@ -1,3 +1,4 @@
+import ast
 import json
 import time
 from datetime import UTC, date, datetime
@@ -589,6 +590,77 @@ def test_production_call_sites_build_clients_through_from_settings():
         "build TMDB clients with `TMDBClient.from_settings(settings)` so they share the "
         f"process-wide rate limiter: {', '.join(offenders)}"
     )
+
+
+# --- tmdb-proxy caller and lane headers (NEU-2698) ---------------------------------------------
+
+
+def _proxy_settings() -> Settings:
+    return Settings(TMDB_BASE_URL=BASE_URL)  # type: ignore[call-arg]
+
+
+@respx.mock
+async def test_a_default_client_names_backlotter_and_sends_no_priority():
+    """The default lane is `bulk`, which tmdb-proxy assumes when the header is absent."""
+    route = respx.get(f"{BASE_URL}/movie/1").mock(
+        return_value=httpx.Response(200, json=make_details(tmdb_id=1))
+    )
+    async with TMDBClient.from_settings(_proxy_settings()) as client:
+        await client.movie_details(1)
+
+    headers = route.calls.last.request.headers
+    assert headers["X-TMDB-Client"] == "backlotter"
+    assert "X-TMDB-Priority" not in headers
+
+
+@respx.mock
+async def test_an_interactive_client_asks_for_the_interactive_lane():
+    route = respx.post(f"{BASE_URL}/authentication/session/new").mock(
+        return_value=httpx.Response(200, json={"success": True, "session_id": "sess-1"})
+    )
+    async with TMDBClient.from_settings(_proxy_settings(), priority="interactive") as client:
+        await client.create_session("tok-abc")
+
+    headers = route.calls.last.request.headers
+    assert headers["X-TMDB-Client"] == "backlotter"
+    assert headers["X-TMDB-Priority"] == "interactive"
+
+
+_INTERACTIVE_FLOWS = [
+    ("src/upmovies/routers/imports_tmdb.py", "start_tmdb_import"),
+    ("src/upmovies/routers/imports_tmdb.py", "tmdb_import_callback"),
+    ("src/upmovies/ingest/imports/tmdb_account.py", "run_tmdb_import"),
+    ("src/upmovies/ingest/imports/runner.py", "run_letterboxd_import"),
+]
+
+
+@pytest.mark.parametrize(("module", "function"), _INTERACTIVE_FLOWS)
+def test_the_flows_a_person_waits_on_build_interactive_clients(module: str, function: str):
+    """A flow left on the default lane still works, so only a structural check notices it
+    queueing behind a sweep at tmdb-proxy (NEU-2698, ops spec decision 8)."""
+    root = Path(__file__).resolve().parents[4]
+    tree = ast.parse((root / module).read_text())
+    [func] = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and node.name == function
+    ]
+    builds = [
+        node
+        for node in ast.walk(func)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "from_settings"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "TMDBClient"
+    ]
+    assert builds, f"{module}:{function} no longer builds a TMDB client"
+    for call in builds:
+        priority = next((k.value for k in call.keywords if k.arg == "priority"), None)
+        assert isinstance(priority, ast.Constant) and priority.value == "interactive", (
+            f"{module}:{call.lineno} builds a bulk TMDB client in a flow a person waits on; "
+            'pass `priority="interactive"`'
+        )
 
 
 # --- v3 user authorization (D-16) ------------------------------------------------------------

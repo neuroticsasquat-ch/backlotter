@@ -81,7 +81,7 @@ async def start_tmdb_import(
     # user's start clears.
     await tmdb_auth_repo.prune_expired(db)
 
-    async with TMDBClient.from_settings(settings) as client:
+    async with TMDBClient.from_settings(settings, priority="interactive") as client:
         request_token = await client.create_request_token()
     await tmdb_auth_repo.create(db, request_token=request_token, user_id=user.id)
     await db.commit()
@@ -150,7 +150,7 @@ async def tmdb_import_callback(
             status_code=status.HTTP_400_BAD_REQUEST, detail="tmdb_token_not_approved"
         )
 
-    async with TMDBClient.from_settings(settings) as client:
+    async with TMDBClient.from_settings(settings, priority="interactive") as client:
         try:
             session_id = await client.create_session(body.request_token)
         except TMDBAuthRejected:

@@ -4,7 +4,7 @@ Self-contained (no DB); callers parse nothing — methods return typed DTOs."""
 import asyncio
 import time
 from collections import deque
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -123,9 +123,27 @@ def reset_shared_limiters() -> None:
     _SHARED_LIMITERS.clear()
 
 
+TMDBPriority = Literal["interactive", "bulk"]
+"""The tmdb-proxy lane a client's requests queue in (ops `ops-tmdb-proxy-project-spec.md`,
+decision 8). `interactive` is for a call a person is waiting on; everything else is `bulk`."""
+
+TMDB_CLIENT_NAME = "backlotter"
+"""This app's caller name at tmdb-proxy, sent as `X-TMDB-Client` on every request. The proxy
+answers 400 to a request without it, so it is sent even when `TMDB_BASE_URL` points straight at
+TMDB, which ignores it."""
+
+
 class TMDBClient:
     """Async context manager over httpx. The v3 API key is sent as the `api_key`
     query param on every request via the client's default params.
+
+    Every request also carries `X-TMDB-Client: backlotter`, and `X-TMDB-Priority: interactive`
+    when the client was built with that priority. The lane is chosen when the client is built,
+    not per method, so a flow a person waits on builds its own interactive client and code
+    shared with bulk work uses whichever client it is handed (NEU-2698). Without the header the
+    proxy queues the request as `bulk`. `tests/unit/ingest/tmdb/test_client.py` pins the four
+    interactive flows it lists to an interactive client; a new flow a person waits on joins
+    that list.
 
     **Build production clients with `TMDBClient.from_settings(settings)`**, which hands them
     the process-wide limiter so every concurrent consumer shares one TMDB budget. The raw
@@ -146,20 +164,30 @@ class TMDBClient:
         timeout: float = 30.0,
         *,
         limiter: RateLimiter | None = None,
+        priority: TMDBPriority = "bulk",
     ):
         self._base_url = base_url.rstrip("/")
         self._limiter = limiter or RateLimiter(rate_calls, rate_window)
         self._retry_max = retry_max_attempts
         self._retry_base = retry_base_delay
-        self._client = httpx.AsyncClient(timeout=timeout, params={"api_key": api_key})
+        headers = {"X-TMDB-Client": TMDB_CLIENT_NAME}
+        if priority == "interactive":
+            headers["X-TMDB-Priority"] = "interactive"
+        self._client = httpx.AsyncClient(
+            timeout=timeout, params={"api_key": api_key}, headers=headers
+        )
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "TMDBClient":
+    def from_settings(cls, settings: Settings, *, priority: TMDBPriority = "bulk") -> "TMDBClient":
         """Build a client sharing this process's TMDB window.
 
         Sharing is defined as *clients built from the app settings share* — the actual intent —
         rather than *clients whose numbers happen to match*, which would make test isolation
         rest on no two suites picking the same limits.
+
+        `priority="interactive"` is for the flows a person waits on: the TMDB approve start and
+        callback, the TMDB watchlist import task and the Letterboxd import. Both lanes share the
+        one local window; the lane only matters at tmdb-proxy.
         """
         return cls(
             base_url=settings.tmdb_base_url,
@@ -171,6 +199,7 @@ class TMDBClient:
                 settings.tmdb_rate_limit_requests,
                 settings.tmdb_rate_limit_window_seconds,
             ),
+            priority=priority,
         )
 
     async def __aenter__(self) -> "TMDBClient":

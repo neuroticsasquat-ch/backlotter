@@ -86,7 +86,7 @@ async def run_tmdb_import(
     about whether the import worked, and inside the `except` it would say the opposite:
     `import_job_repo.finalize` is unconditional, so one failed `aclose` would rewrite a
     finished job as `failed`."""
-    client = TMDBClient.from_settings(settings)
+    client = TMDBClient.from_settings(settings, priority="interactive")
     try:
         try:
             await import_tmdb_account(
