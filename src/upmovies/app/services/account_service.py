@@ -17,7 +17,7 @@ from upmovies.app.models import Invite, User
 from upmovies.app.onboarding import is_onboarded
 from upmovies.app.passwords import hash_password, verify_password
 from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
-from upmovies.app.services import email_change_service, invite_service
+from upmovies.app.services import email_change_service, invite_service, waitlist_service
 from upmovies.app.tokens import new_csrf_token, new_session_id
 from upmovies.config import Settings
 from upmovies.mail import (
@@ -75,6 +75,8 @@ async def signup(
 
     if invite is not None:
         await invite_service.consume(db, invite=invite, user_id=user.id, now=datetime.now(UTC))
+    # A bare waitlist entry for this address becomes the account's (WL-10), in this commit.
+    await waitlist_service.adopt_on_signup(db, user_id=user.id, email=user.email)
 
     sess_id, csrf = await _open_session(
         db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip

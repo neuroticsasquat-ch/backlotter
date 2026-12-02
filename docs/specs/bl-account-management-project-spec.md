@@ -84,7 +84,7 @@ Giving `DELETE /me` a button also forced a decision about what deletion is. It b
 | iCal feed | `GET /calendar/{token}.ics` in `routers/public.py` | Every way of not having a feed answers 404 |
 | Scheduled tasks | `python -m upmovies.pipeline_run <mode>`, one Coolify slot and one `HEALTHCHECK_*_URL` deadman per mode | `_run_tracked_stage` opens an `ingest.run` row; `ingest.run.kind` is check-constrained |
 | Transactional mail | `mail/templates/<name>/{subject.txt,body.txt,body.html}`; `reset_service.send` is the model | A failed send is logged and never fails the request |
-| Rate limiting | `Depends(rate_limit("<bucket>"))`, settings `RATE_LIMIT_<BUCKET>` | Buckets today: signup, login, auth_request, import, public, ics, digest_unsubscribe |
+| Rate limiting | `Depends(rate_limit("<bucket>"))`, settings `RATE_LIMIT_<BUCKET>` | Buckets today: signup, login, auth_request, import, public, ics, digest_unsubscribe, export, waitlist |
 | Confirm dialog | `frontend/src/components/ui/confirm-dialog.tsx` | Use it; do not add a dialog library |
 | `ApiError` | `frontend/src/api/client.ts` | Carries `status` and the parsed `body` |
 

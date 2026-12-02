@@ -596,6 +596,9 @@ class Settings(BaseSettings):
     # guard against strangers: it bounds how often one caller can make the API assemble every
     # row an account owns. Three at once, then one every five minutes (`0.2` a minute).
     rate_limit_export: str = Field(default="3/0.2", alias="RATE_LIMIT_EXPORT")
+    # The visitor waitlist join (WL-9). The same as `signup` and for the same reason: it is
+    # an anonymous write behind a bot check, and nobody joins a waitlist more than once.
+    rate_limit_waitlist: str = Field(default="5/0.083", alias="RATE_LIMIT_WAITLIST")
     # The secret the SSR Worker signs its API calls with (`X-Backlotter-Origin`), which is what
     # lets it name the visitor it is rendering for instead of being metered as one caller.
     # `None` by default — and an unset secret means the header is ignored entirely, never that
@@ -626,12 +629,11 @@ class Settings(BaseSettings):
     signup_open: bool = Field(default=True, alias="SIGNUP_OPEN")
     # Whether a visitor without an invite may join the waitlist (WL-16). Independent of
     # `SIGNUP_OPEN`: signup can reopen while the waitlist stays, and billing can close the
-    # waitlist while signup is still invite-only. Once the waitlist ships (M2), False means both
-    # join routes refuse (`403 waitlist_closed`) and no join control renders; existing entries,
-    # their removal and the admin page are untouched. True by default because open is the
-    # state every deployment runs in until billing ships, so nothing has to be set by hand in
-    # Coolify. Until M2 only `GET /auth/signup-policy` reads it, shipped early so that
-    # response never changes shape.
+    # waitlist while signup is still invite-only. False means the join routes refuse
+    # (`403 waitlist_closed`; `POST /waitlist` today, `PUT /me/waitlist` from M3) and no join
+    # control renders; existing entries, their removal and the admin page are untouched. True
+    # by default because open is the state every deployment runs in until billing ships, so
+    # nothing has to be set by hand in Coolify. `GET /auth/signup-policy` reports it.
     waitlist_open: bool = Field(default=True, alias="WAITLIST_OPEN")
 
     # Transactional mail (D-30, M1). `noop` by default, and the default is the interesting
