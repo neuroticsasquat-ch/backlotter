@@ -424,8 +424,9 @@ class ImportConfirmIn(BaseModel):
 class TMDBCallbackIn(BaseModel):
     """What the frontend forwards after themoviedb.org sends the user back (D-16).
 
-    TMDB appends `request_token` and `approved` to `TMDB_REDIRECT_URL`; the page reads both and
-    posts them here. `approved` is carried rather than assumed because TMDB sends the user back
+    TMDB appends `request_token` and `approved` to the page's return address (IO-5, built from
+    `PUBLIC_BASE_URL` in `routers/imports_tmdb.py`); the page reads both and posts them here.
+    `approved` is carried rather than assumed because TMDB sends the user back
     either way, and a refusal must not be answered by trying to exchange the token."""
 
     request_token: str = Field(min_length=1, max_length=256)
