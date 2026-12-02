@@ -1067,3 +1067,87 @@ async def test_the_split_fails_on_a_mixed_reading_its_summary_never_said(
             await _alembic(removal_split_db_url, "upgrade", "head")
     finally:
         await engine.dispose()
+
+
+# --- the feed table and its seed (NEU-2683) -------------------------------------------------
+
+_BEFORE_FEED_TABLE = "997179c05a76"
+"""The revision immediately before `3a35e741e2ad`, which creates `news.feed`, seeds today's 8
+trade feeds, adds `news.story.feed_id` and backfills it by name (ADR-0032, AF-1 to AF-3)."""
+
+
+@pytest.fixture
+async def feed_table_db_url() -> AsyncIterator[str]:
+    """A scratch database stopped one revision short of the feed table, on the
+    `unsubscribe_token_db_url` pattern: the thing under test is the transition."""
+    test_url = make_url(os.environ["TEST_DATABASE_URL"])
+    scratch_url = test_url.set(database=f"{test_url.database}_feed_table")
+    scratch_db = scratch_url.database
+    admin = create_async_engine(test_url).execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        async with admin.connect() as conn:
+            await conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
+            await conn.execute(text(f'CREATE DATABASE "{scratch_db}"'))
+        url = scratch_url.render_as_string(hide_password=False)
+        try:
+            await _alembic(url, "upgrade", _BEFORE_FEED_TABLE)
+            yield url
+        finally:
+            async with admin.connect() as conn:
+                await conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
+    finally:
+        await admin.dispose()
+
+
+async def test_the_feed_migration_seeds_the_trade_feeds_and_points_stories_at_them(
+    feed_table_db_url: str,
+):
+    """The 8 feeds `news/feeds.py` held become rows; a feed whose domain an admin blocked in
+    the source-quality gate arrives disabled, so removing the gate cannot un-block it; and an
+    existing story finds its feed by name. A story no feed name claims keeps a null `feed_id`."""
+    engine = create_async_engine(feed_table_db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("""
+                INSERT INTO news.source_domain (domain, admin_override)
+                VALUES ('screenrant.com', 'block'), ('variety.com', 'trust')
+                """)
+            )
+            await conn.execute(
+                text("""
+                INSERT INTO news.story (source, url, title) VALUES
+                  ('Deadline', 'https://deadline.com/2026/11/a', 'A'),
+                  ('Collider', 'https://collider.com/b', 'B')
+                """)
+            )
+
+        await _alembic(feed_table_db_url, "upgrade", "head")
+
+        async with engine.connect() as conn:
+            feeds = {
+                row.name: (row.url, row.enabled)
+                for row in await conn.execute(text("SELECT name, url, enabled FROM news.feed"))
+            }
+            stories = {
+                row.source: row.name
+                for row in await conn.execute(
+                    text("""
+                    SELECT s.source, f.name
+                    FROM news.story s LEFT JOIN news.feed f ON f.id = s.feed_id
+                    """)
+                )
+            }
+        assert feeds == {
+            "Deadline": ("https://deadline.com/v/film/feed/", True),
+            "Variety": ("https://variety.com/v/film/feed/", True),
+            "The Hollywood Reporter": ("https://www.hollywoodreporter.com/c/movies/feed/", True),
+            "ScreenRant": ("https://screenrant.com/feed/", False),
+            "IndieWire": ("https://www.indiewire.com/c/news/feed/", True),
+            "Filmmaker Magazine": ("https://filmmakermagazine.com/feed/", True),
+            "The Wrap": ("https://www.thewrap.com/creative-content/movies/feed/", True),
+            "Screen Daily": ("https://www.screendaily.com/45187.rss", True),
+        }
+        assert stories == {"Deadline": "Deadline", "Collider": None}
+    finally:
+        await engine.dispose()

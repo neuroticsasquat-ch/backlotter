@@ -420,7 +420,7 @@ Single-container FastAPI service. Python 3.13, SQLAlchemy 2 (async) + asyncpg, A
 
 - `app/` — auth/accounts (models, repos, services, routers)
 - `catalog/` — Film/TMDB spine (models, TMDB client, upsert, seed grades)
-- `news/` — Story ingestion, feeds (static `FEED_SOURCES`), fetcher
+- `news/` — Story ingestion, feeds (`news.feed` rows an admin manages), fetcher
 - `ingest/` — run tracking (`IngestRun`), TMDB ingest, sweep
 - `public/` — API surfaces: feed (flat + grouped), film detail, calendar, sitemap
 - `routers/` — FastAPI routers (public, admin, auth, etc.)

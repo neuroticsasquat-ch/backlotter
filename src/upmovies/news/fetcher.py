@@ -1,7 +1,8 @@
-"""Feed fetcher: pull each configured feed, parse RSS/Atom, normalize entries, and land
-them in `news.story` deduped by `url`. Per-feed error isolation — one bad feed never
-fails the whole run. Wires into the ingest_run tracker (kind `feeds`), mirroring the
-TMDB ingestion service so the orchestration layer can drive both pipelines uniformly.
+"""Feed fetcher: pull each enabled `news.feed` row, parse RSS/Atom, normalize entries, and
+land them in `news.story` deduped by `url`. Per-feed error isolation — one bad feed never
+fails the whole run; each feed's outcome lands on its own row (ADR-0032, AF-4). Wires into
+the ingest_run tracker (kind `feeds`), mirroring the TMDB ingestion service so the
+orchestration layer can drive both pipelines uniformly.
 
 ToS-clean: feeds only, no article-body scraping. `film_id` stays null — entity linking
 is a later project."""
@@ -12,17 +13,17 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import struct_time
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import feedparser
 import httpx
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.ingest.runs import finalize_run, record_progress
-from upmovies.news.feeds import FEED_SOURCES, FeedSource
-from upmovies.news.models import Story
+from upmovies.news.models import Feed, Story
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +38,21 @@ _RAW_KEYS = ("title", "link", "summary", "published", "updated", "id", "author",
 _USER_AGENT = (
     "UpcomingMoviesBot/1.0 (+https://github.com/neuroticsasquat-ch/upcoming-movies-backend)"
 )
+
+
+# `news.feed.last_fetch_error` holds the exception type and message, cut to this length (AF-4).
+_FETCH_ERROR_MAX_CHARS = 500
+
+NO_ENABLED_FEEDS_ERROR = "no enabled feeds"
+
+
+class _FeedRow(NamedTuple):
+    """What the run needs of a feed row, read once at the start (AF-4) — plain values, so the
+    loop holds nothing tied to the session that loaded them."""
+
+    id: UUID
+    name: str
+    url: str
 
 
 @dataclass
@@ -95,9 +111,12 @@ def drop_stale(entries: Sequence[StoryEntry], *, cutoff: datetime) -> list[Story
     return [e for e in entries if e.published_at is None or e.published_at >= cutoff]
 
 
-async def upsert_stories(session: AsyncSession, entries: Sequence[StoryEntry]) -> int:
-    """Insert new stories, skipping any whose url already exists. Returns the count of
-    rows actually inserted. Caller owns the transaction."""
+async def upsert_stories(
+    session: AsyncSession, entries: Sequence[StoryEntry], *, feed_id: UUID
+) -> int:
+    """Insert new stories from one feed, skipping any whose url already exists. Each row
+    carries the feed's id beside its name (AF-2). Returns the count of rows actually
+    inserted. Caller owns the transaction."""
     # Collapse intra-feed url duplicates so a single INSERT can't violate the unique
     # index against itself; existing rows are handled by ON CONFLICT DO NOTHING.
     by_url: dict[str, StoryEntry] = {}
@@ -108,6 +127,7 @@ async def upsert_stories(session: AsyncSession, entries: Sequence[StoryEntry]) -
     values = [
         {
             "source": e.source,
+            "feed_id": feed_id,
             "url": e.url,
             "title": e.title,
             "published_at": e.published_at,
@@ -125,46 +145,90 @@ async def upsert_stories(session: AsyncSession, entries: Sequence[StoryEntry]) -
     return len(result.scalars().all())
 
 
+async def _enabled_feeds(session_factory: SessionFactory) -> list[_FeedRow]:
+    async with _owned_session(session_factory) as s:
+        rows = await s.execute(
+            select(Feed.id, Feed.name, Feed.url).where(Feed.enabled).order_by(Feed.name)
+        )
+        return [_FeedRow(*row) for row in rows.all()]
+
+
+async def _record_feed_health(
+    session: AsyncSession, feed_id: UUID, *, error: Exception | None
+) -> None:
+    """Write one feed's last-fetch columns (AF-4). `last_succeeded_at` moves only on
+    success. Caller owns the transaction — the run commits this with the feed's stories."""
+    now = datetime.now(UTC)
+    values: dict[str, object]
+    if error is None:
+        values = {
+            "last_fetched_at": now,
+            "last_fetch_status": "ok",
+            "last_succeeded_at": now,
+            "last_fetch_error": None,
+        }
+    else:
+        values = {
+            "last_fetched_at": now,
+            "last_fetch_status": "failed",
+            "last_fetch_error": f"{type(error).__name__}: {error}"[:_FETCH_ERROR_MAX_CHARS],
+        }
+    await session.execute(update(Feed).where(Feed.id == feed_id).values(**values))
+
+
 async def run_feeds_ingest(
     *,
     session_factory: SessionFactory,
     run_id: UUID,
     recency_days: int,
-    sources: Sequence[FeedSource] = FEED_SOURCES,
     timeout: float = 30.0,
 ) -> FeedsIngestResult:
+    """Fetch every enabled feed once. The list is read at the start, ordered by name, so a
+    feed disabled mid-run is still fetched by this run (AF-4). No enabled feed at all is a
+    misconfiguration, not a quiet day: the run finalizes `failed` (AF-5). A run where every
+    feed fails still finalizes `succeeded` (AF-12) — the feed rows are where that shows."""
     cutoff = datetime.now(UTC) - timedelta(days=recency_days)
     feeds_processed = 0
     feeds_failed = 0
     stories_inserted = 0
 
-    async def _ingest_entries(source: FeedSource, content: bytes) -> int:
-        entries = drop_stale(parse_feed(source.name, content), cutoff=cutoff)
+    feeds = await _enabled_feeds(session_factory)
+    if not feeds:
+        log.error("feeds run has no enabled feed")
         async with _owned_session(session_factory) as s:
-            inserted = await upsert_stories(s, entries)
+            await finalize_run(s, run_id, status="failed", error=NO_ENABLED_FEEDS_ERROR)
+            await s.commit()
+        return FeedsIngestResult(0, 0, 0)
+
+    async def _ingest_entries(feed: _FeedRow, content: bytes) -> int:
+        entries = drop_stale(parse_feed(feed.name, content), cutoff=cutoff)
+        async with _owned_session(session_factory) as s:
+            inserted = await upsert_stories(s, entries, feed_id=feed.id)
             await record_progress(s, run_id, processed_delta=inserted)
+            await _record_feed_health(s, feed.id, error=None)
             await s.commit()
         return inserted
 
-    async def _record_failure() -> None:
+    async def _record_failure(feed: _FeedRow, error: Exception) -> None:
         async with _owned_session(session_factory) as s:
             await record_progress(s, run_id, failed_delta=1)
+            await _record_feed_health(s, feed.id, error=error)
             await s.commit()
 
     async with httpx.AsyncClient(
         timeout=timeout, follow_redirects=True, headers={"User-Agent": _USER_AGENT}
     ) as client:
         # Per-feed isolation: one bad feed never aborts the run.
-        for source in sources:
+        for feed in feeds:
             try:
-                resp = await client.get(source.url)
+                resp = await client.get(feed.url)
                 resp.raise_for_status()
-                stories_inserted += await _ingest_entries(source, resp.content)
+                stories_inserted += await _ingest_entries(feed, resp.content)
                 feeds_processed += 1
-            except Exception:
-                log.exception("feed ingest failed for %s (%s)", source.name, source.url)
+            except Exception as e:
+                log.exception("feed ingest failed for %s (%s)", feed.name, feed.url)
                 feeds_failed += 1
-                await _record_failure()
+                await _record_failure(feed, e)
 
     detail = (
         f"{feeds_processed} feeds ok, {feeds_failed} failed, {stories_inserted} stories inserted"

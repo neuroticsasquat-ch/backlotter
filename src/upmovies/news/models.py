@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -19,6 +20,46 @@ from sqlalchemy.orm import Mapped, mapped_column
 from upmovies.db import Base
 
 
+class Feed(Base):
+    """A trade feed an admin manages (ADR-0032, AF-1). Every enabled row is fetched on every
+    feeds pass; `name` is the label readers see, copied onto each story as `story.source`.
+
+    The `last_*` columns record the feeds run's most recent fetch (AF-4), scheduled or started
+    from the admin trigger, in the same commit as the feed's stories; the save-time URL check
+    writes none of them. `last_succeeded_at` moves only on
+    `ok`, so a feed that has been failing for a week still shows when it last worked."""
+
+    __tablename__ = "feed"
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_feed_name"),
+        UniqueConstraint("url", name="uq_feed_url"),
+        CheckConstraint(
+            "last_fetch_status IN ('ok', 'failed')",
+            name="ck_feed_last_fetch_status",
+        ),
+        {"schema": "news"},
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    last_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_fetch_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_fetch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_succeeded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 class Story(Base):
     """Raw ingested news item. `film_id` is the entity-linking attach point that
     Entity-Linking & Clustering populates later (nullable until linked)."""
@@ -26,6 +67,7 @@ class Story(Base):
     __tablename__ = "story"
     __table_args__ = (
         Index("ix_story_film_id", "film_id"),
+        Index("ix_story_feed_id", "feed_id"),
         Index("ix_story_link_status", "link_status"),
         CheckConstraint(
             "link_status IN ('pending', 'linked', 'rejected')",
@@ -42,6 +84,12 @@ class Story(Base):
         PGUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
     source: Mapped[str] = mapped_column(Text, nullable=False)
+    # The feed the story came from (AF-2). `source` stays the display label; this is what ties
+    # the story to a row that can be renamed, counted or disabled. RESTRICT: a feed with stories
+    # is never deleted (AF-7). Nullable for stories no feed row claims.
+    feed_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("news.feed.id", ondelete="RESTRICT"), nullable=True
+    )
     outlet: Mapped[str | None] = mapped_column(Text, nullable=True)
     url: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)

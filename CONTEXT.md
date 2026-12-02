@@ -252,8 +252,10 @@ hard tier warns too).
 ### News sources
 
 **Trade feed**:
-A curated RSS/Atom source from an established entertainment outlet (e.g. Variety, Deadline),
-hard-coded in `news/feeds.py`. The canonical, always-on spine of news ingestion.
+A curated RSS/Atom source from an established entertainment outlet (e.g. Variety, Deadline):
+a `news.feed` row an admin manages on the Feeds page. Every enabled feed is fetched on every
+pass, and each story points at its feed (`story.feed_id`). The canonical, always-on spine of
+news ingestion.
 _Avoid_: source (too vague), publisher (that's the resolved outlet, see below).
 
 **Outlet**:
