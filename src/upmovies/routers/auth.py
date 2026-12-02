@@ -11,6 +11,7 @@ from upmovies.app.dto import (
     PasswordResetConsumeRequest,
     PasswordResetRequest,
     PendingDeletionOut,
+    SignupPolicyOut,
     SignupRequest,
     VerificationConsumeRequest,
     VerificationRequest,
@@ -46,6 +47,23 @@ from upmovies.deps import (
 from upmovies.mail import Mailer
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.get(
+    "/signup-policy",
+    response_model=SignupPolicyOut,
+    dependencies=[Depends(rate_limit("public"))],
+)
+async def signup_policy(settings: Settings = Depends(get_settings)) -> SignupPolicyOut:
+    """Whether signup needs an invite, and whether the waitlist takes new entries (WL-17).
+
+    Public, with no session and no database read: it reveals nothing a `POST /auth/signup`
+    would not, and it is what lets the frontend say so before the visitor fills in a form
+    rather than after."""
+    return SignupPolicyOut(
+        invite_required=not settings.signup_open,
+        waitlist_open=settings.waitlist_open,
+    )
 
 
 @router.post(

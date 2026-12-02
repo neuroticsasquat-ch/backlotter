@@ -228,7 +228,7 @@ async def test_the_public_routes_share_one_bucket(client, store, make_company, m
     settings = Settings(  # type: ignore[call-arg]
         RATE_LIMIT_ENABLED="true",
         RATE_LIMIT_PUBLIC_ENABLED="true",
-        RATE_LIMIT_PUBLIC="10/60",
+        RATE_LIMIT_PUBLIC="11/60",
     )
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_rate_limit_store] = lambda: store
@@ -243,8 +243,11 @@ async def test_the_public_routes_share_one_bucket(client, store, make_company, m
         assert (await client.get("/collections/search?q=dune")).status_code == 200
         assert (await client.get("/companies/174")).status_code == 200
         assert (await client.get("/collections/263")).status_code == 200
+        # The signup policy (WL-17) reads no database, but it is public and spends the same
+        # bucket as the pages that render it.
+        assert (await client.get("/auth/signup-policy")).status_code == 200
         # The sitemap is deliberately outside the bucket — crawlers, cached upstream — so it
-        # answers after the other ten have spent every token.
+        # answers after the other eleven have spent every token.
         assert (await client.get("/films/0-nothing")).status_code == 429
         assert (await client.get("/sitemap.xml")).status_code == 200
     finally:

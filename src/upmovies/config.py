@@ -624,6 +624,15 @@ class Settings(BaseSettings):
     # to answer is "the open door is being abused", and an admin who can still issue invites
     # can still let people in while it is shut.
     signup_open: bool = Field(default=True, alias="SIGNUP_OPEN")
+    # Whether a visitor without an invite may join the waitlist (WL-16). Independent of
+    # `SIGNUP_OPEN`: signup can reopen while the waitlist stays, and billing can close the
+    # waitlist while signup is still invite-only. Once the waitlist ships (M2), False means both
+    # join routes refuse (`403 waitlist_closed`) and no join control renders; existing entries,
+    # their removal and the admin page are untouched. True by default because open is the
+    # state every deployment runs in until billing ships, so nothing has to be set by hand in
+    # Coolify. Until M2 only `GET /auth/signup-policy` reads it, shipped early so that
+    # response never changes shape.
+    waitlist_open: bool = Field(default=True, alias="WAITLIST_OPEN")
 
     # Transactional mail (D-30, M1). `noop` by default, and the default is the interesting
     # part: every deploy that exists today has no Resend account, so defaulting to `resend`
