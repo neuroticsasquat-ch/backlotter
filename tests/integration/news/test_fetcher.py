@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 
 import httpx
@@ -412,24 +412,27 @@ async def test_per_film_title_filter_drops_off_topic_and_leaves_trades(session):
 
 
 async def test_film_titles_excludes_released_and_canceled(session):
+    # Relative to today, in UTC as `_film_titles` reads it: a fixed date expires. This one
+    # held 2026-12-01 and failed main's CI from midnight UTC on 2026-12-02.
+    today = datetime.now(UTC).date()
     session.add_all(
         [
             Film(
                 tmdb_id=101,
                 title="Active Future",
-                release_date=date(2026, 12, 1),
+                release_date=today + timedelta(days=30),
                 status="Post Production",
             ),
             Film(
                 tmdb_id=102,
                 title="Released Past",
-                release_date=date(2026, 1, 1),
+                release_date=today - timedelta(days=330),
                 status="Released",
             ),
             Film(
                 tmdb_id=103,
                 title="Canceled Later",
-                release_date=date(2027, 1, 1),
+                release_date=today + timedelta(days=60),
                 status="Canceled",
             ),
         ]
