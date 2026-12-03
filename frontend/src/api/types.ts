@@ -61,6 +61,24 @@ export interface WaitlistMembership {
   joined_at: string | null;
 }
 
+/** One entry as `GET /admin/waitlist` returns it (WL-20). `email` is the bare entry's address
+ *  or the holding account's current one; `user_id` is null for a bare entry.
+ *  `outstanding_invite_code` is the newest unconsumed invite hinted to that address, so the page
+ *  offers Copy for it rather than minting a second (WL-21). */
+export interface WaitlistEntry {
+  id: string;
+  email: string;
+  user_id: string | null;
+  joined_at: string;
+  outstanding_invite_code: string | null;
+}
+
+/** One page of `GET /admin/waitlist`, newest first; `total` counts the whole list. */
+export interface WaitlistEntryPage {
+  total: number;
+  items: WaitlistEntry[];
+}
+
 /** One live session of the caller's account, mirroring the backend `SessionOut` (AM-6). `id` is
  *  the session's public handle (AM-5), never its cookie. `user_agent` is the raw header, named
  *  by `lib/user-agent.ts` (AM-8); `ip` is where the session signed in, not where it is now. */
