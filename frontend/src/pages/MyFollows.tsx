@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { useFollows, useToggleFollow } from "@/api/me";
 import type { Follow, FollowEntityType } from "@/api/types";
 import { FollowEntitySearch } from "@/components/follow/FollowEntitySearch";
+import { SuggestedPeople } from "@/components/follow/SuggestedPeople";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -365,6 +366,9 @@ export function MyFollows() {
           )}
         </>
       )}
+
+      {/* Below the list and whatever state it is in, empty included (IO-16). */}
+      <SuggestedPeople />
     </div>
   );
 }

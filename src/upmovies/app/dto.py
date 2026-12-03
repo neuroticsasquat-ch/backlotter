@@ -20,6 +20,12 @@ from upmovies.catalog.headline_release import HeadlineRelease, HeadlineReleaseKi
 # two cannot drift: a rename that admitted a newline would reopen exactly what signup closed.
 DisplayName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
+# A solved Turnstile challenge, as a request body carries it (NEU-1343, D-18). 2048 is the
+# ceiling Cloudflare documents for the response value; the bound is here so a megabyte of body is
+# refused before it reaches an outbound call. One type for every route that takes one — signup
+# and the waitlist join (WL-9) — so the two are validated alike.
+TurnstileToken = Annotated[str, Field(min_length=1, max_length=2048)]
+
 
 class SignupRequest(BaseModel):
     email: EmailStr
@@ -28,9 +34,8 @@ class SignupRequest(BaseModel):
     # The solved Turnstile challenge, verified server-side before anything is written
     # (NEU-1343, D-18). Required, and required whatever `SIGNUP_OPEN` says: the invite code
     # was never a bot check — it was a *scarcity* check, and it stopped being either the
-    # moment signup opened. 2048 is the ceiling Cloudflare documents for the response value;
-    # the bound is here so a megabyte of body is refused before it reaches an outbound call.
-    turnstile_token: str = Field(min_length=1, max_length=2048)
+    # moment signup opened.
+    turnstile_token: TurnstileToken
     # Optional since NEU-1343: an invite is the admin comp path, not the gate. Supplied, it
     # is still validated and consumed exactly as before — a code that is unknown, spent or
     # issued to another address fails the signup rather than being ignored, because someone
@@ -38,6 +43,52 @@ class SignupRequest(BaseModel):
     # account instead would hide a mistake worth seeing. Required again when `SIGNUP_OPEN`
     # is off, which is that setting's whole job.
     invite_code: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class WaitlistJoinRequest(BaseModel):
+    """`POST /waitlist`'s body (WL-9): an address and a solved challenge, nothing else (WL-4)."""
+
+    email: EmailStr
+    turnstile_token: TurnstileToken
+
+
+class WaitlistMembershipOut(BaseModel):
+    """`/me/waitlist`'s answer (WL-12): when the account joined the waitlist, or null if it is
+    not on it."""
+
+    joined_at: datetime | None
+
+
+class WaitlistEntryOut(BaseModel):
+    """One waitlist entry as the admin page sees it (WL-20).
+
+    `email` is the bare entry's address, or the holding account's current one: a held entry
+    stores none of its own (WL-7). `user_id` is null for a bare entry. `outstanding_invite_code`
+    is the newest unconsumed invite hinted to that address, else null, so the page shows Copy
+    for an invite already minted rather than minting a second (WL-21)."""
+
+    id: UUID
+    email: str
+    user_id: UUID | None
+    joined_at: datetime
+    outstanding_invite_code: str | None
+
+
+class WaitlistEntryPage(BaseModel):
+    """A page of the waitlist plus the number of entries in it, so the page can say how many
+    people are waiting and whether there is more to show (WL-20)."""
+
+    total: int
+    items: list[WaitlistEntryOut]
+
+
+class SignupPolicyOut(BaseModel):
+    """`GET /auth/signup-policy`'s answer (WL-17): what the signup page has to know before it
+    renders, read from the two switches in `config.py` rather than learned from a refused
+    `POST /auth/signup`."""
+
+    invite_required: bool
+    waitlist_open: bool
 
 
 class LoginRequest(BaseModel):
@@ -151,6 +202,9 @@ class UserOut(BaseModel):
     # carries it, so a grant made while the user is signed in takes effect on their next
     # `GET /me` rather than needing a sign-out.
     entitled: bool
+    # Derived from `onboarded_at` on the same terms (IO-7): sign-in lands on `/welcome` only
+    # while the account is entitled and not onboarded (IO-10), a yes/no question.
+    onboarded: bool
     created_at: datetime
 
 
@@ -424,8 +478,9 @@ class ImportConfirmIn(BaseModel):
 class TMDBCallbackIn(BaseModel):
     """What the frontend forwards after themoviedb.org sends the user back (D-16).
 
-    TMDB appends `request_token` and `approved` to `TMDB_REDIRECT_URL`; the page reads both and
-    posts them here. `approved` is carried rather than assumed because TMDB sends the user back
+    TMDB appends `request_token` and `approved` to the page's return address (IO-5, built from
+    `PUBLIC_BASE_URL` in `routers/imports_tmdb.py`); the page reads both and posts them here.
+    `approved` is carried rather than assumed because TMDB sends the user back
     either way, and a refusal must not be answered by trying to exchange the token."""
 
     request_token: str = Field(min_length=1, max_length=256)

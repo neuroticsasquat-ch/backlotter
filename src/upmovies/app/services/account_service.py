@@ -14,9 +14,10 @@ from upmovies.app.errors import (
     InvalidInvite,
 )
 from upmovies.app.models import Invite, User
+from upmovies.app.onboarding import is_onboarded
 from upmovies.app.passwords import hash_password, verify_password
 from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
-from upmovies.app.services import email_change_service, invite_service
+from upmovies.app.services import email_change_service, invite_service, waitlist_service
 from upmovies.app.tokens import new_csrf_token, new_session_id
 from upmovies.config import Settings
 from upmovies.mail import (
@@ -74,6 +75,8 @@ async def signup(
 
     if invite is not None:
         await invite_service.consume(db, invite=invite, user_id=user.id, now=datetime.now(UTC))
+    # A bare waitlist entry for this address becomes the account's (WL-10), in this commit.
+    await waitlist_service.adopt_on_signup(db, user_id=user.id, email=user.email)
 
     sess_id, csrf = await _open_session(
         db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
@@ -264,6 +267,20 @@ async def change_display_name(
     await user_repo.update_display_name(db, user, display_name)
     await db.commit()
     await db.refresh(user)
+    return user
+
+
+async def complete_onboarding(db: AsyncSession, *, user: User) -> User:
+    """Mark the account as having reached the last onboarding step (IO-8). Returns the user.
+
+    Only the first call writes: an account already marked keeps the date it was first marked
+    on, so a second visit to the last step, or a retried request, changes nothing.
+
+    Does not check entitlement: the route's `require_entitled()` gate does (IO-8)."""
+    if not is_onboarded(user):
+        await user_repo.mark_onboarded(db, user.id, datetime.now(UTC))
+        await db.commit()
+        await db.refresh(user)
     return user
 
 

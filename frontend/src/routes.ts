@@ -26,6 +26,8 @@ export default [
   layout("routes/spa-layout.tsx", [
     route("login", "pages/Login.tsx"),
     route("signup", "pages/Signup.tsx"),
+    // Anonymous like `signup`, and where the waitlist's remove link lands (WL-13, WL-19).
+    route("waitlist", "pages/Waitlist.tsx"),
     route("forgot", "pages/Forgot.tsx"),
     route("reset", "pages/Reset.tsx"),
     route("verify", "pages/Verify.tsx"),
@@ -47,7 +49,12 @@ export default [
       // The account pages sit behind entitlement as well as sign-in (D-41). The gate renders
       // the locked panel instead of redirecting, so an ungranted account is told what it is
       // missing rather than bounced.
-      layout("components/follow/RequireEntitled.tsx", [route("me/follows", "pages/MyFollows.tsx")]),
+      layout("components/follow/RequireEntitled.tsx", [
+        route("me/follows", "pages/MyFollows.tsx"),
+        // Imports have their own page, so a subscriber need not replay onboarding to bring a
+        // watchlist in (IO-1). It is also where a TMDB approval started here returns (IO-4).
+        route("me/import", "pages/ImportWatchlist.tsx"),
+      ]),
       layout("components/RequireAdmin.tsx", [
         layout("components/layout/AdminLayout.tsx", [
           route("admin/ingest", "pages/AdminIngest.tsx"),
@@ -55,6 +62,7 @@ export default [
           route("admin/users", "pages/AdminUsers.tsx"),
           route("admin/resolution", "pages/AdminResolution.tsx"),
           route("admin/invites", "pages/AdminInvites.tsx"),
+          route("admin/waitlist", "pages/AdminWaitlist.tsx"),
           route("admin/digest", "pages/AdminDigest.tsx"),
         ]),
       ]),

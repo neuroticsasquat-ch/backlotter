@@ -2,6 +2,7 @@ import { Link, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "@/components/AuthContext";
 import { AccountMenu } from "@/components/layout/AccountMenu";
+import { useSignupPolicy } from "@/api/signup-policy";
 
 // Module-level QueryClient for the public account island; persists across navigations
 // within the public layout.
@@ -59,18 +60,11 @@ export function AccountArea({ variant = "menu" }: { variant?: "menu" | "inline" 
       {/* Hidden rather than rendered dead for an account without access (D-41): the follow
           buttons on a film page are the surface that argues for the subscription, and they do
           it in context. A nav entry that only ever leads to a locked panel would not. */}
+      {/* No way back into `/welcome` here (IO-13): imports start from Settings. */}
       {user.entitled && (
-        <>
-          <Link to="/me/follows" className={itemClass}>
-            Follows
-          </Link>
-          {/* The way back into onboarding (D-17). Beside the list it fills rather than
-              buried somewhere else, and gated on `entitled` with it: for an account without a
-              grant it would only ever reach the locked panel. */}
-          <Link to="/welcome" className={itemClass}>
-            Redo onboarding
-          </Link>
-        </>
+        <Link to="/me/follows" className={itemClass}>
+          Follows
+        </Link>
       )}
       {/* Not gated: the address and password on that page belong to every signed-in
           account, and it is the one place an account without a grant can change them. */}
@@ -90,14 +84,25 @@ export function AccountArea({ variant = "menu" }: { variant?: "menu" | "inline" 
 }
 
 /** The hamburger's logged-out rows: `next` so signing in returns the reader to the page
- *  they were on, matching `SignInToggle` on the follow buttons. */
+ *  they were on, matching `SignInToggle` on the follow buttons.
+ *
+ *  "Join the waitlist" only once the policy is known to have the waitlist open (WL-19). These
+ *  rows are in the server render, inside the closed `<details>`, but the policy query never
+ *  runs there and the first client paint has a cold cache, so both renders leave the row out
+ *  and it appears only after hydration. */
 function AnonymousMenuRows({ itemClass }: { itemClass: string }) {
   const { pathname, search } = useLocation();
+  const waitlistOpen = useSignupPolicy().data?.waitlist_open === true;
   return (
     <div className="mt-1 flex flex-col border-t border-border pt-1">
       <Link to={`/login?next=${encodeURIComponent(pathname + search)}`} className={itemClass}>
         Log in
       </Link>
+      {waitlistOpen && (
+        <Link to="/waitlist" className={itemClass}>
+          Join the waitlist
+        </Link>
+      )}
     </div>
   );
 }

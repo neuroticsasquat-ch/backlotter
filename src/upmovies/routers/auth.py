@@ -11,6 +11,7 @@ from upmovies.app.dto import (
     PasswordResetConsumeRequest,
     PasswordResetRequest,
     PendingDeletionOut,
+    SignupPolicyOut,
     SignupRequest,
     VerificationConsumeRequest,
     VerificationRequest,
@@ -24,6 +25,7 @@ from upmovies.app.errors import (
     InvalidToken,
 )
 from upmovies.app.models import User
+from upmovies.app.onboarding import is_onboarded
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.services import (
     account_service,
@@ -31,7 +33,7 @@ from upmovies.app.services import (
     reset_service,
     verification_service,
 )
-from upmovies.app.turnstile import TurnstileUnavailable, Verifier
+from upmovies.app.turnstile import Verifier
 from upmovies.app.verification import is_verified
 from upmovies.auth_cookies import clear_auth_cookies, set_auth_cookies
 from upmovies.config import Settings, get_settings
@@ -41,10 +43,28 @@ from upmovies.deps import (
     get_session,
     get_turnstile,
     require_csrf,
+    require_solved_challenge,
 )
 from upmovies.mail import Mailer
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.get(
+    "/signup-policy",
+    response_model=SignupPolicyOut,
+    dependencies=[Depends(rate_limit("public"))],
+)
+async def signup_policy(settings: Settings = Depends(get_settings)) -> SignupPolicyOut:
+    """Whether signup needs an invite, and whether the waitlist takes new entries (WL-17).
+
+    Public, with no session and no database read: it reveals nothing a `POST /auth/signup`
+    would not, and it is what lets the frontend say so before the visitor fills in a form
+    rather than after."""
+    return SignupPolicyOut(
+        invite_required=not settings.signup_open,
+        waitlist_open=settings.waitlist_open,
+    )
 
 
 @router.post(
@@ -70,18 +90,7 @@ async def signup(
     bot check that had already lost. An invite code may still ride along; `account_service`
     spends it in the same transaction as the user."""
     ip = request.client.host if request.client else None
-    try:
-        solved = await verifier.verify(payload.turnstile_token)
-    except TurnstileUnavailable as err:
-        # No verdict is not a pass: the signup is refused, loudly, so an outage at the
-        # provider is an outage here rather than an open door nobody notices
-        # (`app/turnstile.py`). 503 because the caller did nothing wrong and retrying later
-        # is exactly the right advice.
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="turnstile_unavailable"
-        ) from err
-    if not solved:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid_turnstile")
+    await require_solved_challenge(verifier, payload.turnstile_token)
     try:
         user, sess_id, csrf = await account_service.signup(
             db,
@@ -111,6 +120,7 @@ async def signup(
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        onboarded=is_onboarded(user),
         created_at=user.created_at,
         csrf_token=csrf,
     )
@@ -159,6 +169,7 @@ async def _sign_in(
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        onboarded=is_onboarded(user),
         created_at=user.created_at,
         csrf_token=csrf,
     )
@@ -254,6 +265,7 @@ async def change_password(
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        onboarded=is_onboarded(user),
         created_at=user.created_at,
         csrf_token=csrf,
     )

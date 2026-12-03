@@ -226,3 +226,80 @@ async def test_patch_me_requires_csrf(session, make_user):
         )
     assert r.status_code == 403
     assert await _display_name(session, user.id) == "Test User"
+
+
+# --- POST /me/onboarding/complete (IO-7, IO-8, NEU-2618) ---------------------------------------
+
+
+async def _onboarded_at(session, user_id) -> datetime | None:
+    return await session.scalar(
+        select(User.onboarded_at)
+        .where(User.id == user_id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_me_says_a_fresh_account_is_not_onboarded(authed_client):
+    r = await authed_client.get("/me")
+    assert r.status_code == 200
+    assert r.json()["onboarded"] is False
+
+
+async def test_completing_onboarding_marks_the_account_once(entitled_client, session):
+    user_id = entitled_client.user.id  # type: ignore[attr-defined]
+
+    r = await entitled_client.post("/me/onboarding/complete")
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["onboarded"] is True
+    assert body["id"] == str(user_id)
+    # The token the caller already holds, so the reply can replace the `["me"]` query.
+    assert body["csrf_token"] == entitled_client.headers["X-CSRF-Token"]
+    first = await _onboarded_at(session, user_id)
+    assert first is not None
+    assert (await entitled_client.get("/me")).json()["onboarded"] is True
+
+    again = await entitled_client.post("/me/onboarding/complete")
+
+    assert again.status_code == 200
+    assert again.json()["onboarded"] is True
+    assert await _onboarded_at(session, user_id) == first
+
+
+async def test_completing_onboarding_is_403_without_a_grant(authed_client, session):
+    r = await authed_client.post("/me/onboarding/complete")
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "entitlement_required"
+    assert await _onboarded_at(session, authed_client.user.id) is None  # type: ignore[attr-defined]
+
+
+async def test_completing_onboarding_requires_csrf(entitled_client, session):
+    # A live session and the CSRF cookie, but no header: the double submit fails.
+    del entitled_client.headers["X-CSRF-Token"]
+
+    r = await entitled_client.post("/me/onboarding/complete")
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "csrf_invalid"
+    assert await _onboarded_at(session, entitled_client.user.id) is None  # type: ignore[attr-defined]
+
+
+async def test_completing_onboarding_requires_a_session(client):
+    r = await client.post("/me/onboarding/complete")
+    assert r.status_code == 401
+
+
+async def test_marking_an_already_marked_account_keeps_the_first_date(session, make_user):
+    """The second of two racing requests: both saw NULL in process, and the condition in the
+    UPDATE is what keeps the first date (IO-8)."""
+    from upmovies.app.repos import user_repo
+
+    user = await make_user(email="onboard-race@example.com")
+    first = datetime(2026, 1, 1, tzinfo=UTC)
+    await user_repo.mark_onboarded(session, user.id, first)
+    await user_repo.mark_onboarded(session, user.id, datetime(2026, 6, 1, tzinfo=UTC))
+    await session.commit()
+
+    assert await _onboarded_at(session, user.id) == first

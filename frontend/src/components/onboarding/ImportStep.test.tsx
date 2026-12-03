@@ -136,7 +136,8 @@ describe("ImportStep", () => {
     // that it is mounted and no longer the disabled placeholder it shipped as.
     expect(screen.getByRole("link", { name: /connect tmdb/i })).toHaveAttribute(
       "href",
-      `${env.apiBaseUrl}/me/import/tmdb/start`,
+      // Onboarding's own approval comes back to onboarding (IO-4).
+      `${env.apiBaseUrl}/me/import/tmdb/start?from=welcome`,
     );
   });
 

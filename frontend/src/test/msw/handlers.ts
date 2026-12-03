@@ -2,6 +2,7 @@ import { HttpResponse, http } from "msw";
 import { env } from "@/env";
 import { entityEventsDefaults } from "./entity-events";
 import { makeSession } from "./sessions";
+import { signupPolicyHandler } from "./signup-policy";
 
 const base = env.apiBaseUrl;
 
@@ -16,6 +17,11 @@ export const handlers = [
   http.post(`${base}/auth/verify`, () => new HttpResponse(null, { status: 204 })),
   http.post(`${base}/auth/reset/request`, () => new HttpResponse(null, { status: 202 })),
   http.post(`${base}/auth/reset`, () => new HttpResponse(null, { status: 204 })),
+
+  // The signup policy (WL-17), open: `/signup` and `/login` read it on every mount, and open
+  // signup is the page the tests that are not about invite-only were written against.
+  // `test/msw/signup-policy.ts` builds the invite-only and failing cases.
+  signupPolicyHandler(),
 
   // The settings page's account changes (NEU-1382). Same reasoning: the refusals — a wrong
   // password, an address already taken — are what a test overrides to see.
@@ -34,6 +40,10 @@ export const handlers = [
   // The settings page's session list (AM-9): only the caller's own, so the page tests that are
   // about its other sections need not stub it. `test/msw/sessions.ts` builds the others.
   http.get(`${base}/me/sessions`, () => HttpResponse.json({ items: [makeSession()] })),
+
+  // Not on the waitlist (WL-12): every locked panel and the locked settings section mount the
+  // waitlist control, which asks. `test/msw/waitlist.ts` builds the joined and failing cases.
+  http.get(`${base}/me/waitlist`, () => HttpResponse.json({ joined_at: null })),
 ];
 
 /** The 400 both consume routes answer with for a token that is unknown, spent, or expired. */

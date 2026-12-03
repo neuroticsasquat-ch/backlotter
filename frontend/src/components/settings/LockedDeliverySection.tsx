@@ -1,6 +1,8 @@
 import { useId } from "react";
 import { Link } from "react-router";
 
+import { WaitlistControl } from "@/components/waitlist/WaitlistControl";
+
 import { linkClass, sectionClass, sectionHeadingClass } from "./styles";
 
 /**
@@ -12,6 +14,8 @@ import { linkClass, sectionClass, sectionHeadingClass } from "./styles";
  * exposes `entitled` and not `entitled_until` (the backend argues the date is the admin
  * surface's business), so there is nothing to render until that contract changes. This block
  * is also where a "manage subscription" link goes once *bl: Subscription & Billing* ships.
+ * Until then it holds the waitlist control (WL-19), locked-only by construction, as in
+ * `LockedPanel`.
  */
 export function LockedDeliverySection() {
   const headingId = useId();
@@ -29,6 +33,7 @@ export function LockedDeliverySection() {
         Anything you set up before is kept. If your access is restored, it all comes back exactly as
         you left it.
       </p>
+      <WaitlistControl />
       <p className="mt-4 text-sm">
         <Link to="/feed" className={linkClass}>
           Browse everything we track

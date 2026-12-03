@@ -51,10 +51,10 @@ export function ImportReview({ job }: { job: ImportJob }) {
       <p className="text-sm font-medium text-foreground">
         {job.source === TMDB_SOURCE && job.tmdb_username !== null
           ? `Here is what we found on @${job.tmdb_username}'s watchlist.`
-          : "Here is what we found on your watchlist."}
+          : `Here is what we found on your ${job.source === TMDB_SOURCE ? "TMDB" : "Letterboxd"} watchlist.`}
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        These are the upcoming and recently released films from your watchlist. Nothing is followed
+        These are the upcoming and recently released films from that watchlist. Nothing is followed
         until you confirm — untick anything you would rather not follow.
       </p>
       {leftOut && <p className="mt-1 text-sm text-muted-foreground">{leftOut}</p>}

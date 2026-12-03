@@ -275,22 +275,29 @@ describe("home route — signed in and entitled", () => {
     expect(screen.getByRole("link", { name: /all updates/i })).toHaveAttribute("href", "/feed");
   });
 
-  it("renders the onboarding card when nothing is followed yet", async () => {
+  it("renders the empty-state card when nothing is followed yet", async () => {
     server.use(meHandler({ entitled: true }), emptyTimelineHandler());
     renderHome();
 
     await timelineHeading();
     expect(await screen.findByText(/your timeline is empty/i)).toBeInTheDocument();
-    // `/welcome` now that NEU-1358 has built it — the card used to point one hop wide, at the
-    // calendar, because the onboarding route did not exist yet.
-    expect(screen.getByRole("link", { name: /get started/i })).toHaveAttribute("href", "/welcome");
+    // The two real actions, then the way out (IO-14). Nothing leads back into `/welcome`.
+    expect(screen.getByRole("link", { name: "Import a watchlist" })).toHaveAttribute(
+      "href",
+      "/me/import",
+    );
+    expect(screen.getByRole("link", { name: "Find people to follow" })).toHaveAttribute(
+      "href",
+      "/me/follows",
+    );
     expect(screen.getByRole("link", { name: /browse all updates/i })).toHaveAttribute(
       "href",
       "/feed",
     );
+    expect(screen.queryByRole("link", { name: /get started/i })).toBeNull();
     // An empty timeline is never an empty page, and never the locked panel.
     expect(screen.queryByRole("heading", { name: /not open yet/i })).toBeNull();
-    // No sections to explain: the onboarding card carries its own copy.
+    // No sections to explain: the empty-state card carries its own copy.
     expect(screen.queryByText(SECTION_SPLIT_EXPLAINER)).toBeNull();
   });
 
@@ -569,9 +576,10 @@ describe("home route — an import waiting on its review list (NEU-1452)", () =>
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent(/waiting for you to review its list/i);
     expect(notice).toHaveTextContent(/nothing is followed until you confirm it/i);
+    // The import page, which restores the open import whichever page started it (IO-15).
     expect(screen.getByRole("link", { name: /review the list/i })).toHaveAttribute(
       "href",
-      "/welcome",
+      "/me/import",
     );
     expect(screen.getByText("Followed Film")).toBeInTheDocument();
   });

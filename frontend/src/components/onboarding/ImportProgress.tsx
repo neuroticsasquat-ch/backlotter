@@ -55,7 +55,7 @@ function RunningProgress({ job }: { job: ImportJob }) {
   return (
     <>
       <p className="text-sm font-medium text-foreground">
-        {job.status === "queued" ? "Your import is queued…" : "Importing your library…"}
+        {job.status === "queued" ? "Your import is queued…" : "Importing your films…"}
       </p>
       <div
         role="progressbar"
@@ -77,7 +77,7 @@ function RunningProgress({ job }: { job: ImportJob }) {
             // — so the minutes go on reading the paged watchlist, not on matching. Saying
             // "looked up against TMDB" here would describe work that is not happening.
             "We are reading your TMDB watchlist a page at a time — you can carry on and it will keep going."
-          : "Every title is looked up against TMDB, so a large library takes a few minutes — you can carry on and it will keep going."}
+          : "Every title is looked up against TMDB, so a long watchlist takes a few minutes — you can carry on and it will keep going."}
       </p>
     </>
   );

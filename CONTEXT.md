@@ -1185,6 +1185,14 @@ same address. It opens and closes on its own, whatever signup is doing.
 _Avoid_: queue, early-access list, beta list (all promise getting in), mailing list, newsletter
 (both promise more than one mail), subscribers (those pay).
 
+**Bare entry** / **held entry**:
+The two kinds of **waitlist** entry. A bare entry is a visitor's address and nothing else; a held
+entry belongs to an account and stores no address, reading the account's current one instead. An
+address an account holds never has a bare entry, so each person is on the list once: a visitor
+who joins with an account's address joins as that account, and signing up turns the bare entry
+for the new address into the account's held one.
+_Avoid_: anonymous entry, linked entry, claimed entry.
+
 **Launch notice**:
 The one mail the **waitlist** is owed: subscriptions are open, and here is where. It is the
 first mail a visitor on the waitlist ever receives, since joining sends none, and it carries the
@@ -1219,9 +1227,9 @@ clean up.
 **Data export**:
 The single file an account's owner downloads from the settings page holding everything the
 service records about them: the account itself, its digest cadence, its follows by name, its
-import history, its delivery history, its live sessions and the failed sign-in attempts against
-its address. It never contains a credential: no password hash, no session identifier, no token.
-It is a copy, not a backup: nothing can be imported from it.
+import history, its delivery history, its live sessions, the failed sign-in attempts against
+its address and when it joined the waitlist. It never contains a credential: no password hash,
+no session identifier, no token. It is a copy, not a backup: nothing can be imported from it.
 _Avoid_: backup, archive, download (too vague), takeout, GDPR export (the product is US-market,
 ADR-0024).
 

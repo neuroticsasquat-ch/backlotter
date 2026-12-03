@@ -26,9 +26,10 @@ nothing would ever clean up — so that path deletes it before answering 403."""
 
 import asyncio
 import logging
+from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,6 +50,18 @@ APPROVE_URL = "https://www.themoviedb.org/authenticate/{token}"
 """Where the user approves the token. TMDB's own page, on TMDB's domain — the point of the v3
 flow is that the password is never typed into anything of ours."""
 
+ReturnPage = Literal["welcome", "import"]
+
+RETURN_PATHS: dict[ReturnPage, str] = {
+    "welcome": "/welcome?tmdb=callback",
+    "import": "/me/import?tmdb=callback",
+}
+"""Where TMDB sends the user back, keyed by the page that started the flow (IO-4, IO-5). Each is
+a frontend page on `PUBLIC_BASE_URL`, not a route here: TMDB appends `request_token` and
+`approved`, and the page posts them to the callback with the session cookie and the CSRF header
+it requires, which a bare cross-site redirect into the API would carry neither of. Built rather
+than configured, so there is no second origin to keep in step with `PUBLIC_BASE_URL`."""
+
 entitled = require_entitled()
 
 router = APIRouter(prefix="/me/import/tmdb", tags=["me"])
@@ -64,15 +77,19 @@ async def start_tmdb_import(
     user: User = Depends(entitled),
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    # `from` is a Python keyword, hence the alias. Defaults to `welcome` so a caller that sends
+    # none (the frontend before IO-4) still lands where it always has.
+    return_page: ReturnPage = Query(default="welcome", alias="from"),
 ) -> RedirectResponse:
     """Begin the approve flow: a fresh request token, bound to this user, and a redirect to
     TMDB.
 
     A 302 rather than a JSON body holding the URL, because the caller is a link the user
     clicked and the next thing that has to happen is their browser being on themoviedb.org.
-    `redirect_to` is where TMDB sends them afterwards — a frontend page, which reads the
-    `request_token` and `approved` params TMDB appends and posts them to the callback below
-    with the cookie and CSRF header it requires.
+    `redirect_to` is where TMDB sends them afterwards: the page named by `from`
+    (`RETURN_PATHS`), which reads the `request_token` and `approved` params TMDB appends and
+    posts them to the callback below with the cookie and CSRF header it requires. Any other
+    `from` is a 422.
 
     Rate-limited on the `import` bucket the upload uses: this is the other way to spend the
     same TMDB budget, and six an hour is more approve screens than anyone needs."""
@@ -91,11 +108,15 @@ async def start_tmdb_import(
         url=str(
             httpx.URL(
                 APPROVE_URL.format(token=request_token),
-                params={"redirect_to": settings.tmdb_redirect_url},
+                params={"redirect_to": _return_url(settings, return_page)},
             )
         ),
         status_code=status.HTTP_302_FOUND,
     )
+
+
+def _return_url(settings: Settings, page: ReturnPage) -> str:
+    return f"{settings.public_base_url.rstrip('/')}{RETURN_PATHS[page]}"
 
 
 @router.post(

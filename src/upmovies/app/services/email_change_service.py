@@ -48,6 +48,7 @@ from upmovies.app.errors import EmailInUse, InvalidCredentials, InvalidToken
 from upmovies.app.models import User
 from upmovies.app.passwords import verify_password
 from upmovies.app.repos import email_token_repo, login_attempt_repo, user_repo
+from upmovies.app.services import waitlist_service
 from upmovies.app.tokens import new_email_token
 from upmovies.config import Settings
 from upmovies.mail import (
@@ -291,11 +292,16 @@ async def confirm(db: AsyncSession, *, token: str) -> User:
     await login_attempt_repo.clear_for_email(db, email=user.email)
     await user_repo.update_email(db, user, email=row.new_email, verified_at=now)
     try:
+        # A bare waitlist entry for the new address becomes the account's, or goes if the
+        # account is already on the list (WL-11): an address an account holds never has a bare
+        # entry. Inside the `try` because its first statement autoflushes the address above.
+        await waitlist_service.absorb_on_email_change(db, user_id=user.id, email=row.new_email)
         await db.commit()
     except IntegrityError as err:
         # The unique constraint is the last word, and it has to be: the check above reads
         # committed rows, so an address claimed by a signup that commits between that read and
-        # this one arrives here. Same answer as the check, from the authority that decides it.
+        # this one arrives here, at the flush or the commit. Same answer as the check, from the
+        # authority that decides it.
         await db.rollback()
         raise EmailInUse() from err
     return user

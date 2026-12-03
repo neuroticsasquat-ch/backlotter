@@ -15,8 +15,8 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from tests.fixtures.users import _build_authed_client
-from upmovies.app.models import EmailToken, User
-from upmovies.app.services import verification_service
+from upmovies.app.models import EmailToken, User, WaitlistEntry
+from upmovies.app.services import email_change_service, verification_service
 from upmovies.config import get_settings
 from upmovies.mail import Envelope, MailGateway, MessageId
 from upmovies.main import app
@@ -397,6 +397,26 @@ async def test_a_conflict_at_confirm_leaves_the_token_spendable(
     assert (await _reload(session, authed_client.user.id)).email == NEW_EMAIL
 
 
+async def test_an_address_taken_after_the_check_is_still_refused(
+    authed_client, client, session, make_user, mailbox, monkeypatch
+):
+    """A signup that commits between `confirm`'s check and its write: the unique constraint
+    answers, at the flush the waitlist step triggers, with the check's own 409 (WL-11)."""
+    token = await _confirm_token(authed_client, mailbox)
+    await make_user(email=NEW_EMAIL)
+
+    async def _free(*_args, **_kwargs) -> bool:
+        return False
+
+    monkeypatch.setattr(email_change_service, "_address_is_taken", _free)
+
+    r = await client.post("/auth/email-change/confirm", json={"token": token})
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == "email_in_use"
+    assert (await _reload(session, authed_client.user.id)).email == "user@example.com"
+
+
 async def test_an_email_change_token_cannot_be_spent_as_a_verification(
     authed_client, client, session, mailbox
 ):
@@ -485,3 +505,58 @@ async def test_confirming_opens_no_session_of_its_own(client, authed_client, mai
     r = await client.post("/auth/email-change/confirm", json={"token": token})
     assert r.status_code == 204
     assert r.headers.get_list("set-cookie") == []
+
+
+# --- The waitlist (NEU-2632, WL-11) -------------------------------------------------------------
+
+
+async def _waitlist(session) -> list[WaitlistEntry]:
+    rows = await session.execute(select(WaitlistEntry).execution_options(populate_existing=True))
+    return list(rows.scalars())
+
+
+async def test_moving_onto_a_listed_address_hands_its_entry_to_the_account(
+    authed_client, client, session, mailbox
+):
+    """A visitor joined with the address before the account moved to it. The entry becomes the
+    account's and keeps the date it was joined: one person, one entry (WL-8)."""
+    session.add(WaitlistEntry(email="NEW@example.com", remove_token="bare-token"))
+    await session.commit()
+    [bare] = await _waitlist(session)
+    token = await _confirm_token(authed_client, mailbox)
+
+    r = await client.post("/auth/email-change/confirm", json={"token": token})
+
+    assert r.status_code == 204
+    [entry] = await _waitlist(session)
+    assert entry.user_id == authed_client.user.id
+    assert entry.email is None
+    assert (entry.id, entry.created_at) == (bare.id, bare.created_at)
+
+
+async def test_moving_onto_a_listed_address_while_on_the_list_keeps_one_entry(
+    authed_client, client, session, mailbox
+):
+    """The account already holds an entry: it keeps its own, and the bare one goes."""
+    await authed_client.put("/me/waitlist")
+    [held] = await _waitlist(session)
+    session.add(WaitlistEntry(email=NEW_EMAIL, remove_token="bare-token"))
+    await session.commit()
+    token = await _confirm_token(authed_client, mailbox)
+
+    r = await client.post("/auth/email-change/confirm", json={"token": token})
+
+    assert r.status_code == 204
+    [entry] = await _waitlist(session)
+    assert (entry.id, entry.user_id, entry.email) == (held.id, authed_client.user.id, None)
+
+
+async def test_moving_leaves_other_entries_alone(authed_client, client, session, mailbox):
+    session.add(WaitlistEntry(email="someone@example.com", remove_token="bare-token"))
+    await session.commit()
+    token = await _confirm_token(authed_client, mailbox)
+
+    await client.post("/auth/email-change/confirm", json={"token": token})
+
+    [entry] = await _waitlist(session)
+    assert (entry.email, entry.user_id) == ("someone@example.com", None)

@@ -10,6 +10,7 @@ import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
 import { UA_SAFARI_IPHONE, makeSession } from "@/test/msw/sessions";
 import { settingsHandlers } from "@/test/msw/settings";
+import { myWaitlistHandlers } from "@/test/msw/waitlist";
 import { Settings } from "./Settings";
 
 /** Where the router thinks it is, and how it got there — so a test can tell a `replace` from a
@@ -73,7 +74,7 @@ describe("Settings", () => {
       expect(outline()).toEqual([
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
         { group: "Security", sections: ["Change your password", "Sessions"] },
-        { group: "Delivery", sections: ["Digest email", "Calendar", "Your library"] },
+        { group: "Delivery", sections: ["Digest email", "Calendar", "Your follows"] },
         { group: "Your data", sections: ["Download your data", "Delete account"] },
       ]);
     });
@@ -150,15 +151,22 @@ describe("Settings", () => {
       renderPage({ entitled: true });
 
       expect(await screen.findByRole("heading", { name: /digest/i })).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: /follows/i })).toHaveAttribute("href", "/me/follows");
-      // No Watchlist row beside it: the page it linked to is gone (EF-14).
-      expect(screen.queryByRole("link", { name: /watchlist/i })).toBeNull();
-      expect(screen.getByRole("link", { name: /redo onboarding/i })).toHaveAttribute(
-        "href",
-        "/welcome",
-      );
-      // The TMDB connect control, mounted here as NEU-1359 asked (settings *and* onboarding).
-      expect(screen.getByRole("link", { name: /connect tmdb/i })).toBeInTheDocument();
+      // "Your follows" holds two links and nothing else (IO-13): the follows list, and the page
+      // that imports a watchlist into it.
+      const follows = screen.getByRole("region", { name: "Your follows" });
+      expect(
+        within(follows)
+          .getAllByRole("link")
+          .map((link) => [link.textContent, link.getAttribute("href")]),
+      ).toEqual([
+        ["Follows", "/me/follows"],
+        ["Import a watchlist", "/me/import"],
+      ]);
+      // No Watchlist page row (EF-14), no way back into `/welcome`, and no TMDB connect
+      // control: that lives on the import page, the one that finishes its return (IO-4).
+      expect(screen.queryByRole("link", { name: /^watchlist$/i })).toBeNull();
+      expect(screen.queryByRole("link", { name: /onboarding/i })).toBeNull();
+      expect(screen.queryByRole("link", { name: /connect tmdb/i })).toBeNull();
       // The calendar feed is its own ticket's section (NEU-1384).
       expect(screen.getByRole("heading", { name: /calendar/i })).toBeInTheDocument();
     });
@@ -177,7 +185,7 @@ describe("Settings", () => {
         "Sessions",
         "Digest email",
         "Calendar",
-        "Your library",
+        "Your follows",
         "Download your data",
         "Delete account",
       ]);
@@ -202,6 +210,31 @@ describe("Settings", () => {
       expect(screen.queryByRole("link", { name: /redo onboarding/i })).not.toBeInTheDocument();
       // Nothing was asked of a route that would only have answered 403.
       expect(seen).toEqual([]);
+    });
+  });
+
+  describe("waitlist control (WL-19)", () => {
+    it("offers a locked account the waitlist in the locked delivery section", async () => {
+      renderPage({ entitled: false });
+
+      const section = (await screen.findByRole("heading", { name: /not open yet/i })).closest(
+        "section",
+      )!;
+      expect(
+        await within(section).findByRole("button", { name: "Tell me when subscriptions open" }),
+      ).toBeInTheDocument();
+    });
+
+    it("never offers it to an entitled account, nor asks for the membership", async () => {
+      const waitlist = myWaitlistHandlers();
+      server.use(...waitlist.handlers);
+      renderPage({ entitled: true });
+
+      await screen.findByRole("heading", { name: /digest/i });
+      expect(
+        screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
+      ).not.toBeInTheDocument();
+      expect(waitlist.calls.get).toBe(0);
     });
   });
 

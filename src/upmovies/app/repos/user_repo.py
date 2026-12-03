@@ -2,11 +2,12 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.deletion import due_for_purge_clause
 from upmovies.app.models import User
+from upmovies.app.onboarding import not_onboarded_clause
 
 
 async def create(
@@ -63,6 +64,17 @@ async def update_password_hash(db: AsyncSession, user: User, new_hash: str) -> N
 async def update_display_name(db: AsyncSession, user: User, display_name: str) -> None:
     """Set the display_name attribute on the loaded model. Caller commits."""
     user.display_name = display_name
+
+
+async def mark_onboarded(db: AsyncSession, user_id: UUID, onboarded_at: datetime) -> None:
+    """Mark the account as having finished onboarding (IO-8), only if it is not already: the
+    condition is in the UPDATE, so two requests racing on a fresh account keep the first date
+    rather than each writing its own. Caller commits."""
+    await db.execute(
+        update(User)
+        .where(User.id == user_id, not_onboarded_clause())
+        .values(onboarded_at=onboarded_at)
+    )
 
 
 async def set_purge_after(db: AsyncSession, user: User, purge_after: datetime | None) -> None:

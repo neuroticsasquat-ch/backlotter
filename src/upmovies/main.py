@@ -36,12 +36,15 @@ from upmovies.routers import (
     me,
     me_calendar,
     me_sessions,
+    me_waitlist,
     moderation_admin,
     public,
     resolution_admin,
     timeline,
     user_settings,
     users_admin,
+    waitlist,
+    waitlist_admin,
 )
 from upmovies.telemetry import init_sentry
 
@@ -146,6 +149,7 @@ def create_app() -> FastAPI:
     app.include_router(moderation_admin.router)
     app.include_router(resolution_admin.router)
     app.include_router(users_admin.router)
+    app.include_router(waitlist_admin.router)
     app.include_router(auth.router)
     app.include_router(me.router)
     app.include_router(follows.router)
@@ -155,7 +159,9 @@ def create_app() -> FastAPI:
     app.include_router(timeline.router)
     app.include_router(me_calendar.router)
     app.include_router(me_sessions.router)
+    app.include_router(me_waitlist.router)
     app.include_router(digest.router)
+    app.include_router(waitlist.router)
     app.include_router(public.router)
     return app
 

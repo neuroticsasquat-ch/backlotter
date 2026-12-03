@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Link, useLocation } from "react-router";
 import * as Popover from "@radix-ui/react-popover";
 import type { AuthedUser } from "@/api/types";
+import { useSignupPolicy } from "@/api/signup-policy";
 import { Avatar } from "@/components/ui/avatar";
 
 /** Shared by both states so the control does not shift when the account resolves. */
@@ -37,10 +38,11 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
   const itemClass =
     "block w-full rounded px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
-  // An anonymous visitor gets the same control in the same place, holding the one thing
-  // they can do. The alternative the header used to take — rendering nothing at all — left
-  // no way into the app from the site itself; the admin had to type /login. A Sign up item
-  // joins this once there is a subscription to sell (NEU-1409).
+  // An anonymous visitor gets the same control in the same place, holding what they can do:
+  // log in, and join the waitlist while there is one (WL-19). The alternative the header used
+  // to take — rendering nothing at all — left no way into the app from the site itself; the
+  // admin had to type /login. A Sign up item is still NEU-1409's, once there is a
+  // subscription to sell.
   if (!user) {
     return (
       <Popover.Root>
@@ -63,6 +65,7 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
                     </Link>
                   </Popover.Close>
                 </li>
+                <WaitlistItem itemClass={itemClass} />
               </ul>
             </nav>
           </Popover.Content>
@@ -106,25 +109,15 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
               {/* Hidden rather than rendered dead for an account without access (D-41): the
                   follow buttons on a film page are the surface that argues for the
                   subscription, and they do it in context. */}
+              {/* No way back into `/welcome` here (IO-13): imports start from Settings. */}
               {user.entitled && (
-                <>
-                  <li>
-                    <Popover.Close asChild>
-                      <Link to="/me/follows" className={itemClass}>
-                        Follows
-                      </Link>
-                    </Popover.Close>
-                  </li>
-                  <li>
-                    {/* The way back into onboarding (D-17), beside the list it fills and
-                        gated with it. */}
-                    <Popover.Close asChild>
-                      <Link to="/welcome" className={itemClass}>
-                        Redo onboarding
-                      </Link>
-                    </Popover.Close>
-                  </li>
-                </>
+                <li>
+                  <Popover.Close asChild>
+                    <Link to="/me/follows" className={itemClass}>
+                      Follows
+                    </Link>
+                  </Popover.Close>
+                </li>
               )}
               {/* Not gated: the address and password on that page belong to every signed-in
                   account, and it is the one place an account without a grant can change them. */}
@@ -158,5 +151,25 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/**
+ * The anonymous popover's "Join the waitlist" row (WL-19), shown only once the policy is known
+ * to have the waitlist open: loading or failed shows nothing, as on every policy reader.
+ *
+ * Its own component so the policy is read only while the panel is open — Radix mounts the
+ * content then — which keeps the read out of the server render, where the panel is closed.
+ */
+function WaitlistItem({ itemClass }: { itemClass: string }) {
+  if (useSignupPolicy().data?.waitlist_open !== true) return null;
+  return (
+    <li>
+      <Popover.Close asChild>
+        <Link to="/waitlist" className={itemClass}>
+          Join the waitlist
+        </Link>
+      </Popover.Close>
+    </li>
   );
 }

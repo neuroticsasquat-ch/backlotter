@@ -61,16 +61,6 @@ class Settings(BaseSettings):
     tmdb_base_url: str = Field(..., min_length=1, alias="TMDB_BASE_URL")
     tmdb_retry_max_attempts: int = Field(default=5, alias="TMDB_RETRY_MAX_ATTEMPTS")
 
-    # Where themoviedb.org sends the user back after they approve (or refuse) the import's
-    # request token (D-16). A frontend page, not a route here: TMDB appends `request_token` and
-    # `approved` as query params to whatever this names, and the page reads them and calls
-    # `POST /me/import/tmdb/callback` with the session cookie and the CSRF header the route
-    # requires. Pointing it straight at the API would arrive as a bare cross-site GET with
-    # neither.
-    tmdb_redirect_url: str = Field(
-        default="http://localhost:5173/welcome?tmdb=callback", alias="TMDB_REDIRECT_URL"
-    )
-
     # Rolling release-date window + filters for the TMDB discover ingestion.
     tmdb_release_window_past_days: int = Field(default=0, alias="TMDB_RELEASE_WINDOW_PAST_DAYS")
     tmdb_release_window_future_days: int = Field(
@@ -606,6 +596,14 @@ class Settings(BaseSettings):
     # guard against strangers: it bounds how often one caller can make the API assemble every
     # row an account owns. Three at once, then one every five minutes (`0.2` a minute).
     rate_limit_export: str = Field(default="3/0.2", alias="RATE_LIMIT_EXPORT")
+    # The visitor waitlist join (WL-9). The same as `signup` and for the same reason: it is
+    # an anonymous write behind a bot check, and nobody joins a waitlist more than once.
+    rate_limit_waitlist: str = Field(default="5/0.083", alias="RATE_LIMIT_WAITLIST")
+    # The waitlist's remove link (WL-13). Wide for `digest_unsubscribe`'s reason: the launch
+    # notice goes to the whole list at once, and mailbox providers POST its one-click link from
+    # a few shared servers, so a tight bucket would drop removals a holder asked for. The tokens
+    # are 256-bit, so the bucket guards the database against a flood, not against guessing.
+    rate_limit_waitlist_remove: str = Field(default="300/300", alias="RATE_LIMIT_WAITLIST_REMOVE")
     # The secret the SSR Worker signs its API calls with (`X-Backlotter-Origin`), which is what
     # lets it name the visitor it is rendering for instead of being metered as one caller.
     # `None` by default — and an unset secret means the header is ignored entirely, never that
@@ -634,6 +632,14 @@ class Settings(BaseSettings):
     # to answer is "the open door is being abused", and an admin who can still issue invites
     # can still let people in while it is shut.
     signup_open: bool = Field(default=True, alias="SIGNUP_OPEN")
+    # Whether a visitor without an invite may join the waitlist (WL-16). Independent of
+    # `SIGNUP_OPEN`: signup can reopen while the waitlist stays, and billing can close the
+    # waitlist while signup is still invite-only. False means the join routes refuse
+    # (`403 waitlist_closed`; `POST /waitlist` today, `PUT /me/waitlist` from M3) and no join
+    # control renders; existing entries, their removal and the admin page are untouched. True
+    # by default because open is the state every deployment runs in until billing ships, so
+    # nothing has to be set by hand in Coolify. `GET /auth/signup-policy` reports it.
+    waitlist_open: bool = Field(default=True, alias="WAITLIST_OPEN")
 
     # Transactional mail (D-30, M1). `noop` by default, and the default is the interesting
     # part: every deploy that exists today has no Resend account, so defaulting to `resend`

@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import func, select
 
 from upmovies.app import tokens
-from upmovies.app.models import Follow, LoginAttempt, Session, User, UserSettings
+from upmovies.app.models import Follow, LoginAttempt, Session, User, UserSettings, WaitlistEntry
 from upmovies.app.repos import follow_repo, session_repo, user_repo, user_settings_repo
 from upmovies.app.services.purge_service import PurgeResult, purge_detail, run_purge_pass
 from upmovies.ingest.models import IngestRun
@@ -35,7 +35,8 @@ async def run_id(session) -> UUID:
 @pytest.fixture
 def account(session, make_user):
     """An account that owns one of everything the cascade has to take — a follow, a settings
-    row and a live session — plus a failed sign-in against its address."""
+    row, a live session and a held waitlist entry (WL-23) — plus a failed sign-in against its
+    address."""
 
     async def _make(email: str, purge_after: datetime | None) -> User:
         user = await make_user(email=email, purge_after=purge_after)
@@ -57,6 +58,7 @@ def account(session, make_user):
             ip="203.0.113.7",
         )
         session.add(LoginAttempt(email=email, ip="203.0.113.7"))
+        session.add(WaitlistEntry(user_id=user.id, remove_token=tokens.new_waitlist_remove_token()))
         await session.commit()
         return user
 
@@ -76,11 +78,12 @@ async def _owned_rows(session, user: User) -> dict[str, int]:
         "settings": await _count(session, UserSettings, UserSettings.user_id == user.id),
         "session": await _count(session, Session, Session.user_id == user.id),
         "login_attempt": await _count(session, LoginAttempt, LoginAttempt.email == user.email),
+        "waitlist": await _count(session, WaitlistEntry, WaitlistEntry.user_id == user.id),
     }
 
 
-GONE = {"user": 0, "follow": 0, "settings": 0, "session": 0, "login_attempt": 0}
-KEPT = {"user": 1, "follow": 1, "settings": 1, "session": 1, "login_attempt": 1}
+GONE = {"user": 0, "follow": 0, "settings": 0, "session": 0, "login_attempt": 0, "waitlist": 0}
+KEPT = {"user": 1, "follow": 1, "settings": 1, "session": 1, "login_attempt": 1, "waitlist": 1}
 
 
 async def test_an_account_past_its_date_goes_with_everything_it_owns(

@@ -18,7 +18,7 @@ from upmovies.app.dto import (
     PasswordChangeRequest,
     SignupRequest,
 )
-from upmovies.app.models import Invite, User
+from upmovies.app.models import Invite, User, WaitlistEntry
 from upmovies.app.services import account_service
 from upmovies.app.turnstile import TurnstileUnavailable
 from upmovies.config import get_settings
@@ -60,6 +60,7 @@ async def test_signup_creates_user_and_sets_cookies(client, make_invite):
     assert body["email"] == "Alice@example.com"
     assert body["display_name"] == "Alice"
     assert "id" in body
+    assert body["onboarded"] is False  # IO-7: a fresh account has not finished onboarding
     cookies = {c.name: c.value for c in r.cookies.jar}
     assert "upmovies_session" in cookies
     assert "csrf_token" in cookies
@@ -343,6 +344,53 @@ async def test_an_invite_still_gets_in_while_signup_is_closed(client, make_invit
     assert r.status_code == 201
 
 
+# ---------------------------------------------------------------------------
+# Signup adopts a visitor's waitlist entry (NEU-2627, WL-10)
+# ---------------------------------------------------------------------------
+
+
+async def _waitlist(session) -> list[WaitlistEntry]:
+    rows = await session.execute(select(WaitlistEntry).execution_options(populate_existing=True))
+    return list(rows.scalars())
+
+
+async def test_signup_adopts_the_bare_entry_for_its_address(client, session, make_invite):
+    """The person who joined as a visitor and was then invited has one entry, and it is their
+    account's: still owed the launch notice, under the remove link they were given."""
+    joined = await client.post(
+        "/waitlist", json={"email": "waiting@example.com", "turnstile_token": "solved"}
+    )
+    assert joined.status_code == 204
+    [bare] = await _waitlist(session)
+    code = await make_invite(email_hint="waiting@example.com")
+
+    with _settings_override(signup_open=False):
+        r = await client.post(
+            "/auth/signup", json=_signup_body(email="Waiting@example.com", invite_code=code)
+        )
+
+    assert r.status_code == 201
+    [entry] = await _waitlist(session)
+    assert entry.user_id is not None
+    assert str(entry.user_id) == r.json()["id"]
+    assert entry.email is None
+    assert (entry.id, entry.remove_token) == (bare.id, bare.remove_token)
+
+
+async def test_signup_leaves_other_entries_and_creates_none(client, session):
+    """Adoption is of this address's entry only, and signing up is not joining."""
+    await client.post(
+        "/waitlist", json={"email": "someone-else@example.com", "turnstile_token": "solved"}
+    )
+
+    r = await client.post("/auth/signup", json=_signup_body(email="unlisted@example.com"))
+
+    assert r.status_code == 201
+    [entry] = await _waitlist(session)
+    assert entry.email == "someone-else@example.com"
+    assert entry.user_id is None
+
+
 async def test_the_challenge_is_verified_even_while_signup_is_closed(client, turnstile):
     """Turnstile is not the thing `SIGNUP_OPEN` rolls back — an invite code was never a bot
     check."""
@@ -355,6 +403,33 @@ async def test_the_challenge_is_verified_even_while_signup_is_closed(client, tur
 
     assert r.status_code == 403
     assert r.json()["detail"] == "invalid_turnstile"
+
+
+# --- signup policy (WL-17, NEU-2625) ----------------------------------------------------
+
+
+async def test_the_signup_policy_answers_without_a_session(client):
+    """Public, like the signup it describes: no cookie is sent and none is set."""
+    r = await client.get("/auth/signup-policy")
+
+    assert r.status_code == 200
+    assert r.json() == {"invite_required": False, "waitlist_open": True}
+    assert not r.cookies.jar
+
+
+@pytest.mark.parametrize(
+    ("signup_open", "waitlist_open"),
+    [(True, True), (False, True), (True, False), (False, False)],
+)
+async def test_the_signup_policy_reports_each_switch_on_its_own(client, signup_open, waitlist_open):
+    """WL-16: the two switches are independent, so each field follows its own and only its
+    own — signup can reopen while the waitlist stays, and the waitlist can close while
+    signup is still invite-only."""
+    with _settings_override(signup_open=signup_open, waitlist_open=waitlist_open):
+        r = await client.get("/auth/signup-policy")
+
+    assert r.status_code == 200
+    assert r.json() == {"invite_required": not signup_open, "waitlist_open": waitlist_open}
 
 
 @pytest.mark.asyncio
@@ -380,6 +455,7 @@ async def test_login_succeeds_with_correct_credentials(client, make_invite):
     assert r.status_code == 200
     body = r.json()
     assert body["email"] == "lo@example.com"
+    assert body["onboarded"] is False  # IO-7: sign-in decides `/welcome` from it (IO-10)
     assert "upmovies_session" in {c.name for c in r.cookies.jar}
 
 

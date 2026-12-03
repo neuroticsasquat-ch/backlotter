@@ -415,15 +415,47 @@ signal the product sells.
 
 ### 7.1 Accept on
 
-Weekly linked stories from trade outlets rising materially from **~41/week** toward the
-**~71/week** ceiling, **without** a drop in link-stage precision — measured by the same
-hand-classified sampling method NEU-970 used.
+Weekly linked stories from trade outlets rising materially from **~41/week** by the **~71/week**
+NEU-970 found rescuable (so toward ~112/week; an earlier wording of this line called 71 the
+ceiling), **without** a drop in link-stage precision — measured by the same hand-classified
+sampling method NEU-970 used.
 
 **NEU-970 is a hard blocker on the sweep going live**, not a parallel chore: it collects the
 pre-expansion baseline, and without it the post-expansion comparison has nothing to compare
 against. Its three numbers to re-measure are 67.7% of (film, day) pairs carrying exactly one
 linked story; 164 of 199 events spanning zero days; ~1 user-visible clustering defect in six
 weeks.
+
+#### Measured, 2026-12-02 — the acceptance measurement (NEU-1091)
+
+Taken over 2026-08-15 → 2026-11-13, the 13 weeks after the cast tranche opened, by NEU-970's
+method (reproduced against its own baseline first). Full note:
+[`measurements/2026-12-02-neu-1091-post-expansion-remeasurement.md`](../measurements/2026-12-02-neu-1091-post-expansion-remeasurement.md).
+
+| Measure | Baseline | Post-expansion |
+|---|---|---|
+| Production-trade stories linked per week | ~41 | **106.2** |
+| Link precision, 60 sampled links | 59 about the film | **58** about the film |
+| (film, day) pairs with exactly one linked story | 67.7% | **77.6%** |
+| Events spanning zero days | 164 of 199 | **909 of 1,050** |
+| Split beats | ~1 in six weeks | **1 confirmed, 1 probable in 13 weeks** |
+| Split beats and over-merges together | ≈5 per six weeks | **≈16 per six weeks** |
+
+The lift is there and sampled precision did not move. 60.6 stories a week link to a film that was
+undated when the story ran, between about 63% and 85% of what NEU-970 found rescuable, depending
+on how that is estimated. ~41 was also an average over a rising series: with every trade feed
+live (from 2026-07-13) the baseline ran at 57.7 a week.
+
+On clustering, NEU-970's three numbers held, but its defect search finds only split beats. Read by
+hand, casting events over-merge: a later signing is recorded inside the film's earlier casting
+event (27 of them, and 4 of the baseline's 17). Counting both kinds, the rate per visible story
+event is flat (5.7% → 6.0%) and the count has about tripled with the volume. It does not re-open
+the clustering project: decided 2026-12-02 and recorded as an amendment to ADR-0004, whose trigger
+is a rising rate.
+
+It also found two things §7.1 does not ask about: retrieval-cap saturation at ~56% since the cast
+tranche, a soft breach on every link run (§7.2), and 82% of long-admitted undated films with no
+signal since admission while N = 365 keeps them all in the working set (§4.4).
 
 ### 7.2 Guard on
 

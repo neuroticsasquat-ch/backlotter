@@ -78,6 +78,25 @@ def get_turnstile(settings: Settings = Depends(get_settings)) -> turnstile.Verif
     return verifier
 
 
+async def require_solved_challenge(verifier: turnstile.Verifier, token: str) -> None:
+    """Refuse the request unless Turnstile accepts `token`: the bot check every anonymous write
+    takes before it writes anything (D-18).
+
+    One place for the two refusals so signup and the waitlist join (WL-9) answer alike. A
+    refusal is `403 invalid_turnstile`. An unreachable Cloudflare is `503
+    turnstile_unavailable`, because no verdict is not a pass (`app/turnstile.py`): an outage
+    at the provider is an outage here rather than an open door nobody notices, and 503 is the
+    right advice to a caller who did nothing wrong."""
+    try:
+        solved = await verifier.verify(token)
+    except turnstile.TurnstileUnavailable as err:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="turnstile_unavailable"
+        ) from err
+    if not solved:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid_turnstile")
+
+
 def get_mailer(request: Request) -> Mailer:
     """The process-wide `Mailer`, put on `app.state` by the lifespan.
 

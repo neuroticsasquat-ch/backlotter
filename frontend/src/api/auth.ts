@@ -74,6 +74,12 @@ export const changePassword = (body: { current_password: string; new_password: s
 export const changeDisplayName = (body: { display_name: string; current_password: string }) =>
   apiFetch<AuthedUser>("/me", { method: "PATCH", body: JSON.stringify(body) });
 
+/** Mark the account as having reached the last `/welcome` step (IO-8). No body. Answers the
+ *  account as `GET /me` does, now with `onboarded: true`; a second call changes nothing and
+ *  answers the same. 403 `entitlement_required` for an account without a grant. */
+export const completeOnboarding = () =>
+  apiFetch<AuthedUser>("/me/onboarding/complete", { method: "POST" });
+
 /** Ask to move the account to a new address (NEU-1341). 202 with no body: nothing has
  *  changed yet — the new address gets a confirmation link, and the account moves when that
  *  link is opened at `/email-change`. Unlike the anonymous request routes this one does say

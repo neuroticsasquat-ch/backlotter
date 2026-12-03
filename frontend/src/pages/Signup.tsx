@@ -2,35 +2,13 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { ApiError } from "@/api/client";
+import { useSignupPolicy } from "@/api/signup-policy";
 import { useAuth } from "@/components/AuthContext";
 import { Turnstile } from "@/components/Turnstile";
 import { Input } from "@/components/ui/input";
+import { WaitlistForm } from "@/components/waitlist/WaitlistForm";
+import { detailOf, retryHint } from "@/lib/api-errors";
 import { SITE_NAME } from "@/lib/seo";
-
-/** The `detail` string the API puts on every error body it raises deliberately. */
-function detailOf(err: ApiError): string | null {
-  const body = err.body;
-  if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
-    return body.detail;
-  }
-  return null;
-}
-
-/** `retry_after` off a 429 body, rendered the way a person would say it. */
-function retryHint(err: ApiError): string {
-  const body = err.body;
-  const seconds =
-    body &&
-    typeof body === "object" &&
-    "retry_after" in body &&
-    typeof body.retry_after === "number"
-      ? body.retry_after
-      : null;
-  if (seconds === null) return "in a little while";
-  if (seconds < 60) return `in ${seconds} second${seconds === 1 ? "" : "s"}`;
-  const minutes = Math.ceil(seconds / 60);
-  return `in ${minutes} minute${minutes === 1 ? "" : "s"}`;
-}
 
 /**
  * Shown both when the widget reports itself unavailable and when a submit is attempted while
@@ -44,6 +22,7 @@ export function Signup() {
   const { signup } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const policy = useSignupPolicy();
   const [email, setEmail] = useState(() => params.get("email") ?? "");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -51,6 +30,10 @@ export function Signup() {
   // An `?invite=` link is someone being handed a comp code: open the field for them rather
   // than pre-filling something they'd have to go looking for to see.
   const [inviteOpen, setInviteOpen] = useState(() => params.has("invite"));
+  // Under invite-only signup (WL-18), whether the visitor has a code to bring to the account
+  // form: arrived with `?invite=`, or entered one and pressed Continue. Until then the page
+  // says invite-only instead of offering a form that would be refused.
+  const [codeInHand, setCodeInHand] = useState(() => params.has("invite"));
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [widgetUnavailable, setWidgetUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +110,33 @@ export function Signup() {
     setChallenge((n) => n + 1);
   }
 
+  // Unknown policy falls back to today's page (WL-17): a neutral wait while it loads, then the
+  // open form if the read failed, where the `403 invalid_invite` handling is the backstop.
+  if (policy.isPending) {
+    return (
+      <div className="mx-auto max-w-sm py-12">
+        <p role="status" className="text-muted-foreground">
+          Loading…
+        </p>
+      </div>
+    );
+  }
+  const inviteRequired = policy.data?.invite_required === true;
+
+  if (inviteRequired && !codeInHand) {
+    return (
+      <InviteOnly
+        waitlistOpen={policy.data?.waitlist_open === true}
+        code={inviteCode}
+        onCodeChange={setInviteCode}
+        onContinue={() => {
+          setInviteCode((code) => code.trim());
+          setCodeInHand(true);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="mx-auto max-w-sm py-12">
       <h1 className="text-2xl font-semibold mb-6">Create your {SITE_NAME} account</h1>
@@ -181,36 +191,59 @@ export function Signup() {
           />
           <p className="text-xs text-gray-500 mt-1">At least 8 characters.</p>
         </div>
-        <div>
-          <button
-            type="button"
-            onClick={() => setInviteOpen((open) => !open)}
-            aria-expanded={inviteOpen}
-            aria-controls="invite-code-field"
-            className="text-sm text-gray-600 underline"
-          >
-            Have an invite code?
-          </button>
-          {inviteOpen && (
-            <div id="invite-code-field" className="mt-2">
-              <label htmlFor="invite_code" className="block text-sm">
-                Invite code
-              </label>
-              <Input
-                id="invite_code"
-                type="text"
-                value={inviteCode}
-                onChange={(e) => setInviteCode(e.target.value)}
-                aria-describedby="invite-code-help"
-                className="mt-1"
-                autoComplete="off"
-              />
-              <p id="invite-code-help" className="text-xs text-gray-500 mt-1">
-                Enter the code you were sent, if you have one.
-              </p>
-            </div>
-          )}
-        </div>
+        {inviteRequired ? (
+          // Code in hand (WL-18): the code is what lets this form through, so it is a visible,
+          // required field rather than something behind a disclosure.
+          <div>
+            <label htmlFor="invite_code" className="block text-sm">
+              Invite code
+            </label>
+            <Input
+              id="invite_code"
+              type="text"
+              required
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value)}
+              aria-describedby="invite-code-help"
+              className="mt-1"
+              autoComplete="off"
+            />
+            <p id="invite-code-help" className="text-xs text-gray-500 mt-1">
+              The code you were sent with your invite.
+            </p>
+          </div>
+        ) : (
+          <div>
+            <button
+              type="button"
+              onClick={() => setInviteOpen((open) => !open)}
+              aria-expanded={inviteOpen}
+              aria-controls="invite-code-field"
+              className="text-sm text-gray-600 underline"
+            >
+              Have an invite code?
+            </button>
+            {inviteOpen && (
+              <div id="invite-code-field" className="mt-2">
+                <label htmlFor="invite_code" className="block text-sm">
+                  Invite code
+                </label>
+                <Input
+                  id="invite_code"
+                  type="text"
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  aria-describedby="invite-code-help"
+                  className="mt-1"
+                  autoComplete="off"
+                />
+                <p id="invite-code-help" className="text-xs text-gray-500 mt-1">
+                  Enter the code you were sent, if you have one.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
         <Turnstile
           key={challenge}
           onToken={setTurnstileToken}
@@ -243,3 +276,88 @@ export function Signup() {
 }
 
 export default Signup;
+
+/**
+ * `/signup` under invite-only signup before the visitor has a code (WL-18, "no code yet"): the
+ * page says so up front instead of letting them fill in the account form and pass the bot
+ * check only to be refused.
+ *
+ * Continue carries the code to the account form without calling the API. The code is checked
+ * when that form is submitted, as it always was: `invite_service.redeem` answers unknown, used
+ * and wrong-address codes with one error on purpose, and a pre-check would weaken that.
+ */
+function InviteOnly({
+  waitlistOpen,
+  code,
+  onCodeChange,
+  onContinue,
+}: {
+  /** Known to be open: the policy read succeeded and said so (WL-17). */
+  waitlistOpen: boolean;
+  code: string;
+  onCodeChange: (code: string) => void;
+  onContinue: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (code.trim()) onContinue();
+  }
+
+  return (
+    <div className="mx-auto max-w-sm py-12">
+      <h1 className="text-2xl font-semibold mb-6">{SITE_NAME} is invite-only right now</h1>
+      <p className="text-sm">New accounts need an invite code while we build the subscription.</p>
+      {waitlistOpen && (
+        <section aria-labelledby="waitlist-heading" className="mt-6">
+          <h2 id="waitlist-heading" className="text-sm font-medium mb-3">
+            Get one email when subscriptions open.
+          </h2>
+          <WaitlistForm />
+        </section>
+      )}
+      <div className="mt-6">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-controls="invite-code-entry"
+          className="text-sm text-gray-600 underline"
+        >
+          Have an invite code?
+        </button>
+        {open && (
+          <form id="invite-code-entry" onSubmit={onSubmit} className="mt-2 space-y-3">
+            <div>
+              <label htmlFor="invite_code" className="block text-sm">
+                Invite code
+              </label>
+              <Input
+                id="invite_code"
+                type="text"
+                required
+                // `required` alone lets whitespace through, and Continue would then do nothing.
+                pattern=".*\S.*"
+                title="Enter the invite code you were sent."
+                value={code}
+                onChange={(e) => onCodeChange(e.target.value)}
+                className="mt-1"
+                autoComplete="off"
+              />
+            </div>
+            <button type="submit" className="w-full rounded bg-black text-white py-2">
+              Continue
+            </button>
+          </form>
+        )}
+      </div>
+      <p className="mt-6 text-sm">
+        Already have an account?{" "}
+        <Link to="/login" className="underline">
+          Log in
+        </Link>
+      </p>
+    </div>
+  );
+}

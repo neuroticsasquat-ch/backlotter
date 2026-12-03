@@ -8,7 +8,15 @@ from sqlalchemy import func, select, update
 
 from tests.fixtures.catalog import add_film
 from upmovies.app import tokens
-from upmovies.app.models import Invite, LoginAttempt, Notification, Session, UserSettings
+from upmovies.app.models import (
+    Invite,
+    LoginAttempt,
+    Notification,
+    Session,
+    User,
+    UserSettings,
+    WaitlistEntry,
+)
 from upmovies.app.rate_limit import MemoryStore, get_rate_limit_store
 from upmovies.app.repos import (
     email_token_repo,
@@ -25,6 +33,7 @@ from upmovies.news.models import Event
 
 PASSWORD = "hunter2hunter2"  # `make_user`'s default, which `authed_client` signs up with
 BODY = {"current_password": PASSWORD}
+ONBOARDED_AT = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
 
 SECTIONS = {
     "schema_version",
@@ -38,6 +47,7 @@ SECTIONS = {
     "sign_in_attempts",
     "email_requests",
     "invites",
+    "waitlist",
 }
 
 
@@ -123,6 +133,11 @@ async def seeded(session, authed_client, make_person, make_invite):
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
 
+    await session.execute(update(User).where(User.id == user.id).values(onboarded_at=ONBOARDED_AT))
+
+    waitlist_remove_token = "waitlist-secret-" + tokens.new_waitlist_remove_token()
+    session.add(WaitlistEntry(user_id=user.id, remove_token=waitlist_remove_token))
+
     code = await make_invite()
     await session.execute(
         update(Invite)
@@ -144,6 +159,7 @@ async def seeded(session, authed_client, make_person, make_invite):
             "tmdb_request_token": tmdb_request_token,
             "csrf_token": authed_client.headers["X-CSRF-Token"],
             "notification_error": "provider-error-secret",
+            "waitlist_remove_token": waitlist_remove_token,
         },
     }
 
@@ -168,10 +184,10 @@ async def test_the_export_is_a_json_attachment_that_is_not_stored(authed_client)
     assert set(r.json()) == SECTIONS
 
 
-async def test_a_seeded_account_gets_every_section_and_no_secret(authed_client, seeded):
+async def test_a_seeded_account_gets_every_section_and_no_secret(authed_client, session, seeded):
     """One seed, one export, both halves of the contract: every AM-11 section populated, and
-    none of the AM-12 values — every credential seeded, and the provider's error text —
-    anywhere in the serialised response."""
+    none of the AM-12 values — every credential seeded, WL-22's remove token among them, and
+    the provider's error text — anywhere in the serialised response."""
     user = authed_client.user
 
     r = await authed_client.post("/me/export", json=BODY)
@@ -193,7 +209,10 @@ async def test_a_seeded_account_gets_every_section_and_no_secret(authed_client, 
         "email_verified_at",
         "entitled_until",
         "purge_after",
+        "onboarded_at",
     }
+    # The raw date, as for the other timestamps (IO-7, AM-11).
+    assert datetime.fromisoformat(doc["account"]["onboarded_at"]) == ONBOARDED_AT
     assert set(doc["settings"]) == {"digest_cadence", "created_at", "updated_at"}
     assert {(f["entity_type"], f["name"], f["source"]) for f in doc["follows"]} == {
         ("person", "Brad Pitt", "manual"),
@@ -221,12 +240,18 @@ async def test_a_seeded_account_gets_every_section_and_no_secret(authed_client, 
     [request] = doc["email_requests"]
     assert request["purpose"] == "email_change" and request["new_email"] == "new@example.com"
     assert [i["code"] for i in doc["invites"]] == [seeded["code"]]
+    entry = (
+        await session.execute(select(WaitlistEntry).where(WaitlistEntry.user_id == user.id))
+    ).scalar_one()
+    assert doc["waitlist"] == {"joined_at": doc["waitlist"]["joined_at"]}
+    assert datetime.fromisoformat(doc["waitlist"]["joined_at"]) == entry.created_at
 
 
-async def test_an_account_without_settings_gets_null_and_no_row_is_made(authed_client, session):
+async def test_an_account_without_settings_or_a_waitlist_entry_gets_nulls(authed_client, session):
     r = await authed_client.post("/me/export", json=BODY)
 
     assert r.json()["settings"] is None
+    assert r.json()["waitlist"] is None
     count = await session.scalar(
         select(func.count())
         .select_from(UserSettings)

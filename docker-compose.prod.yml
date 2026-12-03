@@ -253,6 +253,9 @@ services:
       # somebody has to add by hand.
       TURNSTILE_SECRET: "${TURNSTILE_SECRET:-}"
       SIGNUP_OPEN: "${SIGNUP_OPEN:-true}"
+      # The waitlist's own switch (WL-16), independent of SIGNUP_OPEN. Seeded open, the state
+      # every deployment runs in until billing ships.
+      WAITLIST_OPEN: "${WAITLIST_OPEN:-true}"
       # Per-IP rate limiting (D-19, NEU-1344). Every bucket is listed even though the code
       # carries the same defaults, for the Coolify gotcha above: a variable absent at first
       # deploy is one somebody has to add by hand later, and two of these are the knobs an
@@ -273,6 +276,8 @@ services:
       RATE_LIMIT_ICS: "${RATE_LIMIT_ICS:-30/30}"
       RATE_LIMIT_DIGEST_UNSUBSCRIBE: "${RATE_LIMIT_DIGEST_UNSUBSCRIBE:-300/300}"
       RATE_LIMIT_EXPORT: "${RATE_LIMIT_EXPORT:-3/0.2}"
+      RATE_LIMIT_WAITLIST: "${RATE_LIMIT_WAITLIST:-5/0.083}"
+      RATE_LIMIT_WAITLIST_REMOVE: "${RATE_LIMIT_WAITLIST_REMOVE:-300/300}"
       # The secret the SSR Worker signs its API calls with, so it can name the visitor it is
       # rendering for instead of being metered as one caller. Seeded **empty**, like
       # TURNSTILE_SECRET above: unset means the signature header is ignored, never that a

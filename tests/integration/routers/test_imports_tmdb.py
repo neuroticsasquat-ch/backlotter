@@ -4,6 +4,7 @@ The runner is covered in `tests/integration/ingest/imports/test_tmdb_runner.py` 
 is stubbed out, because what these tests are about is what the *routes* decide before anything
 is spawned, and above all what happens to the TMDB session when they refuse."""
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
@@ -16,9 +17,21 @@ from sqlalchemy import select
 from tests.fixtures.users import ENTITLED_UNTIL, _build_authed_client
 from upmovies.app.models import ImportJob, TmdbAuthRequest
 from upmovies.app.repos import import_job_repo, tmdb_auth_repo
-from upmovies.config import get_settings
+from upmovies.config import Settings, get_settings
+from upmovies.main import app
 
 BASE_URL = get_settings().tmdb_base_url.rstrip("/")
+PUBLIC_BASE = "https://backlotter.example"
+
+
+@pytest.fixture
+def public_base() -> Iterator[Settings]:
+    """`PUBLIC_BASE_URL` set to something other than the dev default, with the trailing slash
+    the return address must not double."""
+    settings = get_settings().model_copy(update={"public_base_url": f"{PUBLIC_BASE}/"})
+    app.dependency_overrides[get_settings] = lambda: settings
+    yield settings
+    app.dependency_overrides.pop(get_settings, None)
 
 
 @pytest.fixture
@@ -118,14 +131,36 @@ async def test_a_lapsed_entitlement_at_the_callback_deletes_the_session(
 
 
 @respx.mock
-async def test_start_redirects_to_tmdb_with_the_configured_redirect_to(entitled_client, session):
+@pytest.mark.parametrize(
+    ("query", "path"),
+    [
+        ("", "/welcome?tmdb=callback"),
+        ("?from=welcome", "/welcome?tmdb=callback"),
+        ("?from=import", "/me/import?tmdb=callback"),
+    ],
+)
+async def test_start_sends_tmdb_back_to_the_page_that_started_it(
+    entitled_client, session, public_base, query, path
+):
+    # IO-4, IO-5: the return address is built from `PUBLIC_BASE_URL` and the caller's `from`.
+    # No parameter is `welcome`, so the frontend that sends none keeps landing where it did.
     _mock_token()
-    r = await entitled_client.get("/me/import/tmdb/start", follow_redirects=False)
+    r = await entitled_client.get(f"/me/import/tmdb/start{query}", follow_redirects=False)
 
     assert r.status_code == 302
     location = httpx.URL(r.headers["location"])
     assert str(location).startswith("https://www.themoviedb.org/authenticate/tok-abc")
-    assert location.params["redirect_to"] == get_settings().tmdb_redirect_url
+    assert location.params["redirect_to"] == f"{PUBLIC_BASE}{path}"
+
+
+@respx.mock
+async def test_start_is_422_for_a_page_it_does_not_return_to(entitled_client, session):
+    route = _mock_token()
+    r = await entitled_client.get("/me/import/tmdb/start?from=settings", follow_redirects=False)
+
+    assert r.status_code == 422
+    assert not route.called
+    assert await _tokens(session) == []
 
 
 @respx.mock

@@ -22,6 +22,16 @@ export const timelineKey = ["timeline"] as const;
  *  account; logout removes the key, since the list carries IP addresses that the next reader
  *  on this tab must not see. */
 export const sessionsKey = ["me", "sessions"] as const;
+/** The account's own waitlist membership (WL-12, WL-19). Under `["me"]` because it is a
+ *  property of the account; logout removes it, so the next account on this tab is never shown
+ *  this one's place on the list. Every `WaitlistControl` on a page reads it, and a join or a
+ *  leave writes its answer here, so they all agree. */
+export const waitlistKey = ["me", "waitlist"] as const;
+/** The admin's view of the whole waitlist (WL-20), paged. Here rather than in
+ *  `api/waitlist-admin.ts` because `api/invites.ts` invalidates it too, and that module is the
+ *  one `waitlist-admin.ts` imports from: a mint on `/admin/invites` hinted to a waitlist address
+ *  gives that row an outstanding code, which a stale page would show as "Mint invite" (WL-21). */
+export const waitlistAdminKey = ["admin-waitlist"] as const;
 
 /** The key for one page of `GET /me/timeline`. Every page shares the `timelineKey` prefix, so
  *  invalidating that one key refreshes all of them. */

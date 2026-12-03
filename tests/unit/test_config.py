@@ -548,6 +548,8 @@ _PINNED_PROD_FALLBACKS = (
     ("RATE_LIMIT_ICS", "rate_limit_ics"),
     ("RATE_LIMIT_DIGEST_UNSUBSCRIBE", "rate_limit_digest_unsubscribe"),
     ("RATE_LIMIT_EXPORT", "rate_limit_export"),
+    ("RATE_LIMIT_WAITLIST", "rate_limit_waitlist"),
+    ("RATE_LIMIT_WAITLIST_REMOVE", "rate_limit_waitlist_remove"),
     # The watch-provider poll's age window (NEU-1374). Tuning constants in the §4.5 sense —
     # they set what the poll costs and how quickly a home release is noticed — so they fail the
     # same way a stale K does: silently, with a green deploy.
@@ -713,6 +715,20 @@ def test_account_deletion_grace_defaults_to_fourteen_days(monkeypatch):
     _set_required(monkeypatch)
     monkeypatch.delenv("ACCOUNT_DELETION_GRACE_DAYS", raising=False)
     assert Settings().account_deletion_grace_days == 14  # type: ignore[call-arg]
+
+
+def test_the_waitlist_is_open_by_default(monkeypatch):
+    """WL-16: open is the state every deployment runs in until billing ships, so nothing has
+    to be set by hand in Coolify."""
+    _set_required(monkeypatch)
+    monkeypatch.delenv("WAITLIST_OPEN", raising=False)
+    assert Settings().waitlist_open is True  # type: ignore[call-arg]
+
+
+def test_waitlist_open_reads_from_env(monkeypatch):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("WAITLIST_OPEN", "false")
+    assert Settings().waitlist_open is False  # type: ignore[call-arg]
 
 
 def test_a_zero_day_deletion_grace_is_refused(monkeypatch):

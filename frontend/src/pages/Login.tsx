@@ -2,10 +2,10 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useAuth } from "@/components/AuthContext";
-import { fetchFollows } from "@/api/me";
 import type { AuthedUser } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/api/client";
+import { useSignupPolicy } from "@/api/signup-policy";
 import { pendingDeletionDate } from "@/lib/account-deletion";
 import { formatEventDate } from "@/lib/format";
 import { SITE_NAME } from "@/lib/seo";
@@ -18,6 +18,11 @@ export function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
+  // Only a policy known to be invite-only changes the signup line; loading or failed keeps
+  // today's (WL-17), so a failed read never hides the way in.
+  const policy = useSignupPolicy().data;
+  const inviteRequired = policy?.invite_required === true;
+  const waitlistOpen = policy?.waitlist_open === true;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -27,10 +32,10 @@ export function Login() {
   const [pendingUntil, setPendingUntil] = useState<string | null>(null);
   const deletionRequestedUntil = (location.state as LoginLocationState)?.purgeAfter ?? null;
 
-  async function signedIn(user: AuthedUser) {
+  function signedIn(user: AuthedUser) {
     // An explicit `next` is where the visitor was headed before the guard stopped them, and
     // always wins — including over the onboarding landing below.
-    navigate(params.get("next") || (await landingFor(user)));
+    navigate(params.get("next") || landingFor(user));
   }
 
   function failed(err: unknown) {
@@ -46,7 +51,7 @@ export function Login() {
     setError(null);
     setSubmitting(true);
     try {
-      await signedIn(await login(email, password));
+      signedIn(await login(email, password));
     } catch (err) {
       const purgeAfter = pendingDeletionDate(err);
       if (purgeAfter) setPendingUntil(purgeAfter);
@@ -64,7 +69,7 @@ export function Login() {
       // A toast rather than a line on the page it lands on: the landing may be either layout,
       // and both mount a Toaster that shows a toast raised before it mounted.
       toast.success("Your account is restored. It will not be deleted.");
-      await signedIn(user);
+      signedIn(user);
     } catch (err) {
       // The password was right a moment ago; a 401 now is a lockout or a change made
       // elsewhere. Either way the form is where to try again.
@@ -160,12 +165,33 @@ export function Login() {
           Forgot your password?
         </Link>
       </p>
-      <p className="mt-2 text-sm">
-        New here?{" "}
-        <Link to="/signup" className="underline">
-          Sign up
-        </Link>
-      </p>
+      {/* The signup line (WL-18): the waitlist for a visitor without an invite while there is
+          one to join, then the way in for one who has an invite. */}
+      {inviteRequired ? (
+        <>
+          {waitlistOpen && (
+            <p className="mt-2 text-sm">
+              New here? {SITE_NAME} is invite-only right now.{" "}
+              <Link to="/waitlist" className="underline">
+                Join the waitlist
+              </Link>
+            </p>
+          )}
+          <p className="mt-2 text-sm">
+            Have an invite?{" "}
+            <Link to="/signup" className="underline">
+              Create your account
+            </Link>
+          </p>
+        </>
+      ) : (
+        <p className="mt-2 text-sm">
+          New here?{" "}
+          <Link to="/signup" className="underline">
+            Sign up
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
@@ -173,24 +199,16 @@ export function Login() {
 export default Login;
 
 /**
- * Where a sign-in with no `next` lands.
+ * Where a sign-in with no `next` lands (IO-10).
  *
- * Onboarding, when the account can use it and has never used it: a grant made after signup
- * arrives silently — the user is simply told nothing — so their next sign-in is the only
- * moment the app gets to say "you can set this up now" (NEU-1358). Once the follow graph has
- * anything in it that prompt would be wrong, so this is a one-time landing in practice, not a
- * permanent redirect away from the timeline.
+ * `/welcome` while the account is entitled and has not reached the last step there: a grant
+ * made after signup arrives silently, so the first sign-in after it is the only moment the app
+ * gets to say "you can set this up now" (NEU-1358). Reaching the last step marks the account
+ * (IO-12), so the steps are offered until they are finished and never after — whatever the
+ * account follows, which is why this reads the sign-in reply and fetches nothing.
  *
- * Home for everyone else, and for any failure: an unentitled account would only reach
- * `/welcome`'s locked panel, and a follows read that 403s or times out is not a reason to send
- * a reader somewhere they did not ask to go.
+ * Home for everyone else: an unentitled account would only reach `/welcome`'s locked panel.
  */
-async function landingFor(user: AuthedUser): Promise<string> {
-  if (!user.entitled) return "/";
-  try {
-    const { items } = await fetchFollows();
-    return items.length === 0 ? "/welcome" : "/";
-  } catch {
-    return "/";
-  }
+function landingFor(user: AuthedUser): string {
+  return user.entitled && !user.onboarded ? "/welcome" : "/";
 }

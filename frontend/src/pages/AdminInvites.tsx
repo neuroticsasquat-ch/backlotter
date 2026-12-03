@@ -1,11 +1,12 @@
 import { useId, useState, type FormEvent } from "react";
 import { useCreateInvite, useInvites } from "@/api/invites";
 import type { Invite } from "@/api/types";
+import { InviteCopyLink } from "@/components/admin/InviteCopyLink";
+import { useInviteCopyState } from "@/components/admin/use-invite-copy-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatEventDate } from "@/lib/format";
-import { inviteSignupUrl } from "@/lib/invite-url";
 
 function ForCell({ invite }: { invite: Invite }) {
   return invite.email_hint ?? <span className="text-muted-foreground">Anyone</span>;
@@ -54,56 +55,10 @@ function MintForm() {
   );
 }
 
-/** The one Copy control per outstanding row. Tracks *which* code was copied rather than a
- *  boolean, so only that row reads "Copied." — mirrors `Settings.tsx`'s calendar link. */
-function CopyLink({
-  invite,
-  copiedCode,
-  onCopied,
-  onFailed,
-}: {
-  invite: Invite;
-  copiedCode: string | null;
-  onCopied: (code: string) => void;
-  onFailed: (code: string) => void;
-}) {
-  const url = inviteSignupUrl(invite, window.location.origin);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(url);
-      onCopied(invite.code);
-    } catch {
-      // No clipboard access (an insecure origin, or a browser that asks and was refused). Show
-      // the URL in a field the admin can select, and say so, rather than fail silently.
-      onFailed(invite.code);
-    }
-  }
-
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        aria-label={`Copy link for ${invite.code}`}
-        onClick={copy}
-      >
-        Copy link
-      </Button>
-      <span role="status" aria-live="polite" className="text-xs text-muted-foreground">
-        {copiedCode === invite.code ? "Copied." : ""}
-      </span>
-    </div>
-  );
-}
-
 export function AdminInvites() {
   const { data, isLoading, isError, error } = useInvites();
-  // Which code's link was copied last; a second row's copy moves the "Copied." to it.
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  // Which code's copy was refused by the clipboard, if any; that row shows its URL instead.
-  const [failedCode, setFailedCode] = useState<string | null>(null);
+  // One "Copied." (or one clipboard refusal) across the table, moved by each row's Copy.
+  const copyState = useInviteCopyState();
 
   const invites = data ?? [];
   const outstanding = invites.filter((i) => i.consumed_at === null);
@@ -157,32 +112,7 @@ export function AdminInvites() {
                       </td>
                       <td className="py-2 pr-4">{formatEventDate(invite.created_at)}</td>
                       <td className="py-2">
-                        <CopyLink
-                          invite={invite}
-                          copiedCode={copiedCode}
-                          onCopied={(code) => {
-                            setCopiedCode(code);
-                            setFailedCode(null);
-                          }}
-                          onFailed={(code) => {
-                            setCopiedCode(null);
-                            setFailedCode(code);
-                          }}
-                        />
-                        {failedCode === invite.code && (
-                          <div className="mt-2">
-                            <Input
-                              readOnly
-                              aria-label={`Link for ${invite.code}`}
-                              value={inviteSignupUrl(invite, window.location.origin)}
-                              className="font-mono text-xs"
-                            />
-                            <p role="alert" className="mt-1 text-xs text-red-600">
-                              We could not reach your clipboard. Select the link and copy it
-                              yourself.
-                            </p>
-                          </div>
-                        )}
+                        <InviteCopyLink invite={invite} {...copyState} />
                       </td>
                     </tr>
                   ))}

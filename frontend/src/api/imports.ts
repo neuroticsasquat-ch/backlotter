@@ -165,8 +165,16 @@ export function useActiveImport(enabled: boolean) {
  *
  * The session cookie rides along because it is `SameSite=Lax` and this is a top-level GET
  * navigation — the one cross-site case Lax still sends on.
+ *
+ * `from` names the page the approval returns to (IO-4, NEU-2615): the backend builds TMDB's
+ * `redirect_to` from it, so an approval started on the import page lands back there and one
+ * started in onboarding lands back in onboarding.
  */
-export const tmdbStartUrl = () => `${env.apiBaseUrl}/me/import/tmdb/start`;
+export const tmdbStartUrl = (from: TmdbReturnPage) =>
+  `${env.apiBaseUrl}/me/import/tmdb/start?from=${from}`;
+
+/** The pages a TMDB approval can return to: `/welcome` and `/me/import`. */
+export type TmdbReturnPage = "welcome" | "import";
 
 /** What TMDB appends to its `redirect_to` when it sends the user back, and what the callback
  *  route wants posted to it. */

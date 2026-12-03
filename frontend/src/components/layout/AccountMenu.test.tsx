@@ -2,8 +2,25 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRoutesStub } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AuthedUser } from "@/api/types";
+import { signupPolicyKey } from "@/api/signup-policy";
+import { server } from "@/test/msw/server";
+import { signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
 import { AccountMenu } from "./AccountMenu";
+
+/** The header supplies a `QueryClientProvider` (`HeaderAccount`); the anonymous panel reads
+ *  the signup policy through it (WL-19). Kept so a test can wait for the policy to settle. */
+let queryClient: QueryClient;
+function withQueryClient(ui: React.ReactElement) {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>;
+}
+
+/** Wait until the policy read has answered, so an absent row is the answer's doing and not
+ *  the loading state's. */
+const policySettled = (status: "success" | "error") =>
+  waitFor(() => expect(queryClient.getQueryState(signupPolicyKey)?.status).toBe(status));
 
 function makeUser(overrides: Partial<AuthedUser> = {}): AuthedUser {
   return {
@@ -13,6 +30,7 @@ function makeUser(overrides: Partial<AuthedUser> = {}): AuthedUser {
     is_admin: false,
     email_verified: true,
     entitled: true,
+    onboarded: false,
     created_at: "2026-01-01T00:00:00Z",
     csrf_token: "test-csrf",
     ...overrides,
@@ -24,7 +42,7 @@ function renderMenu(user: Partial<AuthedUser> = {}, onLogout = vi.fn()) {
     { path: "/", Component: () => <AccountMenu user={makeUser(user)} onLogout={onLogout} /> },
     { path: "/me/settings", Component: () => <p>Settings page</p> },
   ]);
-  render(<Stub initialEntries={["/"]} />);
+  render(withQueryClient(<Stub initialEntries={["/"]} />));
   return { onLogout };
 }
 
@@ -33,7 +51,7 @@ function renderAnonymous(at = "/film/wicked") {
   const Stub = createRoutesStub([
     { path: "*", Component: () => <AccountMenu user={null} onLogout={vi.fn()} /> },
   ]);
-  render(<Stub initialEntries={[at]} />);
+  render(withQueryClient(<Stub initialEntries={[at]} />));
 }
 
 const trigger = () => screen.getByRole("button", { name: /account menu/i });
@@ -79,8 +97,16 @@ describe("AccountMenu", () => {
       await openMenu();
       expect(screen.getByRole("link", { name: "Follows" })).toHaveAttribute("href", "/me/follows");
       expect(screen.queryByRole("link", { name: "Watchlist" })).toBeNull();
-      expect(screen.getByRole("link", { name: /redo onboarding/i })).toHaveAttribute(
-        "href",
+    });
+
+    /** IO-13: "Redo onboarding" is gone, with nothing in its place. Imports start from
+     *  Settings, so no item leads to `/welcome`, whatever it is called. */
+    it("offers an entitled account no way into /welcome", async () => {
+      renderMenu({ entitled: true });
+      await openMenu();
+      expect(screen.getByRole("link", { name: "Follows" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /onboarding/i })).toBeNull();
+      expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).not.toContain(
         "/welcome",
       );
     });
@@ -92,7 +118,6 @@ describe("AccountMenu", () => {
       await openMenu();
       expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Follows" })).toBeNull();
-      expect(screen.queryByRole("link", { name: /redo onboarding/i })).toBeNull();
     });
 
     it("offers Settings to every signed-in account, grant or not", async () => {
@@ -162,6 +187,48 @@ describe("AccountMenu", () => {
       expect(screen.queryByRole("link", { name: /sign up/i })).toBeNull();
       expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
       expect(screen.queryByRole("button", { name: /log out/i })).toBeNull();
+    });
+
+    describe("the waitlist (WL-19)", () => {
+      it("offers it under Log in while the waitlist is open", async () => {
+        server.use(signupPolicyHandler({ invite_required: true, waitlist_open: true }));
+        renderAnonymous();
+        await openMenu();
+
+        const waitlist = await screen.findByRole("link", { name: /join the waitlist/i });
+        expect(waitlist).toHaveAttribute("href", "/waitlist");
+        const rows = screen.getAllByRole("link").map((link) => link.textContent);
+        expect(rows).toEqual(["Log in", "Join the waitlist"]);
+      });
+
+      it("leaves it out while the waitlist is closed", async () => {
+        server.use(signupPolicyHandler({ invite_required: true, waitlist_open: false }));
+        renderAnonymous();
+        await openMenu();
+
+        await policySettled("success");
+        expect(screen.queryByRole("link", { name: /join the waitlist/i })).toBeNull();
+      });
+
+      it("leaves it out when the policy read fails", async () => {
+        server.use(signupPolicyFails());
+        renderAnonymous();
+        await openMenu();
+
+        await policySettled("error");
+        expect(screen.queryByRole("link", { name: /join the waitlist/i })).toBeNull();
+      });
+    });
+  });
+
+  describe("the waitlist row", () => {
+    it("is never offered to a signed-in account, even with the waitlist open", async () => {
+      server.use(signupPolicyHandler({ invite_required: true, waitlist_open: true }));
+      renderMenu({ entitled: false });
+      await openMenu();
+
+      expect(await screen.findByRole("link", { name: "Settings" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).toBeNull();
     });
   });
 

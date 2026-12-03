@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: 2026-11-30**
+**Last updated: 2026-12-02**
 
 This Privacy Policy explains how neuroticsasquat.ch, a trade name registered in Maryland ("we," "us," or "our") collects, uses, and shares information when you use Backlotter (the "Service"). It is incorporated into our [Terms of Service](/terms) by reference. By using the Service, you agree to the practices described here.
 
@@ -11,6 +11,7 @@ This Privacy Policy explains how neuroticsasquat.ch, a trade name registered in 
 - **Account information** — your email address and password (stored hashed, never in plain text).
 - **Profile and preferences** — movies you track, watchlists, ratings, digest settings, and similar data you create in the Service.
 - **Communications** — messages you send us (e.g., support requests).
+- **Waitlist** — if you join the waitlist without an account, the email address you give us. We collect nothing else with it.
 
 **Information we collect automatically:**
 
@@ -29,6 +30,7 @@ We use your information to:
 - Operate, maintain, and provide the Service;
 - Authenticate you and secure your account;
 - Send you account-related messages and Service email (e.g., the digest you've opted into);
+- Tell you when subscriptions open, if you joined the waitlist;
 - Respond to your requests and provide support;
 - Analyze and improve the Service; and
 - Comply with legal obligations and enforce our Terms.
@@ -36,6 +38,8 @@ We use your information to:
 ## 3. Email Communications
 
 We use your email address to send account and transactional messages, and the digest you opt into. We will not send you marketing email from third parties, and we will not provide your email address to third parties for their marketing. You can change or turn off the digest in your account settings or unsubscribe via the link in any non-essential email.
+
+If you join the waitlist, we use your address to send you one email when subscriptions open, and for nothing else. That email includes a link that removes your address. Before then, you can ask us to remove it at privacy@backlotter.com, or leave the waitlist yourself if you joined while signed in to an account.
 
 ## 4. We Do Not Sell Your Personal Information
 
@@ -72,6 +76,8 @@ We do **not** share your personal information with third parties for their own m
 
 We retain your personal information for as long as your account is active or as needed to provide the Service. When you delete your account, we delete or anonymize your personal information within 30 days, except where retention is required by law or for legitimate business records. Aggregated or de-identified data derived before deletion may be retained, as it no longer identifies you.
 
+We keep a waitlist address until you remove it or until we have sent the email announcing that subscriptions are open, and we delete it within 30 days of sending that email.
+
 ## 8. Cookies
 
 We use cookies and similar technologies to keep you signed in, remember your preferences, and analyze usage. You can control cookies through your browser settings, though disabling them may affect functionality.
@@ -90,11 +96,11 @@ Depending on where you live, you may have rights to:
 - Object to or restrict certain processing; and
 - Receive a copy of your data in a portable format.
 
-If you have an account, you can download a copy of your data and delete your account at any time from your Settings page. For any other request, contact us at privacy@backlotter.com. We will not discriminate against you for exercising these rights.
+If you have an account, you can download a copy of your data and delete your account at any time from your Settings page. If you joined the waitlist without an account, write to privacy@backlotter.com to confirm or remove your address. For any other request, contact us at privacy@backlotter.com. We will not discriminate against you for exercising these rights.
 
 **California residents (CCPA/CPRA):** You have the right to know, delete, and correct your personal information, and to opt out of its "sale" or "sharing." As stated, we do not sell or share your personal information as those terms are defined, other than aggregated/de-identified data that falls outside those definitions.
 
-**EU/UK residents (GDPR):** We process your information on the legal bases of contract (to provide the Service), legitimate interests (to improve and secure it), consent (where required, e.g., the digest), and legal obligation. You may lodge a complaint with your local supervisory authority.
+**EU/UK residents (GDPR):** We process your information on the legal bases of contract (to provide the Service), legitimate interests (to improve and secure it), consent (where required, e.g., the digest and the waitlist), and legal obligation. You may lodge a complaint with your local supervisory authority.
 
 ## 11. Children's Privacy
 

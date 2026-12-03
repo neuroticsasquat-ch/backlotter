@@ -38,7 +38,9 @@ All through the shared limiter and retry policy; respx tests for each.
   `https://www.themoviedb.org/authenticate/{token}?redirect_to={TMDB_REDIRECT_URL}`.
   `TMDB_REDIRECT_URL` is a setting (prod: `https://backlotter.com/welcome?tmdb=callback`,
   the frontend page that then calls the callback route). Rows older than 15 minutes are
-  ignored and pruned on the next start.
+  ignored and pruned on the next start. *(Superseded by NEU-2615: the setting is gone, and the
+  return address is built from `PUBLIC_BASE_URL` and the start route's `from` parameter —
+  `bl-imports-and-onboarding-project-spec.md` IO-4, IO-5.)*
 - `POST /me/import/tmdb/callback` (authed + CSRF, body `{request_token, approved}`): the
   frontend forwards TMDB's `request_token` + `approved=true` query params. Verifies the
   token belongs to the current user, exchanges it for a session id, reads `account`, inserts an
