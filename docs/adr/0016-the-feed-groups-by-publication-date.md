@@ -106,3 +106,25 @@ still grouped and ordered on `occurred_at` per the NEU-1204 amendment, and the f
 endpoint is untouched. This amendment is about disclosure only: the earlier statement in Context
 that "`EventOut` does not expose `occurred_at` at all" no longer holds, and nothing else in this
 ADR is affected.
+
+## Amendment — NEU-1123 (2026-12-03): a tranche does not spike, and the steady-state lag is four days
+
+Two statements above were predictions, and the window measurement
+(`docs/measurements/2026-12-03-neu-1123-event-lookback-window.md`) corrects both. Neither changes
+the decision: `created_at` stays the feed's axis.
+
+- **"Any future backfill or catalog tranche will produce the same one-day spike."** A backfill
+  does. A tranche does not. 4,825 films were admitted on 2026-08-15 and 2026-08-16, the two days
+  after the cast tranche opened, and no event was carded on any of them that day, because a
+  film's first observation is a baseline (project spec §5.3) and an admitted film brings no
+  change history with it. The one-day spike needs a carder that reads history older than itself.
+  Three have opened that way, on two days: status on 2026-08-11, and cancellations (4 events) and
+  franchises (3) on 2026-09-24.
+- **"In steady state `occurred_at` and `created_at` differ by at most a day."** True of status
+  and release-date events. Since the quarantine went live in late September (NEU-1368,
+  ADR-0017), a credit, studio or franchise event is published about four days after the change
+  it records, every day. That is the routinely backdated source the residual above anticipated,
+  and the NEU-1346 amendment had already made `occurred_at` available to the card.
+
+`SWEEP_EVENT_LOOKBACK_DAYS` is held at 7 by the same measurement. Widening it would still land as
+one tall day, as the Consequences say.

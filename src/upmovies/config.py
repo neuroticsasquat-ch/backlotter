@@ -99,11 +99,24 @@ class Settings(BaseSettings):
     # requests, erring long delays every revival by that much. It also paces the re-check of
     # films tombstoned as missing (NEU-1124).
     sweep_dormant_refresh_days: int = Field(default=30, ge=1, alias="SWEEP_DORMANT_REFRESH_DAYS")
-    # How far back the sweep's field-change phase reads `catalog.film_field_change` for events
-    # to card (ADR-0014). A fixed rolling window, not a watermark: re-reading a carded change
-    # is a no-op, so the overlap costs a couple of indexed queries and means a failed sweep
-    # loses nothing. It is also the day-one guard — the table holds months of history, and
-    # without a floor the first pass after deploy would card every date move ever recorded.
+    # How far back each of the sweep's carding phases reads its change history for events to
+    # card (ADR-0014): status, credits, release dates, studios and franchises. A fixed rolling
+    # window, not a watermark: re-reading a carded change is a no-op, so the overlap costs a
+    # couple of indexed queries and means a failed sweep loses nothing. It is three things at
+    # once. The day-one guard: a carder that ships onto history older than itself reads this
+    # much of it and no more (2026-08-11 carded 21 status events where no floor would have
+    # carded 51). The queue for the forward-dwell gate and the quarantine below, neither of
+    # which has a table of its own. And the number of passes a change gets: a held change is
+    # eligible from the fourth daily pass and in the window until the seventh, so carding can
+    # fail three days running before one is lost.
+    #
+    # Held at 7 on a measurement (NEU-1123,
+    # `docs/measurements/2026-12-03-neu-1123-event-lookback-window.md`). 5 is the lowest the
+    # boot accepts at a 72h quarantine; it would have kept 3 events off that first pass, lost
+    # 10 settled ones in the seven weeks measured, and left a held change two passes. Nothing
+    # in the record asks for more than 7. A tranche flip is not a reason to revisit it:
+    # admitting a film cards nothing (spec §5.3). Raising the quarantine is: at 7 days, 96h
+    # leaves a held change three passes and 120h two.
     sweep_event_lookback_days: int = Field(default=7, ge=1, alias="SWEEP_EVENT_LOOKBACK_DAYS")
     # How long a credit detachment must age before it is eligible to card, so a rapid TMDB
     # re-attachment (a flap) is observed and suppressed rather than carded as a real departure
