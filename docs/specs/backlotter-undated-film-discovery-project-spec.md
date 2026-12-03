@@ -449,8 +449,9 @@ live (from 2026-07-13) the baseline ran at 57.7 a week.
 On clustering, NEU-970's three numbers held, but its defect search finds only split beats. Read by
 hand, casting events over-merge: a later signing is recorded inside the film's earlier casting
 event (27 of them, and 4 of the baseline's 17). Counting both kinds, the rate per visible story
-event is flat (5.7% → 6.0%) and the count has about tripled with the volume. Whether that re-opens
-the clustering project (ADR-0004) is a decision this measurement feeds and does not make.
+event is flat (5.7% → 6.0%) and the count has about tripled with the volume. It does not re-open
+the clustering project: decided 2026-12-02 and recorded as an amendment to ADR-0004, whose trigger
+is a rising rate.
 
 It also found two things §7.1 does not ask about: retrieval-cap saturation at ~56% since the cast
 tranche, a soft breach on every link run (§7.2), and 82% of long-admitted undated films with no

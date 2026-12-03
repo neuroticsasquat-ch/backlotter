@@ -44,6 +44,9 @@ this is not the trigger ADR-0004 was waiting for, and it is worth a ticket of it
 reasoning, and what it leaves untested, is under
 [Over-merged casting events](#over-merged-casting-events).
 
+> **Decided 2026-12-02, after this note was read:** clustering stays closed. The decision is
+> recorded as an amendment to [ADR-0004](../adr/0004-clustering-stays-with-the-llm.md).
+
 Two more things the three measures do not show:
 
 - **The retrieval cap has been saturated on about 56% of stories since the cast tranche**, and all
