@@ -387,6 +387,49 @@ day one — and it would be the first thing the expansion ever shipped to users.
 So: **a film's credits are recorded on admission with no events emitted. Only subsequent diffs
 produce attachment events.**
 
+#### Measured, 2026-12-03 — the rule held, and the event window with it (NEU-1123)
+
+NEU-1123 was filed on the day of the first sweep, which carded 77 events at once, to ask whether
+the 7-day window the carding phases read (`SWEEP_EVENT_LOOKBACK_DAYS`) was the right first-run
+guard, on the expectation that every tranche flip would re-run that day against a bigger
+catalog. Measured on the NEU-1091 snapshot (last run 2026-11-13; 95 feed days, 4,365
+catalog-sourced events). Full tables:
+`docs/measurements/2026-12-03-neu-1123-event-lookback-window.md`.
+
+| Day | Films admitted | Catalog-sourced events on them that day | … within a week |
+|---|---|---|---|
+| 2026-08-11 (directors) | 701 | 0 | 14 |
+| 2026-08-15 (cast) | 2,867 | 0 | 62 |
+| 2026-08-16 (cast) | 1,958 | 0 | 33 |
+
+**The window stays at 7. No daily ceiling is added to the feed, and whether the Not yet reported
+section is too long is sized here, not decided.**
+
+- **A tranche flip cards nothing**, which is this section's rule doing its job. The 2026-08-11
+  day came from the 1,620 films already in the catalog, whose status history went back 37 days:
+  the window let 16 backlog events through where no floor would have let through 46.
+- **A backlog day needs a carder that reads history older than itself.** That is
+  `film_field_change` and nothing else, since every other history table shipped with its
+  carder and started empty. Three carders have opened that way, on two days: status on
+  2026-08-11, and cancellations (4 events) and franchises (3) on 2026-09-24. The availability
+  phase's first day, 44 films, was larger than either, and it does not read this window.
+- **The window became the queue for the quarantine and the forward-dwell gate** after this spec
+  was written (NEU-1368, NEU-1205): held changes card on the fourth daily pass, every day. The
+  boot refuses a window under 5 days at a 72-hour quarantine. In the seven weeks the hold has
+  applied to everything, 5 days would have lost 10 settled events of 2,534, nine of them studio
+  or franchise removals. At 7 a held change has four passes to card on, so carding can fail
+  three days running before one is lost; at 5 it has two. No sweep day has been missed, so that
+  slack has not been used.
+- **The ordinary day is the tall one now.** Since the studio carder's first cards on 2026-09-28
+  a median feed day has 48 rows in Not yet reported against 6 In the news, and the tallest in the
+  record has 84. That is one day of changes on 12,681 films, which the window does not set.
+  Sectioning (NEU-1136) keeps the news first. The section is shown expanded (NEU-1467), a
+  decision that did not weigh its length and predates the studio carder.
+
+Revisit the window if the quarantine is raised, since at 7 days a 96-hour quarantine leaves a
+held change three passes and a 120-hour one two, or when a new carder is pointed at a
+`film_field_change` field that already has history.
+
 ### 5.4 Presentation
 
 `EventOut.summary` is a required `str` and every read path joins `EventSummary` — so **an event

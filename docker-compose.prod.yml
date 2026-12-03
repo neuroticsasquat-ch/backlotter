@@ -167,7 +167,7 @@ services:
       # below is refused at boot unless it fits inside this with 48h to spare for the sweep pass
       # that observes it, so raising the hold means raising this first — and a variable absent
       # from the file at first deploy is one somebody has to add to Coolify by hand, per the
-      # gotcha above.
+      # gotcha above. Held at 7 on a measurement (NEU-1123): 5 is the floor at a 72h hold.
       SWEEP_EVENT_LOOKBACK_DAYS: "${SWEEP_EVENT_LOOKBACK_DAYS:-7}"
       # Attachment quarantine (ADR-0017, D-3, NEU-1368). The other direction of the gate
       # above: an added credit cards only once it has survived this window and is still in
