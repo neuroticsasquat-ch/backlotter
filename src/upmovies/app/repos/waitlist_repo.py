@@ -1,5 +1,6 @@
 """Waitlist entries (WL-7). Repo: pure DB I/O, no commits, no business rules."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -7,7 +8,18 @@ from sqlalchemy import Row, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.app.models import WaitlistEntry
+from upmovies.app.models import Invite, User, WaitlistEntry
+
+
+@dataclass(frozen=True, slots=True)
+class ListedEntry:
+    """One row of `list_page`: an entry with its address resolved and its outstanding invite."""
+
+    id: UUID
+    email: str
+    user_id: UUID | None
+    created_at: datetime
+    outstanding_invite_code: str | None
 
 
 async def lock_address(db: AsyncSession, *, email: str) -> None:
@@ -99,3 +111,47 @@ async def ensure_held_as(
         .values(id=entry_id, user_id=user_id, remove_token=remove_token, created_at=created_at)
         .on_conflict_do_nothing(constraint="uq_waitlist_entry_user_id")
     )
+
+
+async def list_page(db: AsyncSession, *, limit: int, offset: int) -> tuple[list[ListedEntry], int]:
+    """One page of entries for the admin page (WL-20), newest first, with the total the page
+    was drawn from.
+
+    The address is the bare entry's own, or the holding account's current one through the
+    join: a held entry stores none (WL-7). The outstanding invite is the newest unconsumed one
+    whose `email_hint` is that address, else None (WL-21). Both sides are CITEXT, so the match
+    ignores case as signup's `invite_service.redeem` does. A correlated subquery rather than a
+    lookup per row, so the page is two statements however long it is."""
+    address = func.coalesce(WaitlistEntry.email, User.email)
+    outstanding = (
+        select(Invite.code)
+        .where(Invite.email_hint == address, Invite.consumed_at.is_(None))
+        .order_by(Invite.created_at.desc(), Invite.code)
+        .limit(1)
+        .correlate(WaitlistEntry, User)
+        .scalar_subquery()
+    )
+    total = await db.scalar(select(func.count()).select_from(WaitlistEntry))
+    rows = await db.execute(
+        select(
+            WaitlistEntry.id,
+            address.label("email"),
+            WaitlistEntry.user_id,
+            WaitlistEntry.created_at,
+            outstanding.label("outstanding_invite_code"),
+        )
+        .outerjoin(User, User.id == WaitlistEntry.user_id)
+        .order_by(WaitlistEntry.created_at.desc(), WaitlistEntry.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    return [ListedEntry(*row) for row in rows.all()], total or 0
+
+
+async def delete_by_id(db: AsyncSession, *, entry_id: UUID) -> bool:
+    """Delete the entry `entry_id`, bare or held, and answer whether there was one. The
+    account a held entry belongs to is not touched."""
+    result = await db.execute(
+        delete(WaitlistEntry).where(WaitlistEntry.id == entry_id).returning(WaitlistEntry.id)
+    )
+    return result.one_or_none() is not None

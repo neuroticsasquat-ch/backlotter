@@ -59,6 +59,29 @@ class WaitlistMembershipOut(BaseModel):
     joined_at: datetime | None
 
 
+class WaitlistEntryOut(BaseModel):
+    """One waitlist entry as the admin page sees it (WL-20).
+
+    `email` is the bare entry's address, or the holding account's current one: a held entry
+    stores none of its own (WL-7). `user_id` is null for a bare entry. `outstanding_invite_code`
+    is the newest unconsumed invite hinted to that address, else null, so the page shows Copy
+    for an invite already minted rather than minting a second (WL-21)."""
+
+    id: UUID
+    email: str
+    user_id: UUID | None
+    joined_at: datetime
+    outstanding_invite_code: str | None
+
+
+class WaitlistEntryPage(BaseModel):
+    """A page of the waitlist plus the number of entries in it, so the page can say how many
+    people are waiting and whether there is more to show (WL-20)."""
+
+    total: int
+    items: list[WaitlistEntryOut]
+
+
 class SignupPolicyOut(BaseModel):
     """`GET /auth/signup-policy`'s answer (WL-17): what the signup page has to know before it
     renders, read from the two switches in `config.py` rather than learned from a refused

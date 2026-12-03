@@ -9,10 +9,15 @@ address the account moves to (`absorb_on_email_change`, WL-11).
 An account joins and leaves as itself through `/me/waitlist` (WL-12): `join_as_account` and
 `leave_as_account`. Neither touches an address, so neither takes the lock below.
 
-Joining sends no mail (WL-5). `join_as_visitor`, `join_as_account`, `leave_as_account` and
-`remove_by_token` commit, each the whole of its route's transaction. `adopt_on_signup` and
-`absorb_on_email_change` flush into their caller's transaction, so the entry changes hands in
-the same commit that creates the account or moves its address, or not at all.
+An admin reads the list a page at a time and deletes an entry by its id through
+`/admin/waitlist` (WL-20): `list_entries` and `remove_by_id`. The delete is how a visitor who
+writes to the privacy inbox before any mail exists is taken off (WL-14).
+
+Joining sends no mail (WL-5). `join_as_visitor`, `join_as_account`, `leave_as_account`,
+`remove_by_token` and `remove_by_id` commit, each the whole of its route's transaction.
+`adopt_on_signup` and `absorb_on_email_change` flush into their caller's transaction, so the
+entry changes hands in the same commit that creates the account or moves its address, or not
+at all.
 
 The three writes that keep WL-8 take a transaction-scoped lock on the address first
 (`waitlist_repo.lock_address`). Without it, a join that read the address as free while a signup
@@ -20,13 +25,19 @@ or an email change onto it was still uncommitted would write a bare entry beside
 With it, whichever runs second waits for the first to commit and then sees what it wrote: the
 join finds the account, or the signup or email change finds the entry."""
 
+import logging
 from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app import tokens
+from upmovies.app.errors import NotFound
+from upmovies.app.models import User
 from upmovies.app.repos import user_repo, waitlist_repo
+from upmovies.app.repos.waitlist_repo import ListedEntry
+
+logger = logging.getLogger(__name__)
 
 
 async def join_as_visitor(db: AsyncSession, *, email: str) -> None:
@@ -111,3 +122,23 @@ async def leave_as_account(db: AsyncSession, *, user_id: UUID) -> None:
     is left as it is: leaving twice answers alike."""
     await waitlist_repo.delete_held(db, user_id=user_id)
     await db.commit()
+
+
+async def list_entries(
+    db: AsyncSession, *, limit: int, offset: int
+) -> tuple[list[ListedEntry], int]:
+    """One page of the waitlist for the admin page (WL-20), newest first, with the total the
+    page was drawn from."""
+    return await waitlist_repo.list_page(db, limit=limit, offset=offset)
+
+
+async def remove_by_id(db: AsyncSession, *, entry_id: UUID, removed_by: User) -> None:
+    """Delete the entry `entry_id`, bare or held, commit, and record who did it (WL-20).
+    `NotFound` if there is no such entry.
+
+    No address lock, for `remove_by_token`'s reason. The audit line names the entry by id and
+    never by address: the address is what the person asked to have removed."""
+    if not await waitlist_repo.delete_by_id(db, entry_id=entry_id):
+        raise NotFound()
+    await db.commit()
+    logger.info("waitlist entry_id=%s deleted by admin_id=%s", entry_id, removed_by.id)
