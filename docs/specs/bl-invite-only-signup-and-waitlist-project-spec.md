@@ -252,7 +252,10 @@ bucket. It reveals nothing a `POST /auth/signup` would not.
 The frontend reads it with one hook, `useSignupPolicy()` (`api/signup-policy.ts`), query key
 `["signup-policy"]`, through `apiFetch`, `staleTime` five minutes, `retry: false`. Like
 `["me"]` it must never resolve during the server render; everything that reads it is either in
-the client-only SPA subtree or inside a closed popover.
+the client-only SPA subtree or in the public header's anonymous menus, whose first client paint
+has no policy and so matches the server's. The popover reads it only while open; the
+hamburger's rows sit in a `<details>` that stays mounted, so they read it once per full page
+load, after hydration (NEU-2631).
 
 The rejected alternative was a build-time `VITE_SIGNUP_OPEN`: a second switch in Workers
 Builds that has to match the one in Coolify, and a frontend rebuild to flip what `config.py`

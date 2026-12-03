@@ -8,11 +8,14 @@ import { env } from "@/env";
 import { server } from "@/test/msw/server";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { AuthProvider } from "@/components/AuthContext";
+import { signupPolicyKey } from "@/api/signup-policy";
+import { signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
 import { AccountArea, accountQueryClient } from "./HeaderAccount";
 import HeaderAccount from "./HeaderAccount";
 
+let qc: QueryClient;
 function renderAccountArea() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
@@ -40,6 +43,60 @@ describe("HeaderAccount", () => {
     const login = await screen.findByRole("link", { name: /log in/i });
     expect(login.getAttribute("href")).toContain("/login?next=");
     expect(screen.queryByRole("link", { name: /sign up/i })).not.toBeInTheDocument();
+  });
+
+  describe("the hamburger's waitlist row (WL-19)", () => {
+    /** Wait until the policy read has answered, so an absent row is the answer's doing and
+     *  not the loading state's. */
+    const policySettled = (status: "success" | "error") =>
+      waitFor(() => expect(qc.getQueryState(signupPolicyKey)?.status).toBe(status));
+
+    it("offers Join the waitlist under Log in while the waitlist is open", async () => {
+      server.use(
+        unauthMeHandler(),
+        signupPolicyHandler({ invite_required: true, waitlist_open: true }),
+      );
+      renderAccountArea();
+
+      const waitlist = await screen.findByRole("link", { name: /join the waitlist/i });
+      expect(waitlist).toHaveAttribute("href", "/waitlist");
+      expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
+        "Log in",
+        "Join the waitlist",
+      ]);
+    });
+
+    it("leaves it out while the waitlist is closed", async () => {
+      server.use(
+        unauthMeHandler(),
+        signupPolicyHandler({ invite_required: true, waitlist_open: false }),
+      );
+      renderAccountArea();
+
+      await screen.findByRole("link", { name: /log in/i });
+      await policySettled("success");
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
+    });
+
+    it("leaves it out when the policy read fails", async () => {
+      server.use(unauthMeHandler(), signupPolicyFails());
+      renderAccountArea();
+
+      await screen.findByRole("link", { name: /log in/i });
+      await policySettled("error");
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
+    });
+
+    it("is never offered to a signed-in account, even with the waitlist open", async () => {
+      server.use(
+        meHandler({ entitled: false }),
+        signupPolicyHandler({ invite_required: true, waitlist_open: true }),
+      );
+      renderAccountArea();
+
+      await screen.findByRole("button", { name: /log out/i });
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
+    });
   });
 
   it("shows account menu when signed in as a non-admin", async () => {

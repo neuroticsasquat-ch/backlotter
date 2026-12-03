@@ -20,7 +20,9 @@ export function Login() {
   const [params] = useSearchParams();
   // Only a policy known to be invite-only changes the signup line; loading or failed keeps
   // today's (WL-17), so a failed read never hides the way in.
-  const inviteRequired = useSignupPolicy().data?.invite_required === true;
+  const policy = useSignupPolicy().data;
+  const inviteRequired = policy?.invite_required === true;
+  const waitlistOpen = policy?.waitlist_open === true;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -163,23 +165,33 @@ export function Login() {
           Forgot your password?
         </Link>
       </p>
-      <p className="mt-2 text-sm">
-        {inviteRequired ? (
-          <>
+      {/* The signup line (WL-18): the waitlist for a visitor without an invite while there is
+          one to join, then the way in for one who has an invite. */}
+      {inviteRequired ? (
+        <>
+          {waitlistOpen && (
+            <p className="mt-2 text-sm">
+              New here? {SITE_NAME} is invite-only right now.{" "}
+              <Link to="/waitlist" className="underline">
+                Join the waitlist
+              </Link>
+            </p>
+          )}
+          <p className="mt-2 text-sm">
             Have an invite?{" "}
             <Link to="/signup" className="underline">
               Create your account
             </Link>
-          </>
-        ) : (
-          <>
-            New here?{" "}
-            <Link to="/signup" className="underline">
-              Sign up
-            </Link>
-          </>
-        )}
-      </p>
+          </p>
+        </>
+      ) : (
+        <p className="mt-2 text-sm">
+          New here?{" "}
+          <Link to="/signup" className="underline">
+            Sign up
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
