@@ -299,6 +299,13 @@ How to count it:
   `apply_cluster_decisions` compares the group's `cast` with the film's recorded names; the
   attach branch does not look at it.
 
+> **Established 2026-12-03, after this note was written (NEU-2741):** the cause is the prompt rule
+> in the first bullet above.
+> The model reads the summary as well as the headline, and with it the rule's first sentence
+> applies to 28 of the 37 calls that attached a later signing. The fix chosen is to rewrite the
+> rule (NEU-2743), not a check in the attach branch. See
+> [`2026-12-03-neu-2741-casting-over-merge-cause.md`](2026-12-03-neu-2741-casting-over-merge-cause.md).
+
 **Why this is not, on my reading, the signal to re-open the clustering project.** ADR-0004's
 trigger is a rising defect *rate*, and the rate is flat. The design it preserves attaches by
 similarity within a type, and two headlines about one film's cast are about as similar as
