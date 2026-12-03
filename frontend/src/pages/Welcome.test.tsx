@@ -412,6 +412,10 @@ describe("Welcome", () => {
       "href",
       "/feed",
     );
+    // The locked panel's shell offers the waitlist (WL-19).
+    expect(
+      await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
+    ).toBeInTheDocument();
   });
 
   describe("returning from TMDB's approve screen (NEU-1359)", () => {

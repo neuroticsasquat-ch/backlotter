@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useMemo } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as authApi from "@/api/auth";
 import { ApiError, setCsrfToken } from "@/api/client";
-import { activeImportKey, sessionsKey, timelineKey } from "@/api/query-keys";
+import { activeImportKey, sessionsKey, timelineKey, waitlistKey } from "@/api/query-keys";
 import type { AuthedUser } from "@/api/types";
 import { clearTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
 
@@ -61,6 +61,8 @@ function clearSignedInState(qc: QueryClient): void {
   qc.removeQueries({ queryKey: activeImportKey });
   // And the session list, which names this account's IP addresses (AM-6).
   qc.removeQueries({ queryKey: sessionsKey });
+  // And the waitlist membership, which is this account's and not the next one's (WL-12).
+  qc.removeQueries({ queryKey: waitlistKey });
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);

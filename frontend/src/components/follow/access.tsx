@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/components/AuthContext";
 import { Button } from "@/components/ui/button";
+import { WaitlistControl } from "@/components/waitlist/WaitlistControl";
 import { useTimelineHint } from "@/lib/timeline-hint";
 
 /** What the viewer may do with a follow button (D-41). Three resolved states, not two: an
@@ -91,8 +92,10 @@ export function LockedToggle({ label, name }: { label: string; name: string }) {
  * The heading and the explanation are the caller's, because they are the honest part — a
  * locked `/me/follows` and a locked `/welcome` are missing different things and saying "your
  * follows are not open yet" on the onboarding route would not tell the user what they came
- * for. The shell and the way out are shared: every locked panel ends by offering the public
- * feed, which is the one thing the account can still do.
+ * for. The shell and the way out are shared: every locked panel offers to tell the account
+ * when subscriptions open (the waitlist control, WL-19), here because this is where it has
+ * just been told what it cannot have, and ends by offering the public feed, which is the one
+ * thing the account can still do.
  */
 export function LockedPanel({ heading, children }: { heading: string; children: ReactNode }) {
   const headingId = useId();
@@ -106,6 +109,7 @@ export function LockedPanel({ heading, children }: { heading: string; children: 
           {heading}
         </h1>
         {children}
+        <WaitlistControl />
         <p className="mt-4 text-sm">
           <Link to="/feed" className="underline underline-offset-4 hover:text-foreground">
             Browse everything we track

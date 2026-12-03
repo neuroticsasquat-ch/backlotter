@@ -10,6 +10,7 @@ import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
 import { UA_SAFARI_IPHONE, makeSession } from "@/test/msw/sessions";
 import { settingsHandlers } from "@/test/msw/settings";
+import { myWaitlistHandlers } from "@/test/msw/waitlist";
 import { Settings } from "./Settings";
 
 /** Where the router thinks it is, and how it got there — so a test can tell a `replace` from a
@@ -209,6 +210,31 @@ describe("Settings", () => {
       expect(screen.queryByRole("link", { name: /redo onboarding/i })).not.toBeInTheDocument();
       // Nothing was asked of a route that would only have answered 403.
       expect(seen).toEqual([]);
+    });
+  });
+
+  describe("waitlist control (WL-19)", () => {
+    it("offers a locked account the waitlist in the locked delivery section", async () => {
+      renderPage({ entitled: false });
+
+      const section = (await screen.findByRole("heading", { name: /not open yet/i })).closest(
+        "section",
+      )!;
+      expect(
+        await within(section).findByRole("button", { name: "Tell me when subscriptions open" }),
+      ).toBeInTheDocument();
+    });
+
+    it("never offers it to an entitled account, nor asks for the membership", async () => {
+      const waitlist = myWaitlistHandlers();
+      server.use(...waitlist.handlers);
+      renderPage({ entitled: true });
+
+      await screen.findByRole("heading", { name: /digest/i });
+      expect(
+        screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
+      ).not.toBeInTheDocument();
+      expect(waitlist.calls.get).toBe(0);
     });
   });
 
