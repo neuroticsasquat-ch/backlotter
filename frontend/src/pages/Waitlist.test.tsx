@@ -3,8 +3,11 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { AuthProvider } from "@/components/AuthContext";
 import { server } from "@/test/msw/server";
+import { meHandler } from "@/test/msw/me";
 import { signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
+import { myWaitlistHandlers } from "@/test/msw/waitlist";
 import { installFakeTurnstile, type FakeTurnstile } from "@/test/turnstile";
 import { Waitlist } from "./Waitlist";
 
@@ -12,11 +15,13 @@ function renderAt(path: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/waitlist" element={<Waitlist />} />
-        </Routes>
-      </MemoryRouter>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/waitlist" element={<Waitlist />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>,
   );
 }
@@ -72,5 +77,47 @@ describe("Waitlist", () => {
     renderAt("/waitlist");
     await screen.findByRole("button", { name: /join the waitlist/i });
     expect(screen.queryByText(/you're off the waitlist/i)).not.toBeInTheDocument();
+  });
+
+  describe("signed in (WL-19)", () => {
+    it("gives an account the control and no email field", async () => {
+      server.use(meHandler({ entitled: false }), ...myWaitlistHandlers().handlers);
+      renderAt("/waitlist");
+      expect(
+        await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText(/email/i)).not.toBeInTheDocument();
+      expect(joinButton()).not.toBeInTheDocument();
+    });
+
+    it("gives an entitled account the control too", async () => {
+      server.use(meHandler({ entitled: true }), ...myWaitlistHandlers().handlers);
+      renderAt("/waitlist");
+      expect(
+        await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
+      ).toBeInTheDocument();
+    });
+
+    it("still lets an account on the list leave once the waitlist has closed", async () => {
+      server.use(
+        meHandler(),
+        signupPolicyHandler({ waitlist_open: false }),
+        ...myWaitlistHandlers({ joined: true }).handlers,
+      );
+      renderAt("/waitlist");
+      expect(await screen.findByRole("button", { name: "Take me off" })).toBeInTheDocument();
+      expect(screen.queryByText("The waitlist is closed.")).not.toBeInTheDocument();
+    });
+
+    it("tells an account not on the list that it is closed, without a log-in link", async () => {
+      server.use(
+        meHandler(),
+        signupPolicyHandler({ waitlist_open: false }),
+        ...myWaitlistHandlers().handlers,
+      );
+      renderAt("/waitlist");
+      expect(await screen.findByText("The waitlist is closed.")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /log in/i })).not.toBeInTheDocument();
+    });
   });
 });

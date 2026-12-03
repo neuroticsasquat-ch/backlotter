@@ -55,6 +55,12 @@ export interface SignupPolicy {
   waitlist_open: boolean;
 }
 
+/** `GET` / `PUT /me/waitlist` (WL-12): when the account joined, or null when it is not on the
+ *  list. Never a remove token: the session is this route's credential. */
+export interface WaitlistMembership {
+  joined_at: string | null;
+}
+
 /** One live session of the caller's account, mirroring the backend `SessionOut` (AM-6). `id` is
  *  the session's public handle (AM-5), never its cookie. `user_agent` is the raw header, named
  *  by `lib/user-agent.ts` (AM-8); `ip` is where the session signed in, not where it is now. */

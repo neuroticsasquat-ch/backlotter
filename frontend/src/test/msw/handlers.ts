@@ -40,6 +40,10 @@ export const handlers = [
   // The settings page's session list (AM-9): only the caller's own, so the page tests that are
   // about its other sections need not stub it. `test/msw/sessions.ts` builds the others.
   http.get(`${base}/me/sessions`, () => HttpResponse.json({ items: [makeSession()] })),
+
+  // Not on the waitlist (WL-12): every locked panel and the locked settings section mount the
+  // waitlist control, which asks. `test/msw/waitlist.ts` builds the joined and failing cases.
+  http.get(`${base}/me/waitlist`, () => HttpResponse.json({ joined_at: null })),
 ];
 
 /** The 400 both consume routes answer with for a token that is unknown, spent, or expired. */

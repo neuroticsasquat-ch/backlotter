@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { createRoutesStub } from "react-router";
+import userEvent from "@testing-library/user-event";
+import { Link, Outlet, createRoutesStub } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/components/AuthContext";
 import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
+import { myWaitlistHandlers } from "@/test/msw/waitlist";
+import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
 import { RequireEntitled } from "./RequireEntitled";
 
 function renderGate() {
@@ -63,5 +66,67 @@ describe("RequireEntitled", () => {
     expect(
       await screen.findByRole("link", { name: /browse everything we track/i }),
     ).toHaveAttribute("href", "/feed");
+  });
+
+  it("offers a locked account the waitlist, above the way out to the feed (WL-19)", async () => {
+    server.use(meHandler({ entitled: false }));
+    renderGate();
+
+    const join = await screen.findByRole("button", { name: "Tell me when subscriptions open" });
+    const feed = screen.getByRole("link", { name: /browse everything we track/i });
+    expect(join.compareDocumentPosition(feed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows a join made on one locked page on the next, from the cache, with no flash (WL-19)", async () => {
+    const waitlist = myWaitlistHandlers();
+    server.use(meHandler({ entitled: false, email: "locked@example.com" }), ...waitlist.handlers);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Stub = createRoutesStub([
+      {
+        path: "/me",
+        Component: () => (
+          <>
+            <nav>
+              <Link to="/me/settings">Settings</Link>
+            </nav>
+            <Outlet />
+          </>
+        ),
+        children: [
+          {
+            Component: RequireEntitled,
+            children: [{ path: "follows", Component: () => <p>My follows</p> }],
+          },
+          { path: "settings", Component: LockedDeliverySection },
+        ],
+      },
+    ]);
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthProvider>
+          <Stub initialEntries={["/me/follows"]} />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
+    );
+    await screen.findByText(/You're on the list/);
+    // The join wrote its answer into the cache: the membership was read once, before it.
+    expect(waitlist.calls.get).toBe(1);
+    await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+
+    // `getBy`, not `findBy`: the joined state is there in the same render as the section,
+    // read from the cache the join wrote, never an empty control waiting on a refetch.
+    await screen.findByRole("heading", { name: /delivery is not open yet/i });
+    expect(
+      screen.getByText(
+        "You're on the list. We'll email locked@example.com once, when subscriptions open.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
+    ).not.toBeInTheDocument();
   });
 });
