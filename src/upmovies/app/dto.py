@@ -52,6 +52,13 @@ class WaitlistJoinRequest(BaseModel):
     turnstile_token: TurnstileToken
 
 
+class WaitlistMembershipOut(BaseModel):
+    """`/me/waitlist`'s answer (WL-12): when the account joined the waitlist, or null if it is
+    not on it."""
+
+    joined_at: datetime | None
+
+
 class SignupPolicyOut(BaseModel):
     """`GET /auth/signup-policy`'s answer (WL-17): what the signup page has to know before it
     renders, read from the two switches in `config.py` rather than learned from a refused

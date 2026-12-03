@@ -10,13 +10,15 @@ made the way `settings_service.get_or_create` makes it on the settings page's fi
 The document is built from Pydantic models so its shape is a thing a test can hold to, and so
 that what it **never** carries (AM-12) is decided by which fields exist rather than by what a
 serialiser remembers to drop: there is no field for `password_hash`, `session.id`,
-`ical_token`, `unsubscribe_token`, `email_token.token`, `notification.error`, the CSRF token or
-any `tmdb_auth_request` row, so none can reach the file.
+`ical_token`, `unsubscribe_token`, `email_token.token`, `notification.error`, the CSRF token,
+a waitlist entry's `remove_token` (WL-22) or any `tmdb_auth_request` row, so none can reach the
+file.
 
 Most queries are here rather than in the repos, as `digest_sender`'s are: each is a plain
 "this account's rows of one table, oldest first", asked by nothing else, and a list function
 per repo would be seven wrappers with this module as their only caller. Settings and follows
-go through their repos, because those already answer exactly the question asked.
+and the waitlist entry go through their repos, because those already answer exactly the question
+asked.
 """
 
 from datetime import UTC, datetime
@@ -39,7 +41,7 @@ from upmovies.app.models import (
     User,
 )
 from upmovies.app.passwords import verify_password
-from upmovies.app.repos import follow_repo, user_settings_repo
+from upmovies.app.repos import follow_repo, user_settings_repo, waitlist_repo
 
 SCHEMA_VERSION: Literal[1] = 1
 
@@ -131,6 +133,12 @@ class ExportInvite(BaseModel):
     consumed_at: datetime | None
 
 
+class ExportWaitlist(BaseModel):
+    """The account's held waitlist entry (WL-22): when it joined, and never its remove token."""
+
+    joined_at: datetime
+
+
 class AccountExport(BaseModel):
     """The file `POST /me/export` answers with (AM-11)."""
 
@@ -145,6 +153,9 @@ class AccountExport(BaseModel):
     sign_in_attempts: list[ExportSignInAttempt]
     email_requests: list[ExportEmailRequest]
     invites: list[ExportInvite]
+    # Null when the account is not on the waitlist. Added after `schema_version` 1 shipped;
+    # additive, so the version stays.
+    waitlist: ExportWaitlist | None
 
 
 def _ip(value: object) -> str | None:
@@ -220,6 +231,7 @@ async def build_export(db: AsyncSession, *, user: User, now: datetime) -> Accoun
         .where(Invite.consumed_by_user_id == user.id)
         .order_by(Invite.consumed_at, Invite.code)
     )
+    waitlist_entry = await waitlist_repo.get_held(db, user_id=user.id)
 
     return AccountExport(
         exported_at=now,
@@ -306,4 +318,7 @@ async def build_export(db: AsyncSession, *, user: User, now: datetime) -> Accoun
             for t in email_tokens
         ],
         invites=[ExportInvite(code=i.code, consumed_at=i.consumed_at) for i in invites],
+        waitlist=(
+            None if waitlist_entry is None else ExportWaitlist(joined_at=waitlist_entry.created_at)
+        ),
     )
