@@ -237,6 +237,7 @@ An undated film goes **dormant** when, for N days, TMDB has recorded no semantic
 (no `catalog.film_field_change` row — the trigger's denylist already strips popularity and vote
 churn, so this is a true signal) **and** no story has linked to it. Any subsequent change or
 linked story **revives** it automatically, because the predicate is derived rather than sticky.
+(In practice only a change does: see the 2026-12-03 measurement below.)
 
 Keyed on **quiescence**, not age: a film can be real and quiet for a year, and an age rule would
 retire it wrongly.
@@ -244,11 +245,60 @@ retire it wrongly.
 Implemented in `catalog/queries.py::active_film_clause`, which gates **exactly two** consumers —
 `link/retrieval/index.py` and `news/fetcher.py::_film_titles` — and **no public surface**. So
 dormancy removes cost without removing content. See
-[ADR-0015](../adr/0015-dormancy-governs-the-working-set.md).
+[ADR-0015](../adr/0015-dormancy-governs-the-working-set.md). (`_film_titles` went with Google
+News ingestion, NEU-2681; the second consumer today is the sweep's seed-person query.)
 
 **Films are never deleted.** The prerelease spec is explicit that status filtering "is not a
 pruning mechanism"; dormancy is a working-set rule, not a retention one. A dormant film keeps its
 page and its events. If we announced it, we do not un-announce it.
+
+#### Measured, 2026-12-03 — the dormancy window (NEU-1118)
+
+Nothing has gone dormant in production, so this is a reconstruction on the NEU-1091 snapshot
+(last run 2026-11-13; 9,762 films in play, 8,451 undated). The predicate is derived, so the
+working set at any N can be computed, and four weeks of link verdicts (7,039 stories) replayed
+against it. Full tables: `docs/measurements/2026-12-03-neu-1118-dormancy-window.md`.
+
+| N (days) | Films indexed | Seed people | Cap saturation | Links lost, of 514 |
+|---|---|---|---|---|
+| 30 | 2,511 | 10,782 | 0.7% | 75 (14.6%) |
+| 60 | 3,435 | 13,851 | 4.2% | 60 (11.7%) |
+| 90 | 6,504 | 22,881 | 54.8% | 1 (0.2%) |
+| **365** | **9,762** | **29,859** | **55.7%** | **0** |
+
+**N stays at 365 and the dormant refresh cadence at 30**, both now held on a measurement and not
+as placeholders.
+
+- **The paragraph above overstates revival.** "Any subsequent change or linked story revives it"
+  is true of the predicate, but a dormant film is out of the retrieval index and the classifier
+  is only offered films from the index, so no story can link to it. A TMDB change, found by the
+  reduced-cadence refresh, is the only way back.
+- **So a short N costs stories as well as churn.** At N = 60 the replay loses 11.7% of all links
+  and about 19% of those to undated films: the *Naruto* studio deal, *Smile 3* naming its
+  director, the first casting on *Magic: The Gathering*. Most are the first story ever linked to
+  a film admitted in August and announced two or three months later, which is §1's thesis
+  working. The churn is real too: about 6% of the dormant pool a month is revived by a TMDB
+  change, a poster upload as readily as a status change.
+- **Quiescence stops being informative after about 45 days.** 0.75% of films quiet for 45 days
+  get a story in the next 30, and 0.78% to 0.98% of films quiet for 60, depending on whether a
+  film market that fell in the window is counted. Past that point N does not separate projects
+  that will be written about from ones that will not; it sets how many equally likely ones are
+  out of reach.
+- **The 90-day row is the horizon, not a safe value.** The largest cohort was 94 days old on the
+  snapshot, so N = 90 had four days in which to cost anything.
+- **§3.3's named risk is now two curves.** The per-film query list went with Google News
+  ingestion (NEU-2681, ADR-0032). The seed set stopped growing without dormancy, at about 30,000.
+- **The cadence is the small lever.** Of 93 links a 60-day window puts at risk, 67 had no TMDB
+  change before them for any cadence to find. If N is ever shortened, the cadence should be
+  measured again with it.
+- **Only one side of the trade is measured.** What 55.7% saturation costs in links today is
+  unknown, so a short N might gain links at the cap as well as lose them to dormancy.
+
+**This expires.** The first films cross 365 days on 2027-08-11, and if the measured rate held for
+a year about half the August cohort would leave the index that week by default. Re-run both
+measurement files as the cohort ages and decide again before then. What stops a 45-to-60-day
+window, which the saturation figures ask for, is that one N serves retrieval, where dormancy
+costs a story, and the sweep, where it costs a late detection.
 
 ### 4.5 Refresh is scoped by reachability, not datedness
 

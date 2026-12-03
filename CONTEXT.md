@@ -646,7 +646,9 @@ story. Dormant films leave `active_film_clause`, and with it the candidate retri
 the seed-person query; they keep their page, their events, and a
 **reduced-cadence refresh**. That last part is not a concession: detecting the change that
 revives a film requires re-fetching it, so a dormancy that stopped the refresh would be a
-one-way door. Keyed on **quiescence**, never on age — a film can be real and quiet for a year.
+one-way door. It is also the only way back: a dormant film is not in the index, so no story can
+be linked to it, and the predicate's "or a linked story" never fires for one (NEU-1118).
+Keyed on **quiescence**, never on age — a film can be real and quiet for a year.
 Dormancy is load-bearing for two separate cost curves at once, which is why N is measured
 rather than picked.
 _Avoid_: inactive (that's `active_film_clause`'s whole predicate), stale, archived, retired,

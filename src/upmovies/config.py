@@ -74,15 +74,30 @@ class Settings(BaseSettings):
 
     # How long an undated film may stay quiescent — no `catalog.film_field_change` row and
     # no linked story — before `active_film_clause` drops it from the working set (ADR-0015).
-    # Placeholder: deliberately long, so almost nothing goes dormant until the M4 tuning
-    # ticket sets it from the discovery probe. Erring long costs index size and seed-person
-    # queries; erring short silently stops following live films.
+    #
+    # **Measured 2026-12-03 (NEU-1118); 365 is held and is no longer a placeholder.** A
+    # dormant film is outside the retrieval index, so a story about it cannot link: the only
+    # way back is a TMDB change found by the reduced-cadence refresh below. Replaying four
+    # weeks of stories, a 60-day window cuts cap saturation from 55.7% to 4.2% and the seed
+    # set by half, and loses 60 of 514 links (11.7%), most of them the first story ever
+    # linked to a film admitted in August and cast or greenlit two months later. The share of
+    # quiet films that get a story stops falling by 45 days (about 0.8% a month from there
+    # on), so nothing inside the 94 days the data covers marks a safe N. Erring long costs
+    # index size, cap saturation and seed-person requests; erring short stops linking stories
+    # to films that are still being made, which is now a measured cost and not a guess. What
+    # saturation costs in links was not measured. The first films cross 365 on 2027-08-11,
+    # so this needs deciding again before then. Tables in
+    # `docs/measurements/2026-12-03-neu-1118-dormancy-window.md`.
     sweep_dormancy_days: int = Field(default=365, ge=1, alias="SWEEP_DORMANCY_DAYS")
     # How often the sweep's refresh phase still re-fetches a dormant film. Dormancy is not
     # an exemption from refreshing — detecting the change that revives a film requires
     # reading it, so a dormancy that stopped the refresh would be a one-way door (§4.5) —
-    # it is a *reduced cadence*. Placeholder until the M4 tuning ticket sets it: erring
-    # short only costs requests, erring long delays every revival by that much.
+    # it is a *reduced cadence*. Held at 30 by the same measurement (NEU-1118): at N = 365
+    # nothing is dormant, and of the links a 60-day window would put at risk, seven in ten had
+    # no TMDB change before them for any cadence to find. If N is ever shortened, measure
+    # this again with it; 7 is where the 60-day replay points. Erring short only costs
+    # requests, erring long delays every revival by that much. It also paces the re-check of
+    # films tombstoned as missing (NEU-1124).
     sweep_dormant_refresh_days: int = Field(default=30, ge=1, alias="SWEEP_DORMANT_REFRESH_DAYS")
     # How far back the sweep's field-change phase reads `catalog.film_field_change` for events
     # to card (ADR-0014). A fixed rolling window, not a watermark: re-reading a carded change
