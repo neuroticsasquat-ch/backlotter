@@ -2,6 +2,7 @@ import { Link, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "@/components/AuthContext";
 import { AccountMenu } from "@/components/layout/AccountMenu";
+import { useSignupPolicy } from "@/api/signup-policy";
 
 // Module-level QueryClient for the public account island; persists across navigations
 // within the public layout.
@@ -83,14 +84,25 @@ export function AccountArea({ variant = "menu" }: { variant?: "menu" | "inline" 
 }
 
 /** The hamburger's logged-out rows: `next` so signing in returns the reader to the page
- *  they were on, matching `SignInToggle` on the follow buttons. */
+ *  they were on, matching `SignInToggle` on the follow buttons.
+ *
+ *  "Join the waitlist" only once the policy is known to have the waitlist open (WL-19). These
+ *  rows are in the server render, inside the closed `<details>`, but the policy query never
+ *  runs there and the first client paint has a cold cache, so both renders leave the row out
+ *  and it appears only after hydration. */
 function AnonymousMenuRows({ itemClass }: { itemClass: string }) {
   const { pathname, search } = useLocation();
+  const waitlistOpen = useSignupPolicy().data?.waitlist_open === true;
   return (
     <div className="mt-1 flex flex-col border-t border-border pt-1">
       <Link to={`/login?next=${encodeURIComponent(pathname + search)}`} className={itemClass}>
         Log in
       </Link>
+      {waitlistOpen && (
+        <Link to="/waitlist" className={itemClass}>
+          Join the waitlist
+        </Link>
+      )}
     </div>
   );
 }

@@ -9,11 +9,13 @@ import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
 import { makeAuthedUser } from "@/test/msw/me";
-import { inviteOnlyPolicy } from "@/test/msw/signup-policy";
+import { inviteOnlyPolicy, signupPolicyHandler } from "@/test/msw/signup-policy";
+import { signupPolicyKey } from "@/api/signup-policy";
 import { Login } from "./Login";
 
+let qc: QueryClient;
 function renderAt(path: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
@@ -251,23 +253,47 @@ describe("Login — an account pending deletion (AM-21)", () => {
   });
 
   describe("the signup line (WL-18)", () => {
-    it("points an invitee at /signup when signup is invite-only", async () => {
+    it("offers the waitlist, then the invitee's way in, when invite-only with the waitlist open", async () => {
       server.use(inviteOnlyPolicy());
       renderAt("/login");
+
+      const waitlist = await screen.findByRole("link", { name: /join the waitlist/i });
+      expect(waitlist).toHaveAttribute("href", "/waitlist");
+      expect(waitlist.parentElement).toHaveTextContent(
+        "New here? backlotter is invite-only right now. Join the waitlist",
+      );
+      const invitee = screen.getByRole("link", { name: /create your account/i });
+      expect(invitee).toHaveAttribute("href", "/signup");
+      expect(invitee.parentElement).toHaveTextContent("Have an invite? Create your account");
+      // The waitlist line comes first.
+      expect(waitlist.compareDocumentPosition(invitee) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      expect(screen.queryByRole("link", { name: /^sign up$/i })).not.toBeInTheDocument();
+    });
+
+    it("points only an invitee at /signup when invite-only with the waitlist closed", async () => {
+      server.use(signupPolicyHandler({ invite_required: true, waitlist_open: false }));
+      renderAt("/login");
+
       const link = await screen.findByRole("link", { name: /create your account/i });
       expect(link).toHaveAttribute("href", "/signup");
       expect(link.parentElement).toHaveTextContent("Have an invite? Create your account");
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/new here\?/i)).not.toBeInTheDocument();
       expect(screen.queryByRole("link", { name: /^sign up$/i })).not.toBeInTheDocument();
     });
 
     it('keeps "New here? Sign up" when signup is open', async () => {
       renderAt("/login");
-      // Wait for the policy to be read, so this is the open answer and not the loading one.
-      await waitFor(() =>
-        expect(screen.getByRole("link", { name: /^sign up$/i })).toHaveAttribute("href", "/signup"),
-      );
+      // Wait for the policy to be read, so this is the open answer and not the loading one:
+      // the loading state renders "Sign up" too.
+      await waitFor(() => expect(qc.getQueryState(signupPolicyKey)?.status).toBe("success"));
+      expect(screen.getByRole("link", { name: /^sign up$/i })).toHaveAttribute("href", "/signup");
       expect(screen.getByText(/new here\?/i)).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: /create your account/i })).not.toBeInTheDocument();
+      // Open signup is today's line alone, even with the waitlist open.
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
     });
 
     it('keeps "New here? Sign up" when the policy read fails (WL-17)', async () => {
