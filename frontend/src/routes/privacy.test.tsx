@@ -22,7 +22,7 @@ describe("privacy route render", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: /privacy policy/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/last updated: 2026-11-30/i)).toBeInTheDocument();
+    expect(screen.getByText(/last updated: 2026-12-02/i)).toBeInTheDocument();
   });
 
   it("states we do not sell personal information and may sell aggregated data", async () => {
@@ -50,8 +50,47 @@ describe("privacy route render", () => {
     const { container } = render(<Stub initialEntries={["/privacy"]} />);
     await screen.findByRole("heading", { level: 1, name: /privacy policy/i });
     expect(container.textContent).toContain(
-      "If you have an account, you can download a copy of your data and delete your account at any time from your Settings page. For any other request, contact us at privacy@backlotter.com. We will not discriminate against you for exercising these rights.",
+      "If you have an account, you can download a copy of your data and delete your account at any time from your Settings page. If you joined the waitlist without an account, write to privacy@backlotter.com to confirm or remove your address. For any other request, contact us at privacy@backlotter.com. We will not discriminate against you for exercising these rights.",
     );
+  });
+
+  // WL-24: each sentence lands verbatim, in the section the project spec names.
+  it.each([
+    [
+      "1. Information We Collect",
+      "Waitlist — if you join the waitlist without an account, the email address you give us. We collect nothing else with it.",
+    ],
+    [
+      "2. How We Use Your Information",
+      "Tell you when subscriptions open, if you joined the waitlist;",
+    ],
+    [
+      "3. Email Communications",
+      "If you join the waitlist, we use your address to send you one email when subscriptions open, and for nothing else. That email includes a link that removes your address. Before then, you can ask us to remove it at privacy@backlotter.com, or leave the waitlist yourself if you joined while signed in to an account.",
+    ],
+    [
+      "7. Data Retention and Deletion",
+      "We keep a waitlist address until you remove it or until we have sent the email announcing that subscriptions are open, and we delete it within 30 days of sending that email.",
+    ],
+    [
+      "10. Your Rights",
+      "If you joined the waitlist without an account, write to privacy@backlotter.com to confirm or remove your address.",
+    ],
+    ["10. Your Rights", "(where required, e.g., the digest and the waitlist)"],
+  ])("covers the waitlist in §%s (WL-24, NEU-2629)", async (section, sentence) => {
+    const Stub = createRoutesStub([{ path: "/privacy", Component: PrivacyPage }]);
+    render(<Stub initialEntries={["/privacy"]} />);
+    await screen.findByRole("heading", { level: 1, name: /privacy policy/i });
+    const heading = screen.getByRole("heading", { level: 2, name: section });
+    let text = "";
+    for (
+      let el = heading.nextElementSibling;
+      el && el.tagName !== "H2";
+      el = el.nextElementSibling
+    ) {
+      text += el.textContent;
+    }
+    expect(text).toContain(sentence);
   });
 
   it("routes privacy requests to privacy@ (NEU-1569)", async () => {
