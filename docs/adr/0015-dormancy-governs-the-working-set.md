@@ -68,3 +68,23 @@ status filtering "is not a pruning mechanism". A dormant film keeps its page and
   with everything ever admitted.
 - Revival latency is bounded by the dormant refresh cadence, not by the daily sweep — a project
   that comes back to life is noticed a cadence-period late.
+
+> **Amended 2026-12-03 (NEU-1118), on measuring N.** Three things in this ADR read differently
+> against the data (`docs/measurements/2026-12-03-neu-1118-dormancy-window.md`).
+>
+> - **A linked story does not revive a dormant film in practice.** The predicate would let it,
+>   but a dormant film is outside the retrieval index, the classifier is only offered films from
+>   the index, and a rejected story is not retried. A TMDB change, found by the reduced-cadence
+>   refresh, is the only way back. So the cost of dormancy in the index is a lost story, where in
+>   the seed query and the refresh it is a late detection.
+> - **That cost is large at every window the data can test.** At N = 60, cap saturation falls
+>   from 55.7% to 4.2% and the seed set halves, and 11.7% of links are lost. The share of quiet
+>   films that get a story stops falling by 45 days, so no window in reach is a safe one. What
+>   saturation itself costs in links was not measured. N is therefore held at 365 and the
+>   cadence at 30, as measured values. The first transitions are due 2027-08-11, and the decision
+>   has to be made again before them.
+> - **The cost curves are two.** The per-film query list was deleted with Google News ingestion
+>   (ADR-0032), leaving the retrieval index and the seed-person query.
+>
+> The decision above stands. What the measurement puts in question is whether one predicate
+> should gate both consumers at one N, and that is left open here.

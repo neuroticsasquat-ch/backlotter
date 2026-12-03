@@ -44,7 +44,9 @@ def active_film_clause(
     film is not born dormant.
 
     Dormancy is **derived, never stored**: any later change or linked story revives the
-    film on the next read, with no intervention. It is also keyed on quiescence rather
+    film on the next read, with no intervention. In practice only a change can: a dormant
+    film is outside the retrieval index, so the link stage is never offered it and no story
+    reaches it (NEU-1118). It is also keyed on quiescence rather
     than age — a film can be real and quiet for a year. And it only ever narrows the
     active set; a busy film that is released or canceled stays out.
 
