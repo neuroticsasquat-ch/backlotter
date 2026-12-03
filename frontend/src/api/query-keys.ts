@@ -27,6 +27,11 @@ export const sessionsKey = ["me", "sessions"] as const;
  *  this one's place on the list. Every `WaitlistControl` on a page reads it, and a join or a
  *  leave writes its answer here, so they all agree. */
 export const waitlistKey = ["me", "waitlist"] as const;
+/** The admin's view of the whole waitlist (WL-20), paged. Here rather than in
+ *  `api/waitlist-admin.ts` because `api/invites.ts` invalidates it too, and that module is the
+ *  one `waitlist-admin.ts` imports from: a mint on `/admin/invites` hinted to a waitlist address
+ *  gives that row an outstanding code, which a stale page would show as "Mint invite" (WL-21). */
+export const waitlistAdminKey = ["admin-waitlist"] as const;
 
 /** The key for one page of `GET /me/timeline`. Every page shares the `timelineKey` prefix, so
  *  invalidating that one key refreshes all of them. */

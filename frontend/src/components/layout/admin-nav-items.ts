@@ -6,5 +6,6 @@ export const ADMIN_NAV_ITEMS = [
   { label: "Users", href: "/admin/users" },
   { label: "Resolution", href: "/admin/resolution" },
   { label: "Invites", href: "/admin/invites" },
+  { label: "Waitlist", href: "/admin/waitlist" },
   { label: "Digest", href: "/admin/digest" },
 ] as const;
