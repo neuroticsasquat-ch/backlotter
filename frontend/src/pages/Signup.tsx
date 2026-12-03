@@ -6,32 +6,9 @@ import { useSignupPolicy } from "@/api/signup-policy";
 import { useAuth } from "@/components/AuthContext";
 import { Turnstile } from "@/components/Turnstile";
 import { Input } from "@/components/ui/input";
+import { WaitlistForm } from "@/components/waitlist/WaitlistForm";
+import { detailOf, retryHint } from "@/lib/api-errors";
 import { SITE_NAME } from "@/lib/seo";
-
-/** The `detail` string the API puts on every error body it raises deliberately. */
-function detailOf(err: ApiError): string | null {
-  const body = err.body;
-  if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
-    return body.detail;
-  }
-  return null;
-}
-
-/** `retry_after` off a 429 body, rendered the way a person would say it. */
-function retryHint(err: ApiError): string {
-  const body = err.body;
-  const seconds =
-    body &&
-    typeof body === "object" &&
-    "retry_after" in body &&
-    typeof body.retry_after === "number"
-      ? body.retry_after
-      : null;
-  if (seconds === null) return "in a little while";
-  if (seconds < 60) return `in ${seconds} second${seconds === 1 ? "" : "s"}`;
-  const minutes = Math.ceil(seconds / 60);
-  return `in ${minutes} minute${minutes === 1 ? "" : "s"}`;
-}
 
 /**
  * Shown both when the widget reports itself unavailable and when a submit is attempted while
@@ -149,6 +126,7 @@ export function Signup() {
   if (inviteRequired && !codeInHand) {
     return (
       <InviteOnly
+        waitlistOpen={policy.data?.waitlist_open === true}
         code={inviteCode}
         onCodeChange={setInviteCode}
         onContinue={() => {
@@ -309,10 +287,13 @@ export default Signup;
  * and wrong-address codes with one error on purpose, and a pre-check would weaken that.
  */
 function InviteOnly({
+  waitlistOpen,
   code,
   onCodeChange,
   onContinue,
 }: {
+  /** Known to be open: the policy read succeeded and said so (WL-17). */
+  waitlistOpen: boolean;
   code: string;
   onCodeChange: (code: string) => void;
   onContinue: () => void;
@@ -328,7 +309,14 @@ function InviteOnly({
     <div className="mx-auto max-w-sm py-12">
       <h1 className="text-2xl font-semibold mb-6">{SITE_NAME} is invite-only right now</h1>
       <p className="text-sm">New accounts need an invite code while we build the subscription.</p>
-      {/* M2 (WL-19): the waitlist form, when `waitlist_open`, goes here. */}
+      {waitlistOpen && (
+        <section aria-labelledby="waitlist-heading" className="mt-6">
+          <h2 id="waitlist-heading" className="text-sm font-medium mb-3">
+            Get one email when subscriptions open.
+          </h2>
+          <WaitlistForm />
+        </section>
+      )}
       <div className="mt-6">
         <button
           type="button"
