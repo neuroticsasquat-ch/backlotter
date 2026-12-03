@@ -2,6 +2,21 @@
 
 **Status:** accepted
 
+> **Amendment (2026-12-02).** The re-measurement this ADR anticipated has been taken (NEU-1091,
+> `docs/measurements/2026-12-02-neu-1091-post-expansion-remeasurement.md`), over the 13 weeks after
+> the cast tranche opened (2026-08-15 → 2026-11-13). The three numbers below held: 77.6% of
+> (film, day) pairs carry one story (was 67.7%), 909 of 1,050 events span zero days (was 164 of
+> 199), and the split-beat search found one confirmed defect and one probable (was ~1 in six
+> weeks). The type mix moved as predicted: casting is 46.6% of visible story events (was 20.7%).
+>
+> That search finds only split beats. Reading the casting events by hand found **over-merges**:
+> 32 of 266 casting events, 27 of them a later signing recorded inside the film's earlier casting
+> event, against 4 of 17 in the window this ADR measured, where they went uncounted. With both kinds
+> counted the rate per visible story event is flat (5.7% → 6.0%) and the count has about tripled
+> (≈5 → ≈16 per six weeks). Whether that is the rising defect rate *Consequences* names is not
+> decided here; the note argues it is not, and that the over-merge wants a ticket of its own.
+> These figures are the baseline for the next expansion.
+
 ## Context
 
 Grouping a film's stories into events is a similarity problem, so it was proposed
