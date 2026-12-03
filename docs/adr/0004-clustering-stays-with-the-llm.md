@@ -13,9 +13,13 @@
 > 32 of 266 casting events, 27 of them a later signing recorded inside the film's earlier casting
 > event, against 4 of 17 in the window this ADR measured, where they went uncounted. With both kinds
 > counted the rate per visible story event is flat (5.7% → 6.0%) and the count has about tripled
-> (≈5 → ≈16 per six weeks). Whether that is the rising defect rate *Consequences* names is not
-> decided here; the note argues it is not, and that the over-merge wants a ticket of its own.
-> These figures are the baseline for the next expansion.
+> (≈5 → ≈16 per six weeks). These figures are the baseline for the next expansion.
+>
+> **Decided the same day: this is not the rising defect rate *Consequences* names, and clustering
+> stays with the LLM.** The trigger is a rate, and the rate held; the count rose because the volume
+> did. The casting over-merge is treated as a defect inside this design, not a reason to change
+> it. Two things the decision rests on are untested: its cause is not established, and over-merges
+> were counted among casting events only.
 
 ## Context
 
