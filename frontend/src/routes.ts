@@ -26,6 +26,8 @@ export default [
   layout("routes/spa-layout.tsx", [
     route("login", "pages/Login.tsx"),
     route("signup", "pages/Signup.tsx"),
+    // Anonymous like `signup`, and where the waitlist's remove link lands (WL-13, WL-19).
+    route("waitlist", "pages/Waitlist.tsx"),
     route("forgot", "pages/Forgot.tsx"),
     route("reset", "pages/Reset.tsx"),
     route("verify", "pages/Verify.tsx"),

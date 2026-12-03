@@ -5,7 +5,7 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter, Routes, Route } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
-import { inviteOnlyPolicy, signupPolicyFails } from "@/test/msw/signup-policy";
+import { inviteOnlyPolicy, signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
 import { installFakeTurnstile, TEST_TURNSTILE_TOKEN, type FakeTurnstile } from "@/test/turnstile";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
@@ -282,6 +282,8 @@ describe("Signup", () => {
     expect(
       await screen.findByRole("heading", { name: /create your backlotter account/i }),
     ).toBeInTheDocument();
+    // A failed read never shows the waitlist: whether it is open is unknown.
+    expect(screen.queryByRole("button", { name: /join the waitlist/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
     // Today's optional disclosure, not the invite-only page's required field.
     expect(screen.getByRole("button", { name: /have an invite code/i })).toHaveAttribute(
@@ -294,6 +296,8 @@ describe("Signup", () => {
     beforeEach(() => server.use(inviteOnlyPolicy()));
 
     it("says invite-only and offers no account form until there is a code", async () => {
+      // Waitlist closed, so the page holds no form at all — and no bot check to pass.
+      server.use(signupPolicyHandler({ invite_required: true, waitlist_open: false }));
       renderAt("/signup");
       expect(
         await screen.findByRole("heading", { name: /backlotter is invite-only right now/i }),
@@ -307,6 +311,28 @@ describe("Signup", () => {
       // No bot check to pass before being told.
       expect(turnstile.renderCount()).toBe(0);
       expect(screen.getByRole("link", { name: /log in/i })).toHaveAttribute("href", "/login");
+    });
+
+    it("offers the waitlist form when the waitlist is open (WL-18)", async () => {
+      renderAt("/signup");
+      expect(
+        await screen.findByRole("heading", { name: "Get one email when subscriptions open." }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /join the waitlist/i })).toBeInTheDocument();
+      // The waitlist's address, not the account form's.
+      expect(screen.getByLabelText("Email")).toBeInTheDocument();
+      expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+    });
+
+    it("offers no waitlist form when the waitlist is closed", async () => {
+      server.use(signupPolicyHandler({ invite_required: true, waitlist_open: false }));
+      renderAt("/signup");
+      expect(
+        await screen.findByRole("heading", { name: /backlotter is invite-only right now/i }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/get one email when subscriptions open/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /join the waitlist/i })).not.toBeInTheDocument();
     });
 
     it("carries an entered code to the account form on Continue, without calling the API", async () => {
