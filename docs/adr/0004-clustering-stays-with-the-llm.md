@@ -20,6 +20,13 @@
 > did. The casting over-merge is treated as a defect inside this design, not a reason to change
 > it. Two things the decision rests on are untested: its cause is not established, and over-merges
 > were counted among casting events only.
+>
+> **Follow-up (2026-12-03).** The first of those is now settled (NEU-2741,
+> `docs/measurements/2026-12-03-neu-2741-casting-over-merge-cause.md`). The cause is the cluster
+> prompt's casting rule, which gives opposite answers for a later signing whose story names the
+> earlier cast. The fix chosen is to rewrite that rule (NEU-2743). It stays inside this decision:
+> the attach is still the model's. A code check in the attach branch was considered and not
+> chosen. Over-merges in other event types are still uncounted.
 
 ## Context
 
