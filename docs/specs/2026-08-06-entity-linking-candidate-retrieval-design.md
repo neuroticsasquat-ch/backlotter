@@ -2103,6 +2103,128 @@ deliberately — the growth curve is a predictor, not a promise, and setting liv
 it is what NEU-1001 existed to stop doing.
 
 
+### 5.15 Fourth pass: K to 119, and the denominator ran out — 2026-12-04 (NEU-2742)
+
+The cast tranche took the index from 2,695 to 9,765 active films, and the soft tier breached on
+every link run after it: ~60% saturated at K=47 against 5%. Notes:
+`docs/measurements/2026-12-04-neu-2742-retrieval-tuning-{21d,45d}.md`.
+
+#### The method had to change: no independent picks are left in a recent window
+
+§5.13's exclusion drops every pick linked after the 2026-08-08 cutover as retrieval-authored.
+Four months on, a 21- or 45-day window ending now holds no other kind, so the grid as written
+reports recall over zero picks. This pass reads two corpora against today's index:
+
+- **Roster-era picks** (`tune_retrieval.py --until 2026-08-08T20:30`): 116 and 191 picks over
+  21 and 45 days. The only independent ground truth left, and what K is set from. The stories
+  are older than the tranche; their films are scored against today's titles, which is the
+  variable that moved.
+- **Current traffic** (`--picks-linked-before none`): 410 and 838 picks, circular by
+  construction (each was offered at rank 47 or better). Saturation and set size are read here,
+  and the picks are a truncation check: one that now ranks past 47 was pushed there by growth,
+  a lower bound on today's loss.
+
+The roster-era corpus is finite and ages: its picks' films will go dormant from 2027-08-11
+(project spec §4.4). A fifth pass will need a different source of independent verdicts, such as
+a hand-labelled sample or a classifier replay with the cap lifted.
+
+#### K = 47 → 119
+
+The deepest roster-era pick is **rank 115 in both windows**, the same story NEU-1135 honoured at
+rank 43 (*Untitled Daniels Event Film*), so K=119 by the unchanged rule. The pick-rank
+distribution is median 3, p99 12 (21-day), so it is again one outlier, honoured for the same
+reason, with 527 undated placeholder titles behind it now instead of 126. The current-traffic
+truncation check agrees in kind: 5 of 410 recent links rank past 47 against today's index
+(ranks 49–108), every one *Untitled James Bond Film*, with seven more bunched at 40–46.
+
+Price: mean offered 40.92 → 59.75, which is 96.7% of the uncapped 61.80, so K is tail control
+again. The link stage now runs on DeepSeek-V4-Flash, at ~10 stories a call in production
+(`LINK_BATCH_SIZE` is evidently set to 10 there), measured at 33.5k input tokens a call. Only
+the candidate list grows with K, 91% of input, so K=119 projects to ~47.5k: about +1,400
+tokens a story, roughly +$0.22 a week.
+
+#### T = 0.5 held, for a third reason
+
+The cliff §5.14 found has filled in: T=0.6 now costs 2.3–2.5% zero-candidate, not 18.4%, and
+would cut the mean set ninefold. It is held because it drops every pick at the 0.5 floor (all
+three on the 45-day roster-era corpus, 47 of 838 current links), and those are the placeholder titles
+and retitled sequels the expansion exists to admit.
+
+#### The cause is ranking, which §5 said it would not be
+
+The selector breaks ties by title, and the 0.5 floor is the bulk of a large set, so a
+floor-scoring film's rank is its alphabetical place in a block that grows with the catalog.
+"Untitled …" sorts near the end. Every pick past K=47 in all four windows is such a title.
+`select.py`'s claim that misses are score-zero misses rather than ranking failures no longer
+holds. A tie-break that did not sort placeholders last would bring these picks inside a far
+smaller K. That changes how retrieval ranks candidates, outside a tuning pass: a follow-up,
+done in §5.16 (NEU-2779).
+
+#### The two health thresholds
+
+Warn rate **0.05 → 0.18**: 2.7x the 6.7% floor at K=119, the margin the tier was designed with.
+The grid reproduced production at K=47 within 1% (60.2% vs 59.5–60.4%), so expect ~6.7% live.
+Zero-candidate ceiling **held at 0.10**, though no T now reaches it (ADR-0010, amended): a
+mis-set T needs a different guard.
+
+#### Expect to do this again
+
+K now tracks the depth of the floor block. At fixed K=47 saturation went 1.89% → 60% on a 3.6x
+catalog. The sweep keeps admitting, so the next breach is a matter of catalog growth, and the
+next pass will need the new denominator above.
+
+### 5.16 Placeholder titles first, and K back to 47 — 2026-12-04 (NEU-2779)
+
+§5.15 found the cause of every deep pick was the tie-break, not the score. This pass changes the
+tie-break and re-derives K under it, on the same prod copy and the same four windows.
+Measurement note: `docs/measurements/2026-12-04-neu-2779-placeholder-tie-break.md`.
+
+#### The order: score, then placeholders, then title
+
+A film whose primary title opens with "Untitled" (533 of 9,765 indexed films) now ranks first
+among films with its own score. It never outranks a better score, so a placeholder only moves
+within its tie block, and the order stays deterministic for the harnesses. Two other orders were
+measured and rejected:
+
+| Order inside a score tie | Deepest roster-era pick | Deepest current-traffic pick (45 days) |
+|---|---|---|
+| Title (before) | 115 | 108 |
+| Matched-token count, then title | 30 | 49 |
+| **Placeholder first, then title** | **21** | **43** |
+| Matched-token count, then placeholder | 22 | 44 |
+
+Matched-token count fails on the Bond picks: they clear T through the alternative title "Bond
+26", one token of two, so they tie with every other one-token floor match.
+
+#### K = 119 → 47
+
+The rule is still the deepest pick plus the named margin of 4, now read across both corpora.
+Under the new order no placeholder pick ranks past 21 anywhere. The deepest roster-era pick is
+the Daniels pick at 21, which alone would give K=25. But current traffic then loses 4 of 834
+links over 45 days, all real titles that lose the alphabet at the floor the way the placeholders
+did: *Ocean's Fourteen* (43), *The Lüneburg Variant* (35), *The Lord of the Rings: The Hunt
+for Gollum* (35) and *Snoopy Unleashed* (33).
+§5.15 counted current-traffic links past K as losses when it raised K for the Bond picks, so the
+same standard applies here: K=47, the deepest at 43 plus 4, loses none in any window.
+
+Mean offered falls 59.8 → 40.9 (−31% candidates), which returns the link stage to its pre-§5.15 cost,
+about 33.5k input tokens a call against the ~47.5k projected at K=119.
+
+#### The warn rate: 0.18 → 0.75
+
+Saturation at K=47 is 59.8–63.9% across the four windows. That is now by design: the cap
+discards floor-tie noise sorted behind the picks. The ~2.7x margin over the floor that §5.13
+to §5.15 kept cannot exist over 60%, so the tier becomes a drift alarm above the readings
+(ADR-0010, amended). The zero-candidate ceiling is untouched.
+
+#### What this does not settle
+
+Non-placeholder floor picks still rank alphabetically. *Ocean's Fourteen* at 43 is now what
+sets K, and it will sink as the floor block grows the way the placeholders did. The next pass
+should read the pick-rank tail first: if the deepest picks are retitled sequels, the same kind of
+tie-break fix for them is the lever, not K.
+
+
 ## 6. Milestones
 
 | Milestone | Blocked by | Tickets |

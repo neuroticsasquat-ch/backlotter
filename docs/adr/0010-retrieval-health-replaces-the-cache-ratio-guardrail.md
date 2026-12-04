@@ -75,6 +75,47 @@ Delivery is two-tier, reusing what exists rather than adding infrastructure:
 > anyone touching it, because zero-candidate rates fall as the catalog grows. See design spec
 > §5.13.
 
+> **Amended 2026-12-04 (NEU-2742): the warn rate moves to 0.18, and the hard ceiling has gone
+> slack.** The cast tranche breached the soft tier on every one of 91 runs at the old 5%, which
+> turned it into noise. It is re-derived by the same rule as before, ~2.7x the saturation floor
+> at the chosen K (6.7% at K=119), so it fires again only on real drift. The same grids show
+> saturation is a weak proxy for loss: 60% of stories saturated at K=47 while about 1% of picks
+> sat past the cap. A breach schedules a retune; it does not measure lost links.
+>
+> The decay the previous amendment warned of has run its course: T=0.6 now produces 2.3%
+> zero-candidate and T=1.0 4.1%, so the 10% ceiling catches only an outright index failure,
+> not a mis-set T. The ceiling is **held** at 0.10, because lowering it near 2% would let one
+> story in a 50-story run abort the daily chain. A mis-set T shows far more clearly as a
+> collapsed mean candidate set (61.8 → 6.7), so catching it is a new guard, not a new constant,
+> and is left as a follow-up (closed by NEU-2780, below). See design spec §5.15.
+
+> **Amended 2026-12-04 (NEU-2779): the warn rate moves to 0.75, and the 2.7x rule is retired.**
+> Placeholder titles now rank first among tied scores, which brought every pick back inside
+> K=47, so K went back to 47. At K=47 saturation is ~60% by design: the cap discards floor-tie
+> matches that the tie-break sorts behind the picks. No 2.7x margin exists over a 60%
+> floor, so the tier is now a drift alarm set above the readings (59.8–63.9% across the four
+> windows), firing once the floor block outgrows three quarters of stories. As the previous
+> amendment said, a breach does not measure lost links; the pick-rank tail
+> `scripts/tune_retrieval.py` prints does. See design spec §5.16.
+
+> **Amended 2026-12-04 (NEU-2780): the hard tier gains a mean-candidate floor.** A run now also
+> finalizes `failed` when its mean offered set falls under `LINK_RETRIEVAL_MIN_MEAN_CANDIDATES`
+> (20), and the error names which check fired. This is the follow-up NEU-2742 left: the
+> zero-candidate ceiling stays, for an index that broke outright, and the floor catches what
+> the ceiling can no longer see, a mis-set T. T=0.6 leaves 97.7% of stories with *some*
+> candidate but cuts the mean from 61.8 to 6.7 (uncapped, NEU-2742's current-traffic grid).
+>
+> Calibrated against recorded runs, not the grid alone: all 110 runs with 50+ stories from
+> 2026-08-17 to 2026-12-04 recorded a mean of 36.3–42.4 in `ingest.run_retrieval_health`. 20
+> is about half the lowest of them and three times T=0.6's mean. It shares the tier's
+> minimum-denominator rule, and 0 disarms it from env as 1.0 does the ceiling.
+>
+> Its decay runs the opposite way from the ceiling's: a mis-set T's mean *rises* as the catalog
+> grows, so each T/K pass re-measures the margin above it. The healthy side is held up by K,
+> since a capped mean cannot exceed K, so lowering K below about 25 trips the floor; the two
+> move together. Lowering the ceiling to ~2% was rejected: it sits 0.3pp under the rate it
+> must catch, and one zero-candidate story in a 50-story run is already 2%.
+
 ## Considered alternatives
 
 - **Build both, retiring the cache alert at cutover.** Rejected: an alert with a known expiry

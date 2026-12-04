@@ -20,6 +20,14 @@
 > did. The casting over-merge is treated as a defect inside this design, not a reason to change
 > it. Two things the decision rests on are untested: its cause is not established, and over-merges
 > were counted among casting events only.
+>
+> **Follow-up (2026-12-03).** The first of those is now settled (NEU-2741,
+> `docs/measurements/2026-12-03-neu-2741-casting-over-merge-cause.md`). The cause is the cluster
+> prompt's casting rule, which gives opposite answers for a later signing whose story names the
+> earlier cast. The fix chosen is to rewrite that rule (NEU-2743). It stays inside this decision:
+> the attach is still the model's. A code check in the attach branch was considered and not
+> chosen. Over-merges in other event types are still uncounted. (The rewording did not hold, and
+> NEU-2778 then added a narrow code check: see the dated note at the end.)
 
 ## Context
 
@@ -101,3 +109,21 @@ attach decisions as plain log lines so a future re-opening has a real baseline.
   A log line and not a table, deliberately: a schema here means the project has been
   re-opened. Reading them back, discard any `film=` that also appears in a `clustering failed
   for film` line — those decisions were rolled back with the film's session.
+
+## 2026-12-03: the code re-routes an attach that reports a new performer joining (NEU-2778)
+
+A narrowing, not a reversal. The model still decides every attach target. One of its attaches is
+now checked: when a group attaches to an existing `casting` event, and its stories' casting-beat
+mentions mark someone `joining: true` who is on none of the film's casting cards,
+`apply_cluster_decisions` handles the group as the new `casting` group the model should have
+returned. The create branch then decides as it does for any other: the catalog lookup, then a new
+card. The decision line carries `llm=attach` and `note=attach-rerouted:new-cast`. The check is
+skipped on a film whose casting beats are stale, where the create branch would drop stories the
+ungated attach keeps.
+
+Why the code and not the prompt: later signings attached to a film's first casting event
+(NEU-2741), and rewording the grouping rule did not move the model (NEU-2743). The signal is in
+the extraction half, which the stage does reliably: `joining` is a mention field
+(`CLUSTER_PROMPT_VERSION` 4). Checking unmarked names instead re-routed follow-up coverage that
+names the recapped cast or a critic (NEU-2744). The replay that cleared the thresholds is
+`docs/measurements/2026-12-03-neu-2778-joining-replay.md`.

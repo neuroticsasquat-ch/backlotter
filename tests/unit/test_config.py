@@ -11,6 +11,7 @@ from upmovies.link.retrieval import (
     DEFAULT_CANDIDATE_LIMIT,
     DEFAULT_SCORE_THRESHOLD,
     MAX_ZERO_CANDIDATE_RATE,
+    MIN_MEAN_CANDIDATES,
     MIN_STORIES_FOR_BREACH,
     SATURATION_WARN_RATE,
 )
@@ -322,6 +323,7 @@ _RETRIEVAL_ENV = (
     "LINK_RETRIEVAL_THRESHOLD",
     "LINK_RETRIEVAL_MAX_CANDIDATES",
     "LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE",
+    "LINK_RETRIEVAL_MIN_MEAN_CANDIDATES",
     "LINK_RETRIEVAL_HEALTH_MIN_STORIES",
     "LINK_RETRIEVAL_SATURATION_WARN_RATE",
 )
@@ -337,9 +339,9 @@ def test_settings_link_retrieval_tuning_defaults(monkeypatch):
     _set_required(monkeypatch)
     _clear_retrieval(monkeypatch)
     s = Settings()  # type: ignore[call-arg]
-    # Re-derived at NEU-1135 over the post-writers-tranche catalog (2,695 active films):
-    # T=0.5 is the last value before a cliff that breaches the hard tier, and K=47 is the
-    # deepest pick seen, at rank 43, plus the same named margin of 4.
+    # T=0.5 was re-derived at NEU-2742 and is held because every T above it drops the picks
+    # scoring the 0.5 floor. K=47 is NEU-2779's: with placeholder titles first among tied
+    # scores, the deepest pick in any window is at rank 43, plus the named margin of 4.
     assert s.link_retrieval_threshold == 0.5
     assert s.link_retrieval_max_candidates == 47
 
@@ -442,6 +444,7 @@ def test_settings_retrieval_health_guard_defaults_match_the_rule(monkeypatch):
     _clear_retrieval(monkeypatch)
     s = Settings()  # type: ignore[call-arg]
     assert s.link_retrieval_max_zero_candidate_rate == MAX_ZERO_CANDIDATE_RATE
+    assert s.link_retrieval_min_mean_candidates == MIN_MEAN_CANDIDATES
     assert s.link_retrieval_health_min_stories == MIN_STORIES_FOR_BREACH
     assert s.link_retrieval_saturation_warn_rate == SATURATION_WARN_RATE
 
@@ -451,9 +454,12 @@ def test_settings_retrieval_health_guard_overrides_from_env(monkeypatch):
     and 1.0 is how it *is* switched off, no rate being above it."""
     _set_required(monkeypatch)
     monkeypatch.setenv("LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE", "1.0")
+    monkeypatch.setenv("LINK_RETRIEVAL_MIN_MEAN_CANDIDATES", "0")
     monkeypatch.setenv("LINK_RETRIEVAL_HEALTH_MIN_STORIES", "200")
     s = Settings()  # type: ignore[call-arg]
     assert s.link_retrieval_max_zero_candidate_rate == 1.0
+    # 0 is how the mean floor is switched off, no mean being below it (NEU-2780).
+    assert s.link_retrieval_min_mean_candidates == 0.0
     assert s.link_retrieval_health_min_stories == 200
 
 
@@ -463,6 +469,14 @@ def test_settings_retrieval_max_zero_candidate_rate_rejects_out_of_range(monkeyp
     and above 1.0 the guard is unreachable rather than merely lenient."""
     _set_required(monkeypatch)
     monkeypatch.setenv("LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE", rate)
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]
+
+
+def test_settings_retrieval_min_mean_candidates_rejects_negative(monkeypatch):
+    """A mean set size, so below 0 it is a mistake; 0 itself is the off switch."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("LINK_RETRIEVAL_MIN_MEAN_CANDIDATES", "-1")
     with pytest.raises(ValidationError):
         Settings()  # type: ignore[call-arg]
 
@@ -529,6 +543,7 @@ _PINNED_PROD_FALLBACKS = (
     ("LINK_RETRIEVAL_THRESHOLD", "link_retrieval_threshold"),
     ("LINK_RETRIEVAL_MAX_CANDIDATES", "link_retrieval_max_candidates"),
     ("LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE", "link_retrieval_max_zero_candidate_rate"),
+    ("LINK_RETRIEVAL_MIN_MEAN_CANDIDATES", "link_retrieval_min_mean_candidates"),
     ("LINK_RETRIEVAL_HEALTH_MIN_STORIES", "link_retrieval_health_min_stories"),
     ("LINK_RETRIEVAL_SATURATION_WARN_RATE", "link_retrieval_saturation_warn_rate"),
     # Not a tuning constant, but the same failure: the day the code default moves to `resend`,

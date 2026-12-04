@@ -237,6 +237,7 @@ An undated film goes **dormant** when, for N days, TMDB has recorded no semantic
 (no `catalog.film_field_change` row — the trigger's denylist already strips popularity and vote
 churn, so this is a true signal) **and** no story has linked to it. Any subsequent change or
 linked story **revives** it automatically, because the predicate is derived rather than sticky.
+(In practice only a change does: see the 2026-12-03 measurement below.)
 
 Keyed on **quiescence**, not age: a film can be real and quiet for a year, and an age rule would
 retire it wrongly.
@@ -244,11 +245,60 @@ retire it wrongly.
 Implemented in `catalog/queries.py::active_film_clause`, which gates **exactly two** consumers —
 `link/retrieval/index.py` and `news/fetcher.py::_film_titles` — and **no public surface**. So
 dormancy removes cost without removing content. See
-[ADR-0015](../adr/0015-dormancy-governs-the-working-set.md).
+[ADR-0015](../adr/0015-dormancy-governs-the-working-set.md). (`_film_titles` went with Google
+News ingestion, NEU-2681; the second consumer today is the sweep's seed-person query.)
 
 **Films are never deleted.** The prerelease spec is explicit that status filtering "is not a
 pruning mechanism"; dormancy is a working-set rule, not a retention one. A dormant film keeps its
 page and its events. If we announced it, we do not un-announce it.
+
+#### Measured, 2026-12-03 — the dormancy window (NEU-1118)
+
+Nothing has gone dormant in production, so this is a reconstruction on the NEU-1091 snapshot
+(last run 2026-11-13; 9,762 films in play, 8,451 undated). The predicate is derived, so the
+working set at any N can be computed, and four weeks of link verdicts (7,039 stories) replayed
+against it. Full tables: `docs/measurements/2026-12-03-neu-1118-dormancy-window.md`.
+
+| N (days) | Films indexed | Seed people | Cap saturation | Links lost, of 514 |
+|---|---|---|---|---|
+| 30 | 2,511 | 10,782 | 0.7% | 75 (14.6%) |
+| 60 | 3,435 | 13,851 | 4.2% | 60 (11.7%) |
+| 90 | 6,504 | 22,881 | 54.8% | 1 (0.2%) |
+| **365** | **9,762** | **29,859** | **55.7%** | **0** |
+
+**N stays at 365 and the dormant refresh cadence at 30**, both now held on a measurement and not
+as placeholders.
+
+- **The paragraph above overstates revival.** "Any subsequent change or linked story revives it"
+  is true of the predicate, but a dormant film is out of the retrieval index and the classifier
+  is only offered films from the index, so no story can link to it. A TMDB change, found by the
+  reduced-cadence refresh, is the only way back.
+- **So a short N costs stories as well as churn.** At N = 60 the replay loses 11.7% of all links
+  and about 19% of those to undated films: the *Naruto* studio deal, *Smile 3* naming its
+  director, the first casting on *Magic: The Gathering*. Most are the first story ever linked to
+  a film admitted in August and announced two or three months later, which is §1's thesis
+  working. The churn is real too: about 6% of the dormant pool a month is revived by a TMDB
+  change, a poster upload as readily as a status change.
+- **Quiescence stops being informative after about 45 days.** 0.75% of films quiet for 45 days
+  get a story in the next 30, and 0.78% to 0.98% of films quiet for 60, depending on whether a
+  film market that fell in the window is counted. Past that point N does not separate projects
+  that will be written about from ones that will not; it sets how many equally likely ones are
+  out of reach.
+- **The 90-day row is the horizon, not a safe value.** The largest cohort was 94 days old on the
+  snapshot, so N = 90 had four days in which to cost anything.
+- **§3.3's named risk is now two curves.** The per-film query list went with Google News
+  ingestion (NEU-2681, ADR-0032). The seed set stopped growing without dormancy, at about 30,000.
+- **The cadence is the small lever.** Of 93 links a 60-day window puts at risk, 67 had no TMDB
+  change before them for any cadence to find. If N is ever shortened, the cadence should be
+  measured again with it.
+- **Only one side of the trade is measured.** What 55.7% saturation costs in links today is
+  unknown, so a short N might gain links at the cap as well as lose them to dormancy.
+
+**This expires.** The first films cross 365 days on 2027-08-11, and if the measured rate held for
+a year about half the August cohort would leave the index that week by default. Re-run both
+measurement files as the cohort ages and decide again before then. What stops a 45-to-60-day
+window, which the saturation figures ask for, is that one N serves retrieval, where dormancy
+costs a story, and the sweep, where it costs a late detection.
 
 ### 4.5 Refresh is scoped by reachability, not datedness
 
@@ -336,6 +386,49 @@ day one — and it would be the first thing the expansion ever shipped to users.
 
 So: **a film's credits are recorded on admission with no events emitted. Only subsequent diffs
 produce attachment events.**
+
+#### Measured, 2026-12-03 — the rule held, and the event window with it (NEU-1123)
+
+NEU-1123 was filed on the day of the first sweep, which carded 77 events at once, to ask whether
+the 7-day window the carding phases read (`SWEEP_EVENT_LOOKBACK_DAYS`) was the right first-run
+guard, on the expectation that every tranche flip would re-run that day against a bigger
+catalog. Measured on the NEU-1091 snapshot (last run 2026-11-13; 95 feed days, 4,365
+catalog-sourced events). Full tables:
+`docs/measurements/2026-12-03-neu-1123-event-lookback-window.md`.
+
+| Day | Films admitted | Catalog-sourced events on them that day | … within a week |
+|---|---|---|---|
+| 2026-08-11 (directors) | 701 | 0 | 14 |
+| 2026-08-15 (cast) | 2,867 | 0 | 62 |
+| 2026-08-16 (cast) | 1,958 | 0 | 33 |
+
+**The window stays at 7. No daily ceiling is added to the feed, and whether the Not yet reported
+section is too long is sized here, not decided.**
+
+- **A tranche flip cards nothing**, which is this section's rule doing its job. The 2026-08-11
+  day came from the 1,620 films already in the catalog, whose status history went back 37 days:
+  the window let 16 backlog events through where no floor would have let through 46.
+- **A backlog day needs a carder that reads history older than itself.** That is
+  `film_field_change` and nothing else, since every other history table shipped with its
+  carder and started empty. Three carders have opened that way, on two days: status on
+  2026-08-11, and cancellations (4 events) and franchises (3) on 2026-09-24. The availability
+  phase's first day, 44 films, was larger than either, and it does not read this window.
+- **The window became the queue for the quarantine and the forward-dwell gate** after this spec
+  was written (NEU-1368, NEU-1205): held changes card on the fourth daily pass, every day. The
+  boot refuses a window under 5 days at a 72-hour quarantine. In the seven weeks the hold has
+  applied to everything, 5 days would have lost 10 settled events of 2,534, nine of them studio
+  or franchise removals. At 7 a held change has four passes to card on, so carding can fail
+  three days running before one is lost; at 5 it has two. No sweep day has been missed, so that
+  slack has not been used.
+- **The ordinary day is the tall one now.** Since the studio carder's first cards on 2026-09-28
+  a median feed day has 48 rows in Not yet reported against 6 In the news, and the tallest in the
+  record has 84. That is one day of changes on 12,681 films, which the window does not set.
+  Sectioning (NEU-1136) keeps the news first. The section is shown expanded (NEU-1467), a
+  decision that did not weigh its length and predates the studio carder.
+
+Revisit the window if the quarantine is raised, since at 7 days a 96-hour quarantine leaves a
+held change three passes and a 120-hour one two, or when a new carder is pointed at a
+`film_field_change` field that already has history.
 
 ### 5.4 Presentation
 
@@ -463,6 +556,65 @@ signal since admission while N = 365 keeps them all in the working set (§4.4).
 today and the candidate-retrieval spec already names it "the number to watch as the undated-film
 expansion lands", projecting **p90 ~45 candidates at 5×** and **~180 at 20×** — K=25 saturates.
 **The T/K retune is a ticket in this project**, not a follow-on.
+
+#### Measured, 2026-12-04 — the fourth T/K pass (NEU-2742)
+
+The cast tranche kept the soft tier breached on every link run: ~60% of stories saturated at
+K=47 against a 5% warn rate. Taken against a prod copy refreshed 2026-12-04 (9,765 active films,
+3.6x the 2,695 NEU-1135 tuned on). Production was confirmed running the code defaults by
+replaying its saturation (60.2% grid, 59.5–60.4% recorded). Full notes:
+[`measurements/2026-12-04-neu-2742-retrieval-tuning-21d.md`](../measurements/2026-12-04-neu-2742-retrieval-tuning-21d.md)
+and its 45-day confirmation.
+
+| Constant | Was | Now | Basis |
+|---|---|---|---|
+| T | 0.5 | **0.5** | T=0.6 drops every pick scoring the 0.5 floor, the placeholder titles this project admits |
+| K | 47 | **119** | Deepest roster-era pick, rank 115 in both windows, plus the named margin of 4 |
+| Saturation warn rate | 0.05 | **0.18** | Floor at K=119 is 6.7%; 0.18 restores the ~2.7x margin |
+| Zero-candidate ceiling | 0.10 | **0.10** | Held, though no T now trips it (T=0.6 gives 2.3%); a follow-up |
+
+**Saturation was costing links, but few, and always placeholder titles.** Every link since the
+2026-08-08 cutover was authored by retrieval, so recall was measured on roster-era picks against
+today's index: K=47 loses 1 of 116 (21 days) and 1 of 191 (45 days), *Untitled Daniels Event
+Film*, which fell from rank 43 to 115 as the catalog grew. On current traffic, 5 of the last 21
+days' 410 links now rank past 47, all *Untitled James Bond Film*. The cause is the tie-break:
+candidates at the 0.5 floor are ordered by title, so "Untitled …" sinks to the bottom of every
+collision set. 540 films carry such a title, 527 of them undated.
+
+K=119 costs +46% candidates per story (40.92 → 59.75), about +1,400 link input tokens a story
+(+42%) and +$0.22 a week on DeepSeek-V4-Flash.
+
+**Merging ships neither value.** Coolify holds UI entries for these variables, and those reach
+the container, not the code defaults or the compose seeds: K=119 and 0.18 land only when both
+resources' Coolify UIs (API and `backlotter-worker`) are changed and `printenv` confirms them
+(`AGENTS.md`, *Deploy checklist for tuned constants*). The live reading this ticket waits on is
+a week of `ingest.run_retrieval_health` under 18% after that, expected near 6.7%.
+
+#### Measured, 2026-12-04 — placeholder titles first, K back to 47 (NEU-2779)
+
+NEU-2742 traced every deep pick to the tie-break: candidates at the 0.5 floor were ordered by
+title, so "Untitled …" sank to the bottom of every floor tie. NEU-2779 ranks placeholder
+titles first among tied scores, and re-derives K under that order on the same prod copy and
+windows. Full note:
+[`measurements/2026-12-04-neu-2779-placeholder-tie-break.md`](../measurements/2026-12-04-neu-2779-placeholder-tie-break.md).
+
+| Constant | Was | Now | Basis |
+|---|---|---|---|
+| T | 0.5 | **0.5** | Unchanged |
+| K | 119 | **47** | Deepest pick in any of the four windows, rank 43 (*Ocean's Fourteen*, current traffic), plus 4 |
+| Saturation warn rate | 0.18 | **0.75** | Saturation at K=47 is 59.8–63.9% by design; the tier is now a drift alarm above it |
+| Zero-candidate ceiling | 0.10 | **0.10** | Unchanged |
+
+**No placeholder pick now ranks past 21.** *Untitled Daniels Event Film* moves from rank 115
+to 21, and the *Untitled James Bond Film* links from 49–108 to 14 or better. The roster-era
+picks alone would allow K=25, but that loses 4 of the last 45 days' 834 links, all real titles
+that lose the alphabet at the floor. K=47 loses none in any window, and cuts mean candidates
+per story from 59.8 to 40.9 (−31%), about −30% link input.
+
+**Merging ships neither value**, as with NEU-2742: both resources' Coolify UIs (API and
+`backlotter-worker`) hold K=119 and 0.18, and those entries reach the containers. The live
+reading is a week of `ingest.run_retrieval_health` under 75% after they change, expected near
+60%.
 
 ### 7.3 Reversibility
 

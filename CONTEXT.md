@@ -226,11 +226,14 @@ _Avoid_: retrieval metrics (that's the offline F1 gate), recall (health says not
 whether the right film was found).
 
 **Hard breach**:
-A run whose zero-candidate rate exceeds the ceiling, finalizing it `failed` so the daily
-chain aborts and the deadman is pinged — **retrieval health**'s hard tier, and the thing that
-was built instead of the briefed cache-ratio alert (ADR-0010). Read on every `link` run —
-retrieval is the only link path since NEU-1004 — and only above a minimum story count, because
-a rate over a handful of stories cannot tell a collapse from a quiet news day. It
+A run whose zero-candidate rate exceeds the ceiling, or whose mean offered candidate set falls
+under the floor, finalizing it `failed` so the daily chain aborts and the deadman is pinged —
+**retrieval health**'s hard tier, and the thing that was built instead of the briefed
+cache-ratio alert (ADR-0010). The ceiling catches an index that broke outright; the floor
+catches a mis-set **T**, which still finds something for nearly every story (NEU-2780). Read
+on every `link` run — retrieval is the only link path since NEU-1004 — and only above a
+minimum story count, because a rate over a handful of stories cannot tell a collapse from a
+quiet news day. It
 watches a *rate*, which is exactly what a **total stage failure** refuses to do — two guards,
 kept apart on purpose. Its counterpart is the **soft breach**, which watches a different rate
 and does not fail anything.
@@ -646,7 +649,9 @@ story. Dormant films leave `active_film_clause`, and with it the candidate retri
 the seed-person query; they keep their page, their events, and a
 **reduced-cadence refresh**. That last part is not a concession: detecting the change that
 revives a film requires re-fetching it, so a dormancy that stopped the refresh would be a
-one-way door. Keyed on **quiescence**, never on age — a film can be real and quiet for a year.
+one-way door. It is also the only way back: a dormant film is not in the index, so no story can
+be linked to it, and the predicate's "or a linked story" never fires for one (NEU-1118).
+Keyed on **quiescence**, never on age — a film can be real and quiet for a year.
 Dormancy is load-bearing for two separate cost curves at once, which is why N is measured
 rather than picked.
 _Avoid_: inactive (that's `active_film_clause`'s whole predicate), stale, archived, retired,

@@ -1,4 +1,5 @@
 from upmovies.link.retrieval.health import MAX_ZERO_CANDIDATE_RATE as MAX_ZERO_CANDIDATE_RATE
+from upmovies.link.retrieval.health import MIN_MEAN_CANDIDATES as MIN_MEAN_CANDIDATES
 from upmovies.link.retrieval.health import MIN_STORIES_FOR_BREACH as MIN_STORIES_FOR_BREACH
 from upmovies.link.retrieval.health import SATURATION_WARN_RATE as SATURATION_WARN_RATE
 from upmovies.link.retrieval.index import CandidateIndex as CandidateIndex

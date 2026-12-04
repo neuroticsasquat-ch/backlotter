@@ -74,21 +74,49 @@ class Settings(BaseSettings):
 
     # How long an undated film may stay quiescent — no `catalog.film_field_change` row and
     # no linked story — before `active_film_clause` drops it from the working set (ADR-0015).
-    # Placeholder: deliberately long, so almost nothing goes dormant until the M4 tuning
-    # ticket sets it from the discovery probe. Erring long costs index size and seed-person
-    # queries; erring short silently stops following live films.
+    #
+    # **Measured 2026-12-03 (NEU-1118); 365 is held and is no longer a placeholder.** A
+    # dormant film is outside the retrieval index, so a story about it cannot link: the only
+    # way back is a TMDB change found by the reduced-cadence refresh below. Replaying four
+    # weeks of stories, a 60-day window cuts cap saturation from 55.7% to 4.2% and the seed
+    # set by half, and loses 60 of 514 links (11.7%), most of them the first story ever
+    # linked to a film admitted in August and cast or greenlit two months later. The share of
+    # quiet films that get a story stops falling by 45 days (about 0.8% a month from there
+    # on), so nothing inside the 94 days the data covers marks a safe N. Erring long costs
+    # index size, cap saturation and seed-person requests; erring short stops linking stories
+    # to films that are still being made, which is now a measured cost and not a guess. What
+    # saturation costs in links was not measured. The first films cross 365 on 2027-08-11,
+    # so this needs deciding again before then. Tables in
+    # `docs/measurements/2026-12-03-neu-1118-dormancy-window.md`.
     sweep_dormancy_days: int = Field(default=365, ge=1, alias="SWEEP_DORMANCY_DAYS")
     # How often the sweep's refresh phase still re-fetches a dormant film. Dormancy is not
     # an exemption from refreshing — detecting the change that revives a film requires
     # reading it, so a dormancy that stopped the refresh would be a one-way door (§4.5) —
-    # it is a *reduced cadence*. Placeholder until the M4 tuning ticket sets it: erring
-    # short only costs requests, erring long delays every revival by that much.
+    # it is a *reduced cadence*. Held at 30 by the same measurement (NEU-1118): at N = 365
+    # nothing is dormant, and of the links a 60-day window would put at risk, seven in ten had
+    # no TMDB change before them for any cadence to find. If N is ever shortened, measure
+    # this again with it; 7 is where the 60-day replay points. Erring short only costs
+    # requests, erring long delays every revival by that much. It also paces the re-check of
+    # films tombstoned as missing (NEU-1124).
     sweep_dormant_refresh_days: int = Field(default=30, ge=1, alias="SWEEP_DORMANT_REFRESH_DAYS")
-    # How far back the sweep's field-change phase reads `catalog.film_field_change` for events
-    # to card (ADR-0014). A fixed rolling window, not a watermark: re-reading a carded change
-    # is a no-op, so the overlap costs a couple of indexed queries and means a failed sweep
-    # loses nothing. It is also the day-one guard — the table holds months of history, and
-    # without a floor the first pass after deploy would card every date move ever recorded.
+    # How far back each of the sweep's carding phases reads its change history for events to
+    # card (ADR-0014): status, credits, release dates, studios and franchises. A fixed rolling
+    # window, not a watermark: re-reading a carded change is a no-op, so the overlap costs a
+    # couple of indexed queries and means a failed sweep loses nothing. It is three things at
+    # once. The day-one guard: a carder that ships onto history older than itself reads this
+    # much of it and no more (2026-08-11 carded 21 status events where no floor would have
+    # carded 51). The queue for the forward-dwell gate and the quarantine below, neither of
+    # which has a table of its own. And the number of passes a change gets: a held change is
+    # eligible from the fourth daily pass and in the window until the seventh, so carding can
+    # fail three days running before one is lost.
+    #
+    # Held at 7 on a measurement (NEU-1123,
+    # `docs/measurements/2026-12-03-neu-1123-event-lookback-window.md`). 5 is the lowest the
+    # boot accepts at a 72h quarantine; it would have kept 3 events off that first pass, lost
+    # 10 settled ones in the seven weeks measured, and left a held change two passes. Nothing
+    # in the record asks for more than 7. A tranche flip is not a reason to revisit it:
+    # admitting a film cards nothing (spec §5.3). Raising the quarantine is: at 7 days, 96h
+    # leaves a held change three passes and 120h two.
     sweep_event_lookback_days: int = Field(default=7, ge=1, alias="SWEEP_EVENT_LOOKBACK_DAYS")
     # How long a credit detachment must age before it is eligible to card, so a rapid TMDB
     # re-attachment (a flap) is observed and suppressed rather than carded as a real departure
@@ -382,20 +410,20 @@ class Settings(BaseSettings):
     link_release_change_window_days: int = Field(
         default=14, alias="LINK_RELEASE_CHANGE_WINDOW_DAYS"
     )
-    # T and K for `link.retrieval.select`, re-derived at NEU-1135 over the post-writers-
-    # tranche catalog (2,695 active films) — see that module's docstring, and the
-    # candidate-retrieval design spec §5.14 for the tuning record (§5.13 is NEU-1088's). The
-    # *project* spec §7.2 is a different document; it is what made this a ticket rather than
-    # a follow-on. They stay settings so the next catalog expansion is answered by config
-    # than by a deploy, which is expected: the cast tranche (NEU-1090) roughly doubles the
-    # catalog again. They mirror the selector's own module defaults; `config` cannot import
-    # those (retrieval/index.py reads settings, so it would be a cycle), so a test pins the
-    # two together instead.
+    # T and K for `link.retrieval.select`. T was re-derived at NEU-2742 over the post-cast-
+    # tranche catalog (9,765 active films); K went back from 119 to 47 at NEU-2779, once
+    # placeholder titles ranked first among tied scores — see that module's docstring, and the
+    # candidate-retrieval design spec §5.15–§5.16 for the tuning record. The
+    # *project* spec §7.2 is a different document; it is what made each pass a ticket rather
+    # than a follow-on. They stay settings so a catalog expansion can be answered by config
+    # rather than by a deploy. They mirror the selector's own module defaults; `config` cannot
+    # import those (retrieval/index.py reads settings, so it would be a cycle), so a test pins
+    # the two together instead.
     #
-    # **Only K is really settable.** T looks like the other half of the pair and is not: the
-    # grid finds no usable value above 0.5 at all — the next step up, whatever its spelling,
-    # takes zero-candidate from 0.2% to 18.4% and breaches the hard ceiling below. Raising
-    # this one from env is an incident action, not a tuning action.
+    # **K is the lever; T is held for links, not for the guard.** T=0.6 no longer breaches the
+    # hard ceiling (2.3% zero-candidate on today's catalog), but it drops every pick scoring the
+    # 0.5 floor — the placeholder titles the undated-film expansion admits. Raising T from env
+    # trades those links for prompt size; do it knowingly.
     link_retrieval_threshold: float = Field(
         default=0.5, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_THRESHOLD"
     )
@@ -414,21 +442,32 @@ class Settings(BaseSettings):
     # 25.6% and left 0.25 clearing it by 0.6pp (spec §5.13). **Left at 0.10 at NEU-1135**,
     # where T=0.6 measures 18.4% — still caught, but the margin is down to 8.4pp from 15.6pp.
     # The decay has not stopped; the next pass re-checks it rather than assuming it holds.
+    # **Held at 0.10 at NEU-2742, though it no longer catches a mis-set T at all**: T=0.6 now
+    # measures 2.3% and T=1.0 4.1%. See `link.retrieval.health` for why it was not lowered.
     link_retrieval_max_zero_candidate_rate: float = Field(
         default=0.10, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE"
+    )
+    # The hard tier's second check (NEU-2780): a run whose mean offered set falls under this
+    # floor finalizes `failed` too. It is what catches a mis-set T now — T=0.6 cuts the mean
+    # from ~41 to under 7 while its zero-candidate rate stays near 2%. 20 is about half the
+    # lowest healthy run on record (36.3); 0.0 disarms it. A capped mean cannot exceed K, so
+    # lowering K below about 25 trips it: move the floor with K (see `link.retrieval.health`).
+    link_retrieval_min_mean_candidates: float = Field(
+        default=20.0, ge=0.0, alias="LINK_RETRIEVAL_MIN_MEAN_CANDIDATES"
     )
     link_retrieval_health_min_stories: int = Field(
         default=50, ge=0, alias="LINK_RETRIEVAL_HEALTH_MIN_STORIES"
     )
     # The soft tier (NEU-1088 §3.6): a cap-saturation rate above this flags the health row
     # and names itself in the run's detail line. It does **not** fail the run — saturation is
-    # drift, and `run_daily` is fail-fast. **Reaffirmed rather than re-derived at NEU-1135**:
-    # on the post-writers catalog the floor is 1.89% at the new K=47, against 6.83% at the old
-    # K=35 over the same corpus, so 5% keeps the ~2.6x margin it was designed with. Still
-    # provisional — reaffirming is not promotion to settled, and the cast tranche is the first
-    # expansion this value will meet that it was calibrated before.
+    # drift, and `run_daily` is fail-fast. **Re-derived at NEU-2742, 0.05 → 0.18**: the cast
+    # tranche took saturation at K=47 to ~60%, a breach on every run, and at the new K=119 the
+    # floor is 6.7%, so 0.18 restores the ~2.7x margin the tier was designed with.
+    # **Re-derived at NEU-2779, 0.18 → 0.75**: K went back to 47 once the tie-break put
+    # placeholders first, and saturation at K=47 is ~60% by design, so the tier is now a drift
+    # alarm set above that reading (see `link.retrieval.health`).
     link_retrieval_saturation_warn_rate: float = Field(
-        default=0.05, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_SATURATION_WARN_RATE"
+        default=0.75, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_SATURATION_WARN_RATE"
     )
     # Person resolution (D-21, M4). Thresholds rather than constants because M4 ships before
     # there is a corpus of resolved mentions to tune them against, and the first weeks of

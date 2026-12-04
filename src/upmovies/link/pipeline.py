@@ -39,6 +39,7 @@ from upmovies.link.resolve.pipeline import (
 from upmovies.link.resolve.scoring import Thresholds
 from upmovies.link.retrieval.health import (
     MAX_ZERO_CANDIDATE_RATE,
+    MIN_MEAN_CANDIDATES,
     MIN_STORIES_FOR_BREACH,
     SATURATION_WARN_RATE,
     RetrievalTally,
@@ -300,6 +301,7 @@ async def run_link_ingest(
     retrieval_threshold: float = DEFAULT_SCORE_THRESHOLD,
     retrieval_max_candidates: int = DEFAULT_CANDIDATE_LIMIT,
     retrieval_max_zero_candidate_rate: float = MAX_ZERO_CANDIDATE_RATE,
+    retrieval_min_mean_candidates: float = MIN_MEAN_CANDIDATES,
     retrieval_health_min_stories: int = MIN_STORIES_FOR_BREACH,
     retrieval_saturation_warn_rate: float = SATURATION_WARN_RATE,
     tmdb_client: TMDBClient | None = None,
@@ -359,6 +361,7 @@ async def run_link_ingest(
     retrieval_breach = hard_breach_error(
         tally,
         max_zero_candidate_rate=retrieval_max_zero_candidate_rate,
+        min_mean_candidates=retrieval_min_mean_candidates,
         min_stories=retrieval_health_min_stories,
     )
     if retrieval_breach:

@@ -150,6 +150,31 @@ class TestCapAndOrdering:
         got = _select([b, a], "Avatar news", threshold=0.0)
         assert [c.film.title for c in got.candidates] == ["Avatar: Aaa", "Avatar: Bbb"]
 
+    def test_a_placeholder_whose_name_is_in_the_headline_ranks_above_coincidental_floor_matches(
+        self,
+    ):
+        # NEU-2779. Every title here scores the 0.5 floor against this headline, and the two
+        # coincidental matches sort ahead of "Untitled" in the alphabet. Ordering the tie by
+        # title put the placeholder last, so the cap cut the one film the story is about.
+        placeholder = _film("Untitled Daniels Event Film")
+        coincidental = [_film("New Life"), _film("Film Club")]
+        got = _select([*coincidental, placeholder], "The Daniels' new film", limit=1)
+        assert {c.score for c in got.scored} == {0.5}
+        assert [c.film.film_id for c in got.candidates] == [placeholder.film_id]
+
+    def test_a_placeholder_never_outranks_a_better_score(self):
+        exact = _film("Daniels")
+        placeholder = _film("Untitled Daniels Event Film")
+        got = _select([placeholder, exact], "The Daniels' new film")
+        assert [c.film.film_id for c in got.candidates] == [exact.film_id, placeholder.film_id]
+
+    def test_placeholders_tied_with_each_other_are_ordered_by_title(self):
+        bond = _film("Untitled James Bond Film")
+        daniels = _film("Untitled Daniels Event Film")
+        got = _select([bond, daniels], "Daniels and Bond film news", threshold=0.0)
+        assert got.candidates[0].score == got.candidates[1].score
+        assert [c.film.film_id for c in got.candidates] == [daniels.film_id, bond.film_id]
+
     def test_the_cap_keeps_the_best_scoring_films(self):
         exact = _film("Avatar: Fire and Ash")
         others = [_film(f"Avatar: Story {i}") for i in range(5)]
@@ -170,10 +195,11 @@ class TestCapAndOrdering:
         assert not got.saturated
 
     def test_the_default_cap_is_the_value_tuned_against_production_traffic(self):
-        # NEU-1135, re-derived over the post-writers-tranche catalog: the deepest pick that
-        # clears T sits at rank 43, plus the same named margin of 4. The rule is recall, not
-        # saturation — p99 set size grows with the catalog without bound, so chasing it with
-        # K would buy prompt size indefinitely to reach picks that are not there.
+        # NEU-2779: with placeholder titles first among tied scores, the deepest pick in any of
+        # the four windows (roster-era and current traffic) sits at rank 43, plus the named
+        # margin of 4. The rule is recall, not saturation — p99 set size grows with the catalog
+        # without bound, so chasing it with K would buy prompt size to reach picks that are
+        # not there.
         assert DEFAULT_CANDIDATE_LIMIT == 47
 
 

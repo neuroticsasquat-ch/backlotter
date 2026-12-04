@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 SessionFactory = Callable[[], AsyncSession]
 
 # The hard-breach constants (NEU-1002, design spec §5.3). `config.Settings` carries the same
-# two values so they can be moved without a deploy; a test pins the pair together, exactly as
+# values so they can be moved without a deploy; a test pins the pair together, exactly as
 # it does for T and K — `config` cannot import this package, `retrieval/index.py` reading
 # settings would make it a cycle.
 #
@@ -61,7 +61,41 @@ SessionFactory = Callable[[], AsyncSession]
 # 8.4pp is still a real margin — but it is the constant most likely to want the fourth pass's
 # attention, so re-measure it there rather than inherit it. Still deliberately loose for now:
 # `run_daily` is fail-fast, so a false breach publishes no summaries at all that day.
+#
+# **Re-measured at NEU-2742: the mis-set-T half no longer holds, and 0.10 is held anyway.**
+# On the post-cast catalog T=0.6 produces 2.3% zero-candidate and even T=1.0 only 4.1%, so no
+# threshold at all would trip this ceiling now; it catches an index that broke outright, and
+# nothing subtler. Tuning it down to catch T=0.6 means a ceiling near 2%, 0.3pp under the
+# rate it must catch, and a hard breach fails the daily chain: one zero-candidate story in a
+# 50-story run is already 2%. A mis-set T shows far more clearly as a collapsed mean offered
+# set (61.8 → 6.7), which is a different guard, not a different constant. That guard is
+# `MIN_MEAN_CANDIDATES`, below (NEU-2780); this ceiling stays for an index that broke outright.
 MAX_ZERO_CANDIDATE_RATE = 0.10
+
+# The hard tier's second check (NEU-2780, ADR-0010): a run whose **mean offered set** falls
+# under this floor fails, as a zero-candidate breach does. Mirrored in `config.Settings` and
+# pinned by the same test as the constants above.
+#
+# **This is what catches a mis-set T now.** A T one step too high leaves almost every story
+# with *some* candidate, so the zero-candidate rate barely moves (2.3% at T=0.6), but it cuts
+# the set each story is offered ninefold: 61.8 → 6.7 uncapped on NEU-2742's 21-day current-
+# traffic grid, and T=1.0 gives 4.4. The capped mean at K=47 can only be lower still.
+#
+# **Calibrated at 20, about half the lowest healthy run and three times a mis-set T.** All 110
+# runs with 50+ stories from 2026-08-17 to 2026-12-04 recorded a mean of 36.3 to 42.4 in
+# `ingest.run_retrieval_health`, and the 22 since 2026-11-13 never went under 39.3. 20 clears
+# the lowest of them by 16 candidates and T=0.6's 6.7 by 13.
+#
+# **It decays the other way from the ceiling, and slowly.** A mis-set T's mean *rises* as the
+# catalog grows, so the margin above it shrinks with each tranche: re-measure it at every T/K
+# pass alongside the ceiling. The healthy side is held up by K, not by the catalog — a capped
+# mean cannot exceed K — so **lowering K below about 25 trips this floor** (K=20 replays to a
+# 19.7 mean): move the floor with it. Before the cast tranche the healthy mean was 9–10
+# (2026-08-03 to 08-10), which is the catalog this floor would not have fitted.
+#
+# The lowest *acceptable* mean, not the first breaching one: a mean exactly at the floor
+# passes, so 0.0 disarms the check from env, as 1.0 does the ceiling.
+MIN_MEAN_CANDIDATES = 20.0
 
 # The soft tier's constant (NEU-1088 §3.6, ADR-0010). Mirrored in `config.Settings` and pinned
 # by the same test as the pair above.
@@ -70,59 +104,36 @@ MAX_ZERO_CANDIDATE_RATE = 0.10
 # *retune*, not *outage* — and `run_daily` is fail-fast, so a hard tier here would publish no
 # summaries at all on a day when nothing was actually broken.
 #
-# Calibrated at K=35 against the 21-day grid (NEU-1088), where saturation measured **1.8%**,
-# and 5% was set as roughly 2.8x that — high enough to absorb ordinary run-to-run movement,
-# low enough that the next expansion does not pass under it.
+# **Calibrated against the floor at the chosen K**, at roughly 2.6–2.8x it: 1.8% at K=35
+# (NEU-1088), 1.89% at K=47 (NEU-1135), both under 5%. Not against the spread of live readings,
+# which would make it a warn rate that never fires.
 #
-# **Reaffirmed, not re-derived, at NEU-1135.** The soft tier fired as designed on 2026-08-13
-# (7.61%, n=184) and scheduled that third pass, which moved K from 35 to 47. The question the
-# ticket put to this constant was whether the retune moved the achievable floor out from under
-# it, and it did not: on the post-writers catalog the floor is **1.89% at the new K=47**,
-# against 6.83% at the old K=35 over that same corpus. So 5% still sits ~2.6x above the floor
-# — the margin it was designed to have — and the value is left alone deliberately rather than
-# by omission.
+# **Re-derived at NEU-2742: 0.05 → 0.18.** The cast tranche did what the last pass predicted:
+# saturation at K=47 went to 54–60% and breached on every one of 91 runs, which made the tier
+# noise nobody acted on. At the new K=119 the floor is **6.7%** on the 21-day current-traffic
+# grid (6.5–7.3% across the four windows), and 0.18 is 2.7x it. The grid can be read as an
+# estimate of the live rate, not a lower bound: replayed at K=47 it gave 60.2% where production
+# recorded 59.5–60.4%.
 #
-# It happens to sit near NEU-1088's 1.8% as well, but **do not read those two against each
-# other**: that figure was a different catalog *and* a different K. The floor landing twice in
-# the same place is a coincidence of the recall rule, not a stable property, and treating it
-# as one is how a threshold quietly stops meaning anything.
+# **What a breach means has narrowed.** At K=47, 60% of stories saturated while about 1% of
+# picks sat past the cap; most of what the cap discards is collision noise at the 0.5 floor.
+# So a breach here schedules the next pass, which is its job, but it is not a measure of links
+# lost. The pick-rank tail `scripts/tune_retrieval.py` prints is the better read of that.
 #
-# **Still provisional, and still labelled so.** Reaffirming is not promotion to settled. The
-# basis is three production runs and two offline grids, and the constant has never yet been
-# tested by an expansion it was calibrated *before* — the cast tranche is that test.
+# **Do not extrapolate a breach linearly.** Saturation is the fraction of stories whose
+# candidate set exceeds a fixed K, a tail quantity against a fixed threshold, so it climbs
+# faster than the catalog does once the bulk of the distribution approaches K: 1.89% to 60%
+# on a 3.6x catalog at fixed K=47.
 #
-# **The one real update is that the grid is more trustworthy than this note used to say.**
-# NEU-1088 warned it ran optimistic on saturation by half again, on a single comparison: the
-# first production run at K=35 came in at 2.79% (2026-08-12, n=215) against a predicted 1.8%.
-# A cleaner comparison now exists — same catalog era, same K, a full day's backlog rather than
-# a 16-hour slice — and at K=35 the grid reads 6.83% where production recorded 7.61%. That is
-# ~11% optimistic, not ~55%. The earlier gap was the slice sampling the tail, not a standing
-# bias, so the floor above can be read as an estimate rather than only as a lower bound.
-# Expect production near **2.1%** at K=47.
-#
-# The cast tranche (NEU-1090) roughly doubles the catalog again and is still expected to
-# breach this, which remains the intent: breaching is what schedules the fourth tuning pass
-# rather than leaving it to be rediscovered by hand.
-#
-# **Do not extrapolate that breach linearly.** Scaling the observed rate by a doubled catalog
-# treats saturation as proportional to catalog size, and it is not: it is the fraction of
-# stories whose candidate set exceeds a fixed K — a tail quantity against a fixed threshold,
-# so it climbs faster than the catalog does once the bulk of the distribution approaches K.
-# The expansions actually observed bear that out: ADR-0010's amendment records saturation
-# going 0% -> 7.9% across the directors tranche, a +39.4% catalog step at fixed K=25 (spec
-# §4.3), and the writers tranche took the grid from 1.8% -> 6.83% at fixed K=35 on a smaller
-# step still. That second figure is deliberately grid-to-grid. The production pair for the
-# same step reads 2.79% -> 7.61%, which tells the same story, but 2.79% came off a 16-hour
-# slice this note has already discounted for sampling the tail — it cannot be discarded above
-# and leaned on here.
-#
-# **On present evidence the lever is K alone.** T has no usable value above 0.5 — see
-# `select.py`, where both windows put the next step up past the hard ceiling — so a fourth
-# pass answers a breach here by moving K or by accepting the saturation, and not by trading
-# the two off. Recorded here because it is worth knowing before the cast tranche rather than
-# after; it is a measurement result, not a decision anyone has ratified, and if it survives
-# that tranche it belongs in an ADR rather than in a comment.
-SATURATION_WARN_RATE = 0.05
+# **Re-derived at NEU-2779: 0.18 → 0.75, and the 2.7x rule is retired.** Ranking placeholder
+# titles first among tied scores (`select.py`) brought every pick back inside K=47: the
+# deepest in any of the four windows is rank 43. So K went back to 47, and at K=47 saturation
+# is 59.8–63.9% by design. What the cap discards now is coincidental matches at the 0.5 floor,
+# which the tie-break sorts behind the picks. No 2.7x margin exists over a 60% floor. 0.75 is
+# 15pp over the 21-day current-traffic reading (60.2%) and 11pp over the highest window
+# (63.9%), so it fires once the floor block has grown enough to want another pass. It is a
+# drift alarm on set size, not a count of links lost: the pick-rank tail is that.
+SATURATION_WARN_RATE = 0.75
 
 # The minimum denominator, mirroring `total_failure_error`'s refusal to let a thin backlog
 # fail the chain daily. A rate over a handful of stories is noise: a quiet day whose four
@@ -199,9 +210,15 @@ def hard_breach_error(
     tally: RetrievalTally,
     *,
     max_zero_candidate_rate: float = MAX_ZERO_CANDIDATE_RATE,
+    min_mean_candidates: float = MIN_MEAN_CANDIDATES,
     min_stories: int = MIN_STORIES_FOR_BREACH,
 ) -> str | None:
     """Describe the run's retrieval-health breach, or None when there is none.
+
+    Two checks, either of which breaches, and the message names each that fired: the
+    zero-candidate ceiling, for an index that broke outright, and the mean offered-set floor,
+    for a retrieval that still finds *something* for nearly every story but far too little —
+    a mis-set T (NEU-2780). A broken index trips both.
 
     Pure, and shaped like `total_failure_error` on purpose — both return a message a pipeline
     joins into the run's `error` — but deliberately *not* folded into it. `StageCounts` asks
@@ -213,17 +230,27 @@ def hard_breach_error(
     Two ways not to fire, both load-bearing. Below `min_stories` the rate is noise and is
     never read — the minimum-denominator rule. And `max_zero_candidate_rate` is the highest
     *acceptable* rate rather than the first breaching one, so 1.0 disarms the guard outright,
-    which is what makes it retunable from env in an incident rather than by a deploy."""
+    which is what makes it retunable from env in an incident rather than by a deploy. The
+    floor mirrors it: `min_mean_candidates` is the lowest acceptable mean, so 0.0 disarms
+    that check."""
     rate = tally.zero_candidate_rate
-    if rate is None or tally.stories_retrieved < min_stories:
+    mean = tally.mean_candidates
+    if rate is None or mean is None or tally.stories_retrieved < min_stories:
         return None
-    if rate <= max_zero_candidate_rate:
+    clauses = []
+    if rate > max_zero_candidate_rate:
+        clauses.append(
+            f"{tally.zero_candidate_stories} of {tally.stories_retrieved} stories had no "
+            f"candidates ({rate:.1%}, over the {max_zero_candidate_rate:.1%} ceiling)"
+        )
+    if mean < min_mean_candidates:
+        clauses.append(
+            f"the mean offered set was {mean:.1f} candidates over "
+            f"{tally.stories_retrieved} stories (under the {min_mean_candidates:.1f} floor)"
+        )
+    if not clauses:
         return None
-    return (
-        f"retrieval health breach: {tally.zero_candidate_stories} of "
-        f"{tally.stories_retrieved} stories had no candidates "
-        f"({rate:.1%}, over the {max_zero_candidate_rate:.1%} ceiling)"
-    )
+    return "retrieval health breach: " + "; ".join(clauses)
 
 
 def soft_breach_note(

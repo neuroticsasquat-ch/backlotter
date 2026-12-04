@@ -18,91 +18,61 @@ rejection downstream — no model call, `link_note = 'no-candidates'` (ADR-0009)
 is the majority of the stage's workload on the measured corpus, so the empty set is the
 common case rather than the edge one.
 
-**Ranking is deliberately plain.** Misses are score-zero misses rather than ranking
-failures, so there is nothing for a more elaborate ranker to recover. What the order does
-have to be is *deterministic* — score, then title, then id — because the offline harnesses
-record the rank the expected film landed at, and a rank that moved between runs for no
-reason would be unreadable.
+**Ranking is plain, with one exception.** Order is score, then placeholder titles first,
+then title, then id. Misses are mostly score-zero misses, so there is little for a more
+elaborate ranker to recover; what the order has to be is *deterministic*, because the offline
+harnesses record the rank the expected film landed at, and a rank that moved between runs for
+no reason would be unreadable.
 
-**The constants below are tuned, not assumed** — retuned at NEU-1135 after the writers
-tranche and the 2026-08-13 sweep took the catalog from 1,997 to **2,695 active films**,
-1.35x on top of NEU-1088's 1.6x. Two specs bear on this and they are different documents:
-the *candidate-retrieval design spec* §5.14 holds the tuning record and the method (§5.13 is
-NEU-1088's), and the *undated-film discovery project spec* §7.2 is what made the retune a
-ticket in that project rather than a follow-on.
+**The exception: placeholder titles go first among tied scores (NEU-2779).** Ties at the 0.5
+floor are the bulk of every large set, so a floor-scoring film's rank inside one used to be its
+place in the alphabet. "Untitled …" sorts near the end, so a placeholder title (540 in the
+catalog, 527 undated) ranked at the bottom of whatever floor tie its headline drew, and fell
+further as the catalog grew: *Untitled Daniels Event Film* went from rank 43 to rank 115 on a
+3.6x catalog, and every pick past K=47 at NEU-2742 was a placeholder. Those are the announced,
+unnamed films the undated-film expansion exists to admit, so the cap was cutting the films it
+most needed to keep. A placeholder ranks first only among films with its own score, never above a
+better score, and only the primary title counts (`IndexedFilm.is_placeholder`). Unlike the
+ticket's sketch, the flag does not check that the placeholder's name is in the headline: that
+needs a word list, and the unconditional flag loses no pick (see the measurement note).
 
-The measurement is `scripts/tune_retrieval.py` over **two nested windows**, as NEU-1088 ran
-it: **4,820 stories / 175 picks** in the trailing 21 days, and **87,103 stories / 337 picks**
-in the trailing 45. The 21-day window is the decision grid — its story mix is the one
-production now sees — and the 45-day window exists to confirm the deepest-pick rank, which is
-the one number a short window could get wrong by luck:
+Ranking by matched-token count was the other candidate, and it was measured: it brings the
+deepest roster-era pick to rank 30, against 21 for placeholder-first, and leaves Bond picks
+that match through the alternative title "Bond 26" at rank 47–49. Combining the two measured no
+better than placeholder-first alone.
 
-- **T = 0.5 stays, but it is a cliff edge rather than the top of a flat region.** That
-  reframing is the finding. Recall is 0.983 at every T from 0.25 to 0.5, and *every* T above
-  0.5 — 0.501, 0.55, 0.571, 0.6 alike — lands on the same collapsed measurement: mean set
-  size 17.83 to 2.19, zero-candidate 0.2% to **18.4%**, which breaches the 10% hard ceiling
-  outright. There is no intermediate T, because the score is a fraction of a title's
-  *distinct* tokens: the dominant mass of candidates scores exactly 0.5 (one token of a
-  two-token title), and stepping past 0.5 by any amount discards all of them at once. The
-  45-day window agrees: flat at 0.988 to T=0.5, then 23.9% zero-candidate at 0.6.
-- **So T is not a lever against catalog growth**, which is what NEU-1135 opened by assuming
-  it was — a higher threshold does admit fewer collisions, but the only threshold available
-  above 0.5 costs 18.4% of the corpus its candidates. **K is the only live lever**, and K
-  bounds the tail rather than the bulk. Do not re-derive this by re-running the coarse grid;
-  it reads as a gap between 0.5 and 0.6 that a finer sweep might fill, and a finer sweep was
-  run here and does not.
-- **K = 47 is the deepest observed pick, rank 43, plus the same named margin of 4.** Both
-  windows put that pick at rank 43 — they are nested, so that is one observation confirmed
-  against five times the traffic, not two independent ones, which is exactly the standing
-  NEU-1088's matching 21/45-day agreement on rank 31 had. The rule
-  is unchanged — smallest K that loses no pick, then margin, then price the margin. The
-  margin costs **+9 input tokens per story**: K=43 offers 17.58 candidates per story against
-  K=47's 17.68, at **92 tokens per rendered candidate** counted against the tokenizer (not
-  the four-characters-per-token estimate, which reads 22% low here). The whole move from
-  K=35 costs **+45 tok/story**.
+**The constants below are tuned, not assumed.** T was last re-derived at NEU-2742, the fourth
+pass, after the cast tranche took the index to **9,765 active films**; K at NEU-2779, under the
+placeholder-first order. The tuning record and the method are the *candidate-retrieval design
+spec* §5.13–§5.16; the *undated-film discovery project spec* §7.2 is what made each retune a
+ticket. The measurement notes are `docs/measurements/2026-12-04-neu-2742-retrieval-tuning-
+{21d,45d}.md` and `docs/measurements/2026-12-04-neu-2779-placeholder-tie-break.md`.
 
-**Rank 43 is a lone outlier and is honoured deliberately.** Pick ranks are median 1, p90 3,
-p95 4, p99 8, and the deepest twelve run 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 8, **43**. A rule that
-trimmed it would put K near 12. It survives because of *what* it is: a story about "The
-Daniels' new sci-fi movie" linked to **Untitled Daniels Event Film**, scoring the floor 0.500
-in a 47-film set and ranking below coincidental full-credit matches like "Once". It was
-linked 2026-07-25, before the retrieval cutover, so it is roster-authored ground truth rather
-than a verdict retrieval wrote itself (§3.4). And a title of the form "Untitled <Director>
-Project" carries no distinctive tokens by construction, so it *always* scores at the floor and
-ranks at the bottom of whatever collision set the headline draws. **138 films now carry such a
-title, 126 of them undated** — this is the population the undated-film expansion exists to
-admit, so picks of this shape get commoner as the sweep runs, not rarer. Trimming the outlier
-would be discarding the signal the project was built to produce.
+**Recall is read off roster-era picks, against today's index, and checked against current
+traffic.** Every link made since the 2026-08-08 cutover was authored by retrieval, so a window
+ending today holds no independent verdict (NEU-1088 §3.4). `scripts/tune_retrieval.py --until
+<cutover>` scores the picks made before it against the current catalog. Current traffic is what
+saturation and set size are read from, and its picks are a truncation check: a link the model
+made that now ranks past K would be lost to the cap.
 
-**Headroom is now almost pure tail control, and cheap for it.** The uncapped mean is 17.83
-candidates per story, so K=47 already delivers **99.2%** of what no cap at all would offer:
-raising K no longer buys prompt size across the corpus, only on the shrinking minority of
-stories that saturate. That is the opposite of the position at NEU-1088, where the same move
-was priced as a real cost, and it is why the recall rule survives a deepest-pick rank that
-moved 31 to 43. Saturation is still **reported, not chased**: over the same corpus and the
-same catalog, K=47 saturates **1.89%** of stories where K=35 saturates **6.83%**, and that
-number is watched rather than targeted (`retrieval/health.py`'s soft tier). Compare those two
-and nothing else — NEU-1088's 1.8% is a different catalog *and* a different K, so reading
-1.8% against 1.89% as "the floor barely moved" would be crossing two variables at once. What
-is true is narrower and is the reason the warn rate survives untouched: the floor K happens
-to buy landed in nearly the same place twice, for different reasons each time.
+- **K = 47 is the deepest pick in any window, rank 43, plus the named margin of 4.** Under
+  placeholder-first the deepest roster-era pick is rank 21 (the Daniels pick), and the deepest
+  current-traffic pick is rank 43, *Ocean's Fourteen*, a retitled sequel that loses the
+  alphabet at the floor like the placeholders did. The roster-era rule alone would give K=25,
+  which drops 4 of the last 45 days' 834 links. K=47 drops none in any of the four windows. Mean
+  offered goes 59.8 → 40.9 against K=119 (−31% candidates, about −30% link input), and
+  saturation is ~60%.
+- **T = 0.5 stays, and the reason is no longer the cliff.** T=0.6 used to cost 18.4% of
+  stories their candidates; on today's catalog it costs 2.3%. It is held because it drops every
+  pick scoring the 0.5 floor, and those are the placeholder titles and retitled sequels the
+  undated-film expansion exists to admit.
 
-**The grid's saturation figure is better calibrated than NEU-1088 concluded.** That module
-warned it runs optimistic by half again, on the one comparison then available. A second,
-cleaner comparison exists now: at K=35 over this catalog the grid reads 6.83% where the
-2026-08-13 09:05 production run recorded **7.61%** (n=184) — optimistic by ~11%, not ~55%.
-The earlier gap was a 16-hour story slice sampling the tail differently, not a standing bias.
-
-That 7.61% is the **pre-retune breach that opened NEU-1135**, running at the old K=35 — not a
-post-retune reading, and emphatically not the green one the ticket's last acceptance criterion
-waits on. Expect prod near **2.1%** at K=47; until a 09:05 run over the post-writers catalog
-actually returns it, the cast tranche stays closed.
-
-**Expect to do this again.** The cast tranche (NEU-1090, +2,341 films) roughly doubles the
-catalog and will move K again — but note what it cannot move: T has no next step, so a fourth
-pass has one lever and not two. These constants are set from today's catalog rather than from
-an extrapolation of that one, deliberately: the growth curve is a predictor, not a promise,
-and setting live constants from it is what NEU-1001 existed to stop doing (spec §5.13).
+**Saturation is high by design now.** At K=47 about 60% of stories have more candidates than
+the cap, and what the cap discards is coincidental floor-tie matches sorted behind the picks. The
+soft tier (`retrieval/health.py`) is set above that reading as a drift alarm. The pick-rank tail
+`scripts/tune_retrieval.py` prints is what says whether links are being lost. Earlier passes'
+figures (T=0.34/K=10 placeholders, K=25, K=35 at NEU-1088, K=47 at NEU-1135, K=119 at NEU-2742)
+are in the spec, not repeated here.
 """
 
 from dataclasses import dataclass
@@ -113,7 +83,7 @@ from upmovies.link.retrieval.normalize import significant_tokens, squash_fold
 
 # Tuned against production traffic — see the module docstring. `config.Settings` carries the
 # same two values so they can be moved without a deploy; a test pins the pair together.
-# Last re-derived at NEU-1135, over the post-writers-tranche catalog.
+# T last re-derived at NEU-2742, K at NEU-2779 under the placeholder-first order.
 DEFAULT_SCORE_THRESHOLD = 0.5
 DEFAULT_CANDIDATE_LIMIT = 47
 
@@ -266,7 +236,10 @@ def select_candidates(
         if score >= threshold:
             scored.append(ScoredCandidate(film=film, score=score))
 
-    # Title then id after score, so the order never depends on set iteration — the recall
-    # harnesses record ranks, and a rank that moves between runs is unreadable.
-    scored.sort(key=lambda c: (-c.score, c.film.title, str(c.film.film_id)))
+    # Placeholder titles first among equal scores, then title and id, so the order never
+    # depends on set iteration: the recall harnesses record ranks, and a rank that moves
+    # between runs is unreadable. See the module docstring for why placeholders go first.
+    scored.sort(
+        key=lambda c: (-c.score, not c.film.is_placeholder, c.film.title, str(c.film.film_id))
+    )
     return CandidateSet(scored=tuple(scored), limit=limit)

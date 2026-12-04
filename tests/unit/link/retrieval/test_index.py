@@ -68,6 +68,21 @@ class TestSearchableTitles:
         assert title.tokens == ()
 
 
+class TestPlaceholder:
+    def test_a_title_opening_with_untitled_is_a_placeholder(self):
+        assert _film("Untitled James Bond Film").is_placeholder
+        assert _film("The Untitled Daniels Project").is_placeholder
+
+    def test_a_title_merely_containing_untitled_is_not(self):
+        assert not _film("Lost and Untitled").is_placeholder
+        assert not _film("Untitledness").is_placeholder
+
+    def test_only_the_primary_title_decides(self):
+        # The placeholder is TMDB's title for a film with no name yet. An alternative title
+        # that happens to read "Untitled …" is someone else's label for a named film.
+        assert not _film("Bond 26", alternative_titles=("Untitled Bond Film",)).is_placeholder
+
+
 class TestTokenIndex:
     def test_token_maps_to_every_film_carrying_it(self):
         a = _film("Avatar: Fire and Ash")

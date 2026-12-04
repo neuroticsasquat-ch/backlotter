@@ -1,0 +1,286 @@
+set_name,film,run_day,event,later_signing,run,verdict,trigger,named
+continuation,Avengers: Secret Wars,2026-09-03,0acb027a,no,1,kept,,noah jupe
+continuation,Avengers: Secret Wars,2026-09-10,0acb027a,no,1,kept,,noah jupe
+continuation,Avengers: Secret Wars,2026-09-14,0acb027a,no,1,kept,,noah jupe
+continuation,Bad Fairies,2026-10-17,abf76fe7,no,1,attach-other,,
+continuation,Better Than the Movies,2026-09-30,e3e737e4,no,1,new other,,
+continuation,Boutique,2026-11-12,ff7ea742,no,1,rerouted,paul giamatti,paul giamatti; simon pegg
+continuation,Darlington,2026-11-13,005128c4,no,1,kept,,renée zellweger; dominic sessa; peter dinklage
+continuation,Days of Thunder 2,2026-08-31,a76e92f1,no,1,rerouted,tom cruise,anne hathaway; tom cruise
+continuation,Days of Thunder 2,2026-09-01,a76e92f1,no,1,rerouted,randy quaid; tom cruise,randy quaid; tom cruise; anne hathaway
+continuation,Gods Don't Give Gifts,2026-11-06,ff6dfd57,no,1,rerouted,claire boucher,grimes; claire boucher
+continuation,Hyde,2026-11-07,555aa8b0,no,1,kept,,holt mccallany; nathalie emmanuel; bruce greenwood; david harewood
+continuation,Hyena,2026-11-07,a8ed71df,no,1,kept,,kiernan shipka; d’pharaoh woon-a-tai; edgar ramírez; rosemarie dewitt
+continuation,Otherwise Engaged,2026-11-06,481cb12e,no,1,kept,,jack whitehall; zoë kravitz; halle berry; colin firth
+continuation,Otherwise Engaged,2026-11-12,481cb12e,no,1,kept,,halle berry; zoë kravitz; colin firth; jack whitehall
+continuation,Pawn Shop,2026-10-13,cf61b08e,no,1,new other,,
+continuation,Scream 8,2026-11-04,1a5cfaff,no,1,kept,,neve campbell
+continuation,Sicario 3,2026-10-10,e2423e59,no,1,new other,,
+continuation,Sicario 3,2026-10-22,e2423e59,no,1,new off_topic,,
+continuation,Tangled,2026-08-17,09e4ccbb,no,1,model-new-casting,,
+continuation,The Journeyman,2026-11-11,94560cca,no,1,kept,,patrick schwarzenegger
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-11,67d36a16,no,1,rerouted,aragorn; viggo mortensen,aragorn; jamie dornan; viggo mortensen
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-12,67d36a16,no,1,rerouted,viggo mortensen,jamie dornan; viggo mortensen
+continuation,The Princess Diaries 3,2026-08-20,26672959,no,1,rerouted,anne hathaway,anne hathaway; julie andrews
+continuation,X-Men,2026-10-04,7c82c1df,no,1,kept,,christopher abbott
+new-event,Copperhead,2026-09-09,117355ca,yes,1,model-new-casting,,
+new-event,Egg Baby,2026-09-23,9d9a9490,yes,1,rerouted,michelle rodriguez,michelle rodriguez
+new-event,Ghost Rider,2026-10-28,6124a2db,yes,1,rerouted,connor storrie,ryan gosling; connor storrie
+new-event,Heat 2,2026-08-28,01623c19,yes,1,model-new-casting,,
+new-event,Heat 2,2026-09-09,6f16ec90,yes,1,rerouted,stephen graham; leonardo dicaprio; christian bale; adam driver; jason clarke,stephen graham; leonardo dicaprio; christian bale; adam driver; jason clarke; odessa young
+new-event,Heat 2,2026-09-25,9641d801,yes,1,model-new-casting,,
+new-event,Man of Tomorrow,2026-08-24,ebb9f6b2,no,1,model-new-casting,,
+new-event,Miami Vice '85,2026-09-18,78c2bb8d,yes,1,rerouted,john leguizamo,john leguizamo
+new-event,Miami Vice '85,2026-10-02,aec3d6b5,yes,1,model-new-casting,,
+new-event,Miami Vice '85,2026-10-07,1a5cb5de,yes,1,rerouted,andré holland,andré holland
+new-event,Miami Vice '85,2026-10-08,84948384,yes,1,rerouted,michael irby; danny ramirez,michael irby; michael b. jordan; austin butler; alden ehrenreich; whitney peak; camila morrone; john leguizamo; danny ramirez; walton goggins
+new-event,Miami Vice '85,2026-10-14,64136fa5,yes,1,model-new-casting,,
+new-event,Naughty,2026-10-30,4f6bc252,yes,1,rerouted,kate o’flynn; jamie demetriou; dexter sol ansell,kate o’flynn; jamie demetriou; dexter sol ansell; jennifer aniston; peter dinklage
+new-event,Old Friends New Friends,2026-09-11,2a3ae415,yes,1,rerouted,kathryn newton,kathryn newton
+new-event,Snoop,2026-08-26,490d3c38,yes,1,rerouted,camron jones; lauren london; jonathan daviss,camron jones; lauren london; jonathan daviss; myles bullock
+new-event,Snoop,2026-08-26,ac02be92,yes,1,model-new-casting,,
+new-event,Snoop,2026-08-27,2d9a4818,yes,1,model-new-casting,,
+new-event,Snoop,2026-08-27,46ff2685,yes,1,model-new-casting,,
+new-event,Snoop,2026-08-27,c71d959b,yes,1,model-new-casting,,
+new-event,Snoop,2026-09-09,9a804186,yes,1,model-new-casting,,
+new-event,Snoop,2026-11-05,d3750ed6,yes,1,model-new-casting,,
+new-event,Snoop,2026-11-06,6ab95f12,yes,1,rerouted,hercy miller; zachariah rogers; tyquan givens,hercy miller; zachariah rogers; tyquan givens; cynthia erivo
+new-event,Snoop,2026-11-10,5a3a1815,yes,1,model-new-casting,,
+new-event,The Comebacker,2026-09-01,c973f7cc,yes,1,rerouted,amy madigan; tom hanks; callum turner,amy madigan; tom hanks; callum turner
+new-event,The Comebacker,2026-10-09,97cd2247,yes,1,rerouted,sterling k. brown; tom hanks; callum turner,sterling k. brown; tom hanks; callum turner
+new-event,The Comebacker,2026-10-20,7d24dcfb,yes,1,rerouted,rauw alejandro; indiana affleck; lily santiago; tom hanks; callum turner; coleman domingo,rauw alejandro; indiana affleck; lily santiago; tom hanks; callum turner; coleman domingo; amy madigan; sterling k. brown
+new-event,The Housemaid's Secret,2026-09-01,58f31017,yes,1,model-new-casting,,
+new-event,Throttled,2026-10-27,67b2b2ec,yes,1,rerouted,mia mckenna-bruce,mia mckenna-bruce; nicole wallace; josh heuston; julio peña
+new-event,X-Men,2026-10-01,7c82c1df,no,1,rerouted,christopher abbott,christopher abbott
+new-event,X-Men,2026-11-03,2080f2e3,yes,1,model-new-casting,,
+new-event,X-Men,2026-11-07,ff4cdcfd,no,1,model-new-casting,,
+new-event,Your Heart Is a Hummingbird,2026-11-11,3a34e672,yes,1,rerouted,lisa edelstein; kevin pollak; arye gross; sylvia kuhar; mila brener; joe swanberg,lisa edelstein; kevin pollak; arye gross; sylvia kuhar; mila brener; joe swanberg; chloë levine
+over-merge,Bad Influence,2026-10-30,f4992425,yes,1,rerouted,john cho; ethan suplee; danny jolles; arnas fedaravičius,john cho; ethan suplee; danny jolles; arnas fedaravičius; xochitl gomez; madeleine mcgraw; jack champion
+over-merge,C.L.A.Y.,2026-11-04,f11087de,yes,1,rerouted,brenton thwaites; erin moriarty,brenton thwaites; erin moriarty; nicolas cage; michael sheen; jordi mollà; emilio sakraya; adrian topol
+over-merge,Compassionate Release,2026-11-10,d75ca3d3,yes,1,rerouted,miles caton,miles caton; denzel washington; teyonah parris
+over-merge,Copperhead,2026-09-15,e42f8f3c,yes,1,rerouted,shea whigham; jamie chung; bobby soto; alejandro speitzer; michael raymond-james; thad luckinbill,shea whigham; jamie chung; bobby soto; alejandro speitzer; michael raymond-james; thad luckinbill
+over-merge,Deadlocked,2026-09-01,8abb2c99,yes,1,rerouted,kiki layne; luke hemsworth,kiki layne; luke hemsworth; jamie foxx; sasha calle
+over-merge,Deadlocked,2026-09-26,8abb2c99,yes,1,rerouted,marko zaror; tyrik johnson,marko zaror; tyrik johnson; jamie foxx; sasha calle; kiki layne; luke hemsworth
+over-merge,Egg Baby,2026-10-22,9d9a9490,yes,1,rerouted,holly barrett; arica himmel; loki olin; isaac arellanes; conor sherry; lilia ireland,holly barrett; arica himmel; loki olin; isaac arellanes; conor sherry; lilia ireland
+over-merge,Iron Jane,2026-10-23,e8d5a0a9,yes,1,rerouted,rafael casal; alexandra metz; jesse garcia; nicholas gonzalez; lenda murray,rafael casal; alexandra metz; jesse garcia; nicholas gonzalez; lenda murray
+over-merge,Lincoln in the Bardo,2026-09-04,dbcbe0ee,yes,1,rerouted,meryl streep; colman domingo; bill hader; tom waits; tom hanks,meryl streep; colman domingo; bill hader; tom waits; tom hanks; willem dafoe
+over-merge,Lizard Music,2026-10-16,8a2865a9,yes,1,rerouted,colman domingo; jeff goldblum; rachel mcadams; david krumholtz; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall,colman domingo; jeff goldblum; rachel mcadams; david krumholtz; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall; andrew dice clay
+over-merge,Lizard Music,2026-10-31,8a2865a9,yes,1,rerouted,raye; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall,raye; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall
+over-merge,Love Love,2026-08-27,4e202bfb,yes,1,rerouted,desmond chiam; mary beth barone; kam patterson; stephen schneider; lev gorn; isabel may; tyriq withers,desmond chiam; mary beth barone; kam patterson; stephen schneider; lev gorn; isabel may; tyriq withers
+over-merge,My Jesus,2026-11-10,fefc8a01,yes,1,rerouted,abby glover; sophia bunnell; chloé flowers; pilot bunch; cheyenne jackson; carly pearce; monica potter; kay oyegun; charles esten,abby glover; sophia bunnell; chloé flowers; pilot bunch; cheyenne jackson; carly pearce; aliza kate barlow; gavin casalegno; monica potter; kay oyegun; beau bridges; charles esten
+over-merge,Narcs,2026-09-26,b5dd66c2,yes,1,rerouted,ella bright,ella bright; mason thames
+over-merge,Narcs,2026-10-14,b5dd66c2,yes,1,rerouted,callan farris; lexi minetree; josh macqueen,callan farris; lexi minetree; josh macqueen; mason thames; ella bright
+over-merge,Naughty,2026-10-08,5eacfbf7,yes,1,rerouted,regina hall,regina hall; jennifer aniston; peter dinklage
+over-merge,Naughty,2026-10-09,5eacfbf7,yes,1,rerouted,ike barinholtz,ike barinholtz; jennifer aniston
+over-merge,Naughty,2026-10-22,5eacfbf7,yes,1,rerouted,samara weaving,samara weaving; jennifer aniston
+over-merge,Naughty,2026-10-23,5eacfbf7,yes,1,rerouted,kate berlant; john early; peter,kate berlant; john early; jennifer aniston; peter
+over-merge,Old Friends New Friends,2026-09-12,2a3ae415,yes,1,rerouted,françois arnaud,françois arnaud; kathryn newton; lucas hedges; patrick schwarzenegger; geraldine viswanathan; dylan gelula
+over-merge,Old Friends New Friends,2026-10-02,860f4bc5,yes,1,rerouted,ella hunt; moses ingram,ella hunt; moses ingram
+over-merge,One Night Out,2026-10-17,f0003eb8,yes,1,rerouted,rory culkin; oona roche; hattie hoskins; mark lane iii,rory culkin; aldis hodge; wunmi mosaku; oona roche; hattie hoskins; mark lane iii
+over-merge,Playmates,2026-10-07,4f744742,yes,1,rerouted,jessica biel; hugh hefner,jessica biel; lily-rose depp; bill pullman; indiana elle; hugh hefner
+over-merge,Playmates,2026-10-09,4f744742,no,1,kept,,
+over-merge,PREPPY,2026-10-16,6cb882cd,yes,1,rerouted,talia ryder; elizabeth marvel; bill camp,talia ryder; kit connor; diana silvers; elizabeth marvel; bill camp
+over-merge,PREPPY,2026-10-24,6cb882cd,yes,1,rerouted,megan lawless; lili taylor; gideon adlon; jaeden martell; james wilkie broderick; jaya harper; jahi winston,megan lawless; lili taylor; gideon adlon; jaeden martell; james wilkie broderick; jaya harper; jahi winston
+over-merge,Pumping Black,2026-10-15,d9b7f640,yes,1,rerouted,daniel quinn-toye; lucas lynggaard tønnesen; arieh worthalter; tony hale,daniel quinn-toye; lucas lynggaard tønnesen; arieh worthalter; tony hale; jonathan bailey; natalie portman; lukas gage
+over-merge,Scapegoat,2026-09-26,5cee1152,yes,1,rerouted,ella purnell; caleb landry jones; samba schutte,ella purnell; caleb landry jones; samba schutte
+over-merge,Seasons,2026-08-21,59c2d942,yes,1,rerouted,ron perlman,ron perlman; lily james; jack reynor
+over-merge,Seasons,2026-08-28,59c2d942,yes,1,rerouted,elizabeth mcgovern,elizabeth mcgovern; lily james; jack reynor; ron perlman
+over-merge,Seasons,2026-09-02,59c2d942,yes,1,rerouted,wes studi; dane diliegro,wes studi; dane diliegro; lily james; jack reynor; ron perlman; elizabeth mcgovern
+over-merge,Supermax,2026-09-02,16dee24f,yes,1,rerouted,melissa leo,melissa leo
+over-merge,Survive: The Game,2026-11-05,50c0582d,yes,1,rerouted,isabella pappas; heidi berger; nico greetham,isabella pappas; heidi berger; nico greetham; olivia holt; jaimie alexander; rohan campbell
+over-merge,The Decline of F*cking Western Civilization,2026-10-17,425372ff,yes,1,rerouted,kal penn; michael chiklis; david koechner; nat faxon; wendi mclendon-covey; steve guttenberg,kal penn; michael chiklis; david koechner; nat faxon; wendi mclendon-covey; steve guttenberg
+over-merge,Throttled,2026-10-08,43e43fc3,yes,1,rerouted,julio peña,julio peña; josh heuston; nicole wallace
+over-merge,Throttled,2026-10-30,43e43fc3,yes,1,rerouted,rome flynn,rome flynn; nicole wallace
+over-merge,Untitled Fred Astaire Biopic,2026-10-02,7b02e249,yes,1,rerouted,talia ryder; tom holland,talia ryder; tom holland; margaret qualley; sabrina carpenter
+over-merge,Upgraded 2,2026-10-29,41df62e1,no,1,new production_start,,
+over-merge,Upgraded 2,2026-11-12,41df62e1,yes,1,rerouted,marisa tomei,marisa tomei; camila mendes; leslie bibb
+continuation,Avengers: Secret Wars,2026-09-03,0acb027a,no,2,kept,,noah jupe
+continuation,Avengers: Secret Wars,2026-09-10,0acb027a,no,2,kept,,noah jupe
+continuation,Avengers: Secret Wars,2026-09-14,0acb027a,no,2,kept,,noah jupe
+continuation,Bad Fairies,2026-10-17,abf76fe7,no,2,rerouted,cynthia erivo,cynthia erivo; kylie minogue; jonathan groff; catherine tate
+continuation,Better Than the Movies,2026-09-30,e3e737e4,no,2,new off_topic,,
+continuation,Boutique,2026-11-12,ff7ea742,no,2,rerouted,paul giamatti,paul giamatti; simon pegg
+continuation,Darlington,2026-11-13,005128c4,no,2,kept,,renée zellweger; dominic sessa; peter dinklage
+continuation,Days of Thunder 2,2026-08-31,a76e92f1,no,2,rerouted,randy quaid; tom cruise; nicole [kidman]; [tom cruise],randy quaid; anne hathaway; tom cruise; nicole [kidman]; [tom cruise]
+continuation,Days of Thunder 2,2026-09-01,a76e92f1,no,2,rerouted,randy quaid,randy quaid; anne hathaway
+continuation,Gods Don't Give Gifts,2026-11-06,ff6dfd57,no,2,rerouted,claire boucher,grimes; claire boucher
+continuation,Hyde,2026-11-07,555aa8b0,no,2,kept,,holt mccallany; nathalie emmanuel; bruce greenwood; david harewood
+continuation,Hyena,2026-11-07,a8ed71df,no,2,kept,,kiernan shipka; d’pharaoh woon-a-tai; edgar ramírez; rosemarie dewitt
+continuation,Otherwise Engaged,2026-11-06,481cb12e,no,2,missing,,
+continuation,Otherwise Engaged,2026-11-12,481cb12e,no,2,missing,,
+continuation,Pawn Shop,2026-10-13,cf61b08e,no,2,attach-other,,
+continuation,Scream 8,2026-11-04,1a5cfaff,no,2,kept,,
+continuation,Sicario 3,2026-10-10,e2423e59,no,2,kept,,josh brolin
+continuation,Sicario 3,2026-10-22,e2423e59,no,2,new off_topic,,
+continuation,Tangled,2026-08-17,09e4ccbb,no,2,missing,,
+continuation,The Journeyman,2026-11-11,94560cca,no,2,kept,,patrick schwarzenegger
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-11,67d36a16,no,2,missing,,
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-12,67d36a16,no,2,missing,,
+continuation,The Princess Diaries 3,2026-08-20,26672959,no,2,missing,,
+continuation,X-Men,2026-10-04,7c82c1df,no,2,missing,,
+new-event,Copperhead,2026-09-09,117355ca,yes,2,model-new-casting,,
+new-event,Egg Baby,2026-09-23,9d9a9490,yes,2,rerouted,ariana greenblatt; kingston rumi southwick; arthur conti,ariana greenblatt; kingston rumi southwick; arthur conti
+new-event,Ghost Rider,2026-10-28,6124a2db,yes,2,rerouted,connor storrie,ryan gosling; connor storrie
+new-event,Heat 2,2026-08-28,01623c19,yes,2,model-new-casting,,
+new-event,Heat 2,2026-09-09,6f16ec90,yes,2,rerouted,stephen graham; leonardo dicaprio; christian bale; adam driver; jason clarke,stephen graham; leonardo dicaprio; christian bale; adam driver; jason clarke; odessa young
+new-event,Heat 2,2026-09-25,9641d801,yes,2,model-new-casting,,
+new-event,Man of Tomorrow,2026-08-24,ebb9f6b2,no,2,new other,,
+new-event,Miami Vice '85,2026-09-18,78c2bb8d,yes,2,rerouted,john leguizamo; danny ramirez,john leguizamo; austin butler; michael b. jordan; whitney peak; alden ehrenreich; camila morrone; danny ramirez
+new-event,Miami Vice '85,2026-10-02,aec3d6b5,yes,2,rerouted,walton goggins; alden,walton goggins; michael b. jordan; austin butler; whitney peak; alden
+new-event,Miami Vice '85,2026-10-07,1a5cb5de,yes,2,rerouted,andré holland,andré holland; michael b. jordan; austin butler
+new-event,Miami Vice '85,2026-10-08,84948384,yes,2,rerouted,michael irby; danny ramirez,michael irby; michael b. jordan; austin butler; alden ehrenreich; whitney peak; camila morrone; john leguizamo; danny ramirez; walton goggins
+new-event,Miami Vice '85,2026-10-14,64136fa5,yes,2,missing,,
+new-event,Naughty,2026-10-30,4f6bc252,yes,2,rerouted,kate o’flynn; jamie demetriou; dexter sol ansell,kate o’flynn; jamie demetriou; dexter sol ansell
+new-event,Old Friends New Friends,2026-09-11,2a3ae415,yes,2,model-new-casting,,
+new-event,Snoop,2026-08-26,490d3c38,yes,2,model-new-casting,,
+new-event,Snoop,2026-08-26,ac02be92,yes,2,rerouted,camron jones; lauren london,camron jones; lauren london
+new-event,Snoop,2026-08-27,2d9a4818,yes,2,model-new-casting,,
+new-event,Snoop,2026-08-27,46ff2685,yes,2,model-new-casting,,
+new-event,Snoop,2026-08-27,c71d959b,yes,2,model-new-casting,,
+new-event,Snoop,2026-09-09,9a804186,yes,2,model-new-casting,,
+new-event,Snoop,2026-11-05,d3750ed6,yes,2,model-new-casting,,
+new-event,Snoop,2026-11-06,6ab95f12,yes,2,model-new-casting,,
+new-event,Snoop,2026-11-10,5a3a1815,yes,2,model-new-casting,,
+new-event,The Comebacker,2026-09-01,c973f7cc,yes,2,rerouted,amy madigan,amy madigan
+new-event,The Comebacker,2026-10-09,97cd2247,yes,2,rerouted,tom hanks; callum turner; sterling k. brown,tom hanks; callum turner; sterling k. brown
+new-event,The Comebacker,2026-10-20,7d24dcfb,yes,2,rerouted,rauw alejandro; indiana affleck; lily santiago,rauw alejandro; indiana affleck; lily santiago
+new-event,The Housemaid's Secret,2026-09-01,58f31017,yes,2,rerouted,stephen kalyn,stephen kalyn
+new-event,Throttled,2026-10-27,67b2b2ec,yes,2,rerouted,mia mckenna-bruce,mia mckenna-bruce; nicole wallace; josh heuston; julio peña
+new-event,X-Men,2026-10-01,7c82c1df,no,2,rerouted,christopher abbott,christopher abbott
+new-event,X-Men,2026-11-03,2080f2e3,yes,2,rerouted,ben wang; gabriel labelle; jackson kelly; stan lee; sadie sink; inde navarrette; adam driver,ben wang; gabriel labelle; jackson kelly; stan lee; sadie sink; inde navarrette; adam driver
+new-event,X-Men,2026-11-07,ff4cdcfd,no,2,missing,,
+new-event,Your Heart Is a Hummingbird,2026-11-11,3a34e672,yes,2,rerouted,lisa edelstein; kevin pollak; arye gross; sylvia kuhar; mila brener; joe swanberg,lisa edelstein; kevin pollak; arye gross; sylvia kuhar; mila brener; joe swanberg; chloë levine
+over-merge,Bad Influence,2026-10-30,f4992425,yes,2,rerouted,john cho; ethan suplee; danny jolles; arnas fedaravičius,john cho; ethan suplee; danny jolles; arnas fedaravičius; xochitl gomez; madeleine mcgraw; jack champion
+over-merge,C.L.A.Y.,2026-11-04,f11087de,yes,2,rerouted,brenton thwaites; erin moriarty,brenton thwaites; erin moriarty; nicolas cage; michael sheen; jordi mollà; emilio sakraya; adrian topol
+over-merge,Compassionate Release,2026-11-10,d75ca3d3,yes,2,rerouted,miles caton,miles caton; denzel washington; teyonah parris
+over-merge,Copperhead,2026-09-15,e42f8f3c,yes,2,rerouted,shea whigham; jamie chung; bobby soto; alejandro speitzer; michael raymond-james; thad luckinbill,shea whigham; jamie chung; bobby soto; alejandro speitzer; michael raymond-james; thad luckinbill
+over-merge,Deadlocked,2026-09-01,8abb2c99,yes,2,rerouted,kiki layne; luke hemsworth,kiki layne; luke hemsworth; jamie foxx; sasha calle
+over-merge,Deadlocked,2026-09-26,8abb2c99,yes,2,rerouted,marko zaror; tyrik johnson,marko zaror; tyrik johnson; jamie foxx; sasha calle; kiki layne; luke hemsworth
+over-merge,Egg Baby,2026-10-22,9d9a9490,yes,2,rerouted,holly barrett; arica himmel; loki olin; isaac arellanes; conor sherry; lilia ireland,holly barrett; arica himmel; loki olin; isaac arellanes; conor sherry; lilia ireland
+over-merge,Iron Jane,2026-10-23,e8d5a0a9,yes,2,kept,,
+over-merge,Lincoln in the Bardo,2026-09-04,dbcbe0ee,yes,2,rerouted,meryl streep; colman domingo; bill hader; tom waits; tom hanks,meryl streep; colman domingo; bill hader; tom waits; tom hanks; willem dafoe
+over-merge,Lizard Music,2026-10-16,8a2865a9,yes,2,model-new-casting,,
+over-merge,Lizard Music,2026-10-31,8a2865a9,yes,2,rerouted,raye; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall,raye; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall
+over-merge,Love Love,2026-08-27,4e202bfb,yes,2,rerouted,desmond chiam; mary beth barone; kam patterson; stephen schneider; lev gorn; isabel may; tyriq withers,desmond chiam; mary beth barone; kam patterson; stephen schneider; lev gorn; isabel may; tyriq withers
+over-merge,My Jesus,2026-11-10,fefc8a01,yes,2,rerouted,abby glover; sophia bunnell; chloé flowers; pilot bunch; cheyenne jackson; carly pearce; monica potter; kay oyegun; charles esten,abby glover; sophia bunnell; chloé flowers; pilot bunch; cheyenne jackson; carly pearce; aliza kate barlow; gavin casalegno; monica potter; kay oyegun; beau bridges; charles esten
+over-merge,Narcs,2026-09-26,b5dd66c2,yes,2,rerouted,ella bright,ella bright; mason thames
+over-merge,Narcs,2026-10-14,b5dd66c2,yes,2,rerouted,callan farris; lexi minetree; josh macqueen,callan farris; lexi minetree; josh macqueen; mason thames; ella bright
+over-merge,Naughty,2026-10-08,5eacfbf7,yes,2,rerouted,regina hall,regina hall
+over-merge,Naughty,2026-10-09,5eacfbf7,yes,2,rerouted,ike barinholtz,ike barinholtz
+over-merge,Naughty,2026-10-22,5eacfbf7,yes,2,kept,,
+over-merge,Naughty,2026-10-23,5eacfbf7,yes,2,rerouted,kate berlant; john early,kate berlant; john early
+over-merge,Old Friends New Friends,2026-09-12,2a3ae415,yes,2,missing,,
+over-merge,Old Friends New Friends,2026-10-02,860f4bc5,yes,2,missing,,
+over-merge,One Night Out,2026-10-17,f0003eb8,yes,2,rerouted,rory culkin; oona roche; hattie hoskins; mark lane iii,rory culkin; oona roche; hattie hoskins; mark lane iii
+over-merge,Playmates,2026-10-07,4f744742,yes,2,rerouted,jessica biel,jessica biel; lily-rose depp; bill pullman; indiana elle
+over-merge,Playmates,2026-10-09,4f744742,no,2,divided,,
+over-merge,PREPPY,2026-10-16,6cb882cd,yes,2,rerouted,talia ryder; elizabeth marvel; bill camp,talia ryder; elizabeth marvel; bill camp; kit connor; diana silvers
+over-merge,PREPPY,2026-10-24,6cb882cd,yes,2,rerouted,megan lawless; lili taylor; gideon adlon; jaeden martell; james wilkie broderick; jaya harper; jahi winston,megan lawless; lili taylor; gideon adlon; jaeden martell; james wilkie broderick; jaya harper; jahi winston
+over-merge,Pumping Black,2026-10-15,d9b7f640,yes,2,new production_start,,
+over-merge,Scapegoat,2026-09-26,5cee1152,yes,2,rerouted,ella purnell; caleb landry jones; samba schutte,ella purnell; caleb landry jones; samba schutte
+over-merge,Seasons,2026-08-21,59c2d942,yes,2,rerouted,ron perlman,ron perlman; lily james; jack reynor
+over-merge,Seasons,2026-08-28,59c2d942,yes,2,rerouted,elizabeth mcgovern,elizabeth mcgovern; lily james; jack reynor; ron perlman
+over-merge,Seasons,2026-09-02,59c2d942,yes,2,missing,,
+over-merge,Supermax,2026-09-02,16dee24f,yes,2,rerouted,melissa leo,melissa leo
+over-merge,Survive: The Game,2026-11-05,50c0582d,yes,2,kept,,
+over-merge,The Decline of F*cking Western Civilization,2026-10-17,425372ff,yes,2,kept,,
+over-merge,Throttled,2026-10-08,43e43fc3,yes,2,rerouted,julio peña,julio peña; josh heuston; nicole wallace
+over-merge,Throttled,2026-10-30,43e43fc3,yes,2,rerouted,rome flynn,rome flynn; nicole wallace
+over-merge,Untitled Fred Astaire Biopic,2026-10-02,7b02e249,yes,2,rerouted,talia ryder; tom holland,talia ryder; tom holland; margaret qualley; sabrina carpenter
+over-merge,Upgraded 2,2026-10-29,41df62e1,no,2,kept,,camila mendes; leslie bibb
+over-merge,Upgraded 2,2026-11-12,41df62e1,yes,2,rerouted,marisa tomei,marisa tomei; camila mendes; leslie bibb
+continuation,Avengers: Secret Wars,2026-09-03,0acb027a,no,3,kept,,noah jupe
+continuation,Avengers: Secret Wars,2026-09-10,0acb027a,no,3,kept,,noah jupe
+continuation,Avengers: Secret Wars,2026-09-14,0acb027a,no,3,attach-other,,
+continuation,Bad Fairies,2026-10-17,abf76fe7,no,3,new off_topic,,
+continuation,Better Than the Movies,2026-09-30,e3e737e4,no,3,new off_topic,,
+continuation,Boutique,2026-11-12,ff7ea742,no,3,rerouted,paul giamatti,paul giamatti; simon pegg
+continuation,Darlington,2026-11-13,005128c4,no,3,kept,,renée zellweger; dominic sessa; peter dinklage
+continuation,Days of Thunder 2,2026-08-31,a76e92f1,no,3,rerouted,tom cruise; randy quaid,anne hathaway; tom cruise; randy quaid
+continuation,Days of Thunder 2,2026-09-01,a76e92f1,no,3,rerouted,randy quaid; tom cruise,randy quaid; anne hathaway; tom cruise
+continuation,Gods Don't Give Gifts,2026-11-06,ff6dfd57,no,3,rerouted,claire boucher,grimes; claire boucher
+continuation,Hyde,2026-11-07,555aa8b0,no,3,kept,,bruce greenwood; david harewood; holt mccallany; nathalie emmanuel
+continuation,Hyena,2026-11-07,a8ed71df,no,3,kept,,kiernan shipka; d’pharaoh woon-a-tai; edgar ramírez; rosemarie dewitt
+continuation,Otherwise Engaged,2026-11-06,481cb12e,no,3,new other,,
+continuation,Otherwise Engaged,2026-11-12,481cb12e,no,3,kept,,halle berry; zoë kravitz; colin firth; jack whitehall
+continuation,Pawn Shop,2026-10-13,cf61b08e,no,3,rerouted,gilbert trejo,danny trejo; gilbert trejo
+continuation,Scream 8,2026-11-04,1a5cfaff,no,3,kept,,neve campbell
+continuation,Sicario 3,2026-10-10,e2423e59,no,3,kept,,josh brolin
+continuation,Sicario 3,2026-10-22,e2423e59,no,3,new off_topic,,
+continuation,Tangled,2026-08-17,09e4ccbb,no,3,kept,,
+continuation,The Journeyman,2026-11-11,94560cca,no,3,kept,,patrick schwarzenegger
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-11,67d36a16,no,3,rerouted,viggo mortensen,jamie dornan; viggo mortensen
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-12,67d36a16,no,3,rerouted,viggo mortensen,jamie dornan; viggo mortensen
+continuation,The Princess Diaries 3,2026-08-20,26672959,no,3,rerouted,anne hathaway,anne hathaway; julie andrews
+continuation,X-Men,2026-10-04,7c82c1df,no,3,new off_topic,,
+new-event,Copperhead,2026-09-09,117355ca,yes,3,rerouted,leila george; miles teller,leila george; miles teller
+new-event,Egg Baby,2026-09-23,9d9a9490,yes,3,rerouted,michelle rodriguez,michelle rodriguez
+new-event,Ghost Rider,2026-10-28,6124a2db,yes,3,rerouted,heated rivalry; connor storrie,ryan gosling; heated rivalry; connor storrie
+new-event,Heat 2,2026-08-28,01623c19,yes,3,rerouted,odessa young; maría cid,odessa young; maría cid
+new-event,Heat 2,2026-09-09,6f16ec90,yes,3,model-new-casting,,
+new-event,Heat 2,2026-09-25,9641d801,yes,3,model-new-casting,,
+new-event,Man of Tomorrow,2026-08-24,ebb9f6b2,no,3,rerouted,nathan fillion,nathan fillion
+new-event,Miami Vice '85,2026-09-18,78c2bb8d,yes,3,rerouted,john leguizamo; danny ramirez,john leguizamo; michael b. jordan; austin butler; whitney peak; alden ehrenreich; camila morrone; danny ramirez
+new-event,Miami Vice '85,2026-10-02,aec3d6b5,yes,3,rerouted,walton goggins; alden,walton goggins; michael b. jordan; austin butler; whitney peak; alden
+new-event,Miami Vice '85,2026-10-07,1a5cb5de,yes,3,model-new-casting,,
+new-event,Miami Vice '85,2026-10-08,84948384,yes,3,model-new-casting,,
+new-event,Miami Vice '85,2026-10-14,64136fa5,yes,3,rerouted,haley lu richardson,haley lu richardson; michael b. jordan; austin butler
+new-event,Naughty,2026-10-30,4f6bc252,yes,3,kept,,
+new-event,Old Friends New Friends,2026-09-11,2a3ae415,yes,3,kept,,
+new-event,Snoop,2026-08-26,490d3c38,yes,3,rerouted,camron jones; lauren london; jonathan daviss,camron jones; lauren london; jonathan daviss; myles bullock
+new-event,Snoop,2026-08-26,ac02be92,yes,3,rerouted,camron jones; lauren london; jonathan daviss,camron jones; lauren london; jonathan daviss; myles bullock
+new-event,Snoop,2026-08-27,2d9a4818,yes,3,model-new-casting,,
+new-event,Snoop,2026-08-27,46ff2685,yes,3,model-new-casting,,
+new-event,Snoop,2026-08-27,c71d959b,yes,3,model-new-casting,,
+new-event,Snoop,2026-09-09,9a804186,yes,3,model-new-casting,,
+new-event,Snoop,2026-11-05,d3750ed6,yes,3,model-new-casting,,
+new-event,Snoop,2026-11-06,6ab95f12,yes,3,model-new-casting,,
+new-event,Snoop,2026-11-10,5a3a1815,yes,3,kept,,
+new-event,The Comebacker,2026-09-01,c973f7cc,yes,3,rerouted,amy madigan,amy madigan
+new-event,The Comebacker,2026-10-09,97cd2247,yes,3,rerouted,sterling k. brown; tom hanks; callum turner,sterling k. brown; tom hanks; callum turner
+new-event,The Comebacker,2026-10-20,7d24dcfb,yes,3,kept,,
+new-event,The Housemaid's Secret,2026-09-01,58f31017,yes,3,rerouted,stephen kalyn,stephen kalyn
+new-event,Throttled,2026-10-27,67b2b2ec,yes,3,rerouted,mia mckenna-bruce,mia mckenna-bruce; nicole wallace; josh heuston; julio peña
+new-event,X-Men,2026-10-01,7c82c1df,no,3,rerouted,christopher abbott,christopher abbott
+new-event,X-Men,2026-11-03,2080f2e3,yes,3,model-new-casting,,
+new-event,X-Men,2026-11-07,ff4cdcfd,no,3,model-new-casting,,
+new-event,Your Heart Is a Hummingbird,2026-11-11,3a34e672,yes,3,rerouted,lisa edelstein; kevin pollak; arye gross; sylvia kuhar; mila brener; joe swanberg,lisa edelstein; kevin pollak; arye gross; sylvia kuhar; mila brener; joe swanberg; chloë levine
+over-merge,Bad Influence,2026-10-30,f4992425,yes,3,rerouted,john cho; ethan suplee; danny jolles; arnas fedaravicius,john cho; ethan suplee; danny jolles; arnas fedaravicius
+over-merge,C.L.A.Y.,2026-11-04,f11087de,yes,3,rerouted,brenton thwaites; erin moriarty,brenton thwaites; erin moriarty; nicolas cage; michael sheen; jordi mollà; emilio sakraya; adrian topol
+over-merge,Compassionate Release,2026-11-10,d75ca3d3,yes,3,missing,,
+over-merge,Copperhead,2026-09-15,e42f8f3c,yes,3,rerouted,shea whigham; jamie chung; bobby soto; alejandro speitzer; michael raymond-james; thad luckinbill,shea whigham; jamie chung; bobby soto; alejandro speitzer; michael raymond-james; thad luckinbill
+over-merge,Deadlocked,2026-09-01,8abb2c99,yes,3,missing,,
+over-merge,Deadlocked,2026-09-26,8abb2c99,yes,3,rerouted,marko zaror; tyrik johnson,marko zaror; tyrik johnson; jamie foxx; sasha calle; kiki layne; luke hemsworth
+over-merge,Egg Baby,2026-10-22,9d9a9490,yes,3,rerouted,holly barrett; arica himmel; loki olin; isaac arellanes; conor sherry; lilia ireland,holly barrett; arica himmel; loki olin; isaac arellanes; conor sherry; lilia ireland
+over-merge,Iron Jane,2026-10-23,e8d5a0a9,yes,3,missing,,
+over-merge,Lincoln in the Bardo,2026-09-04,dbcbe0ee,yes,3,rerouted,meryl streep; colman domingo; bill hader; tom waits; tom hanks,meryl streep; colman domingo; bill hader; tom waits; tom hanks; willem dafoe
+over-merge,Lizard Music,2026-10-16,8a2865a9,yes,3,rerouted,colman domingo; jeff goldblum; rachel mcadams; david krumholtz; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall,colman domingo; jeff goldblum; rachel mcadams; david krumholtz; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall; andrew dice clay
+over-merge,Lizard Music,2026-10-31,8a2865a9,yes,3,rerouted,raye; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall,raye; dwayne johnson; theo leber; alicia silverstone; tim heidecker; arya parvathi; regina hall
+over-merge,Love Love,2026-08-27,4e202bfb,yes,3,rerouted,desmond chiam; mary beth barone; kam patterson; stephen schneider; lev gorn; isabel may; tyriq withers,desmond chiam; mary beth barone; kam patterson; stephen schneider; lev gorn; isabel may; tyriq withers
+over-merge,My Jesus,2026-11-10,fefc8a01,yes,3,rerouted,cheyenne jackson; carly pearce; abby glover; sophia bunnell; chloé flowers; pilot bunch; monica potter; kay oyegun; charles esten,cheyenne jackson; carly pearce; abby glover; sophia bunnell; chloé flowers; pilot bunch; aliza kate barlow; gavin casalegno; monica potter; kay oyegun; beau bridges; charles esten
+over-merge,Narcs,2026-09-26,b5dd66c2,yes,3,rerouted,ella bright,ella bright
+over-merge,Narcs,2026-10-14,b5dd66c2,yes,3,kept,,
+over-merge,Naughty,2026-10-08,5eacfbf7,yes,3,rerouted,regina hall,regina hall
+over-merge,Naughty,2026-10-09,5eacfbf7,yes,3,kept,,jennifer aniston
+over-merge,Naughty,2026-10-22,5eacfbf7,yes,3,missing,,
+over-merge,Naughty,2026-10-23,5eacfbf7,yes,3,kept,,
+over-merge,Old Friends New Friends,2026-09-12,2a3ae415,yes,3,rerouted,françois arnaud,françois arnaud
+over-merge,Old Friends New Friends,2026-10-02,860f4bc5,yes,3,rerouted,ella hunt; moses ingram,ella hunt; moses ingram
+over-merge,One Night Out,2026-10-17,f0003eb8,yes,3,rerouted,rory culkin; oona roche; hattie hoskins; mark lane iii,rory culkin; oona roche; hattie hoskins; mark lane iii; aldis hodge; wunmi mosaku
+over-merge,Playmates,2026-10-07,4f744742,yes,3,rerouted,jessica biel,jessica biel
+over-merge,Playmates,2026-10-09,4f744742,no,3,kept,,
+over-merge,PREPPY,2026-10-16,6cb882cd,yes,3,kept,,
+over-merge,PREPPY,2026-10-24,6cb882cd,yes,3,missing,,
+over-merge,Pumping Black,2026-10-15,d9b7f640,yes,3,rerouted,daniel quinn-toye; lucas lynggaard tønnesen; arieh worthalter; tony hale,daniel quinn-toye; lucas lynggaard tønnesen; arieh worthalter; tony hale; jonathan bailey; natalie portman; lukas gage
+over-merge,Scapegoat,2026-09-26,5cee1152,yes,3,rerouted,ella purnell; caleb landry jones; samba schutte,ella purnell; caleb landry jones; samba schutte
+over-merge,Seasons,2026-08-21,59c2d942,yes,3,rerouted,ron perlman,ron perlman; lily james; jack reynor
+over-merge,Seasons,2026-08-28,59c2d942,yes,3,rerouted,elizabeth mcgovern,elizabeth mcgovern; lily james; jack reynor; ron perlman
+over-merge,Seasons,2026-09-02,59c2d942,yes,3,rerouted,wes studi; dane diliegro,wes studi; dane diliegro; lily james; jack reynor; ron perlman; elizabeth mcgovern
+over-merge,Supermax,2026-09-02,16dee24f,yes,3,rerouted,melissa leo; will smith,melissa leo; will smith
+over-merge,Survive: The Game,2026-11-05,50c0582d,yes,3,rerouted,isabella pappas; heidi berger; nico greetham,isabella pappas; heidi berger; nico greetham; olivia holt; jaimie alexander; rohan campbell
+over-merge,The Decline of F*cking Western Civilization,2026-10-17,425372ff,yes,3,kept,,
+over-merge,Throttled,2026-10-08,43e43fc3,yes,3,rerouted,julio peña,julio peña; josh heuston; nicole wallace
+over-merge,Throttled,2026-10-30,43e43fc3,yes,3,model-new-casting,,
+over-merge,Untitled Fred Astaire Biopic,2026-10-02,7b02e249,yes,3,kept,,
+over-merge,Upgraded 2,2026-10-29,41df62e1,no,3,kept,,camila mendes; leslie bibb
+over-merge,Upgraded 2,2026-11-12,41df62e1,yes,3,rerouted,marisa tomei,marisa tomei; camila mendes; leslie bibb
