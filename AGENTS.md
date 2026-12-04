@@ -436,7 +436,7 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
 - **Admin auth:** `require_admin` (bearer token, machine-facing) vs `require_current_admin` (session cookie, human-facing).
 - **Ingestion:** pipelines take `(session_factory, run_id, …)`, commit per item. Background tasks `asyncio.create_task` with their own session; always finalize as `failed` on crash.
 - **LLM gateway:** resolves provider per stage (not per model). Never falls back. Validated at startup — misconfiguration kills the container.
-- **Candidate retrieval:** lexical-only (no model call). Squash-fold + tokenization matching. `T=0.5`, `K=47`.
+- **Candidate retrieval:** lexical-only (no model call). Squash-fold + tokenization matching. `T=0.5`, `K=119` (NEU-2742).
 
 ### Terminology (context-sensitive, enforced in code)
 

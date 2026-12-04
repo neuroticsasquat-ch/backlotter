@@ -144,31 +144,35 @@ class TestHardBreach:
         assert hard_breach_error(_tally(stories=1000, zero_candidate=1000)) is not None
         assert (MAX_ZERO_CANDIDATE_RATE, MIN_STORIES_FOR_BREACH) == (0.10, 50)
 
-    def test_the_ceiling_still_catches_a_mis_set_threshold(self):
-        """The separation test's load-bearing half (§3.5). The ceiling has to sit *below*
-        what a one-step-too-high T produces or it cannot catch the failure ADR-0010 names —
-        and that margin decays on its own as the catalog grows, because a mis-set T's
-        zero-candidate rate falls with everything else. T=0.6 measures 18.4% on the 21-day
-        grid at NEU-1135, against 25.6% at NEU-1088 and 32.6% at NEU-1001 — still clearing
-        the 0.10 ceiling, but by 8.4pp where NEU-1088 had 15.6pp. The decay this ceiling was
-        retuned to stop is still running; the next pass re-checks it."""
+    def test_the_ceiling_no_longer_catches_a_mis_set_threshold(self):
+        """The separation test's load-bearing half (§3.5), and the measured gap in it.
+
+        The ceiling has to sit *below* what a one-step-too-high T produces or it cannot catch
+        the failure ADR-0010 names, and that margin decays on its own as the catalog grows,
+        because a mis-set T's zero-candidate rate falls with everything else: 32.6% at
+        NEU-1001, 25.6% at NEU-1088, 18.4% at NEU-1135. At NEU-2742 it is **2.3%**, so the
+        decay has run past the ceiling and a T of 0.6 passes the hard tier unnoticed.
+
+        Pinned as a gap, not a property: held at 0.10 deliberately (a ceiling near 2% would
+        abort the daily chain on one story in fifty), with the guard's replacement left as a
+        follow-up. Whoever closes it updates this test."""
+        assert hard_breach_error(_tally(stories=1000, zero_candidate=23)) is None
         assert hard_breach_error(_tally(stories=1000, zero_candidate=184)) is not None
 
 
 def test_the_warn_rate_default_is_calibrated_at_the_chosen_k():
-    """1.89% is what K=47 saturates on the 21-day grid; 5% is ~2.6x that (§3.6).
+    """6.7% is what K=119 saturates on the 21-day current-traffic grid; 18% is ~2.7x that.
 
-    **Reaffirmed at NEU-1135, not re-derived.** The like-for-like comparison is over one
-    corpus and one catalog: 6.83% at the old K=35, 1.89% at the new K=47. NEU-1088's 1.8% is
-    a different catalog *and* a different K, so it is not the other end of a measurement.
+    **Re-derived at NEU-2742.** The rule is unchanged from NEU-1088 and NEU-1135 — a margin of
+    roughly 2.6–2.8x over the floor *at the chosen K* — and the floor moved: 1.89% at K=47 on
+    the post-writers catalog, 6.7% at K=119 on the post-cast one (6.5–7.3% across the four
+    windows NEU-2742 ran).
 
-    The margin is stated against the *floor at the chosen K*, deliberately, and not against
-    the spread of live readings — that spread runs to 7.89% and 7.61%, both well over 5%.
-    Those are readings at a superseded K, and each is a soft breach that did its job: it
-    scheduled the retune that moved K out from under it. A warn rate wide enough to cover
-    them would be a warn rate that never fires."""
-    assert SATURATION_WARN_RATE == 0.05
-    assert soft_breach_note(RetrievalTally(stories_retrieved=1000, saturated_stories=19)) is None
+    The margin is stated against the floor, deliberately, and not against the spread of live
+    readings: 5% at K=47 breached on every one of 91 runs after the cast tranche, and a warn
+    rate wide enough to cover readings at a superseded K would be one that never fires."""
+    assert SATURATION_WARN_RATE == 0.18
+    assert soft_breach_note(RetrievalTally(stories_retrieved=1000, saturated_stories=67)) is None
     assert (
         soft_breach_note(RetrievalTally(stories_retrieved=1000, saturated_stories=200)) is not None
     )

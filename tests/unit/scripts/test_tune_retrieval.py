@@ -15,8 +15,10 @@ from scripts.tune_retrieval import (
     deepest_pick_rank,
     only_retrieval_authored_picks,
     percentile,
+    pick_rank_summary,
     score_story,
     sweep,
+    traffic_window,
     without_retrieval_authored_picks,
 )
 from upmovies.link.retrieval.index import build_index, indexed_film
@@ -252,3 +254,35 @@ class TestDeepestPickRank:
     def test_an_unscored_pick_does_not_set_the_rank(self):
         unscored = StoryScores(scores=(1.0,), has_pick=True)
         assert deepest_pick_rank([unscored], 0.5) is None
+
+
+class TestTrafficWindow:
+    """`--until` (NEU-2742). After the cutover every pick in a window ending *now* was linked
+    by retrieval, so the only independent verdicts left are the roster-era picks, and reaching
+    them needs a window that ends at the cutover rather than at the clock."""
+
+    def test_the_window_ends_at_until_and_reaches_back_days(self):
+        assert traffic_window(days=43, until=CUTOVER) == (CUTOVER - timedelta(days=43), CUTOVER)
+
+    def test_without_until_the_window_ends_now(self):
+        start, end = traffic_window(days=21, until=None)
+        assert end - start == timedelta(days=21)
+        assert abs(end - datetime.now(UTC)) < timedelta(minutes=1)
+
+
+class TestPickRankSummary:
+    """The distribution the K margin is argued from. NEU-1135 computed it by hand to show its
+    rank 43 was one outlier; a pass whose picks sit at the cap needs the same read, and it is
+    printed so the next pass does not re-derive it."""
+
+    def test_it_reports_the_distribution_and_the_deepest_ranks(self):
+        rows = [_story(*[1.0] * n, 0.9, pick=0.9) for n in range(12)]
+        summary = pick_rank_summary(rows, threshold=0.5, tail=3)
+        assert summary == "n=12  median=6  p90=11  p95=12  p99=12  max=12\ndeepest 3: 10, 11, 12"
+
+    def test_picks_lost_to_the_threshold_are_left_out(self):
+        rows = [_story(0.9, pick=0.9), _story(1.0, 0.4, pick=0.4)]
+        assert pick_rank_summary(rows, threshold=0.5, tail=1).startswith("n=1  ")
+
+    def test_a_corpus_with_no_ranked_picks_says_so(self):
+        assert pick_rank_summary([_story(1.0)], threshold=0.5) == "no pick cleared T=0.5"
