@@ -177,7 +177,8 @@ already. Those counts are read from the replies file.
 ## What next
 
 The fallback the NEU-2741 note and the ticket named is a check in the attach branch of
-`apply_cluster_decisions`, and it is now the next thing to design. This replay changes how:
+`apply_cluster_decisions`, and it is now the next thing to design. NEU-2744 scored it offline,
+and it missed its thresholds (`2026-12-03-neu-2744-casting-reroute.md`). This replay changes how:
 
 - **Read the mentions, not `cast`.** For an attach to a casting event, take the placed stories'
   casting-beat mentions, subtract the names the event (or the film) has recorded, and send the
