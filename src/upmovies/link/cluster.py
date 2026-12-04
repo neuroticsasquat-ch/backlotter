@@ -6,6 +6,7 @@ backstop. The caller owns the session/commit."""
 import json
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -214,6 +215,12 @@ person — a previous or upcoming credit of theirs ("known for X"). null if it n
 This is never the film the payload is about.
 - "event_type": which beat of this story the person is named in connection with, from the \
 same vocabulary as an event's "type". null if the mention is incidental to every beat.
+- "joining": for a mention whose "event_type" is "casting" ONLY. true when the story reports \
+THIS person newly joining THIS film on that beat: cast, signed, set to star, added to the \
+cast. false for anyone else that casting story names: a performer announced earlier, a lead \
+the story recaps, a person reacting to or criticising the casting, a relative, an earlier \
+holder of the role, a person leaving it. null for every mention whose "event_type" is not \
+"casting". Like the rest of "mentions", report what the story says, whatever the events say.
 - "evidence_span": a SHORT verbatim quote from the story — the sentence or clause that names \
 the person. Quote it, do not paraphrase.
 
@@ -225,7 +232,7 @@ Return ONLY JSON — no prose, no markdown:
 "stories": [<story number n>, ...]}], \
 "mentions": [{"n": <story number n>, "name_as_written": <name>, "role": <role or null>, \
 "department": <department or null>, "title_mentioned": <other title or null>, \
-"event_type": <type or null>, "evidence_span": <short quote>}]}
+"event_type": <type or null>, "joining": true | false | null, "evidence_span": <short quote>}]}
 
 When "existing" is a number, attach its "stories" to that event ("type"/"confidence" may \
 be null). Otherwise it is a new event and "type"/"confidence" are required. "existing" \
@@ -283,8 +290,10 @@ Return [] for it when the new stories name no studio or franchise at all."""
 # row stamped 2 sits beside stories whose studios were never extracted, and that is a fact
 # about the prompt rather than about the article. A module constant rather than a setting
 # (unlike `SUMMARY_PROMPT_VERSION`, which exists so an operator can force a re-render):
-# the version describes the text directly above it, so the two cannot drift apart.
-CLUSTER_PROMPT_VERSION = "3"
+# the version describes the text directly above it, so the two cannot drift apart. Bumped to 4
+# by NEU-2778, which added "joining" to the person contract: a casting mention stamped 3 or
+# earlier says nothing either way about whether its person joined.
+CLUSTER_PROMPT_VERSION = "4"
 
 
 @dataclass
@@ -329,6 +338,9 @@ class ClusterMention:
     title_mentioned: str | None = None
     event_type: str | None = None
     evidence_span: str | None = None
+    # NEU-2778: whether the story reports this person newly joining the film on a casting
+    # beat. None when the model gave no boolean, which is every non-casting mention.
+    joining: bool | None = None
 
 
 @dataclass
@@ -418,9 +430,40 @@ def parse_cluster_mentions(raw: str, *, n_stories: int) -> list[ClusterMention]:
                 title_mentioned=_mention_text(item.get("title_mentioned")),
                 event_type=_mention_event_type(item.get("event_type")),
                 evidence_span=_mention_text(item.get("evidence_span"), limit=_EVIDENCE_SPAN_MAX),
+                joining=_mention_joining(item.get("joining")),
             )
         )
     return mentions
+
+
+def _mention_joining(value: object) -> bool | None:
+    """`joining` kept only as a JSON boolean. A string "true" is the model answering in a
+    shape the contract does not offer, and the re-route reads this field: a coerced value would
+    let a malformed reply open a casting card."""
+    return value if isinstance(value, bool) else None
+
+
+def joining_names(
+    mentions: list[ClusterMention], story_indices: Collection[int], recorded: Collection[str]
+) -> list[str]:
+    """The performers these stories report as newly joining the film, normalised and not yet
+    on any of its casting cards, first-named first (NEU-2778).
+
+    A casting-beat mention (`event_type` casting, department Acting or unstated) counts only
+    when it is marked `joining: true`: a casting story also names the cast announced earlier,
+    critics of the casting, relatives and earlier holders of the role, and those are not news
+    (NEU-2744's scoring). `recorded` is `recorded_subject_names` for the film's casting events.
+    """
+    names: dict[str, None] = {}
+    for m in mentions:
+        if m.story_index not in story_indices or m.event_type != "casting" or m.joining is not True:
+            continue
+        if m.department is not None and m.department.casefold() != "acting":
+            continue
+        name = normalize_name(m.name_as_written)
+        if name and name not in recorded:
+            names[name] = None
+    return list(names)
 
 
 def parse_cluster_organisations(raw: str, *, n_stories: int) -> list[ClusterOrganisation]:
@@ -824,6 +867,12 @@ async def apply_cluster_decisions(
     recorded_cast = await recorded_subject_names(
         session, film_id=plan.film_id, event_types=("casting",)
     )
+    # Read once: by the attach re-route below, then written by `_record_mentions` once the
+    # groups are settled.
+    mentions = parse_cluster_mentions(raw, n_stories=len(story_ids))
+    casting_is_stale = is_stale_stage(
+        "casting", plan.film_status, plan.film_release_date, as_of_date
+    )
     assigned: set[UUID] = set()
     clustered_sids: set[UUID] = set()
     events_created = stories_clustered = stories_rejected = 0
@@ -851,11 +900,13 @@ async def apply_cluster_decisions(
 
     for group in groups:
         group_sids: list[UUID] = []
+        group_ns: list[int] = []
         for n in group.story_indices:
             sid = story_ids[n - 1]
             if sid not in by_id or sid in assigned:
                 continue
             group_sids.append(sid)
+            group_ns.append(n)
         # What the model asked for, recorded separately from what the code did below.
         llm_intent = "attach" if group.existing is not None else "create"
         if not group_sids:
@@ -871,6 +922,31 @@ async def apply_cluster_decisions(
                 stories=len(group.story_indices),
             )
             continue
+        reroute_note: str | None = None
+        if (
+            group.existing is not None
+            and 1 <= group.existing <= len(existing_events)
+            and existing_events[group.existing - 1].event_type == "casting"
+            and not casting_is_stale
+            and (joining := joining_names(mentions, group_ns, recorded_cast))
+        ):
+            # NEU-2778 (ADR-0004's dated note): an attach to a casting event whose stories
+            # report someone joining who is on none of the film's casting cards is a later
+            # signing, not more coverage of this one. Handle it as the new casting group the
+            # model should have returned, so the create branch decides as it does for any
+            # other: the catalog lookup, then a new card. The code never picks an attach
+            # target in the model's place. Attach groups carry no confidence, so it is the
+            # target's. Skipped on a film whose casting beats are stale, where the create
+            # branch would drop the stories that the ungated attach keeps.
+            attach_target = existing_events[group.existing - 1]
+            group = ClusterGroup(
+                existing=None,
+                event_type="casting",
+                confidence=attach_target.confidence,
+                story_indices=group_ns,
+                cast=joining,
+            )
+            reroute_note = "attach-rerouted:new-cast"
         if group.existing is not None and 1 <= group.existing <= len(existing_events):
             event = existing_events[group.existing - 1]
             event.updated_at = now
@@ -1041,6 +1117,7 @@ async def apply_cluster_decisions(
             event_type=event.event_type,
             event_id=event.id,
             stories=len(group_sids),
+            note=reroute_note,
         )
         for sid in group_sids:
             session.add(EventStory(event_id=event.id, story_id=sid))
@@ -1051,7 +1128,7 @@ async def apply_cluster_decisions(
     mentions_recorded = _record_mentions(
         session,
         film_id=plan.film_id,
-        raw=raw,
+        mentions=mentions,
         story_ids=story_ids,
         clustered_sids=clustered_sids,
     )
@@ -1075,7 +1152,7 @@ def _record_mentions(
     session: AsyncSession,
     *,
     film_id: UUID,
-    raw: str,
+    mentions: list[ClusterMention],
     story_ids: list[UUID],
     clustered_sids: set[UUID],
 ) -> int:
@@ -1089,10 +1166,10 @@ def _record_mentions(
     Stories *held* for a later run are not clustered either, and are re-extracted when they are.
 
     Every row lands unresolved — `person_id`, `confidence`, `path` and `resolved_at` NULL —
-    because no resolver exists yet (NEU-1362 onward). `features` carries the two extraction
-    fields that have no column of their own, which the scorer later needs: the other title the
-    article names alongside the person, and the beat they were named in connection with."""
-    mentions = parse_cluster_mentions(raw, n_stories=len(story_ids))
+    because no resolver exists yet (NEU-1362 onward). `features` carries the extraction fields
+    that have no column of their own, which the scorer later needs: the other title the article
+    names alongside the person, the beat they were named in connection with, and (NEU-2778)
+    whether a casting story reports them joining."""
     recorded = 0
     dropped = 0
     for mention in mentions:
@@ -1110,6 +1187,7 @@ def _record_mentions(
                 features={
                     "title_mentioned": mention.title_mentioned,
                     "event_type": mention.event_type,
+                    "joining": mention.joining,
                 },
                 prompt_version=CLUSTER_PROMPT_VERSION,
             )

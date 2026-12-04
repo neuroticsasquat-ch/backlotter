@@ -2402,7 +2402,11 @@ async def test_records_story_person_rows_for_clustered_stories(session):
     ana = rows[0]
     assert (ana.role, ana.department) == ("Eve", "Acting")
     assert ana.evidence_span == "Ana de Armas will play Eve."
-    assert ana.features == {"title_mentioned": "Blonde", "event_type": "casting"}
+    assert ana.features == {
+        "title_mentioned": "Blonde",
+        "event_type": "casting",
+        "joining": None,
+    }
     assert ana.prompt_version == CLUSTER_PROMPT_VERSION
     # Unresolved is the resting state until M4's resolver lands (NEU-1362 onward).
     assert (ana.person_id, ana.confidence, ana.path, ana.resolved_at) == (None, None, None, None)
@@ -2938,3 +2942,114 @@ async def test_zero_disables_the_forward_short_circuit(session):
     await session.commit()
 
     assert await _carded_by(session, film, 107) is None
+
+
+# ---------------------------------------------------------------------------
+# NEU-2778 — an attach to a casting event that reports someone new joining is re-routed
+# ---------------------------------------------------------------------------
+
+
+def _attach_reply(*, mentions: list[dict]) -> str:
+    return json.dumps({"events": [{"existing": 1, "stories": [1]}], "mentions": mentions})
+
+
+def _casting_mention(name: str, *, joining: bool | None) -> dict:
+    return {
+        "n": 1,
+        "name_as_written": name,
+        "department": "Acting",
+        "event_type": "casting",
+        "joining": joining,
+    }
+
+
+async def _attach_to_casting(session, *, mentions: list[dict], status: str | None = None):
+    """One new story the model attaches to the film's one casting event, which records
+    Zendaya. Returns the result, the event and the story."""
+    film = Film(tmdb_id=1, title="Runner", status=status)
+    session.add(film)
+    await session.flush()
+    event = await _casting_event(session, film, ["zendaya"], url="https://e/prior")
+    event.confidence = "rumored"
+    story = await _linked_story(session, film, "https://e/new", title="more casting")
+    await session.commit()
+    plan = ClusterPlan(
+        film_id=film.id,
+        existing_event_ids=[event.id],
+        unclustered_story_ids=[story.id],
+        film_status=status,
+        run_date=date(2026, 7, 4),
+    )
+    result = await apply_cluster_decisions(session, plan=plan, raw=_attach_reply(mentions=mentions))
+    await session.commit()
+    return result, event, story
+
+
+async def _event_of(session, story) -> uuid.UUID:
+    return (
+        await session.execute(select(EventStory.event_id).where(EventStory.story_id == story.id))
+    ).scalar_one()
+
+
+async def test_an_attach_whose_joining_names_are_all_recorded_still_attaches(session):
+    result, event, story = await _attach_to_casting(
+        session, mentions=[_casting_mention("Zendaya", joining=True)]
+    )
+
+    assert result.events_created == 0
+    assert await _event_of(session, story) == event.id
+
+
+async def test_an_attach_reporting_an_unrecorded_performer_joining_forms_a_new_casting_event(
+    session, caplog
+):
+    with caplog.at_level(logging.INFO, logger="upmovies.link.cluster"):
+        result, event, story = await _attach_to_casting(
+            session,
+            mentions=[
+                _casting_mention("Zendaya", joining=False),
+                _casting_mention("Josh Brolin", joining=True),
+            ],
+        )
+
+    assert result.events_created == 1
+    created = (
+        await session.execute(select(Event).where(Event.id == await _event_of(session, story)))
+    ).scalar_one()
+    assert created.id != event.id
+    assert created.event_type == "casting"
+    assert created.subject_key == ["josh brolin"]
+    # Attach groups carry no confidence: the re-routed group takes the target's.
+    assert created.confidence == "rumored"
+    (line,) = _decisions(caplog)
+    fields = _fields(line)
+    assert (fields["llm"], fields["outcome"], fields["note"]) == (
+        "attach",
+        "create",
+        "attach-rerouted:new-cast",
+    )
+
+
+async def test_a_mention_not_marked_joining_never_reroutes(session):
+    """The recap or the critic: an unrecorded name on the casting beat, not joining."""
+    result, event, story = await _attach_to_casting(
+        session,
+        mentions=[
+            _casting_mention("Tom Cruise", joining=False),
+            _casting_mention("Randy Quaid", joining=None),
+        ],
+    )
+
+    assert result.events_created == 0
+    assert await _event_of(session, story) == event.id
+
+
+async def test_an_attach_on_a_film_whose_casting_is_stale_is_not_rerouted(session):
+    """The create branch drops a new casting beat on a wrapped film, and attaches are not
+    gated: re-routing there would drop a story the model's attach keeps."""
+    result, event, story = await _attach_to_casting(
+        session, mentions=[_casting_mention("Josh Brolin", joining=True)], status="Post Production"
+    )
+
+    assert (result.events_created, result.stories_rejected) == (0, 0)
+    assert await _event_of(session, story) == event.id

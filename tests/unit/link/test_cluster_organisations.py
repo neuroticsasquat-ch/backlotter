@@ -68,8 +68,9 @@ def test_an_invented_event_type_is_dropped_rather_than_stored():
 
 def test_the_prompt_version_was_bumped_for_the_new_contract():
     """A `story_person` row stamped 2 sits beside stories whose studios were never
-    extracted — a fact about the prompt, not about the article."""
-    assert CLUSTER_PROMPT_VERSION == "3"
+    extracted — a fact about the prompt, not about the article. At least 3: a later contract
+    bumps it again (NEU-2778 to 4)."""
+    assert int(CLUSTER_PROMPT_VERSION) >= 3
 
 
 # --- the parse -----------------------------------------------------------------------------

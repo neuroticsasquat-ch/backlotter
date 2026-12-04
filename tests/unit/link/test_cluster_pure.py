@@ -3,7 +3,10 @@ from datetime import date
 
 from upmovies.link.cluster import (
     _INSTRUCTIONS,
+    CLUSTER_PROMPT_VERSION,
+    ClusterMention,
     assemble_cluster_payload,
+    joining_names,
     parse_cluster_groups,
     parse_cluster_mentions,
 )
@@ -369,3 +372,88 @@ def test_parse_cluster_mentions_drops_an_invented_event_type():
     )
     mentions = parse_cluster_mentions(raw, n_stories=2)
     assert [m.event_type for m in mentions] == ["casting", None]
+
+
+# ---------------------------------------------------------------------------
+# NEU-2778 — which performers a casting story reports as joining
+# ---------------------------------------------------------------------------
+
+
+def test_instructions_ask_whether_a_casting_mention_is_joining():
+    assert '"joining": true | false | null' in _INSTRUCTIONS
+    assert 'for a mention whose "event_type" is "casting" ONLY' in _INSTRUCTIONS
+
+
+def test_the_prompt_version_was_bumped_for_the_joining_contract():
+    """A casting mention stamped 3 or earlier says nothing about whether its person joined."""
+    assert int(CLUSTER_PROMPT_VERSION) >= 4
+
+
+def test_parse_cluster_mentions_keeps_joining_only_as_a_boolean():
+    raw = json.dumps(
+        {
+            "mentions": [
+                {"n": 1, "name_as_written": "Yes Bool", "joining": True},
+                {"n": 1, "name_as_written": "No Bool", "joining": False},
+                {"n": 1, "name_as_written": "String True", "joining": "true"},
+                {"n": 1, "name_as_written": "Number One", "joining": 1},
+                {"n": 1, "name_as_written": "Null", "joining": None},
+                {"n": 1, "name_as_written": "Absent"},
+            ]
+        }
+    )
+    got = {m.name_as_written: m.joining for m in parse_cluster_mentions(raw, n_stories=1)}
+    assert got == {
+        "Yes Bool": True,
+        "No Bool": False,
+        "String True": None,
+        "Number One": None,
+        "Null": None,
+        "Absent": None,
+    }
+
+
+def _casting(n: int, name: str, *, joining: bool | None, department: str | None = "Acting"):
+    return ClusterMention(
+        story_index=n,
+        name_as_written=name,
+        department=department,
+        event_type="casting",
+        joining=joining,
+    )
+
+
+def test_joining_names_is_empty_when_every_joining_name_is_recorded():
+    mentions = [_casting(1, "Zendaya", joining=True)]
+    assert joining_names(mentions, [1], {"zendaya"}) == []
+
+
+def test_joining_names_returns_the_unrecorded_joining_performers():
+    mentions = [
+        _casting(1, "Zendaya", joining=True),
+        _casting(1, "Josh  Brolin", joining=True),
+        _casting(2, "Josh Brolin", joining=True),
+    ]
+    assert joining_names(mentions, [1, 2], {"zendaya"}) == ["josh brolin"]
+
+
+def test_a_mention_not_marked_joining_never_counts():
+    """The recap, the critic, the relative, the earlier holder of the role: named on the
+    casting beat, not joining. NEU-2744 re-routed on these and failed its threshold."""
+    mentions = [
+        _casting(1, "Tom Cruise", joining=False),
+        _casting(1, "Randy Quaid", joining=None),
+    ]
+    assert joining_names(mentions, [1], set()) == []
+
+
+def test_joining_names_reads_only_casting_beats_in_acting_and_the_group_stories():
+    mentions = [
+        _casting(1, "Denis Villeneuve", joining=True, department="Directing"),
+        _casting(1, "Unstated Department", joining=True, department=None),
+        _casting(2, "Other Group", joining=True),
+        ClusterMention(
+            story_index=1, name_as_written="Trailer Star", event_type="trailer", joining=True
+        ),
+    ]
+    assert joining_names(mentions, [1], set()) == ["unstated department"]
