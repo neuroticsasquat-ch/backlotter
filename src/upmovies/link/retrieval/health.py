@@ -61,6 +61,14 @@ SessionFactory = Callable[[], AsyncSession]
 # 8.4pp is still a real margin — but it is the constant most likely to want the fourth pass's
 # attention, so re-measure it there rather than inherit it. Still deliberately loose for now:
 # `run_daily` is fail-fast, so a false breach publishes no summaries at all that day.
+#
+# **Re-measured at NEU-2742: the mis-set-T half no longer holds, and 0.10 is held anyway.**
+# On the post-cast catalog T=0.6 produces 2.3% zero-candidate and even T=1.0 only 4.1%, so no
+# threshold at all would trip this ceiling now; it catches an index that broke outright, and
+# nothing subtler. Tuning it down to catch T=0.6 means a ceiling near 2%, 0.3pp under the
+# rate it must catch, and a hard breach fails the daily chain: one zero-candidate story in a
+# 50-story run is already 2%. A mis-set T shows far more clearly as a collapsed mean offered
+# set (61.8 → 6.7), which is a different guard, not a different constant. Left as a follow-up.
 MAX_ZERO_CANDIDATE_RATE = 0.10
 
 # The soft tier's constant (NEU-1088 §3.6, ADR-0010). Mirrored in `config.Settings` and pinned
@@ -70,59 +78,27 @@ MAX_ZERO_CANDIDATE_RATE = 0.10
 # *retune*, not *outage* — and `run_daily` is fail-fast, so a hard tier here would publish no
 # summaries at all on a day when nothing was actually broken.
 #
-# Calibrated at K=35 against the 21-day grid (NEU-1088), where saturation measured **1.8%**,
-# and 5% was set as roughly 2.8x that — high enough to absorb ordinary run-to-run movement,
-# low enough that the next expansion does not pass under it.
+# **Calibrated against the floor at the chosen K**, at roughly 2.6–2.8x it: 1.8% at K=35
+# (NEU-1088), 1.89% at K=47 (NEU-1135), both under 5%. Not against the spread of live readings,
+# which would make it a warn rate that never fires.
 #
-# **Reaffirmed, not re-derived, at NEU-1135.** The soft tier fired as designed on 2026-08-13
-# (7.61%, n=184) and scheduled that third pass, which moved K from 35 to 47. The question the
-# ticket put to this constant was whether the retune moved the achievable floor out from under
-# it, and it did not: on the post-writers catalog the floor is **1.89% at the new K=47**,
-# against 6.83% at the old K=35 over that same corpus. So 5% still sits ~2.6x above the floor
-# — the margin it was designed to have — and the value is left alone deliberately rather than
-# by omission.
+# **Re-derived at NEU-2742: 0.05 → 0.18.** The cast tranche did what the last pass predicted:
+# saturation at K=47 went to 54–60% and breached on every one of 91 runs, which made the tier
+# noise nobody acted on. At the new K=119 the floor is **6.7%** on the 21-day current-traffic
+# grid (6.5–7.3% across the four windows), and 0.18 is 2.7x it. The grid can be read as an
+# estimate of the live rate, not a lower bound: replayed at K=47 it gave 60.2% where production
+# recorded 59.5–60.4%.
 #
-# It happens to sit near NEU-1088's 1.8% as well, but **do not read those two against each
-# other**: that figure was a different catalog *and* a different K. The floor landing twice in
-# the same place is a coincidence of the recall rule, not a stable property, and treating it
-# as one is how a threshold quietly stops meaning anything.
+# **What a breach means has narrowed.** At K=47, 60% of stories saturated while about 1% of
+# picks sat past the cap; most of what the cap discards is collision noise at the 0.5 floor.
+# So a breach here schedules the next pass, which is its job, but it is not a measure of links
+# lost. The pick-rank tail `scripts/tune_retrieval.py` prints is the better read of that.
 #
-# **Still provisional, and still labelled so.** Reaffirming is not promotion to settled. The
-# basis is three production runs and two offline grids, and the constant has never yet been
-# tested by an expansion it was calibrated *before* — the cast tranche is that test.
-#
-# **The one real update is that the grid is more trustworthy than this note used to say.**
-# NEU-1088 warned it ran optimistic on saturation by half again, on a single comparison: the
-# first production run at K=35 came in at 2.79% (2026-08-12, n=215) against a predicted 1.8%.
-# A cleaner comparison now exists — same catalog era, same K, a full day's backlog rather than
-# a 16-hour slice — and at K=35 the grid reads 6.83% where production recorded 7.61%. That is
-# ~11% optimistic, not ~55%. The earlier gap was the slice sampling the tail, not a standing
-# bias, so the floor above can be read as an estimate rather than only as a lower bound.
-# Expect production near **2.1%** at K=47.
-#
-# The cast tranche (NEU-1090) roughly doubles the catalog again and is still expected to
-# breach this, which remains the intent: breaching is what schedules the fourth tuning pass
-# rather than leaving it to be rediscovered by hand.
-#
-# **Do not extrapolate that breach linearly.** Scaling the observed rate by a doubled catalog
-# treats saturation as proportional to catalog size, and it is not: it is the fraction of
-# stories whose candidate set exceeds a fixed K — a tail quantity against a fixed threshold,
-# so it climbs faster than the catalog does once the bulk of the distribution approaches K.
-# The expansions actually observed bear that out: ADR-0010's amendment records saturation
-# going 0% -> 7.9% across the directors tranche, a +39.4% catalog step at fixed K=25 (spec
-# §4.3), and the writers tranche took the grid from 1.8% -> 6.83% at fixed K=35 on a smaller
-# step still. That second figure is deliberately grid-to-grid. The production pair for the
-# same step reads 2.79% -> 7.61%, which tells the same story, but 2.79% came off a 16-hour
-# slice this note has already discounted for sampling the tail — it cannot be discarded above
-# and leaned on here.
-#
-# **On present evidence the lever is K alone.** T has no usable value above 0.5 — see
-# `select.py`, where both windows put the next step up past the hard ceiling — so a fourth
-# pass answers a breach here by moving K or by accepting the saturation, and not by trading
-# the two off. Recorded here because it is worth knowing before the cast tranche rather than
-# after; it is a measurement result, not a decision anyone has ratified, and if it survives
-# that tranche it belongs in an ADR rather than in a comment.
-SATURATION_WARN_RATE = 0.05
+# **Do not extrapolate a breach linearly.** Saturation is the fraction of stories whose
+# candidate set exceeds a fixed K, a tail quantity against a fixed threshold, so it climbs
+# faster than the catalog does once the bulk of the distribution approaches K: 1.89% to 60%
+# on a 3.6x catalog at fixed K=47.
+SATURATION_WARN_RATE = 0.18
 
 # The minimum denominator, mirroring `total_failure_error`'s refusal to let a thin backlog
 # fail the chain daily. A rate over a handful of stories is noise: a quiet day whose four

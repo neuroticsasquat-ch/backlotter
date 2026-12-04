@@ -557,6 +557,39 @@ today and the candidate-retrieval spec already names it "the number to watch as 
 expansion lands", projecting **p90 ~45 candidates at 5×** and **~180 at 20×** — K=25 saturates.
 **The T/K retune is a ticket in this project**, not a follow-on.
 
+#### Measured, 2026-12-04 — the fourth T/K pass (NEU-2742)
+
+The cast tranche kept the soft tier breached on every link run: ~60% of stories saturated at
+K=47 against a 5% warn rate. Taken against a prod copy refreshed 2026-12-04 (9,765 active films,
+3.6x the 2,695 NEU-1135 tuned on). Production was confirmed running the code defaults by
+replaying its saturation (60.2% grid, 59.5–60.4% recorded). Full notes:
+[`measurements/2026-12-04-neu-2742-retrieval-tuning-21d.md`](../measurements/2026-12-04-neu-2742-retrieval-tuning-21d.md)
+and its 45-day confirmation.
+
+| Constant | Was | Now | Basis |
+|---|---|---|---|
+| T | 0.5 | **0.5** | T=0.6 drops every pick scoring the 0.5 floor, the placeholder titles this project admits |
+| K | 47 | **119** | Deepest roster-era pick, rank 115 in both windows, plus the named margin of 4 |
+| Saturation warn rate | 0.05 | **0.18** | Floor at K=119 is 6.7%; 0.18 restores the ~2.7x margin |
+| Zero-candidate ceiling | 0.10 | **0.10** | Held, though no T now trips it (T=0.6 gives 2.3%); a follow-up |
+
+**Saturation was costing links, but few, and always placeholder titles.** Every link since the
+2026-08-08 cutover was authored by retrieval, so recall was measured on roster-era picks against
+today's index: K=47 loses 1 of 116 (21 days) and 1 of 191 (45 days), *Untitled Daniels Event
+Film*, which fell from rank 43 to 115 as the catalog grew. On current traffic, 5 of the last 21
+days' 410 links now rank past 47, all *Untitled James Bond Film*. The cause is the tie-break:
+candidates at the 0.5 floor are ordered by title, so "Untitled …" sinks to the bottom of every
+collision set. 540 films carry such a title, 527 of them undated.
+
+K=119 costs +46% candidates per story (40.92 → 59.75), about +1,400 link input tokens a story
+(+42%) and +$0.22 a week on DeepSeek-V4-Flash.
+
+**Merging ships neither value.** Coolify holds UI entries for these variables, and those reach
+the container, not the code defaults or the compose seeds: K=119 and 0.18 land only when both
+resources' Coolify UIs (API and `backlotter-worker`) are changed and `printenv` confirms them
+(`AGENTS.md`, *Deploy checklist for tuned constants*). The live reading this ticket waits on is
+a week of `ingest.run_retrieval_health` under 18% after that, expected near 6.7%.
+
 ### 7.3 Reversibility
 
 The sweep sits behind its own flag, in the manner of `NEWS_GOOGLE_ENABLED`. If precision

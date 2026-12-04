@@ -337,11 +337,11 @@ def test_settings_link_retrieval_tuning_defaults(monkeypatch):
     _set_required(monkeypatch)
     _clear_retrieval(monkeypatch)
     s = Settings()  # type: ignore[call-arg]
-    # Re-derived at NEU-1135 over the post-writers-tranche catalog (2,695 active films):
-    # T=0.5 is the last value before a cliff that breaches the hard tier, and K=47 is the
-    # deepest pick seen, at rank 43, plus the same named margin of 4.
+    # Re-derived at NEU-2742 over the post-cast-tranche catalog (9,765 active films): T=0.5
+    # is held because every T above it drops the picks scoring the 0.5 floor, and K=119 is the
+    # deepest roster-era pick, at rank 115, plus the same named margin of 4.
     assert s.link_retrieval_threshold == 0.5
-    assert s.link_retrieval_max_candidates == 47
+    assert s.link_retrieval_max_candidates == 119
 
 
 def test_settings_link_retrieval_defaults_match_the_selector(monkeypatch):

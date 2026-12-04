@@ -40,7 +40,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from anthropic import AsyncAnthropic
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.config import get_settings
@@ -228,6 +228,43 @@ def deepest_pick_rank(rows: Sequence[StoryScores], threshold: float) -> int | No
     return max(ranks) if ranks else None
 
 
+def pick_rank_summary(rows: Sequence[StoryScores], threshold: float, *, tail: int = 12) -> str:
+    """The distribution of ranks among picks that cleared `threshold`, and its deepest `tail`.
+
+    `deepest_pick_rank` is the number K is set from; this is what says whether that number is
+    one outlier or the edge of a mass (NEU-1135 read rank 43 as a lone outlier from exactly
+    this). A mass at the cap is the signature of picks the cap has been cutting off."""
+    ranks = sorted(
+        row.pick_index + 1
+        for row in rows
+        if row.has_pick
+        and row.pick_index is not None
+        and row.pick_score is not None
+        and row.pick_score >= threshold
+    )
+    if not ranks:
+        return f"no pick cleared T={threshold}"
+    quantiles = "  ".join(
+        f"{name}={percentile(ranks, q)}"
+        for name, q in (("median", 0.5), ("p90", 0.9), ("p95", 0.95), ("p99", 0.99))
+    )
+    deepest = ", ".join(str(rank) for rank in ranks[-tail:])
+    return (
+        f"n={len(ranks)}  {quantiles}  max={ranks[-1]}\n"
+        f"deepest {min(tail, len(ranks))}: {deepest}"
+    )
+
+
+def traffic_window(*, days: int, until: datetime | None) -> tuple[datetime, datetime]:
+    """The `[start, end)` publication window a run sweeps: `days` back from `until`, or now.
+
+    `until` exists for the roster-era corpus (NEU-2742). Once every story in a window ending
+    now was linked by retrieval, the only independent verdicts are the ones before the
+    cutover, and they are reached by ending the window there while the index stays today's."""
+    end = until if until is not None else datetime.now(UTC)
+    return end - timedelta(days=days), end
+
+
 def without_retrieval_authored_picks(
     rows: Sequence[StoryScores], cutoff: datetime | None
 ) -> list[StoryScores]:
@@ -309,18 +346,17 @@ def score_story(index: CandidateIndex, story: Story) -> StoryScores:
 
 
 async def load_scores(
-    session: AsyncSession, index: CandidateIndex, *, days: int, sample: int | None
+    session: AsyncSession,
+    index: CandidateIndex,
+    *,
+    window: tuple[datetime, datetime],
+    sample: int | None,
 ) -> list[StoryScores]:
     """Score every story in the window, streaming so 98k ORM rows never land at once.
 
     The score vectors are kept — they are the whole point — but they are a few floats per
     story against a full `Story` row carrying its raw feed entry."""
-    cutoff = datetime.now(UTC) - timedelta(days=days)
-    stmt = (
-        select(Story)
-        .where(func.coalesce(Story.published_at, Story.fetched_at) >= cutoff)
-        .order_by(Story.id)
-    )
+    stmt = select(Story).where(_in_window(window)).order_by(Story.id)
     if sample is not None:
         stmt = stmt.limit(sample)
 
@@ -564,19 +600,25 @@ async def format_batch_table(
     return "\n".join(lines)
 
 
-async def _window_stories(session: AsyncSession, *, days: int, limit: int) -> list[Story]:
+def _in_window(window: tuple[datetime, datetime]) -> ColumnElement[bool]:
+    published = func.coalesce(Story.published_at, Story.fetched_at)
+    return and_(published >= window[0], published < window[1])
+
+
+async def _window_stories(
+    session: AsyncSession, *, window: tuple[datetime, datetime], limit: int
+) -> list[Story]:
     """A deterministic head of the traffic window, materialized.
 
     The sub-measurements that need whole `Story` rows rather than score vectors: prompt sizes
     and the catalog-growth curve. Contiguous by id on purpose — batches are chunked before
     retrieval runs, so a real batch is whatever stories happen to sit together, zero-candidate
     ones included."""
-    cutoff = datetime.now(UTC) - timedelta(days=days)
     return list(
         (
             await session.execute(
                 select(Story)
-                .where(func.coalesce(Story.published_at, Story.fetched_at) >= cutoff)
+                .where(_in_window(window))
                 .order_by(Story.id)
                 .limit(limit)
             )
@@ -591,11 +633,12 @@ async def _amain(args: argparse.Namespace) -> None:
     counter = (
         AsyncAnthropic(api_key=get_settings().anthropic_api_key) if args.count_tokens else None
     )
+    window = traffic_window(days=args.days, until=args.until)
     try:
         async with SessionLocal() as session:
             index = await build_candidate_index(session)
-            rows = await load_scores(session, index, days=args.days, sample=args.sample)
-            sample = await _window_stories(session, days=args.days, limit=SCALING_SAMPLE)
+            rows = await load_scores(session, index, window=window, sample=args.sample)
+            sample = await _window_stories(session, window=window, limit=SCALING_SAMPLE)
             batch_table = await format_batch_table(
                 index,
                 sample[: max(args.batch_sizes) * 4],
@@ -622,7 +665,8 @@ async def _amain(args: argparse.Namespace) -> None:
     picks = sum(1 for r in rows if r.has_pick)
     print(f"# Retrieval tuning — {datetime.now(UTC).date().isoformat()}\n")
     print(
-        f"Corpus: **{len(rows)} stories** over the last {args.days} days, "
+        f"Corpus: **{len(rows)} stories** over the {args.days} days "
+        f"{window[0].isoformat(timespec='minutes')} → {window[1].isoformat(timespec='minutes')}, "
         f"**{picks} picks** still in the active catalog. "
         f"Index: **{index.size} films**, {index.token_count} tokens, "
         f"{len(index.rescue_folds)} rescue folds.\n"
@@ -643,6 +687,8 @@ async def _amain(args: argparse.Namespace) -> None:
     print(format_threshold_table(rows, args.thresholds))
     print("\n## Cap\n")
     print(format_cap_table(rows, args.threshold, args.limits))
+    print(f"\n## Pick ranks (T={args.threshold})\n")
+    print("    " + pick_rank_summary(rows, args.threshold).replace("\n", "\n    "))
     print(f"\n## Catalog growth (T={args.threshold}, K={args.limit}, {len(sample)} stories)\n")
     print(scaling_table)
     print("\n## Batch size\n")
@@ -657,6 +703,14 @@ def _ints(raw: str) -> tuple[int, ...]:
     return tuple(int(part) for part in raw.split(","))
 
 
+def _instant(raw: str) -> datetime:
+    """An ISO timestamp as an aware UTC instant. A naive one is read as UTC rather than
+    rejected: `linked_at` and `published_at` are stored aware, and comparing the two would
+    raise deep inside the sweep rather than at the argument."""
+    parsed = datetime.fromisoformat(raw)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
 def _cutoff(raw: str) -> datetime | None:
     """`--picks-linked-before` as an aware UTC instant; "none" disables the exclusion.
 
@@ -664,8 +718,7 @@ def _cutoff(raw: str) -> datetime | None:
     comparing the two would raise deep inside the sweep rather than at the argument."""
     if raw.lower() == "none":
         return None
-    parsed = datetime.fromisoformat(raw)
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return _instant(raw)
 
 
 def main() -> None:
@@ -696,6 +749,13 @@ def main() -> None:
         help="drop picks linked at or after this timestamp from the recall denominator — "
         "they were authored by retrieval itself, which makes them circular as ground truth "
         f"(default: {RETRIEVAL_CUTOVER.isoformat()}, the cutover). Pass 'none' to keep them.",
+    )
+    parser.add_argument(
+        "--until",
+        type=_instant,
+        default=None,
+        help="end the traffic window here instead of now (an ISO timestamp, UTC if naive): "
+        "the roster-era corpus is the window ending at the cutover",
     )
     parser.add_argument(
         "--count-tokens",
