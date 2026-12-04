@@ -8,6 +8,7 @@ import pytest
 from upmovies.link.linker import story_dek
 from upmovies.link.retrieval.health import (
     MAX_ZERO_CANDIDATE_RATE,
+    MIN_MEAN_CANDIDATES,
     MIN_STORIES_FOR_BREACH,
     SATURATION_WARN_RATE,
     RetrievalTally,
@@ -79,12 +80,21 @@ class TestRetrievalTally:
         assert tally.zero_candidate_rate == pytest.approx(2 / 3)
 
 
-def _tally(*, stories: int, zero_candidate: int) -> RetrievalTally:
-    """A tally with the two counters the breach rule reads, set directly.
+# The per-run mean production records at K=47, T=0.5 (40.7–41.1 by week, NEU-2742).
+_HEALTHY_MEAN = 41.0
+
+
+def _tally(*, stories: int, zero_candidate: int = 0, mean: float = _HEALTHY_MEAN) -> RetrievalTally:
+    """A tally with the counters the breach rule reads, set directly.
 
     Built by hand rather than by retrieving: the rule is a pure function of the counters,
-    and constructing a corpus that happens to produce a given rate would test the scorer."""
-    return RetrievalTally(stories_retrieved=stories, zero_candidate_stories=zero_candidate)
+    and constructing a corpus that happens to produce a given rate would test the scorer.
+    The mean defaults to a healthy run's, so a test of one check is not tripped by the other."""
+    return RetrievalTally(
+        stories_retrieved=stories,
+        zero_candidate_stories=zero_candidate,
+        candidates_offered=round(mean * stories),
+    )
 
 
 class TestHardBreach:
@@ -142,22 +152,66 @@ class TestHardBreach:
         tier is for a collapse, not for drift; drift is the soft tier's job."""
         assert hard_breach_error(_tally(stories=1000, zero_candidate=5)) is None
         assert hard_breach_error(_tally(stories=1000, zero_candidate=1000)) is not None
-        assert (MAX_ZERO_CANDIDATE_RATE, MIN_STORIES_FOR_BREACH) == (0.10, 50)
+        assert (MAX_ZERO_CANDIDATE_RATE, MIN_MEAN_CANDIDATES, MIN_STORIES_FOR_BREACH) == (
+            0.10,
+            20.0,
+            50,
+        )
 
-    def test_the_ceiling_no_longer_catches_a_mis_set_threshold(self):
-        """The separation test's load-bearing half (§3.5), and the measured gap in it.
+    def test_the_mean_floor_catches_the_mis_set_threshold_the_ceiling_misses(self):
+        """The separation test's load-bearing half (§3.5), closed by NEU-2780.
 
-        The ceiling has to sit *below* what a one-step-too-high T produces or it cannot catch
-        the failure ADR-0010 names, and that margin decays on its own as the catalog grows,
-        because a mis-set T's zero-candidate rate falls with everything else: 32.6% at
-        NEU-1001, 25.6% at NEU-1088, 18.4% at NEU-1135. At NEU-2742 it is **2.3%**, so the
-        decay has run past the ceiling and a T of 0.6 passes the hard tier unnoticed.
+        The ceiling had to sit *below* what a one-step-too-high T produces or it could not
+        catch the failure ADR-0010 names, and that margin decayed as the catalog grew: a
+        mis-set T's zero-candidate rate went 32.6% (NEU-1001), 25.6% (NEU-1088), 18.4%
+        (NEU-1135), 2.3% (NEU-2742). At 2.3% the ceiling no longer sees it at all.
 
-        Pinned as a gap, not a property: held at 0.10 deliberately (a ceiling near 2% would
-        abort the daily chain on one story in fifty), with the guard's replacement left as a
-        follow-up. Whoever closes it updates this test."""
-        assert hard_breach_error(_tally(stories=1000, zero_candidate=23)) is None
-        assert hard_breach_error(_tally(stories=1000, zero_candidate=184)) is not None
+        What a mis-set T still does is collapse the set each story is offered: on NEU-2742's
+        current-traffic grid T=0.6 gives a mean of 6.7 against 41 at T=0.5, K=47. So the
+        T=0.6-shaped tally below breaches on the mean alone, and says so."""
+        mis_set = _tally(stories=1000, zero_candidate=23, mean=6.71)
+        error = hard_breach_error(mis_set)
+        assert error is not None
+        assert "mean offered set" in error and "6.7" in error and "20.0" in error
+        # The ceiling's own clause is absent: 2.3% is under it, which is the gap this closes.
+        assert "no candidates" not in error
+        # T=1.0, further out, is caught the same way.
+        assert hard_breach_error(_tally(stories=1000, zero_candidate=41, mean=4.41)) is not None
+        # A normal run passes: today's mean, and the lowest one any 50+-story run recorded.
+        assert hard_breach_error(_tally(stories=1000, mean=40.92)) is None
+        assert hard_breach_error(_tally(stories=200, mean=36.33)) is None
+
+
+class TestMeanFloor:
+    """The hard tier's second check (NEU-2780): a mean offered set under the floor fails the
+    run. It shares the tier's minimum-denominator rule and its env off switch."""
+
+    def test_a_mean_under_the_floor_is_a_breach(self):
+        error = hard_breach_error(_tally(stories=100, mean=5.0), min_mean_candidates=20.0)
+        assert error is not None
+        # Both sides of the comparison, as the ceiling's message gives.
+        assert "5.0" in error and "100" in error and "20.0" in error
+
+    def test_the_floor_itself_is_not_a_breach(self):
+        # The lowest *acceptable* mean, which is what makes 0.0 an off switch.
+        assert hard_breach_error(_tally(stories=100, mean=20.0), min_mean_candidates=20.0) is None
+
+    def test_zero_disarms_the_floor(self):
+        assert hard_breach_error(_tally(stories=100, mean=0.0), min_mean_candidates=0.0) is None
+
+    def test_a_small_denominator_never_breaches(self):
+        assert (
+            hard_breach_error(_tally(stories=4, mean=1.0), min_mean_candidates=20.0, min_stories=50)
+            is None
+        )
+
+    def test_a_broken_index_names_both_checks(self):
+        """An index that built empty zero-candidates every story, which also makes the mean
+        zero. Both fire, and the error says so, rather than the second hiding behind the
+        first."""
+        error = hard_breach_error(_tally(stories=100, zero_candidate=100, mean=0.0))
+        assert error is not None
+        assert "no candidates" in error and "mean offered set" in error
 
 
 def test_the_warn_rate_default_is_calibrated_at_the_chosen_k():
@@ -244,6 +298,10 @@ class TestSoftBreach:
 def _saturation(*, stories: int, saturated: int) -> RetrievalTally:
     """A tally with `saturated` of `stories` truncated by the cap, built by hand.
 
-    Zero-candidate is left at nought so the two tiers cannot be confused for one another:
-    these are the counters the soft tier reads, and nothing else."""
-    return RetrievalTally(stories_retrieved=stories, saturated_stories=saturated)
+    Zero-candidate is left at nought and the mean at a healthy run's so the two tiers cannot
+    be confused for one another: these are the counters the soft tier reads, and nothing else."""
+    return RetrievalTally(
+        stories_retrieved=stories,
+        saturated_stories=saturated,
+        candidates_offered=round(_HEALTHY_MEAN * stories),
+    )

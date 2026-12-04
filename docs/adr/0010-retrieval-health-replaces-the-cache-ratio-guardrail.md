@@ -87,7 +87,7 @@ Delivery is two-tier, reusing what exists rather than adding infrastructure:
 > not a mis-set T. The ceiling is **held** at 0.10, because lowering it near 2% would let one
 > story in a 50-story run abort the daily chain. A mis-set T shows far more clearly as a
 > collapsed mean candidate set (61.8 → 6.7), so catching it is a new guard, not a new constant,
-> and is left as a follow-up. See design spec §5.15.
+> and is left as a follow-up (closed by NEU-2780, below). See design spec §5.15.
 
 > **Amended 2026-12-04 (NEU-2779): the warn rate moves to 0.75, and the 2.7x rule is retired.**
 > Placeholder titles now rank first among tied scores, which brought every pick back inside
@@ -97,6 +97,24 @@ Delivery is two-tier, reusing what exists rather than adding infrastructure:
 > windows), firing once the floor block outgrows three quarters of stories. As the previous
 > amendment said, a breach does not measure lost links; the pick-rank tail
 > `scripts/tune_retrieval.py` prints does. See design spec §5.16.
+
+> **Amended 2026-12-04 (NEU-2780): the hard tier gains a mean-candidate floor.** A run now also
+> finalizes `failed` when its mean offered set falls under `LINK_RETRIEVAL_MIN_MEAN_CANDIDATES`
+> (20), and the error names which check fired. This is the follow-up NEU-2742 left: the
+> zero-candidate ceiling stays, for an index that broke outright, and the floor catches what
+> the ceiling can no longer see, a mis-set T. T=0.6 leaves 97.7% of stories with *some*
+> candidate but cuts the mean from 61.8 to 6.7 (uncapped, NEU-2742's current-traffic grid).
+>
+> Calibrated against recorded runs, not the grid alone: all 110 runs with 50+ stories from
+> 2026-08-17 to 2026-12-04 recorded a mean of 36.3–42.4 in `ingest.run_retrieval_health`. 20
+> is about half the lowest of them and three times T=0.6's mean. It shares the tier's
+> minimum-denominator rule, and 0 disarms it from env as 1.0 does the ceiling.
+>
+> Its decay runs the opposite way from the ceiling's: a mis-set T's mean *rises* as the catalog
+> grows, so each T/K pass re-measures the margin above it. The healthy side is held up by K,
+> since a capped mean cannot exceed K, so lowering K below about 25 trips the floor; the two
+> move together. Lowering the ceiling to ~2% was rejected: it sits 0.3pp under the rate it
+> must catch, and one zero-candidate story in a 50-story run is already 2%.
 
 ## Considered alternatives
 

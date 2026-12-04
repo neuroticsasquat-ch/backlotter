@@ -226,11 +226,14 @@ _Avoid_: retrieval metrics (that's the offline F1 gate), recall (health says not
 whether the right film was found).
 
 **Hard breach**:
-A run whose zero-candidate rate exceeds the ceiling, finalizing it `failed` so the daily
-chain aborts and the deadman is pinged — **retrieval health**'s hard tier, and the thing that
-was built instead of the briefed cache-ratio alert (ADR-0010). Read on every `link` run —
-retrieval is the only link path since NEU-1004 — and only above a minimum story count, because
-a rate over a handful of stories cannot tell a collapse from a quiet news day. It
+A run whose zero-candidate rate exceeds the ceiling, or whose mean offered candidate set falls
+under the floor, finalizing it `failed` so the daily chain aborts and the deadman is pinged —
+**retrieval health**'s hard tier, and the thing that was built instead of the briefed
+cache-ratio alert (ADR-0010). The ceiling catches an index that broke outright; the floor
+catches a mis-set **T**, which still finds something for nearly every story (NEU-2780). Read
+on every `link` run — retrieval is the only link path since NEU-1004 — and only above a
+minimum story count, because a rate over a handful of stories cannot tell a collapse from a
+quiet news day. It
 watches a *rate*, which is exactly what a **total stage failure** refuses to do — two guards,
 kept apart on purpose. Its counterpart is the **soft breach**, which watches a different rate
 and does not fail anything.

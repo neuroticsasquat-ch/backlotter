@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 SessionFactory = Callable[[], AsyncSession]
 
 # The hard-breach constants (NEU-1002, design spec §5.3). `config.Settings` carries the same
-# two values so they can be moved without a deploy; a test pins the pair together, exactly as
+# values so they can be moved without a deploy; a test pins the pair together, exactly as
 # it does for T and K — `config` cannot import this package, `retrieval/index.py` reading
 # settings would make it a cycle.
 #
@@ -68,8 +68,34 @@ SessionFactory = Callable[[], AsyncSession]
 # nothing subtler. Tuning it down to catch T=0.6 means a ceiling near 2%, 0.3pp under the
 # rate it must catch, and a hard breach fails the daily chain: one zero-candidate story in a
 # 50-story run is already 2%. A mis-set T shows far more clearly as a collapsed mean offered
-# set (61.8 → 6.7), which is a different guard, not a different constant. Left as a follow-up.
+# set (61.8 → 6.7), which is a different guard, not a different constant. That guard is
+# `MIN_MEAN_CANDIDATES`, below (NEU-2780); this ceiling stays for an index that broke outright.
 MAX_ZERO_CANDIDATE_RATE = 0.10
+
+# The hard tier's second check (NEU-2780, ADR-0010): a run whose **mean offered set** falls
+# under this floor fails, as a zero-candidate breach does. Mirrored in `config.Settings` and
+# pinned by the same test as the constants above.
+#
+# **This is what catches a mis-set T now.** A T one step too high leaves almost every story
+# with *some* candidate, so the zero-candidate rate barely moves (2.3% at T=0.6), but it cuts
+# the set each story is offered ninefold: 61.8 → 6.7 uncapped on NEU-2742's 21-day current-
+# traffic grid, and T=1.0 gives 4.4. The capped mean at K=47 can only be lower still.
+#
+# **Calibrated at 20, about half the lowest healthy run and three times a mis-set T.** All 110
+# runs with 50+ stories from 2026-08-17 to 2026-12-04 recorded a mean of 36.3 to 42.4 in
+# `ingest.run_retrieval_health`, and the 22 since 2026-11-13 never went under 39.3. 20 clears
+# the lowest of them by 16 candidates and T=0.6's 6.7 by 13.
+#
+# **It decays the other way from the ceiling, and slowly.** A mis-set T's mean *rises* as the
+# catalog grows, so the margin above it shrinks with each tranche: re-measure it at every T/K
+# pass alongside the ceiling. The healthy side is held up by K, not by the catalog — a capped
+# mean cannot exceed K — so **lowering K below about 25 trips this floor** (K=20 replays to a
+# 19.7 mean): move the floor with it. Before the cast tranche the healthy mean was 9–10
+# (2026-08-03 to 08-10), which is the catalog this floor would not have fitted.
+#
+# The lowest *acceptable* mean, not the first breaching one: a mean exactly at the floor
+# passes, so 0.0 disarms the check from env, as 1.0 does the ceiling.
+MIN_MEAN_CANDIDATES = 20.0
 
 # The soft tier's constant (NEU-1088 §3.6, ADR-0010). Mirrored in `config.Settings` and pinned
 # by the same test as the pair above.
@@ -184,9 +210,15 @@ def hard_breach_error(
     tally: RetrievalTally,
     *,
     max_zero_candidate_rate: float = MAX_ZERO_CANDIDATE_RATE,
+    min_mean_candidates: float = MIN_MEAN_CANDIDATES,
     min_stories: int = MIN_STORIES_FOR_BREACH,
 ) -> str | None:
     """Describe the run's retrieval-health breach, or None when there is none.
+
+    Two checks, either of which breaches, and the message names each that fired: the
+    zero-candidate ceiling, for an index that broke outright, and the mean offered-set floor,
+    for a retrieval that still finds *something* for nearly every story but far too little —
+    a mis-set T (NEU-2780). A broken index trips both.
 
     Pure, and shaped like `total_failure_error` on purpose — both return a message a pipeline
     joins into the run's `error` — but deliberately *not* folded into it. `StageCounts` asks
@@ -198,17 +230,27 @@ def hard_breach_error(
     Two ways not to fire, both load-bearing. Below `min_stories` the rate is noise and is
     never read — the minimum-denominator rule. And `max_zero_candidate_rate` is the highest
     *acceptable* rate rather than the first breaching one, so 1.0 disarms the guard outright,
-    which is what makes it retunable from env in an incident rather than by a deploy."""
+    which is what makes it retunable from env in an incident rather than by a deploy. The
+    floor mirrors it: `min_mean_candidates` is the lowest acceptable mean, so 0.0 disarms
+    that check."""
     rate = tally.zero_candidate_rate
-    if rate is None or tally.stories_retrieved < min_stories:
+    mean = tally.mean_candidates
+    if rate is None or mean is None or tally.stories_retrieved < min_stories:
         return None
-    if rate <= max_zero_candidate_rate:
+    clauses = []
+    if rate > max_zero_candidate_rate:
+        clauses.append(
+            f"{tally.zero_candidate_stories} of {tally.stories_retrieved} stories had no "
+            f"candidates ({rate:.1%}, over the {max_zero_candidate_rate:.1%} ceiling)"
+        )
+    if mean < min_mean_candidates:
+        clauses.append(
+            f"the mean offered set was {mean:.1f} candidates over "
+            f"{tally.stories_retrieved} stories (under the {min_mean_candidates:.1f} floor)"
+        )
+    if not clauses:
         return None
-    return (
-        f"retrieval health breach: {tally.zero_candidate_stories} of "
-        f"{tally.stories_retrieved} stories had no candidates "
-        f"({rate:.1%}, over the {max_zero_candidate_rate:.1%} ceiling)"
-    )
+    return "retrieval health breach: " + "; ".join(clauses)
 
 
 def soft_breach_note(

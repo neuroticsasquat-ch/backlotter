@@ -447,6 +447,14 @@ class Settings(BaseSettings):
     link_retrieval_max_zero_candidate_rate: float = Field(
         default=0.10, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_MAX_ZERO_CANDIDATE_RATE"
     )
+    # The hard tier's second check (NEU-2780): a run whose mean offered set falls under this
+    # floor finalizes `failed` too. It is what catches a mis-set T now — T=0.6 cuts the mean
+    # from ~41 to under 7 while its zero-candidate rate stays near 2%. 20 is about half the
+    # lowest healthy run on record (36.3); 0.0 disarms it. A capped mean cannot exceed K, so
+    # lowering K below about 25 trips it: move the floor with K (see `link.retrieval.health`).
+    link_retrieval_min_mean_candidates: float = Field(
+        default=20.0, ge=0.0, alias="LINK_RETRIEVAL_MIN_MEAN_CANDIDATES"
+    )
     link_retrieval_health_min_stories: int = Field(
         default=50, ge=0, alias="LINK_RETRIEVAL_HEALTH_MIN_STORIES"
     )
