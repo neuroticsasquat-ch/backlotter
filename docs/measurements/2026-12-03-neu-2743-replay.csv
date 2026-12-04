@@ -1,0 +1,286 @@
+set_name,film,run_day,event,later_signing,expected,rep,old,old_cast,old_in_new_casting,new,new_cast,new_in_new_casting
+continuation,Avengers: Secret Wars,2026-09-03,0acb027a,no,attach #5,1,attach #5,,no,attach #5,,no
+continuation,Avengers: Secret Wars,2026-09-10,0acb027a,no,attach #5,1,attach #5,,no,attach #5,,no
+continuation,Avengers: Secret Wars,2026-09-14,0acb027a,no,attach #5,1,attach #5,,no,new other,,no
+continuation,Bad Fairies,2026-10-17,abf76fe7,no,attach #2,1,attach #1,,no,attach #2,,no
+continuation,Better Than the Movies,2026-09-30,e3e737e4,no,attach #1,1,new other,,no,new other,,no
+continuation,Boutique,2026-11-12,ff7ea742,no,attach #1,1,attach #1,,no,attach #1,,no
+continuation,Darlington,2026-11-13,005128c4,no,attach #1,1,attach #1,,no,new off_topic,,no
+continuation,Days of Thunder 2,2026-08-31,a76e92f1,no,attach #1,1,divided,,no,divided,,no
+continuation,Days of Thunder 2,2026-09-01,a76e92f1,no,attach #1,1,attach #1,,no,attach #1,,no
+continuation,Gods Don't Give Gifts,2026-11-06,ff6dfd57,no,attach #4,1,attach #4,,no,attach #4,,no
+continuation,Hyde,2026-11-07,555aa8b0,no,attach #1,1,attach #1,Bruce Greenwood; David Harewood,no,attach #1,,no
+continuation,Hyena,2026-11-07,a8ed71df,no,attach #1,1,attach #1,,no,attach #1,,no
+continuation,Otherwise Engaged,2026-11-06,481cb12e,no,attach #1,1,attach #1,,no,attach #1,,no
+continuation,Otherwise Engaged,2026-11-12,481cb12e,no,attach #1,1,attach #1,,no,attach #1,,no
+continuation,Pawn Shop,2026-10-13,cf61b08e,no,attach #2,1,new other,,no,attach #2,,no
+continuation,Scream 8,2026-11-04,1a5cfaff,no,attach #1,1,attach #1,,no,attach #1,,no
+continuation,Sicario 3,2026-10-10,e2423e59,no,attach #1,1,new other,,no,attach #1,,no
+continuation,Sicario 3,2026-10-22,e2423e59,no,attach #1,1,new off_topic,,no,new off_topic,,no
+continuation,Tangled,2026-08-17,09e4ccbb,no,attach #2,1,new casting,King Frederic; Queen Arianna,yes,attach #2,,no
+continuation,The Journeyman,2026-11-11,94560cca,no,attach #1,1,attach #1,,no,attach #1,Patrick Schwarzenegger,no
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-11,67d36a16,no,attach #6,1,attach #6,,no,divided,,no
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-12,67d36a16,no,attach #6,1,attach #6,,no,attach #6,,no
+continuation,The Princess Diaries 3,2026-08-20,26672959,no,attach #1,1,attach #1,,no,attach #1,,no
+continuation,X-Men,2026-10-04,7c82c1df,no,attach #3,1,attach #3,,no,attach #3,,no
+new-event,Copperhead,2026-09-09,117355ca,yes,new,1,new casting,Leila George,yes,attach #1,,no
+new-event,Egg Baby,2026-09-23,9d9a9490,yes,new,1,attach #1,,no,attach #1,,no
+new-event,Ghost Rider,2026-10-28,6124a2db,yes,new,1,attach #1,,no,attach #1,,no
+new-event,Heat 2,2026-08-28,01623c19,yes,new,1,new casting,Odessa Young; María Cid,yes,new casting,Odessa Young,yes
+new-event,Heat 2,2026-09-09,6f16ec90,yes,new,1,attach #2,,no,new casting,Stephen Graham,yes
+new-event,Heat 2,2026-09-25,9641d801,yes,new,1,new casting,Ebon Moss-Bachrach,yes,new casting,Ebon Moss-Bachrach,yes
+new-event,Man of Tomorrow,2026-08-24,ebb9f6b2,no,new,1,new casting,Nathan Fillion,yes,attach #1,,no
+new-event,Miami Vice '85,2026-09-18,78c2bb8d,yes,new,1,attach #1,,no,new casting,John Leguizamo,yes
+new-event,Miami Vice '85,2026-10-02,aec3d6b5,yes,new,1,new casting,Walton Goggins,yes,new casting,Walton Goggins,yes
+new-event,Miami Vice '85,2026-10-07,1a5cb5de,yes,new,1,attach #1,,no,new casting,André Holland,yes
+new-event,Miami Vice '85,2026-10-08,84948384,yes,new,1,attach #1,,no,new casting,Michael Irby,yes
+new-event,Miami Vice '85,2026-10-14,64136fa5,yes,new,1,new casting,Haley Lu Richardson,yes,new casting,Haley Lu Richardson,yes
+new-event,Naughty,2026-10-30,4f6bc252,yes,new,1,attach #1,,no,new casting,Kate O'Flynn; Jamie Demetriou; Dexter Sol Ansell,yes
+new-event,Old Friends New Friends,2026-09-11,2a3ae415,yes,new,1,attach #1,,no,attach #1,,no
+new-event,Snoop,2026-08-26,490d3c38,yes,new,1,attach #1,,no,attach #1,,no
+new-event,Snoop,2026-08-26,ac02be92,yes,new,1,divided,,yes,attach #1,,no
+new-event,Snoop,2026-08-27,2d9a4818,yes,new,1,new casting,Algee Smith,yes,new casting,Algee Smith,yes
+new-event,Snoop,2026-08-27,46ff2685,yes,new,1,new casting,Tre Hale,yes,new casting,Tre Hale,yes
+new-event,Snoop,2026-08-27,c71d959b,yes,new,1,new casting,Laya DeLeon Hayes; Olly Sholotan; Corey Champagne; Jonica Booth,yes,new casting,Laya DeLeon Hayes; Olly Sholotan; Corey Champagne; Jonica Booth,yes
+new-event,Snoop,2026-09-09,9a804186,yes,new,1,new casting,SwayvoTwain; Bentley Green; G Perico,yes,new casting,SwayvoTwain; Bentley Green; G Perico,yes
+new-event,Snoop,2026-11-05,d3750ed6,yes,new,1,new casting,Cynthia Erivo,yes,new casting,Cynthia Erivo,yes
+new-event,Snoop,2026-11-06,6ab95f12,yes,new,1,attach #1,,no,new casting,Hercy Miller; Zachariah Rogers; Tyquan Givens,yes
+new-event,Snoop,2026-11-10,5a3a1815,yes,new,1,new casting,Aaron Paul; Giovanni Ribisi,yes,new casting,Aaron Paul; Giovanni Ribisi,yes
+new-event,The Comebacker,2026-09-01,c973f7cc,yes,new,1,attach #1,,no,new casting,Amy Madigan,yes
+new-event,The Comebacker,2026-10-09,97cd2247,yes,new,1,attach #1,,no,attach #1,,no
+new-event,The Comebacker,2026-10-20,7d24dcfb,yes,new,1,attach #5,,no,new casting,Rauw Alejandro; Indiana Affleck; Lily Santiago,yes
+new-event,The Housemaid's Secret,2026-09-01,58f31017,yes,new,1,new casting,Stephen Kalyn,yes,new casting,Stephen Kalyn,yes
+new-event,Throttled,2026-10-27,67b2b2ec,yes,new,1,attach #1,,no,new casting,Mia McKenna-Bruce,yes
+new-event,X-Men,2026-10-01,7c82c1df,no,new,1,attach #1,,no,new other,,no
+new-event,X-Men,2026-11-03,2080f2e3,yes,new,1,new casting,Ben Wang,yes,new casting,Ben Wang,yes
+new-event,X-Men,2026-11-07,ff4cdcfd,no,new,1,new casting,Adam Driver,yes,new casting,Adam Driver,yes
+new-event,Your Heart Is a Hummingbird,2026-11-11,3a34e672,yes,new,1,attach #1,Lisa Edelstein; Kevin Pollak; Arye Gross; Sylvia Kuhar; Mila Brener; Joe Swanberg,no,attach #1,,no
+over-merge,Bad Influence,2026-10-30,f4992425,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,C.L.A.Y.,2026-11-04,f11087de,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Compassionate Release,2026-11-10,d75ca3d3,yes,new casting,1,attach #1,Miles Caton,no,new casting,Miles Caton,yes
+over-merge,Copperhead,2026-09-15,e42f8f3c,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Deadlocked,2026-09-01,8abb2c99,yes,new casting,1,attach #1,,no,new casting,KiKi Layne; Luke Hemsworth,yes
+over-merge,Deadlocked,2026-09-26,8abb2c99,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Egg Baby,2026-10-22,9d9a9490,yes,new casting,1,attach #1,,no,new casting,Holly Barrett; Arica Himmel; Loki Olin; Isaac Arellanes; Conor Sherry; Lilia Ireland,yes
+over-merge,Iron Jane,2026-10-23,e8d5a0a9,yes,new casting,1,attach #1,Rafael Casal; Alexandra Metz; Jesse Garcia; Nicholas Gonzalez; Lenda Murray,no,divided,,no
+over-merge,Lincoln in the Bardo,2026-09-04,dbcbe0ee,yes,new casting,1,attach #1,,no,attach #1,Meryl Streep; Colman Domingo; Bill Hader; Tom Waits,no
+over-merge,Lizard Music,2026-10-16,8a2865a9,yes,new casting,1,attach #2,,no,new casting,Colman Domingo; Jeff Goldblum; Rachel McAdams; David Krumholtz,yes
+over-merge,Lizard Music,2026-10-31,8a2865a9,yes,new casting,1,attach #2,,no,attach #2,,no
+over-merge,Love Love,2026-08-27,4e202bfb,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,My Jesus,2026-11-10,fefc8a01,yes,new casting,1,attach #1,,no,new casting,Abby Glover; Sophia Bunnell; Chloé Flowers; Pilot Bunch; Cheyenne Jackson; Carly Pearce,yes
+over-merge,Narcs,2026-09-26,b5dd66c2,yes,new casting,1,attach #1,,no,new casting,Ella Bright,yes
+over-merge,Narcs,2026-10-14,b5dd66c2,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Naughty,2026-10-08,5eacfbf7,yes,new casting,1,attach #1,,no,new casting,Regina Hall,yes
+over-merge,Naughty,2026-10-09,5eacfbf7,yes,new casting,1,attach #1,,no,new casting,Ike Barinholtz,yes
+over-merge,Naughty,2026-10-22,5eacfbf7,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Naughty,2026-10-23,5eacfbf7,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Old Friends New Friends,2026-09-12,2a3ae415,yes,new casting,1,attach #2,,no,new casting,François Arnaud,yes
+over-merge,Old Friends New Friends,2026-10-02,860f4bc5,yes,new casting,1,attach #1,,no,new casting,Ella Hunt; Moses Ingram,yes
+over-merge,One Night Out,2026-10-17,f0003eb8,yes,new casting,1,attach #1,,no,new casting,Rory Culkin; Oona Roche; Hattie Hoskins; Mark Lane III,yes
+over-merge,Playmates,2026-10-07,4f744742,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Playmates,2026-10-09,4f744742,no,attach #1,1,attach #1,,no,attach #1,,no
+over-merge,PREPPY,2026-10-16,6cb882cd,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,PREPPY,2026-10-24,6cb882cd,yes,new casting,1,attach #1,,no,new casting,Megan Lawless; Lili Taylor; Gideon Adlon; Jaeden Martell; James Wilkie Broderick; Jaya Harper; Jahi Winston,yes
+over-merge,Pumping Black,2026-10-15,d9b7f640,yes,new casting,1,attach #1,,no,divided,,yes
+over-merge,Scapegoat,2026-09-26,5cee1152,yes,new casting,1,attach #1,,no,new casting,Ella Purnell; Caleb Landry Jones; Samba Schutte,yes
+over-merge,Seasons,2026-08-21,59c2d942,yes,new casting,1,attach #1,,no,new casting,Ron Perlman,yes
+over-merge,Seasons,2026-08-28,59c2d942,yes,new casting,1,attach #1,,no,attach #1,Elizabeth McGovern,no
+over-merge,Seasons,2026-09-02,59c2d942,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Supermax,2026-09-02,16dee24f,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Survive: The Game,2026-11-05,50c0582d,yes,new casting,1,attach #1,Isabella Pappas; Heidi Berger; Nico Greetham,no,attach #1,,no
+over-merge,The Decline of F*cking Western Civilization,2026-10-17,425372ff,yes,new casting,1,attach #1,,no,attach #1,,no
+over-merge,Throttled,2026-10-08,43e43fc3,yes,new casting,1,attach #1,,no,new casting,Julio Peña,yes
+over-merge,Throttled,2026-10-30,43e43fc3,yes,new casting,1,attach #1,,no,new casting,Rome Flynn,yes
+over-merge,Untitled Fred Astaire Biopic,2026-10-02,7b02e249,yes,new casting,1,attach #1,,no,new casting,Talia Ryder,yes
+over-merge,Upgraded 2,2026-10-29,41df62e1,no,attach #1,1,new production_start,,no,new production_start,,no
+over-merge,Upgraded 2,2026-11-12,41df62e1,yes,new casting,1,attach #1,,no,attach #1,,no
+continuation,Avengers: Secret Wars,2026-09-03,0acb027a,no,attach #5,2,attach #5,,no,attach #5,,no
+continuation,Avengers: Secret Wars,2026-09-10,0acb027a,no,attach #5,2,attach #5,,no,attach #5,,no
+continuation,Avengers: Secret Wars,2026-09-14,0acb027a,no,attach #5,2,attach #5,,no,new other,,no
+continuation,Bad Fairies,2026-10-17,abf76fe7,no,attach #2,2,attach #2,Kylie Minogue; Jonathan Groff; Catherine Tate,no,attach #2,,no
+continuation,Better Than the Movies,2026-09-30,e3e737e4,no,attach #1,2,new off_topic,,no,new other,,no
+continuation,Boutique,2026-11-12,ff7ea742,no,attach #1,2,attach #1,Paul Giamatti; Simon Pegg,no,attach #1,,no
+continuation,Darlington,2026-11-13,005128c4,no,attach #1,2,attach #1,,no,attach #1,,no
+continuation,Days of Thunder 2,2026-08-31,a76e92f1,no,attach #1,2,attach #1,,no,divided,,no
+continuation,Days of Thunder 2,2026-09-01,a76e92f1,no,attach #1,2,attach #1,,no,attach #1,,no
+continuation,Gods Don't Give Gifts,2026-11-06,ff6dfd57,no,attach #4,2,attach #4,,no,attach #4,,no
+continuation,Hyde,2026-11-07,555aa8b0,no,attach #1,2,attach #1,,no,attach #1,,no
+continuation,Hyena,2026-11-07,a8ed71df,no,attach #1,2,attach #1,,no,attach #1,,no
+continuation,Otherwise Engaged,2026-11-06,481cb12e,no,attach #1,2,missing,,no,new off_topic,,no
+continuation,Otherwise Engaged,2026-11-12,481cb12e,no,attach #1,2,missing,,no,attach #1,,no
+continuation,Pawn Shop,2026-10-13,cf61b08e,no,attach #2,2,attach #1,,no,attach #2,,no
+continuation,Scream 8,2026-11-04,1a5cfaff,no,attach #1,2,attach #1,,no,attach #1,,no
+continuation,Sicario 3,2026-10-10,e2423e59,no,attach #1,2,attach #1,,no,new other,,no
+continuation,Sicario 3,2026-10-22,e2423e59,no,attach #1,2,new off_topic,,no,attach #1,,no
+continuation,Tangled,2026-08-17,09e4ccbb,no,attach #2,2,missing,,no,attach #2,,no
+continuation,The Journeyman,2026-11-11,94560cca,no,attach #1,2,attach #1,,no,new off_topic,,no
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-11,67d36a16,no,attach #6,2,missing,,no,attach #6,,no
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-12,67d36a16,no,attach #6,2,missing,,no,attach #7,,no
+continuation,The Princess Diaries 3,2026-08-20,26672959,no,attach #1,2,missing,,no,attach #1,,no
+continuation,X-Men,2026-10-04,7c82c1df,no,attach #3,2,missing,,no,attach #3,,no
+new-event,Copperhead,2026-09-09,117355ca,yes,new,2,new casting,Leila George,yes,attach #3,,no
+new-event,Egg Baby,2026-09-23,9d9a9490,yes,new,2,attach #1,,no,attach #1,,no
+new-event,Ghost Rider,2026-10-28,6124a2db,yes,new,2,attach #1,,no,attach #1,,no
+new-event,Heat 2,2026-08-28,01623c19,yes,new,2,new casting,Odessa Young,yes,new casting,Odessa Young; María Cid,yes
+new-event,Heat 2,2026-09-09,6f16ec90,yes,new,2,attach #1,,no,new casting,Stephen Graham,yes
+new-event,Heat 2,2026-09-25,9641d801,yes,new,2,new casting,Ebon Moss-Bachrach,yes,attach #1,,no
+new-event,Man of Tomorrow,2026-08-24,ebb9f6b2,no,new,2,new other,,no,new casting,Nathan Fillion,yes
+new-event,Miami Vice '85,2026-09-18,78c2bb8d,yes,new,2,attach #1,,no,new casting,John Leguizamo,yes
+new-event,Miami Vice '85,2026-10-02,aec3d6b5,yes,new,2,attach #1,,no,attach #1,,no
+new-event,Miami Vice '85,2026-10-07,1a5cb5de,yes,new,2,attach #1,,no,new casting,André Holland,yes
+new-event,Miami Vice '85,2026-10-08,84948384,yes,new,2,attach #1,,no,new casting,Michael Irby,yes
+new-event,Miami Vice '85,2026-10-14,64136fa5,yes,new,2,missing,,no,new casting,Haley Lu Richardson,yes
+new-event,Naughty,2026-10-30,4f6bc252,yes,new,2,attach #1,,no,new casting,Kate O'Flynn; Jamie Demetriou; Dexter Sol Ansell,yes
+new-event,Old Friends New Friends,2026-09-11,2a3ae415,yes,new,2,new casting,,yes,attach #1,,no
+new-event,Snoop,2026-08-26,490d3c38,yes,new,2,new casting,Lauren London,yes,new casting,Lauren London,yes
+new-event,Snoop,2026-08-26,ac02be92,yes,new,2,divided,,yes,new casting,Camron Jones; Lauren London,yes
+new-event,Snoop,2026-08-27,2d9a4818,yes,new,2,new casting,Algee Smith; Warren G,yes,new casting,Algee Smith,yes
+new-event,Snoop,2026-08-27,46ff2685,yes,new,2,new casting,Tre Hale,yes,new casting,Tre Hale,yes
+new-event,Snoop,2026-08-27,c71d959b,yes,new,2,new casting,Laya DeLeon Hayes; Olly Sholotan; Corey Champagne; Jonica Booth,yes,new casting,Laya DeLeon Hayes; Olly Sholotan; Corey Champagne; Jonica Booth,yes
+new-event,Snoop,2026-09-09,9a804186,yes,new,2,new casting,SwayvoTwain; Bentley Green; G Perico,yes,new casting,SwayvoTwain; Bentley Green; G Perico,yes
+new-event,Snoop,2026-11-05,d3750ed6,yes,new,2,new casting,Cynthia Erivo,yes,new casting,Cynthia Erivo,yes
+new-event,Snoop,2026-11-06,6ab95f12,yes,new,2,new casting,Hercy Miller; Zachariah Rogers; Tyquan Givens,yes,new casting,Hercy Miller; Zachariah Rogers; Tyquan Givens,yes
+new-event,Snoop,2026-11-10,5a3a1815,yes,new,2,new casting,Aaron Paul; Giovanni Ribisi,yes,new casting,Aaron Paul; Giovanni Ribisi,yes
+new-event,The Comebacker,2026-09-01,c973f7cc,yes,new,2,attach #1,,no,new casting,Amy Madigan,yes
+new-event,The Comebacker,2026-10-09,97cd2247,yes,new,2,attach #1,,no,new casting,Sterling K. Brown,yes
+new-event,The Comebacker,2026-10-20,7d24dcfb,yes,new,2,attach #1,,no,new casting,Rauw Alejandro; Indiana Affleck; Lily Santiago,yes
+new-event,The Housemaid's Secret,2026-09-01,58f31017,yes,new,2,attach #1,,no,attach #1,,no
+new-event,Throttled,2026-10-27,67b2b2ec,yes,new,2,attach #1,,no,attach #1,,no
+new-event,X-Men,2026-10-01,7c82c1df,no,new,2,attach #1,,no,new other,,no
+new-event,X-Men,2026-11-03,2080f2e3,yes,new,2,attach #3,,no,new casting,Ben Wang,yes
+new-event,X-Men,2026-11-07,ff4cdcfd,no,new,2,missing,,no,new casting,Adam Driver,yes
+new-event,Your Heart Is a Hummingbird,2026-11-11,3a34e672,yes,new,2,attach #1,,no,attach #1,,no
+over-merge,Bad Influence,2026-10-30,f4992425,yes,new casting,2,attach #1,John Cho; Ethan Suplee; Danny Jolles; Arnas Fedaravičius,no,attach #1,,no
+over-merge,C.L.A.Y.,2026-11-04,f11087de,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Compassionate Release,2026-11-10,d75ca3d3,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Copperhead,2026-09-15,e42f8f3c,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Deadlocked,2026-09-01,8abb2c99,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Deadlocked,2026-09-26,8abb2c99,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Egg Baby,2026-10-22,9d9a9490,yes,new casting,2,attach #1,,no,new casting,Holly Barrett; Arica Himmel; Loki Olin; Isaac Arellanes; Conor Sherry; Lilia Ireland,yes
+over-merge,Iron Jane,2026-10-23,e8d5a0a9,yes,new casting,2,attach #1,,no,divided,,yes
+over-merge,Lincoln in the Bardo,2026-09-04,dbcbe0ee,yes,new casting,2,attach #1,,no,new casting,Meryl Streep; Colman Domingo; Bill Hader; Tom Waits,yes
+over-merge,Lizard Music,2026-10-16,8a2865a9,yes,new casting,2,new casting,Colman Domingo; Jeff Goldblum; Rachel McAdams; David Krumholtz,yes,new casting,Colman Domingo; Jeff Goldblum; Rachel McAdams; David Krumholtz,yes
+over-merge,Lizard Music,2026-10-31,8a2865a9,yes,new casting,2,attach #2,,no,new casting,Raye,yes
+over-merge,Love Love,2026-08-27,4e202bfb,yes,new casting,2,attach #1,Desmond Chiam; Mary Beth Barone; Kam Patterson; Stephen Schneider; Lev Gorn,no,new casting,Desmond Chiam; Mary Beth Barone; Kam Patterson; Stephen Schneider; Lev Gorn,yes
+over-merge,My Jesus,2026-11-10,fefc8a01,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Narcs,2026-09-26,b5dd66c2,yes,new casting,2,attach #1,Mason Thames; Ella Bright,no,divided,,yes
+over-merge,Narcs,2026-10-14,b5dd66c2,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Naughty,2026-10-08,5eacfbf7,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Naughty,2026-10-09,5eacfbf7,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Naughty,2026-10-22,5eacfbf7,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Naughty,2026-10-23,5eacfbf7,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Old Friends New Friends,2026-09-12,2a3ae415,yes,new casting,2,missing,,no,attach #2,,no
+over-merge,Old Friends New Friends,2026-10-02,860f4bc5,yes,new casting,2,missing,,no,new casting,Ella Hunt; Moses Ingram,yes
+over-merge,One Night Out,2026-10-17,f0003eb8,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Playmates,2026-10-07,4f744742,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Playmates,2026-10-09,4f744742,no,attach #1,2,divided,,no,attach #1,,no
+over-merge,PREPPY,2026-10-16,6cb882cd,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,PREPPY,2026-10-24,6cb882cd,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Pumping Black,2026-10-15,d9b7f640,yes,new casting,2,divided,,no,divided,,no
+over-merge,Scapegoat,2026-09-26,5cee1152,yes,new casting,2,attach #1,,no,new casting,Ella Purnell; Caleb Landry Jones; Samba Schutte,yes
+over-merge,Seasons,2026-08-21,59c2d942,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Seasons,2026-08-28,59c2d942,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Seasons,2026-09-02,59c2d942,yes,new casting,2,missing,,no,attach #1,,no
+over-merge,Supermax,2026-09-02,16dee24f,yes,new casting,2,attach #1,,no,new casting,Melissa Leo,yes
+over-merge,Survive: The Game,2026-11-05,50c0582d,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,The Decline of F*cking Western Civilization,2026-10-17,425372ff,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Throttled,2026-10-08,43e43fc3,yes,new casting,2,attach #1,,no,attach #1,,no
+over-merge,Throttled,2026-10-30,43e43fc3,yes,new casting,2,attach #1,,no,new casting,Rome Flynn,yes
+over-merge,Untitled Fred Astaire Biopic,2026-10-02,7b02e249,yes,new casting,2,attach #1,,no,new casting,Talia Ryder,yes
+over-merge,Upgraded 2,2026-10-29,41df62e1,no,attach #1,2,attach #1,,no,new production_start,,no
+over-merge,Upgraded 2,2026-11-12,41df62e1,yes,new casting,2,attach #1,,no,attach #1,,no
+continuation,Avengers: Secret Wars,2026-09-03,0acb027a,no,attach #5,3,attach #5,,no,attach #5,,no
+continuation,Avengers: Secret Wars,2026-09-10,0acb027a,no,attach #5,3,attach #5,,no,attach #5,,no
+continuation,Avengers: Secret Wars,2026-09-14,0acb027a,no,attach #5,3,attach #4,,no,attach #5,,no
+continuation,Bad Fairies,2026-10-17,abf76fe7,no,attach #2,3,new off_topic,,no,attach #2,,no
+continuation,Better Than the Movies,2026-09-30,e3e737e4,no,attach #1,3,new off_topic,,no,attach #1,,no
+continuation,Boutique,2026-11-12,ff7ea742,no,attach #1,3,attach #1,,no,new off_topic,,no
+continuation,Darlington,2026-11-13,005128c4,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,Days of Thunder 2,2026-08-31,a76e92f1,no,attach #1,3,divided,,no,divided,,no
+continuation,Days of Thunder 2,2026-09-01,a76e92f1,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,Gods Don't Give Gifts,2026-11-06,ff6dfd57,no,attach #4,3,attach #4,,no,divided,,no
+continuation,Hyde,2026-11-07,555aa8b0,no,attach #1,3,attach #1,Bruce Greenwood; David Harewood,no,attach #1,,no
+continuation,Hyena,2026-11-07,a8ed71df,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,Otherwise Engaged,2026-11-06,481cb12e,no,attach #1,3,new other,,no,new other,,no
+continuation,Otherwise Engaged,2026-11-12,481cb12e,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,Pawn Shop,2026-10-13,cf61b08e,no,attach #2,3,attach #2,,no,attach #2,,no
+continuation,Scream 8,2026-11-04,1a5cfaff,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,Sicario 3,2026-10-10,e2423e59,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,Sicario 3,2026-10-22,e2423e59,no,attach #1,3,new off_topic,,no,new other,,no
+continuation,Tangled,2026-08-17,09e4ccbb,no,attach #2,3,attach #2,,no,attach #2,,no
+continuation,The Journeyman,2026-11-11,94560cca,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-11,67d36a16,no,attach #6,3,divided,,no,divided,,no
+continuation,The Lord of the Rings: The Hunt for Gollum,2026-11-12,67d36a16,no,attach #6,3,attach #6,,no,attach #6,,no
+continuation,The Princess Diaries 3,2026-08-20,26672959,no,attach #1,3,attach #1,,no,attach #1,,no
+continuation,X-Men,2026-10-04,7c82c1df,no,attach #3,3,new off_topic,,no,attach #3,,no
+new-event,Copperhead,2026-09-09,117355ca,yes,new,3,attach #1,Leila George,no,new casting,Leila George,yes
+new-event,Egg Baby,2026-09-23,9d9a9490,yes,new,3,attach #1,,no,attach #1,,no
+new-event,Ghost Rider,2026-10-28,6124a2db,yes,new,3,attach #1,,no,divided,,yes
+new-event,Heat 2,2026-08-28,01623c19,yes,new,3,attach #1,,no,new casting,Odessa Young; María Cid,yes
+new-event,Heat 2,2026-09-09,6f16ec90,yes,new,3,new casting,Stephen Graham,yes,new casting,Stephen Graham,yes
+new-event,Heat 2,2026-09-25,9641d801,yes,new,3,new casting,Ebon Moss-Bachrach,yes,attach #6,,no
+new-event,Man of Tomorrow,2026-08-24,ebb9f6b2,no,new,3,attach #3,,no,new casting,Nathan Fillion,yes
+new-event,Miami Vice '85,2026-09-18,78c2bb8d,yes,new,3,attach #1,,no,new casting,John Leguizamo,yes
+new-event,Miami Vice '85,2026-10-02,aec3d6b5,yes,new,3,attach #1,,no,new casting,Walton Goggins,yes
+new-event,Miami Vice '85,2026-10-07,1a5cb5de,yes,new,3,new casting,André Holland,yes,new casting,André Holland,yes
+new-event,Miami Vice '85,2026-10-08,84948384,yes,new,3,new casting,Michael Irby,yes,new casting,Michael Irby,yes
+new-event,Miami Vice '85,2026-10-14,64136fa5,yes,new,3,attach #1,,no,new casting,Haley Lu Richardson,yes
+new-event,Naughty,2026-10-30,4f6bc252,yes,new,3,attach #1,,no,new casting,Kate O'Flynn; Jamie Demetriou; Dexter Sol Ansell,yes
+new-event,Old Friends New Friends,2026-09-11,2a3ae415,yes,new,3,attach #1,,no,attach #1,,no
+new-event,Snoop,2026-08-26,490d3c38,yes,new,3,attach #1,,no,new casting,Lauren London,yes
+new-event,Snoop,2026-08-26,ac02be92,yes,new,3,divided,,yes,new casting,Camron Jones,yes
+new-event,Snoop,2026-08-27,2d9a4818,yes,new,3,new casting,Algee Smith,yes,new casting,Algee Smith,yes
+new-event,Snoop,2026-08-27,46ff2685,yes,new,3,attach #5,,no,new casting,Tre Hale,yes
+new-event,Snoop,2026-08-27,c71d959b,yes,new,3,new casting,Laya DeLeon Hayes; Olly Sholotan; Corey Champagne; Jonica Booth,yes,new casting,Laya DeLeon Hayes; Olly Sholotan; Corey Champagne; Jonica Booth,yes
+new-event,Snoop,2026-09-09,9a804186,yes,new,3,new casting,SwayvoTwain; Bentley Green; G Perico,yes,new casting,SwayvoTwain; Bentley Green; G Perico,yes
+new-event,Snoop,2026-11-05,d3750ed6,yes,new,3,new casting,Cynthia Erivo,yes,new casting,Cynthia Erivo,yes
+new-event,Snoop,2026-11-06,6ab95f12,yes,new,3,new casting,Hercy Miller; Zachariah Rogers; Tyquan Givens,yes,new casting,Hercy Miller; Zachariah Rogers; Tyquan Givens,yes
+new-event,Snoop,2026-11-10,5a3a1815,yes,new,3,attach #1,,no,new casting,Aaron Paul; Giovanni Ribisi,yes
+new-event,The Comebacker,2026-09-01,c973f7cc,yes,new,3,attach #1,,no,attach #1,,no
+new-event,The Comebacker,2026-10-09,97cd2247,yes,new,3,divided,,no,new casting,Sterling K. Brown,yes
+new-event,The Comebacker,2026-10-20,7d24dcfb,yes,new,3,attach #1,,no,new casting,Rauw Alejandro; Indiana Affleck; Lily Santiago,yes
+new-event,The Housemaid's Secret,2026-09-01,58f31017,yes,new,3,attach #1,,no,attach #1,,no
+new-event,Throttled,2026-10-27,67b2b2ec,yes,new,3,attach #1,,no,attach #1,Mia McKenna-Bruce,no
+new-event,X-Men,2026-10-01,7c82c1df,no,new,3,attach #1,,no,new other,,no
+new-event,X-Men,2026-11-03,2080f2e3,yes,new,3,new casting,Ben Wang,yes,new casting,Ben Wang,yes
+new-event,X-Men,2026-11-07,ff4cdcfd,no,new,3,new casting,Adam Driver,yes,new casting,Adam Driver,yes
+new-event,Your Heart Is a Hummingbird,2026-11-11,3a34e672,yes,new,3,attach #1,,no,attach #1,,no
+over-merge,Bad Influence,2026-10-30,f4992425,yes,new casting,3,attach #1,,no,divided,,no
+over-merge,C.L.A.Y.,2026-11-04,f11087de,yes,new casting,3,divided,,no,attach #1,,no
+over-merge,Compassionate Release,2026-11-10,d75ca3d3,yes,new casting,3,missing,,no,attach #1,,no
+over-merge,Copperhead,2026-09-15,e42f8f3c,yes,new casting,3,attach #1,,no,attach #1,Shea Whigham; Jamie Chung; Bobby Soto; Alejandro Speitzer; Michael Raymond-James; Thad Luckinbill,no
+over-merge,Deadlocked,2026-09-01,8abb2c99,yes,new casting,3,missing,,no,attach #1,,no
+over-merge,Deadlocked,2026-09-26,8abb2c99,yes,new casting,3,attach #1,,no,new casting,Marko Zaror; Tyrik Johnson,yes
+over-merge,Egg Baby,2026-10-22,9d9a9490,yes,new casting,3,attach #1,,no,new casting,Holly Barrett; Arica Himmel; Loki Olin; Isaac Arellanes; Conor Sherry; Lilia Ireland,yes
+over-merge,Iron Jane,2026-10-23,e8d5a0a9,yes,new casting,3,missing,,no,divided,,yes
+over-merge,Lincoln in the Bardo,2026-09-04,dbcbe0ee,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,Lizard Music,2026-10-16,8a2865a9,yes,new casting,3,attach #2,,no,new casting,Colman Domingo; Jeff Goldblum; Rachel McAdams; David Krumholtz,yes
+over-merge,Lizard Music,2026-10-31,8a2865a9,yes,new casting,3,attach #2,,no,divided,,yes
+over-merge,Love Love,2026-08-27,4e202bfb,yes,new casting,3,attach #1,Desmond Chiam; Mary Beth Barone; Kam Patterson; Stephen Schneider; Lev Gorn,no,new casting,Desmond Chiam; Mary Beth Barone; Kam Patterson; Stephen Schneider; Lev Gorn,yes
+over-merge,My Jesus,2026-11-10,fefc8a01,yes,new casting,3,attach #1,,no,new casting,Cheyenne Jackson; Carly Pearce; Abby Glover; Sophia Bunnell; Chloé Flowers; Pilot Bunch,yes
+over-merge,Narcs,2026-09-26,b5dd66c2,yes,new casting,3,attach #1,,no,new casting,Ella Bright,yes
+over-merge,Narcs,2026-10-14,b5dd66c2,yes,new casting,3,attach #1,,no,attach #1,Callan Farris; Lexi Minetree; Josh Macqueen,no
+over-merge,Naughty,2026-10-08,5eacfbf7,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,Naughty,2026-10-09,5eacfbf7,yes,new casting,3,attach #1,,no,new casting,Ike Barinholtz,yes
+over-merge,Naughty,2026-10-22,5eacfbf7,yes,new casting,3,missing,,no,attach #1,,no
+over-merge,Naughty,2026-10-23,5eacfbf7,yes,new casting,3,attach #1,,no,new casting,Kate Berlant; John Early,yes
+over-merge,Old Friends New Friends,2026-09-12,2a3ae415,yes,new casting,3,attach #2,,no,new casting,François Arnaud,yes
+over-merge,Old Friends New Friends,2026-10-02,860f4bc5,yes,new casting,3,attach #1,,no,new casting,Ella Hunt; Moses Ingram,yes
+over-merge,One Night Out,2026-10-17,f0003eb8,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,Playmates,2026-10-07,4f744742,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,Playmates,2026-10-09,4f744742,no,attach #1,3,attach #1,,no,attach #1,,no
+over-merge,PREPPY,2026-10-16,6cb882cd,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,PREPPY,2026-10-24,6cb882cd,yes,new casting,3,missing,,no,attach #1,,no
+over-merge,Pumping Black,2026-10-15,d9b7f640,yes,new casting,3,attach #1,,no,divided,,yes
+over-merge,Scapegoat,2026-09-26,5cee1152,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,Seasons,2026-08-21,59c2d942,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,Seasons,2026-08-28,59c2d942,yes,new casting,3,attach #1,,no,attach #1,Elizabeth McGovern,no
+over-merge,Seasons,2026-09-02,59c2d942,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,Supermax,2026-09-02,16dee24f,yes,new casting,3,attach #1,Nicholas Alexander Chavez; Melissa Leo,no,new casting,Melissa Leo,yes
+over-merge,Survive: The Game,2026-11-05,50c0582d,yes,new casting,3,attach #1,,no,attach #1,,no
+over-merge,The Decline of F*cking Western Civilization,2026-10-17,425372ff,yes,new casting,3,attach #1,,no,new casting,Kal Penn; Michael Chiklis; David Koechner; Nat Faxon; Wendi McLendon-Covey; Steve Guttenberg,yes
+over-merge,Throttled,2026-10-08,43e43fc3,yes,new casting,3,attach #1,,no,new casting,Julio Peña,yes
+over-merge,Throttled,2026-10-30,43e43fc3,yes,new casting,3,new casting,Rome Flynn,yes,new casting,Rome Flynn,yes
+over-merge,Untitled Fred Astaire Biopic,2026-10-02,7b02e249,yes,new casting,3,attach #1,,no,new casting,Talia Ryder,yes
+over-merge,Upgraded 2,2026-10-29,41df62e1,no,attach #1,3,attach #1,,no,attach #1,,no
+over-merge,Upgraded 2,2026-11-12,41df62e1,yes,new casting,3,attach #1,,no,new casting,Marisa Tomei,yes
