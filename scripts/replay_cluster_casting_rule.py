@@ -1,12 +1,22 @@
-"""Replay NEU-2741's cluster decisions under the current and a candidate casting rule (NEU-2743).
+"""Replay NEU-2741's cluster decisions under the current prompt and a candidate one (NEU-2743).
 
 NEU-2741 rebuilt, from the tables `build_cluster_request` reads, what the cluster stage was shown
 on 95 decisions (92 distinct calls) and read each by hand into
 `docs/measurements/2026-12-03-neu-2741-decisions.csv`. Section E of its query file prints each
 one as the JSON payload the model was sent. This script sends every payload twice: as `old`, with
-`_INSTRUCTIONS` as production runs it (the casting rule NEU-483 wrote), and as `new`, with that
-paragraph swapped for `_CANDIDATE_CASTING_RULE` below. It scores where the decision's stories land
-against what that CSV says is right:
+`_INSTRUCTIONS` as production runs it, and as `new`, with one of two candidates (`--candidate`):
+
+- `casting-rule` (NEU-2743, the default): the casting paragraph NEU-483 wrote, swapped for
+  `_CANDIDATE_CASTING_RULE` below.
+- `joining` (NEU-2778): the mentions contract gains a `joining` field, `_JOINING_FIELD` below,
+  that says which performers a casting story reports as newly joining. It changes extraction
+  only, so grouping is scored as before, and
+  `score_cluster_casting_reroute.py --wording new --joining` scores what it is for. It cleared
+  and shipped (`2026-12-03-neu-2778-joining-replay.md`), so `_INSTRUCTIONS` now carries it and
+  this candidate refuses to run; `--rescore` still reads its replies.
+
+`--wordings new` sends only the candidate, for half the cost. It scores where the decision's
+stories land against what that CSV says is right:
 
 - `over-merge` with `later_signing = yes`: a NEW casting event.
 - `over-merge` with `later_signing = no`, and `continuation`: an attach to the event production
@@ -15,10 +25,10 @@ against what that CSV says is right:
 
 NEU-2743's candidate did not clear its thresholds and never shipped
 (`docs/measurements/2026-12-03-neu-2743-casting-rule-replay.md`). To try another wording, edit
-`_CANDIDATE_CASTING_RULE` and run again.
+a candidate and run again.
 
 Read-only: nothing is written to the database. It calls a model, so it costs money (about $0.50
-per repeat on the production pair). That pair is the default because a number about another
+per repeat of both wordings on the production pair, $0.25 for one). That pair is the default because a number about another
 model is a number about a model nobody runs (`upmovies.llm.offline`).
 
     docker exec -i tbc_postgresql_db psql -U root -d upmovies -q \\
@@ -62,12 +72,67 @@ _CANDIDATE_CASTING_RULE = (
 )
 
 
-def _candidate_instructions() -> str:
+# NEU-2778's candidate: a field on each person mention, inserted after the person contract's
+# "event_type" bullet and into its line of the output shape. Extraction, not a grouping judgement.
+_JOINING_FIELD = (
+    '- "joining": for a mention whose "event_type" is "casting" ONLY. true when the story reports '
+    "THIS person newly joining THIS film on that beat: cast, signed, set to star, added to the "
+    "cast. false for anyone else that casting story names: a performer announced earlier, a lead "
+    "the story recaps, a person reacting to or criticising the casting, a relative, an earlier "
+    "holder of the role, a person leaving it. null for every mention whose \"event_type\" is not "
+    '"casting". Like the rest of "mentions", report what the story says, whatever the events say.\n'
+)
+# The person contract's "evidence_span" bullet, which the field goes before; the organisation
+# contract's names the organisation instead.
+_PERSON_EVIDENCE_BULLET = (
+    '- "evidence_span": a SHORT verbatim quote from the story — the sentence or clause that names '
+    "the person."
+)
+_PERSON_SHAPE = '"title_mentioned": <other title or null>, "event_type": <type or null>, "evidence_span"'
+_JOINING_SHAPE = (
+    '"title_mentioned": <other title or null>, "event_type": <type or null>, '
+    '"joining": true | false | null, "evidence_span"'
+)
+
+
+def _replace_once(text: str, old: str, new: str, what: str) -> str:
+    if (n := text.count(old)) != 1:
+        raise SystemExit(f"expected one {what} in _INSTRUCTIONS, found {n}")
+    return text.replace(old, new)
+
+
+def _casting_rule_instructions() -> str:
     new, n = _CASTING_PARAGRAPH.subn(lambda _: _CANDIDATE_CASTING_RULE, _INSTRUCTIONS)
     if n != 1:
         raise SystemExit(f"expected one casting paragraph in _INSTRUCTIONS, found {n}")
+    return new
+
+
+def _joining_instructions() -> str:
+    if '"joining"' in _INSTRUCTIONS:
+        raise SystemExit("_INSTRUCTIONS already carries the joining candidate: nothing to compare")
+    new = _replace_once(
+        _INSTRUCTIONS,
+        _PERSON_EVIDENCE_BULLET,
+        _JOINING_FIELD + _PERSON_EVIDENCE_BULLET,
+        "person evidence_span bullet",
+    )
+    # The organisation contract's shape lacks "department", so only the person line matches.
+    return _replace_once(
+        new,
+        '"department": <department or null>, ' + _PERSON_SHAPE,
+        '"department": <department or null>, ' + _JOINING_SHAPE,
+        "person mention shape",
+    )
+
+
+CANDIDATES = {"casting-rule": _casting_rule_instructions, "joining": _joining_instructions}
+
+
+def _candidate_instructions(name: str) -> str:
+    new = CANDIDATES[name]()
     if new == _INSTRUCTIONS:
-        raise SystemExit("_INSTRUCTIONS already carries the candidate rule: nothing to compare")
+        raise SystemExit(f"_INSTRUCTIONS already carries the {name} candidate: nothing to compare")
     return new
 
 
@@ -310,12 +375,15 @@ def _report(cases, wordings, repeats, got) -> None:
 
 async def main(args: argparse.Namespace) -> None:
     cases = _load_cases([ln for ln in sys.stdin if ln.strip()], args.decisions)
-    wordings = {"old": _INSTRUCTIONS, "new": _candidate_instructions()}
+    wordings: list[str] = args.wordings
     if args.rescore:
+        # Scoring reads only the replies, so no wording is built: a candidate that has since
+        # shipped can still be rescored.
         replies = _read_raw(args.rescore)
         repeats = max(key[-1] for key in replies)
     else:
-        replies = await _call_model(args, cases, wordings)
+        every = {"old": _INSTRUCTIONS, "new": _candidate_instructions(args.candidate)}
+        replies = await _call_model(args, cases, {w: every[w] for w in wordings})
         repeats = args.repeats
         if args.raw:
             _write_raw(args.raw, replies)
@@ -339,6 +407,14 @@ if __name__ == "__main__":
         "--rescore", metavar="RAW", help="score the replies in RAW (from --raw); call no model"
     )
     p.add_argument("--decisions", default=DECISIONS)
+    p.add_argument("--candidate", choices=sorted(CANDIDATES), default="casting-rule")
+    p.add_argument(
+        "--wordings",
+        nargs="+",
+        choices=("old", "new"),
+        default=["old", "new"],
+        help="which wordings to send or rescore (default both)",
+    )
     # Production's pair (docker-compose.prod.yml), not the dev container's settings, which pin
     # every stage to Anthropic.
     p.add_argument("--provider", default="deepinfra")
