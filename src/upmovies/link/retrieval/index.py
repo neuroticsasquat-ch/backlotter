@@ -73,6 +73,10 @@ log = logging.getLogger(__name__)
 # enough to tell sibling films apart.
 _CAST_LIMIT = 3
 
+# The word TMDB opens a placeholder title with. Matched as the first significant token, so it
+# must be a whole word ("Untitledness" is not one) and a leading stopword is ignored.
+PLACEHOLDER_TOKEN = "untitled"
+
 
 @dataclass(frozen=True)
 class SearchableTitle:
@@ -112,6 +116,17 @@ class IndexedFilm:
     director: str | None = None
     cast: tuple[str, ...] = ()
     collection: str | None = None
+
+    @property
+    def is_placeholder(self) -> bool:
+        """True when the film's title is a placeholder: "Untitled James Bond Film".
+
+        These are announced films with no name yet, most of them undated, which is the
+        population the undated-film expansion exists to admit (NEU-2779). Selection ranks them
+        first among tied scores, because the alphabet otherwise puts them last. Only the
+        primary title counts: TMDB gives a film with no name a placeholder title, while an
+        alternative title reading "Untitled …" is someone's label for a film that has a name."""
+        return significant_tokens(self.title)[:1] == [PLACEHOLDER_TOKEN]
 
 
 @dataclass(frozen=True)

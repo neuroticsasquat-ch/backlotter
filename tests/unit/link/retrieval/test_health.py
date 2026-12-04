@@ -161,20 +161,18 @@ class TestHardBreach:
 
 
 def test_the_warn_rate_default_is_calibrated_at_the_chosen_k():
-    """6.7% is what K=119 saturates on the 21-day current-traffic grid; 18% is ~2.7x that.
+    """60.2% is what K=47 saturates on the 21-day current-traffic grid; 75% sits above it.
 
-    **Re-derived at NEU-2742.** The rule is unchanged from NEU-1088 and NEU-1135 — a margin of
-    roughly 2.6–2.8x over the floor *at the chosen K* — and the floor moved: 1.89% at K=47 on
-    the post-writers catalog, 6.7% at K=119 on the post-cast one (6.5–7.3% across the four
-    windows NEU-2742 ran).
-
-    The margin is stated against the floor, deliberately, and not against the spread of live
-    readings: 5% at K=47 breached on every one of 91 runs after the cast tranche, and a warn
-    rate wide enough to cover readings at a superseded K would be one that never fires."""
-    assert SATURATION_WARN_RATE == 0.18
-    assert soft_breach_note(RetrievalTally(stories_retrieved=1000, saturated_stories=67)) is None
+    **Re-derived at NEU-2779.** Placeholder titles now rank first among tied scores, which put
+    every pick back inside K=47, and at K=47 saturation is 59.8–63.9% across the four windows
+    by design: the cap discards coincidental floor-tie matches sorted behind the picks. The 2.7x
+    margin NEU-1088 to NEU-2742 kept cannot exist over a 60% floor, so the tier is a drift
+    alarm set above the readings: a run at today's rate passes, one whose floor block has
+    grown past three quarters of stories warns."""
+    assert SATURATION_WARN_RATE == 0.75
+    assert soft_breach_note(RetrievalTally(stories_retrieved=1000, saturated_stories=639)) is None
     assert (
-        soft_breach_note(RetrievalTally(stories_retrieved=1000, saturated_stories=200)) is not None
+        soft_breach_note(RetrievalTally(stories_retrieved=1000, saturated_stories=800)) is not None
     )
 
 

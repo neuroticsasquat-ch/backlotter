@@ -89,6 +89,15 @@ Delivery is two-tier, reusing what exists rather than adding infrastructure:
 > collapsed mean candidate set (61.8 → 6.7), so catching it is a new guard, not a new constant,
 > and is left as a follow-up. See design spec §5.15.
 
+> **Amended 2026-12-04 (NEU-2779): the warn rate moves to 0.75, and the 2.7x rule is retired.**
+> Placeholder titles now rank first among tied scores, which brought every pick back inside
+> K=47, so K went back to 47. At K=47 saturation is ~60% by design: the cap discards floor-tie
+> matches that the tie-break sorts behind the picks. No 2.7x margin exists over a 60%
+> floor, so the tier is now a drift alarm set above the readings (59.8–63.9% across the four
+> windows), firing once the floor block outgrows three quarters of stories. As the previous
+> amendment said, a breach does not measure lost links; the pick-rank tail
+> `scripts/tune_retrieval.py` prints does. See design spec §5.16.
+
 ## Considered alternatives
 
 - **Build both, retiring the cache alert at cutover.** Rejected: an alert with a known expiry

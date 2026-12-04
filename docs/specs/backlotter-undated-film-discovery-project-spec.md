@@ -590,6 +590,32 @@ resources' Coolify UIs (API and `backlotter-worker`) are changed and `printenv` 
 (`AGENTS.md`, *Deploy checklist for tuned constants*). The live reading this ticket waits on is
 a week of `ingest.run_retrieval_health` under 18% after that, expected near 6.7%.
 
+#### Measured, 2026-12-04 — placeholder titles first, K back to 47 (NEU-2779)
+
+NEU-2742 traced every deep pick to the tie-break: candidates at the 0.5 floor were ordered by
+title, so "Untitled …" sank to the bottom of every floor tie. NEU-2779 ranks placeholder
+titles first among tied scores, and re-derives K under that order on the same prod copy and
+windows. Full note:
+[`measurements/2026-12-04-neu-2779-placeholder-tie-break.md`](../measurements/2026-12-04-neu-2779-placeholder-tie-break.md).
+
+| Constant | Was | Now | Basis |
+|---|---|---|---|
+| T | 0.5 | **0.5** | Unchanged |
+| K | 119 | **47** | Deepest pick in any of the four windows, rank 43 (*Ocean's Fourteen*, current traffic), plus 4 |
+| Saturation warn rate | 0.18 | **0.75** | Saturation at K=47 is 59.8–63.9% by design; the tier is now a drift alarm above it |
+| Zero-candidate ceiling | 0.10 | **0.10** | Unchanged |
+
+**No placeholder pick now ranks past 21.** *Untitled Daniels Event Film* moves from rank 115
+to 21, and the *Untitled James Bond Film* links from 49–108 to 14 or better. The roster-era
+picks alone would allow K=25, but that loses 4 of the last 45 days' 834 links, all real titles
+that lose the alphabet at the floor. K=47 loses none in any window, and cuts mean candidates
+per story from 59.8 to 40.9 (−31%), about −30% link input.
+
+**Merging ships neither value**, as with NEU-2742: both resources' Coolify UIs (API and
+`backlotter-worker`) hold K=119 and 0.18, and those entries reach the containers. The live
+reading is a week of `ingest.run_retrieval_health` under 75% after they change, expected near
+60%.
+
 ### 7.3 Reversibility
 
 The sweep sits behind its own flag, in the manner of `NEWS_GOOGLE_ENABLED`. If precision

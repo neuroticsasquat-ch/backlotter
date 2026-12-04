@@ -410,9 +410,10 @@ class Settings(BaseSettings):
     link_release_change_window_days: int = Field(
         default=14, alias="LINK_RELEASE_CHANGE_WINDOW_DAYS"
     )
-    # T and K for `link.retrieval.select`, re-derived at NEU-2742 over the post-cast-tranche
-    # catalog (9,765 active films) — see that module's docstring, and the candidate-retrieval
-    # design spec §5.15 for the tuning record (§5.13–§5.14 are the earlier passes'). The
+    # T and K for `link.retrieval.select`. T was re-derived at NEU-2742 over the post-cast-
+    # tranche catalog (9,765 active films); K went back from 119 to 47 at NEU-2779, once
+    # placeholder titles ranked first among tied scores — see that module's docstring, and the
+    # candidate-retrieval design spec §5.15–§5.16 for the tuning record. The
     # *project* spec §7.2 is a different document; it is what made each pass a ticket rather
     # than a follow-on. They stay settings so a catalog expansion can be answered by config
     # rather than by a deploy. They mirror the selector's own module defaults; `config` cannot
@@ -427,7 +428,7 @@ class Settings(BaseSettings):
         default=0.5, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_THRESHOLD"
     )
     link_retrieval_max_candidates: int = Field(
-        default=119, ge=1, alias="LINK_RETRIEVAL_MAX_CANDIDATES"
+        default=47, ge=1, alias="LINK_RETRIEVAL_MAX_CANDIDATES"
     )
     # The hard-breach guard (NEU-1002, ADR-0010): a zero-candidate rate above the ceiling
     # finalizes the run `failed`, which aborts the daily chain and pings the deadman. Mirrors
@@ -454,8 +455,11 @@ class Settings(BaseSettings):
     # drift, and `run_daily` is fail-fast. **Re-derived at NEU-2742, 0.05 → 0.18**: the cast
     # tranche took saturation at K=47 to ~60%, a breach on every run, and at the new K=119 the
     # floor is 6.7%, so 0.18 restores the ~2.7x margin the tier was designed with.
+    # **Re-derived at NEU-2779, 0.18 → 0.75**: K went back to 47 once the tie-break put
+    # placeholders first, and saturation at K=47 is ~60% by design, so the tier is now a drift
+    # alarm set above that reading (see `link.retrieval.health`).
     link_retrieval_saturation_warn_rate: float = Field(
-        default=0.18, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_SATURATION_WARN_RATE"
+        default=0.75, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_SATURATION_WARN_RATE"
     )
     # Person resolution (D-21, M4). Thresholds rather than constants because M4 ships before
     # there is a corpus of resolved mentions to tune them against, and the first weeks of

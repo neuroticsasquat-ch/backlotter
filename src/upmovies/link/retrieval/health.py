@@ -98,7 +98,16 @@ MAX_ZERO_CANDIDATE_RATE = 0.10
 # candidate set exceeds a fixed K, a tail quantity against a fixed threshold, so it climbs
 # faster than the catalog does once the bulk of the distribution approaches K: 1.89% to 60%
 # on a 3.6x catalog at fixed K=47.
-SATURATION_WARN_RATE = 0.18
+#
+# **Re-derived at NEU-2779: 0.18 → 0.75, and the 2.7x rule is retired.** Ranking placeholder
+# titles first among tied scores (`select.py`) brought every pick back inside K=47: the
+# deepest in any of the four windows is rank 43. So K went back to 47, and at K=47 saturation
+# is 59.8–63.9% by design. What the cap discards now is coincidental matches at the 0.5 floor,
+# which the tie-break sorts behind the picks. No 2.7x margin exists over a 60% floor. 0.75 is
+# 15pp over the 21-day current-traffic reading (60.2%) and 11pp over the highest window
+# (63.9%), so it fires once the floor block has grown enough to want another pass. It is a
+# drift alarm on set size, not a count of links lost: the pick-rank tail is that.
+SATURATION_WARN_RATE = 0.75
 
 # The minimum denominator, mirroring `total_failure_error`'s refusal to let a thin backlog
 # fail the chain daily. A rate over a handful of stories is noise: a quiet day whose four
