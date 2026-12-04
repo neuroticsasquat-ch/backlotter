@@ -87,6 +87,10 @@ async def _catalog(session, *, films: dict[int, str], stories: dict[str, str]) -
 
 
 async def _run(session, *, client=None, batch_size=10, **kwargs):
+    # The mean-candidate floor (NEU-2780) is disarmed unless a test sets it: these corpora are a
+    # film or two, so every mean is far under the production floor of 20, and a test of the
+    # ceiling or the soft tier must not pass or fail on the floor instead.
+    kwargs.setdefault("retrieval_min_mean_candidates", 0.0)
     run_id = await create_run(session, kind="link")
     await session.commit()
     await run_link_ingest(
@@ -314,8 +318,9 @@ class TestRetrievalHealth:
 
 class TestHardBreach:
     """The hard tier of the two-tier guard (ADR-0010, NEU-1002): a zero-candidate rate past
-    threshold finalizes the run `failed`, which is what makes `run_daily` abort and ping the
-    deadman down — the pipeline's only alerting channel."""
+    threshold, or a mean offered set under the floor (NEU-2780), finalizes the run `failed`,
+    which is what makes `run_daily` abort and ping the deadman down — the pipeline's only
+    alerting channel."""
 
     async def test_a_breaching_rate_fails_the_run(self, session):
         await _catalog(
@@ -335,6 +340,8 @@ class TestHardBreach:
         run = await _run_row(session, run_id)
         assert run.status == "failed"
         assert run.error and "no candidates" in run.error
+        # The ceiling alone tripped: `_run` leaves the mean floor disarmed.
+        assert "mean offered set" not in run.error
 
     async def test_the_stories_it_did_link_still_stand(self, session):
         """A breach is an alert, not a rollback. `link` is lossy, so a run undone after the
@@ -384,11 +391,38 @@ class TestHardBreach:
             session, films={1: "Runner"}, stories={"https://e/hit": "Runner wraps filming"}
         )
 
+        # One story with one candidate is a mean of 1.0: exactly the floor, which passes.
         run_id = await _run(
-            session, retrieval_max_zero_candidate_rate=0.25, retrieval_health_min_stories=1
+            session,
+            retrieval_max_zero_candidate_rate=0.25,
+            retrieval_min_mean_candidates=1.0,
+            retrieval_health_min_stories=1,
         )
 
         assert (await _run_row(session, run_id)).status == "succeeded"
+
+    async def test_a_collapsed_mean_fails_the_run(self, session):
+        """The mean floor (NEU-2780): every story found a candidate, so the zero-candidate
+        ceiling is quiet, but each was offered too few — the shape a mis-set T leaves. The
+        run fails and its error names the mean, not the ceiling."""
+        await _catalog(
+            session,
+            films={1: "Runner"},
+            stories={
+                "https://e/hit-a": "Runner wraps filming",
+                "https://e/hit-b": "Runner adds a cast member",
+                "https://e/hit-c": "Runner sets a premiere",
+            },
+        )
+
+        run_id = await _run(
+            session, retrieval_min_mean_candidates=2.0, retrieval_health_min_stories=3
+        )
+
+        run = await _run_row(session, run_id)
+        assert run.status == "failed"
+        assert run.error and "mean offered set was 1.0" in run.error
+        assert "no candidates" not in run.error
 
     async def test_an_outage_and_a_breach_are_both_reported(self, session):
         """Two guards, kept separate (spec §8): `total_failure` still watches model
