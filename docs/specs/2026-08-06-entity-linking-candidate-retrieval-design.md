@@ -2157,7 +2157,8 @@ floor-scoring film's rank is its alphabetical place in a block that grows with t
 "Untitled …" sorts near the end. Every pick past K=47 in all four windows is such a title.
 `select.py`'s claim that misses are score-zero misses rather than ranking failures no longer
 holds. A tie-break that did not sort placeholders last would bring these picks inside a far
-smaller K. That changes how retrieval ranks candidates, outside a tuning pass: a follow-up.
+smaller K. That changes how retrieval ranks candidates, outside a tuning pass: a follow-up,
+done in §5.16 (NEU-2779).
 
 #### The two health thresholds
 
@@ -2171,6 +2172,57 @@ mis-set T needs a different guard.
 K now tracks the depth of the floor block. At fixed K=47 saturation went 1.89% → 60% on a 3.6x
 catalog. The sweep keeps admitting, so the next breach is a matter of catalog growth, and the
 next pass will need the new denominator above.
+
+### 5.16 Placeholder titles first, and K back to 47 — 2026-12-04 (NEU-2779)
+
+§5.15 found the cause of every deep pick was the tie-break, not the score. This pass changes the
+tie-break and re-derives K under it, on the same prod copy and the same four windows.
+Measurement note: `docs/measurements/2026-12-04-neu-2779-placeholder-tie-break.md`.
+
+#### The order: score, then placeholders, then title
+
+A film whose primary title opens with "Untitled" (533 of 9,765 indexed films) now ranks first
+among films with its own score. It never outranks a better score, so a placeholder only moves
+within its tie block, and the order stays deterministic for the harnesses. Two other orders were
+measured and rejected:
+
+| Order inside a score tie | Deepest roster-era pick | Deepest current-traffic pick (45 days) |
+|---|---|---|
+| Title (before) | 115 | 108 |
+| Matched-token count, then title | 30 | 49 |
+| **Placeholder first, then title** | **21** | **43** |
+| Matched-token count, then placeholder | 22 | 44 |
+
+Matched-token count fails on the Bond picks: they clear T through the alternative title "Bond
+26", one token of two, so they tie with every other one-token floor match.
+
+#### K = 119 → 47
+
+The rule is still the deepest pick plus the named margin of 4, now read across both corpora.
+Under the new order no placeholder pick ranks past 21 anywhere. The deepest roster-era pick is
+the Daniels pick at 21, which alone would give K=25. But current traffic then loses 4 of 834
+links over 45 days, all real titles that lose the alphabet at the floor the way the placeholders
+did: *Ocean's Fourteen* (43), *The Lüneburg Variant* (35), *The Lord of the Rings: The Hunt
+for Gollum* (35) and *Snoopy Unleashed* (33).
+§5.15 counted current-traffic links past K as losses when it raised K for the Bond picks, so the
+same standard applies here: K=47, the deepest at 43 plus 4, loses none in any window.
+
+Mean offered falls 59.8 → 40.9 (−31% candidates), which returns the link stage to its pre-§5.15 cost,
+about 33.5k input tokens a call against the ~47.5k projected at K=119.
+
+#### The warn rate: 0.18 → 0.75
+
+Saturation at K=47 is 59.8–63.9% across the four windows. That is now by design: the cap
+discards floor-tie noise sorted behind the picks. The ~2.7x margin over the floor that §5.13
+to §5.15 kept cannot exist over 60%, so the tier becomes a drift alarm above the readings
+(ADR-0010, amended). The zero-candidate ceiling is untouched.
+
+#### What this does not settle
+
+Non-placeholder floor picks still rank alphabetically. *Ocean's Fourteen* at 43 is now what
+sets K, and it will sink as the floor block grows the way the placeholders did. The next pass
+should read the pick-rank tail first: if the deepest picks are retitled sequels, the same kind of
+tie-break fix for them is the lever, not K.
 
 
 ## 6. Milestones
