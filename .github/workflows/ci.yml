@@ -105,7 +105,7 @@ jobs:
         with:
           persist-credentials: false
       # Python comes from .python-version: uv reads it when it syncs.
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Sync the app's dev group and Prefect's environment
         run: |
           uv sync --locked --only-group dev
