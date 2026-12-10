@@ -194,8 +194,39 @@ with no model call. Carries `link_note = no-candidates` so it stays distinguisha
 `no-match` the model actually reached, and is deliberately **not** counted as
 `StageCounts.processed`, since no classifier decided it — it feeds **retrieval health**
 instead. (The run row's own `items_processed` does count it: the stage really did dispose of
-the story. Only the total-failure guard reads `StageCounts`.)
+the story. Only the total-failure guard reads `StageCounts`.) It is a **rule rejection**, and
+today the only **rule verdict** there is.
 _Avoid_: auto-reject, unmatched, filtered.
+
+**Link verdict**:
+The **link** stage's answer for one story: a link to exactly one film, or a rejection. It rests
+on two judgements, **identity** and **news value**, and a link needs both.
+_Avoid_: link decision (that reads as the model's reply), match, classification.
+
+**Identity** (of a link verdict):
+Which film a story is about. Settled when the story names one tracked film and no other.
+_Avoid_: match, entity (an entity is a followed person, studio or franchise).
+
+**News value** (of a link verdict):
+Whether a story reports something new about a film's production. A story can be unmistakably
+about a film and still carry none: an interview quote, a roundup, a re-report of a known beat.
+_Avoid_: newsworthiness, relevance, significance (that is an event's type and confidence).
+
+**Rule verdict**:
+A **link verdict** reached by a deterministic rule, with no model call: a **rule link** or a
+**rule rejection**. The same story and the same catalog always give the same rule verdict, and
+it carries the evidence it was reached on.
+_Avoid_: auto-link, auto-reject, deterministic verdict, tier (tiers belong to sources).
+
+**Model verdict**:
+A **link verdict** the model reached. Every verdict that is not a **rule verdict**.
+_Avoid_: LLM decision, classifier verdict.
+
+**Undecided** (of a story, by the rule):
+A story the rule reaches no verdict on, so the model decides it. Not a failure and not a
+rejection: it is the rule declining to answer.
+_Avoid_: deferred, held (a **held story** is a release-date story awaiting TMDB), pending
+(that's a `link_status`), ambiguous.
 
 **Shadow mode** (historical):
 The middle state of the retired `LINK_RETRIEVAL_MODE`, between `off` and `on`: the roster path
