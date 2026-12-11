@@ -17,7 +17,7 @@ from uuid import UUID
 
 from upmovies.link.retrieval.render import render_candidates
 from upmovies.link.retrieval.select import CandidateSet
-from upmovies.link.rule import RULE_NO_CANDIDATES
+from upmovies.link.rule import RULE_NO_CANDIDATES, RuleVerdict, as_record
 from upmovies.llm.types import CallLog, Completer, Prompt
 from upmovies.news.models import Story
 
@@ -26,6 +26,10 @@ log = logging.getLogger(__name__)
 # The note on a story the model was asked about and returned no answer for. Still the model's
 # verdict on `link_decided_by`, but not a judgement, so rule-verdict agreement leaves it out.
 NO_DECISION_NOTE = "no-decision"
+
+# The note family of a rule rejection the model never saw (`LINK_RULE_REJECT_MODE=on`):
+# `rule-reject:<rule name>`, e.g. `rule-reject:no-credible-mention`.
+RULE_REJECT_NOTE = "rule-reject"
 
 _SUMMARY_MAX = 500
 _MAX_TOKENS = 2048
@@ -386,6 +390,29 @@ def reject_zero_candidate_stories(stories: Sequence[Story]) -> int:
         story.link_decided_by = "rule"
         story.link_rule = {"outcome": "reject", "rule": RULE_NO_CANDIDATES}
     return len(stories)
+
+
+def apply_rule_rejections(rejections: Sequence[tuple[Story, RuleVerdict]]) -> int:
+    """Write each story the rule rejected as a **rule rejection**, and return how many. No
+    model call (rule-verdicts spec §4.8, `LINK_RULE_REJECT_MODE=on`).
+
+    `link_note` is `rule-reject:<rule name>`, so a rule rejection stays distinguishable from
+    every model rejection, and from the zero-candidate one, in the same way `no-candidates` is.
+    `link_confidence` is NULL: the rule has no probability to report, and the confidence floor
+    applies to model verdicts only.
+
+    The count is kept out of `StageCounts.processed` by the caller, for the reason given on
+    `reject_zero_candidate_stories`."""
+    now = datetime.now(UTC)
+    for story, verdict in rejections:
+        story.link_status = "rejected"
+        story.film_id = None
+        story.link_confidence = None
+        story.link_note = f"{RULE_REJECT_NOTE}:{verdict.rule}"
+        story.linked_at = now
+        story.link_decided_by = "rule"
+        story.link_rule = as_record(verdict)
+    return len(rejections)
 
 
 async def link_retrieval_story_batch(

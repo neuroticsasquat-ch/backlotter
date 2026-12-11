@@ -70,7 +70,7 @@ services:
       LINK_RETRIEVAL_HEALTH_MIN_STORIES: "${LINK_RETRIEVAL_HEALTH_MIN_STORIES:-50}"
       LINK_RETRIEVAL_SATURATION_WARN_RATE: "${LINK_RETRIEVAL_SATURATION_WARN_RATE:-0.75}"
       # The rule's reject side (ADR-0033): off | shadow | on. Shadow stores the rule's verdict
-      # beside the model's and changes no outcome; `on` behaves as shadow until NEU-2956.
+      # beside the model's and changes no outcome; `on` lets a rule rejection skip the model.
       LINK_RULE_REJECT_MODE: "${LINK_RULE_REJECT_MODE:-off}"
       PROVIDER_POLL_MIN_AGE_DAYS: "${PROVIDER_POLL_MIN_AGE_DAYS:-14}"
       PROVIDER_POLL_MAX_AGE_DAYS: "${PROVIDER_POLL_MAX_AGE_DAYS:-365}"

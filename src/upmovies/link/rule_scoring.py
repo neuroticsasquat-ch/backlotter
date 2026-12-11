@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
+from upmovies.link.linker import RULE_REJECT_NOTE
 from upmovies.link.retrieval.index import IndexedFilm
 from upmovies.link.rule import RuleVerdict
 
@@ -113,6 +114,9 @@ def model_verdict(
         return Excluded(family=link_note, why=ADMIN_UNLINK)
     if link_note in _NO_MODEL_VERDICT_NOTES:
         return Excluded(family=link_note, why=NO_MODEL_VERDICT)
+    if head == RULE_REJECT_NOTE:
+        # A rule rejection with the reject side `on` (NEU-2956): the model never saw it.
+        return Excluded(family=family, why=NO_MODEL_VERDICT)
     return Excluded(family=link_note, why=UNRECOGNIZED)
 
 

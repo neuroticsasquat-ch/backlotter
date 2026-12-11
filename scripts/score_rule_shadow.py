@@ -325,7 +325,9 @@ async def _without_rule(session: AsyncSession, window: Window) -> int:
 async def _shadow_run_days(session: AsyncSession, window: Window) -> list[date]:
     """The UTC days on which a link run that wrote a rule-verdict health row succeeded.
 
-    The row is written whenever the mode is not `off` (spec §4.9), so it marks a shadow run."""
+    The row is written whenever the mode is not `off` (spec §4.9), so it marks a run with the rule
+    active: a shadow run until the reject side is flipped to `on` (NEU-2958), and an `on` run
+    after it. The streak is cutover evidence only over a window that ends before the flip."""
     started = (
         await session.scalars(
             select(IngestRun.started_at)

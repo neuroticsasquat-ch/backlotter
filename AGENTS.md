@@ -273,8 +273,13 @@ without a model call where it can: a **rule rejection**, a **rule link**, or **u
 - **`shadow`**: the rule runs on every story with a candidate set and its verdict is stored in
   `news.story.link_rule`. The model still decides every story and `link_decided_by` stays
   `model`. A rule that raises is logged and leaves that story's `link_rule` NULL.
-- **`on`**: a story the rule rejects will skip the model. Until the cutover ticket (NEU-2956)
-  lands it behaves as `shadow`, so the flip can be an environment change.
+- **`on`**: a story the rule rejects skips the model (NEU-2956). It is written as a rule
+  rejection: `link_status = rejected`, `link_note = rule-reject:<rule name>`,
+  `link_confidence` NULL, `link_decided_by = 'rule'`, and `link_rule` as `decide` returned it.
+  Like a zero-candidate rejection it commits before the model call and stays out of
+  `StageCounts.processed`, so an outage still fails the run. Undecided stories and rule links
+  go to the model as in `shadow`. The health row counts a rule rejection on the rule's side and
+  in no agreement figure, since no model judged it.
 
 **There is no link-side setting.** ADR-0033 closed the link side: only the model links a story.
 A rule link in `link_rule` is information only. Nothing acts on it, and it never skips the model.

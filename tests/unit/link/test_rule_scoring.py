@@ -81,6 +81,13 @@ class TestModelVerdict:
             family=note, why="no model verdict"
         )
 
+    @pytest.mark.parametrize("note", ["rule-reject:no-credible-mention", "rule-reject:other"])
+    def test_a_rule_rejection_that_skipped_the_model_is_excluded(self, note):
+        # With the reject side `on`, the rule's verdict is all the row holds (NEU-2956).
+        assert model_verdict("rejected", None, note, None) == Excluded(
+            family="rule-reject:*", why="no model verdict"
+        )
+
     def test_an_admin_unlink_is_excluded(self):
         # Also a model link with its film erased, by a person rather than the cluster stage.
         assert model_verdict("rejected", None, "manual-unlink", None) == Excluded(

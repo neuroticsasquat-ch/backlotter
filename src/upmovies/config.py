@@ -475,8 +475,8 @@ class Settings(BaseSettings):
     )
     # The rule's reject side (bl: Rule Verdicts, ADR-0033). In `shadow` the link stage runs
     # `link.rule.decide` on every story with a candidate set and stores the verdict in
-    # `news.story.link_rule`; the model still decides every story. `on` is accepted so the
-    # cutover is an env change, and behaves as `shadow` until NEU-2956 lands. There is no
+    # `news.story.link_rule`; the model still decides every story. In `on` a story the rule
+    # rejects skips the model and is written as a rule rejection (NEU-2956). There is no
     # link-side setting: ADR-0033 closed the link side, so a rule link is never acted on, and
     # shadow stores one for information only.
     link_rule_reject_mode: RuleMode = Field(default="off", alias="LINK_RULE_REJECT_MODE")
