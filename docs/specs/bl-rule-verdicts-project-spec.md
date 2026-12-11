@@ -212,9 +212,15 @@ call a model.
   | any other note | excluded: unrecognized, reported as such rather than guessed at |
 
   Excluded stories are counted and reported, never scored.
-- **Candidates** are recomputed per story at the production T and K, from an index built
-  with `as_of` set to the story's `fetched_at` date. One index per distinct date. Films whose
-  `created_at` is after that date are dropped from the set, as `films_ingested_after` does.
+- **Candidates** are recomputed per story at the production T and K, from the catalog the
+  link stage offered: an index built with `as_of` set to the day the story was linked
+  (`linked_at`), with film status and release date rewound from `catalog.film_field_change`
+  to that day's first `linked_at` (`history_at`), the start of its link run, which an admin
+  unlink does not count toward. One index per distinct day. Films whose `created_at` is at or
+  after that instant are dropped from the set, as `films_ingested_after` does.
+  Amended by NEU-2949: indexed as of `fetched_at` with today's statuses, 396 of the tuning
+  set's 1,183 model links named a film the replay never offered. The measurement note
+  breaks down what each part of the amendment recovered.
 - **Hold-out discipline:** the script has a `--split tuning|holdout` flag. The hold-out is
   run once the rule is frozen. The commit that freezes the rule is named in the measurement
   note. A rule change after the hold-out has been read voids the result, and the window
@@ -223,7 +229,9 @@ call a model.
   `disagreements.json` for the review page, and `undecided_sample.json` (§4.6).
 
 A known limit: the model saw the candidate set of its day, at that day's T and K. The replay
-shows the rule today's selection. Adjudication absorbs the difference.
+shows the rule today's selection. Adjudication absorbs the difference. The catalog itself is
+rewound (above), except for config drift such as which statuses were admitted, which no
+history records.
 
 ### 4.4 Scoring and the bars
 

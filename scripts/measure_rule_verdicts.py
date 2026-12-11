@@ -377,16 +377,21 @@ class Replayed:
     candidates: tuple[IndexedFilm, ...]
 
 
+def end_of_day(day: date) -> datetime:
+    """The UTC midnight after `day`: a cut that keeps everything that happened on it."""
+    return datetime.combine(day + timedelta(days=1), time(), tzinfo=UTC)
+
+
 def without_films_ingested_after(
-    index: CandidateIndex, as_of: date, film_ingested_on: Mapping[UUID, date]
+    index: CandidateIndex, cutoff: datetime, film_ingested_at: Mapping[UUID, datetime]
 ) -> CandidateIndex:
-    """`index` without the films the catalog only gained after `as_of`.
+    """`index` without the films the catalog only gained at or after `cutoff`.
 
     `as_of` rewinds the active-film filter but not ingestion, so an index built as of a past
-    date still holds films added since. A story fetched that day could not have been offered
+    date still holds films added since. A story judged then could not have been offered
     them, and `films_ingested_after` neutralizes them for the same reason. They are dropped
     before selection rather than after it, so the cap fills from films that existed."""
-    later = {film_id for film_id, on in film_ingested_on.items() if on > as_of}
+    later = {film_id for film_id, at in film_ingested_at.items() if at >= cutoff}
     if not any(f.film_id in later for f in index.films):
         return index
     return build_index(f for f in index.films if f.film_id not in later)
@@ -409,6 +414,18 @@ class _StoredStory:
     link_status: str
     link_note: str | None
     link_confidence: float | None
+    linked_at: datetime | None
+
+    @property
+    def offered_on(self) -> date:
+        """The day the link stage judged the story, whose catalog it was offered.
+
+        `linked_at`, which the link stage writes on every verdict it reaches. The one later
+        writer is an admin unlink (`link/moderation.py`), and those stories are excluded. A
+        story is often fetched one day and linked the next, after the daily chain has
+        ingested the very film it reports, so indexed as of `fetched_at` the replay missed
+        it (NEU-2949). `fetched_at` is the fallback for a row with no `linked_at`."""
+        return (self.linked_at or self.fetched_at).astimezone(UTC).date()
 
     @property
     def dek(self) -> str:
@@ -433,11 +450,24 @@ async def _stored_stories(
             Story.link_status,
             Story.link_note,
             Story.link_confidence,
+            Story.linked_at,
         )
         .where(Story.fetched_at >= start, Story.fetched_at < end)
         .order_by(Story.fetched_at, Story.id)
     )
     return [_StoredStory(*row) for row in rows.all()]
+
+
+def run_starts(stored: Iterable[_StoredStory]) -> dict[date, datetime]:
+    """When each day's link run began, as the earliest `linked_at` among the stories it
+    judged. An admin unlink rewrites `linked_at` at any hour, so those rows are not read."""
+    starts: dict[date, datetime] = {}
+    for story in stored:
+        if story.linked_at is None or story.link_note == _ADMIN_UNLINK_NOTE:
+            continue
+        day = story.offered_on
+        starts[day] = min(story.linked_at, starts.get(day, story.linked_at))
+    return starts
 
 
 async def replay(
@@ -446,31 +476,44 @@ async def replay(
     *,
     threshold: float,
     limit: int,
-    film_ingested_on: Mapping[UUID, date],
+    film_ingested_at: Mapping[UUID, datetime],
 ) -> tuple[list[Replayed], Counter[tuple[str, str]]]:
     """Every story in `weeks` with a model verdict, replayed through the rule.
 
     Returns the replayed stories and the excluded ones counted by `(why, family)`.
 
-    Candidates come from the production selector at the production T and K, over an index
-    as of the story's `fetched_at` date: one index per distinct date, built when the date
-    changes, since the stories arrive in `fetched_at` order."""
+    The window is by `fetched_at`; the catalog is the one the link stage offered. Candidates
+    come from the production selector at the production T and K, over an index as of the day
+    the story was linked (`_StoredStory.offered_on`): one index per distinct day, so the
+    stories are replayed in that order and returned in `fetched_at` order.
+
+    The catalog is cut at that day's link run (`run_starts`): status and release date are
+    rewound to it (`history_at`), and films ingested after it are dropped. TMDB changes
+    land while a run is still linking (a film marked `Released` at 09:12 by a run that
+    started at 09:02), and without the rewind a film released since the story was news is
+    missing from the replay altogether. If a day had two link runs, the second is replayed
+    against the first's catalog. The measurement note gives what each part of this fixed
+    (NEU-2949)."""
     stored = await _stored_stories(session, weeks[0].start, weeks[-1].end)
     replayed: list[Replayed] = []
     excluded: Counter[tuple[str, str]] = Counter()
     index: CandidateIndex | None = None
     index_date: date | None = None
-    for story in stored:
+    started = run_starts(stored)
+    for story in sorted(stored, key=lambda s: (s.offered_on, s.fetched_at, s.id)):
         model = model_verdict(story.link_status, story.film_id, story.link_note, story.link_confidence)
         if isinstance(model, Excluded):
             excluded[(model.why, model.family)] += 1
             continue
-        fetched_on = story.fetched_at.astimezone(UTC).date()
-        if index is None or fetched_on != index_date:
+        offered_on = story.offered_on
+        if index is None or offered_on != index_date:
+            run_start = started.get(offered_on)
             index = without_films_ingested_after(
-                await build_candidate_index(session, as_of=fetched_on), fetched_on, film_ingested_on
+                await build_candidate_index(session, as_of=offered_on, history_at=run_start),
+                run_start or end_of_day(offered_on),
+                film_ingested_at,
             )
-            index_date = fetched_on
+            index_date = offered_on
         dek = story.dek
         candidates = select_candidates(
             index, headline=story.title, dek=dek, threshold=threshold, limit=limit
@@ -488,6 +531,7 @@ async def replay(
                 candidates=tuple(c.film for c in candidates.candidates),
             )
         )
+    replayed.sort(key=lambda r: (r.fetched_at, r.measured.story_id))
     return replayed, excluded
 
 
@@ -587,7 +631,7 @@ async def fixture_check(
     *,
     threshold: float,
     limit: int,
-    film_ingested_on: Mapping[UUID, date],
+    film_ingested_at: Mapping[UUID, datetime],
     film_by_tmdb: Mapping[int, UUID],
 ) -> FixtureCheck:
     """The rule scored against the labeled fixture at its pinned date.
@@ -599,7 +643,7 @@ async def fixture_check(
     validation = load_validation_set(path)
     as_of = validation.as_of_date or datetime.now(UTC).date()
     index = without_films_ingested_after(
-        await build_candidate_index(session, as_of=as_of), as_of, film_ingested_on
+        await build_candidate_index(session, as_of=as_of), end_of_day(as_of), film_ingested_at
     )
     pairs: list[tuple[RuleVerdict, Truth]] = []
     unreachable = 0
@@ -740,7 +784,7 @@ def format_report(
         f"# Rule verdicts — {split}",
         f"Weeks {first.number}–{last.number} of 13: `fetched_at` in "
         f"[{first.start.date().isoformat()}, {last.end.date().isoformat()}) UTC. Candidates "
-        f"at T={threshold}, K={limit}, from an index as of each story's `fetched_at` date. "
+        f"at T={threshold}, K={limit}, from the catalog as its day's link run read it. "
         f"**{len(measured)} stories scored**, {sum(excluded.values())} excluded.",
     ]
     if split == "holdout":
@@ -778,12 +822,12 @@ def format_report(
 # --- Entry point --------------------------------------------------------------------------
 
 
-async def _film_dates(session: AsyncSession) -> tuple[dict[UUID, int], dict[UUID, date]]:
-    """Each film's TMDB id, and the date the catalog first held it."""
+async def _film_dates(session: AsyncSession) -> tuple[dict[UUID, int], dict[UUID, datetime]]:
+    """Each film's TMDB id, and when the catalog first held it."""
     rows = (await session.execute(select(Film.id, Film.tmdb_id, Film.created_at))).all()
     return (
         {film_id: tmdb_id for film_id, tmdb_id, _ in rows},
-        {film_id: created.astimezone(UTC).date() for film_id, _, created in rows},
+        {film_id: created for film_id, _, created in rows},
     )
 
 
@@ -803,9 +847,9 @@ async def _amain(args: argparse.Namespace) -> None:
         if refreshed is None:
             raise SystemExit("news.story is empty: refresh the database first (task db:refresh)")
         weeks = split_weeks(measurement_weeks(refreshed), args.split)
-        tmdb_by_film_id, film_ingested_on = await _film_dates(session)
+        tmdb_by_film_id, film_ingested_at = await _film_dates(session)
         replayed, excluded = await replay(
-            session, weeks, threshold=threshold, limit=limit, film_ingested_on=film_ingested_on
+            session, weeks, threshold=threshold, limit=limit, film_ingested_at=film_ingested_at
         )
         fixture = None
         if args.fixture:
@@ -814,7 +858,7 @@ async def _amain(args: argparse.Namespace) -> None:
                 args.fixture,
                 threshold=threshold,
                 limit=limit,
-                film_ingested_on=film_ingested_on,
+                film_ingested_at=film_ingested_at,
                 film_by_tmdb={tmdb: film for film, tmdb in tmdb_by_film_id.items()},
             )
 

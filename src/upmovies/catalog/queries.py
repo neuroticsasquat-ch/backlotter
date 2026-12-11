@@ -4,8 +4,21 @@ from collections.abc import Collection
 from datetime import date, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Date, and_, cast, func, literal, not_, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    Date,
+    and_,
+    case,
+    cast,
+    func,
+    literal,
+    literal_column,
+    not_,
+    or_,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from upmovies.catalog.models import Film, FilmCredit, FilmFieldChange, FilmReleaseDate
 from upmovies.catalog.release_grade import HOME_RELEASE_TYPES, PRIMARY_REGION
@@ -25,7 +38,11 @@ from upmovies.news.models import Story
 
 
 def active_film_clause(
-    *, today: date, excluded_statuses: frozenset[str], dormancy_days: int
+    *,
+    today: date,
+    excluded_statuses: frozenset[str],
+    dormancy_days: int,
+    history_at: datetime | None = None,
 ) -> ColumnElement[bool]:
     """WHERE predicate selecting films still in play (not released/canceled/dormant).
 
@@ -55,14 +72,42 @@ def active_film_clause(
     unbounded, so a change recorded *after* the replay date still counts, while a film
     admitted long before it and quiet since drops out. Neither bites the dated fixtures the
     replay serves — dormancy never applies to a dated film — and production passes no date.
+
+    ``history_at`` reads status and release date as they stood at that instant rather than
+    as they are now; see `in_play_clause`.
     """
     return and_(
-        in_play_clause(today=today, excluded_statuses=excluded_statuses),
+        in_play_clause(today=today, excluded_statuses=excluded_statuses, history_at=history_at),
         not_(dormant_film_clause(today=today, dormancy_days=dormancy_days)),
     )
 
 
-def in_play_clause(*, today: date, excluded_statuses: frozenset[str]) -> ColumnElement[bool]:
+def _value_at[T](column: InstrumentedAttribute[T], *, at: datetime) -> ColumnElement[T]:
+    """A `catalog.film` column as it stood at the instant `at`, from its history.
+
+    The earliest `film_field_change` row for the column recorded after `at` holds, in
+    `old_value`, the value the film had before it; a film with no such row has not changed
+    since, so its current value is the value then. A JSON `null` in `old_value` reads as SQL
+    NULL, the value the column held. History begins 2026-07-05: for an earlier instant the
+    reconstruction is only as good as the changes recorded after it."""
+    later = and_(
+        FilmFieldChange.film_id == Film.id,
+        FilmFieldChange.field == column.key,
+        FilmFieldChange.changed_at > at,
+    )
+    then = (
+        select(cast(FilmFieldChange.old_value.op("#>>")(literal_column("'{}'")), column.type))
+        .where(later)
+        .order_by(FilmFieldChange.changed_at, FilmFieldChange.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    return case((select(literal(1)).where(later).exists(), then), else_=column)
+
+
+def in_play_clause(
+    *, today: date, excluded_statuses: frozenset[str], history_at: datetime | None = None
+) -> ColumnElement[bool]:
     """WHERE predicate selecting films that have neither released nor been called off —
     ``active_film_clause`` without its dormancy term.
 
@@ -77,10 +122,23 @@ def in_play_clause(*, today: date, excluded_statuses: frozenset[str]) -> ColumnE
     The NULL guards keep undated films and films with an unknown status in the set —
     without them SQL's ``NULL NOT IN (...)`` evaluates to NULL and would wrongly drop
     those rows.
+
+    **`history_at`** is for offline replays of a past date (NEU-2949). Without it the date
+    term rewinds but the status term reads the film's status *now*, so a film that has
+    released since `today` is out of that day's set however far back `today` is. With it,
+    status and release date are read as they stood at that instant, from
+    `catalog.film_field_change`. An instant rather than `today`, because TMDB changes land
+    at all hours: a film can turn `Released` minutes after the run that was still offered it.
+    Production never passes it.
     """
+    if history_at is None:
+        status, release_date = Film.status, Film.release_date
+    else:
+        status = _value_at(Film.status, at=history_at)
+        release_date = _value_at(Film.release_date, at=history_at)
     return and_(
-        or_(Film.release_date.is_(None), Film.release_date >= today),
-        or_(Film.status.is_(None), Film.status.not_in(excluded_statuses)),
+        or_(release_date.is_(None), release_date >= today),
+        or_(status.is_(None), status.not_in(excluded_statuses)),
     )
 
 
