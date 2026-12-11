@@ -196,8 +196,9 @@ of 1,183. The fixture is August's roster-era traffic, hand-labeled, with a third
 
 ## Hold-out
 
-Not run. The gate ticket runs `--split holdout` once, against this commit, with the
-adjudicated rulings. A change to `rule.py` after that voids the result (spec §4.3).
+Run by NEU-2950 against this commit, with every disagreement adjudicated: see
+[`2026-12-11-neu-2950-rule-verdicts.md`](2026-12-11-neu-2950-rule-verdicts.md). A change to
+`rule.py` after that voids the result (spec §4.3).
 
 ## Reproduce
 
