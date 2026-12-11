@@ -23,6 +23,10 @@ from upmovies.news.models import Story
 
 log = logging.getLogger(__name__)
 
+# The note on a story the model was asked about and returned no answer for. Still the model's
+# verdict on `link_decided_by`, but not a judgement, so rule-verdict agreement leaves it out.
+NO_DECISION_NOTE = "no-decision"
+
 _SUMMARY_MAX = 500
 _MAX_TOKENS = 2048
 _NOT_NEWS_CATEGORIES = {"reaction", "roundup", "streaming-move", "interview-quote", "downstream"}
@@ -350,7 +354,7 @@ def apply_retrieval_link_decisions(
         if sid not in decided:
             log.warning("linker returned no decision for story %s", sid)
             story.link_status = "rejected"
-            story.link_note = "no-decision"
+            story.link_note = NO_DECISION_NOTE
             story.linked_at = now
             # The model was asked and gave no answer: still the model's verdict, not a rule's.
             story.link_decided_by = "model"

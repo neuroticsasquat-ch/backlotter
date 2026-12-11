@@ -11,7 +11,12 @@ from sqlalchemy import select
 
 from tests.fixtures.gateway import StubGateway
 from upmovies.catalog.models import Film
-from upmovies.ingest.models import IngestRun, LinkRetrievalProbe, RunRetrievalHealth
+from upmovies.ingest.models import (
+    IngestRun,
+    LinkRetrievalProbe,
+    RunRetrievalHealth,
+    RunRuleVerdictHealth,
+)
 from upmovies.ingest.runs import create_run
 from upmovies.link.pipeline import run_link_ingest
 from upmovies.link.rule import decide
@@ -132,6 +137,15 @@ async def _health(session, run_id) -> RunRetrievalHealth | None:
     return (
         await session.execute(
             select(RunRetrievalHealth).where(RunRetrievalHealth.run_id == run_id),
+            execution_options={"populate_existing": True},
+        )
+    ).scalar_one_or_none()
+
+
+async def _rule_health(session, run_id) -> RunRuleVerdictHealth | None:
+    return (
+        await session.execute(
+            select(RunRuleVerdictHealth).where(RunRuleVerdictHealth.run_id == run_id),
             execution_options={"populate_existing": True},
         )
     ).scalar_one_or_none()
@@ -311,6 +325,7 @@ class TestRuleShadow:
             assert calls == []
             assert rows["https://e/hit"].link_rule is None
             assert rows["https://e/mention"].link_rule is None
+            assert await _rule_health(session, run_id) is None
             return
         # `on` runs as shadow until the cutover lands. "Runner" is only a common word in both
         # headlines, so the rule rejects both, including the one the model linked.
@@ -327,6 +342,37 @@ class TestRuleShadow:
                     "discounted": [{"film_id": str(films["Runner"].id), "title": "Runner"}],
                 },
             }, url
+        # One health row: the rule saw the two stories with candidates and rejected both; the
+        # model rejected one (agree) and linked the other (disagree). The zero-candidate
+        # rejection is retrieval health's, not this row's.
+        health = await _rule_health(session, run_id)
+        assert health is not None
+        assert (
+            health.stories_seen,
+            health.rule_links,
+            health.rule_rejections,
+            health.undecided,
+            health.reject_agree,
+            health.reject_disagree,
+            health.link_agree,
+            health.link_disagree,
+            health.audited,
+            health.audit_agree,
+        ) == (2, 0, 2, 0, 1, 1, 0, 0, 0, 0)
+
+    async def test_a_failed_health_write_still_finalizes_the_run_succeeded(
+        self, session, monkeypatch
+    ):
+        def broken(**kwargs):
+            raise RuntimeError("write broke")
+
+        monkeypatch.setattr("upmovies.link.pipeline.RunRuleVerdictHealth", broken)
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_MentionClient(), rule_reject_mode="shadow")
+
+        assert (await _run_row(session, run_id)).status == "succeeded"
+        assert await _rule_health(session, run_id) is None
 
     async def test_a_failing_rule_leaves_the_model_verdict_standing(self, session, monkeypatch):
         def flaky(headline, dek, candidates):
@@ -355,7 +401,7 @@ class TestRuleShadow:
     async def test_an_outage_rolls_the_shadow_verdicts_back_with_the_batch(self, session):
         await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
 
-        await _run(session, client=_OutageClient(), rule_reject_mode="shadow")
+        run_id = await _run(session, client=_OutageClient(), rule_reject_mode="shadow")
 
         rows = await _stories(session)
         # The stories the model never decided stay pending with no rule record, so the next
@@ -363,6 +409,9 @@ class TestRuleShadow:
         for url in ("https://e/hit", "https://e/mention"):
             assert (rows[url].link_status, rows[url].link_rule) == ("pending", None), url
         assert rows["https://e/miss"].link_decided_by == "rule"
+        # Nor do the rolled-back verdicts reach the run's health row.
+        health = await _rule_health(session, run_id)
+        assert health is not None and health.stories_seen == 0
 
 
 class TestZeroCandidateRejection:
