@@ -339,37 +339,38 @@ confidence floor applies to model verdicts only.
 
 ### 4.9 Shadow, cutover and the audit sample
 
-Two settings, one per side: `LINK_RULE_REJECT_MODE` and `LINK_RULE_LINK_MODE`, each
-`off | shadow | on`, default `off`.
-
-**As built (NEU-2952):** only `LINK_RULE_REJECT_MODE` exists. ADR-0033 closed the link side,
-so no link-side flag is built. In shadow, `link_rule` still stores a rule link as `decide`
-returned it, for information only; nothing acts on it.
+One setting, for the reject side: `LINK_RULE_REJECT_MODE`, `off | shadow | on`, default
+`off`. ADR-0033 closed the link side, so no link-side setting exists (NEU-2952). A rule link
+is still stored in `link_rule` as `decide` returned it, for information only. Nothing acts on
+it, and it never skips the model.
 
 - **`shadow`**: the rule runs on every story with a candidate set and its verdict is stored
   (§4.8). The model decides every story as today.
-- **`on`**: a story the side decides skips the model. Undecided stories go to the model as
-  today.
+- **`on`**: a story the rule rejects skips the model. Undecided stories, and stories the rule
+  would link, go to the model as today. Until the cutover ticket lands, `on` behaves as
+  `shadow`.
 
 One health row per link run, `ingest.run_rule_verdict_health`, after `run_retrieval_health`:
 stories the rule saw, rule links, rule rejections, undecided, and, for stories that have
-both verdicts, agreements and disagreements per side. The write never raises.
+both verdicts, agreements and disagreements per side. The link-side counts are information
+only. The row is written whenever the mode is not `off`, and the write never raises.
 
 **Rule verdicts stay out of `StageCounts.processed`**, as zero-candidate rejections do
 (ADR-0009). A provider outage must not finalize `succeeded` because a rule disposed of
 stories.
 
-**Cutover (RV-10).** A side moves from `shadow` to `on` when:
+**Cutover (RV-10).** The reject side moves from `shadow` to `on` when:
 
 1. it has run in shadow for at least 14 consecutive daily runs;
 2. over those runs it clears the same two bars as §4.4, with every disagreement adjudicated
    on the same review page. `scripts/score_rule_shadow.py` reads the stored verdicts.
 
-The flip is an environment change the user makes on the `backlotter-worker` resource. It is
-a manual step on the cutover ticket.
+The flip is an environment change the user makes on the `backlotter-worker` resource, which
+runs the scheduled link job, and on the API resource, which runs link runs started from
+`/admin/ingest`. It is a manual step on the cutover ticket.
 
-**Audit sample (RV-11).** While a side is `on`, each run also sends a random share of that
-side's rule-decided stories to the model, `LINK_RULE_AUDIT_RATE` (default 0.05). The rule
+**Audit sample (RV-11).** While the reject side is `on`, each run also sends a random share
+of its rule rejections to the model, `LINK_RULE_AUDIT_RATE` (default 0.05). The rule
 verdict stands. The model's answer is stored under `link_rule.audit` and tallied on the
 health row.
 
