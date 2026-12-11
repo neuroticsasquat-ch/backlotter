@@ -1,0 +1,319 @@
+"""The rule-verdict scoring both harnesses share (NEU-2947, NEU-2954).
+
+`upmovies.link.rule_scoring` reads the model verdict off a stored story, adjudicates it and
+scores the rule against it, for the M1 replay (`scripts/measure_rule_verdicts.py`) and the
+shadow scorer (`scripts/score_rule_shadow.py`) alike. These pin what the gate numbers rest on:
+which stored stories carry a model verdict at all, the figures the bars are stated in (project
+spec `bl-rule-verdicts-project-spec.md` §4.3–4.4), and the shapes the review page reads and
+writes.
+"""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from upmovies.link.retrieval.index import indexed_film
+from upmovies.link.rule import RuleVerdict
+from upmovies.link.rule_scoring import (
+    BARS,
+    REJECT_BARS,
+    Excluded,
+    Figures,
+    Measured,
+    ModelVerdict,
+    Ratio,
+    Ruling,
+    ScoredStory,
+    export_row,
+    is_disagreement,
+    model_verdict,
+    parse_rulings,
+    score,
+)
+
+RULINGS_FIXTURE = (
+    Path(__file__).resolve().parents[2] / "fixtures" / "link" / "rule_verdict_rulings.json"
+)
+
+FILM = uuid4()
+
+
+class TestModelVerdict:
+    def test_a_linked_story_is_a_model_link_to_its_film(self):
+        assert model_verdict("linked", FILM, None, 0.92) == ModelVerdict(
+            outcome="link", film_id=FILM, note=None, confidence=0.92
+        )
+
+    @pytest.mark.parametrize(
+        "note",
+        ["no-match", "mention", "not-news", "not-news:interview-quote", "below-floor"],
+    )
+    def test_a_model_rejection_is_a_model_rejection(self, note):
+        assert model_verdict("rejected", None, note, None) == ModelVerdict(
+            outcome="reject", film_id=None, note=note, confidence=None
+        )
+
+    @pytest.mark.parametrize(
+        ("note", "family"),
+        [
+            ("off-topic", "off-topic"),
+            ("stale-stage:casting", "stale-stage:*"),
+            ("stale-stage:trailer", "stale-stage:*"),
+            ("release-date-unchanged", "release-date-unchanged"),
+            ("release-date-restated", "release-date-restated"),
+            ("release-date-uncorroborated", "release-date-uncorroborated"),
+            ("casting-recorded", "casting-recorded"),
+        ],
+    )
+    def test_a_cluster_stage_rejection_is_excluded(self, note, family):
+        # The model linked these; the cluster stage nulled `film_id` afterwards, so the
+        # stored row no longer says which film the model chose.
+        assert model_verdict("rejected", None, note, None) == Excluded(
+            family=family, why="cluster stage nulled the model's link"
+        )
+
+    @pytest.mark.parametrize("note", ["no-candidates", "no-decision", "out-of-list"])
+    def test_a_rejection_the_model_never_made_is_excluded(self, note):
+        assert model_verdict("rejected", None, note, None) == Excluded(
+            family=note, why="no model verdict"
+        )
+
+    def test_an_admin_unlink_is_excluded(self):
+        # Also a model link with its film erased, by a person rather than the cluster stage.
+        assert model_verdict("rejected", None, "manual-unlink", None) == Excluded(
+            family="manual-unlink", why="an admin unlinked the model's link"
+        )
+
+    def test_a_pending_story_is_excluded(self):
+        assert model_verdict("pending", None, None, None) == Excluded(
+            family="pending", why="no model verdict"
+        )
+
+    def test_an_unknown_note_is_excluded_rather_than_guessed(self):
+        assert model_verdict("rejected", None, "something-new", None) == Excluded(
+            family="something-new", why="unrecognized stored state"
+        )
+
+    def test_a_link_with_no_film_is_excluded_rather_than_guessed(self):
+        assert model_verdict("linked", None, None, 0.9) == Excluded(
+            family="linked without a film", why="unrecognized stored state"
+        )
+
+
+A, B = uuid4(), uuid4()
+
+
+def _rule(outcome: str, film=None) -> RuleVerdict:
+    name = {"link": "title+person", "reject": "no-title-no-person", "undecided": "none"}[outcome]
+    return RuleVerdict(outcome=outcome, film_id=film, rule=name)  # type: ignore[arg-type]
+
+
+def _model(outcome: str, film=None) -> ModelVerdict:
+    note = None if outcome == "link" else "no-match"
+    return ModelVerdict(outcome=outcome, film_id=film, note=note, confidence=None)  # type: ignore[arg-type]
+
+
+class TestScoring:
+    """Eleven stories, every figure counted by hand below.
+
+    | # | rule        | model    | ruling                      | truth               |
+    |---|-------------|----------|-----------------------------|---------------------|
+    | 1 | link A      | link A   | —                           | link A              |
+    | 2 | link A      | link B   | link B                      | link B              |
+    | 3 | link A      | reject   | reject, about A (news no)   | reject, identity A  |
+    | 4 | link B      | reject   | link B (the model was wrong)| link B              |
+    | 5 | reject      | reject   | —                           | reject              |
+    | 6 | reject      | reject   | —                           | reject              |
+    | 7 | reject      | link A   | link A                      | link A              |
+    | 8 | reject      | link B   | reject (the model was wrong)| reject              |
+    | 9 | undecided   | link A   | —                           | link A              |
+    |10 | undecided   | reject   | —                           | reject              |
+    |11 | undecided   | reject   | —                           | reject              |
+
+    True links: 1, 2, 4, 7, 9 (5). True rejections: 3, 5, 6, 8, 10, 11 (6).
+    Rule links: 1–4 (4). Rule rejections: 5–8 (4)."""
+
+    ROWS = [
+        (_rule("link", A), _model("link", A)),
+        (_rule("link", A), _model("link", B)),
+        (_rule("link", A), _model("reject")),
+        (_rule("link", B), _model("reject")),
+        (_rule("reject"), _model("reject")),
+        (_rule("reject"), _model("reject")),
+        (_rule("reject"), _model("link", A)),
+        (_rule("reject"), _model("link", B)),
+        (_rule("undecided"), _model("link", A)),
+        (_rule("undecided"), _model("reject")),
+        (_rule("undecided"), _model("reject")),
+    ]
+
+    def _measured(self) -> list[Measured]:
+        return [Measured(story_id=uuid4(), rule=rule, model=model) for rule, model in self.ROWS]
+
+    def _rulings(self, measured: list[Measured]) -> dict:
+        def ruling(n: int, truth: str, film=None, identity=None) -> Ruling:
+            return Ruling(
+                story_id=measured[n - 1].story_id,
+                truth=truth,  # type: ignore[arg-type]
+                film_id=film,
+                identity_film_id=identity,
+                note=None,
+            )
+
+        rulings = [
+            ruling(2, "link", B),
+            ruling(3, "reject", identity=A),
+            ruling(4, "link", B),
+            ruling(7, "link", A),
+            ruling(8, "reject"),
+        ]
+        return {r.story_id: r for r in rulings}
+
+    def test_the_disagreements_are_the_rule_decided_stories_the_model_answered_otherwise(self):
+        assert [n for n, (r, m) in enumerate(self.ROWS, 1) if is_disagreement(r, m)] == [
+            2,
+            3,
+            4,
+            7,
+            8,
+        ]
+
+    def test_figures_against_adjudicated_truth(self):
+        measured = self._measured()
+        got = score(measured, self._rulings(measured))
+
+        # Reject side. Story 7 is the one true link the rule rejected.
+        assert got.link_survival == Ratio(4, 5)
+        # 5, 6 and 8 of the six true rejections.
+        assert got.reject_coverage == Ratio(3, 6)
+        # Link side. 1, 3 and 4 name the story's film; 2 names A for a story about B.
+        assert got.identity_precision == Ratio(3, 4)
+        # 1 and 4 are true links to the film the rule named; 3 is about A but not news.
+        assert got.full_precision == Ratio(2, 4)
+        # 1 and 4 of the five true links.
+        assert got.link_coverage == Ratio(2, 5)
+        assert got.decided == Ratio(8, 11)
+
+    def test_without_rulings_the_model_verdict_is_the_truth(self):
+        got = score(self._measured(), {})
+
+        # True links are now 1, 2, 7, 8, 9; the rule rejected 7 and 8.
+        assert got.link_survival == Ratio(3, 5)
+        assert got.reject_coverage == Ratio(2, 6)  # 5 and 6 of 3, 4, 5, 6, 10, 11
+        assert got.identity_precision == Ratio(1, 4)  # an unruled rejection names no film
+        assert got.full_precision == Ratio(1, 4)
+        assert got.link_coverage == Ratio(1, 5)
+
+    def test_a_ratio_with_nothing_to_divide_has_no_value(self):
+        assert Ratio(0, 0).value is None
+        assert Ratio(3, 4).value == 0.75
+
+
+class TestRulings:
+    def test_a_rulings_file_parses_into_rulings_by_story(self):
+        story, other = uuid4(), uuid4()
+        got = parse_rulings(
+            {
+                "window": "2026-11-02/2026-11-30",
+                "rule_commit": "abc123",
+                "rulings": [
+                    {"story_id": str(story), "truth": "link", "film_id": str(A), "note": None},
+                    {
+                        "story_id": str(other),
+                        "truth": "reject",
+                        "film_id": None,
+                        "identity_film_id": str(B),
+                        "note": "a reaction piece",
+                    },
+                ],
+                "undecided_sample": [{"story_id": str(story), "decidable_with_spans": True}],
+            }
+        )
+        assert got.rulings[story] == Ruling(story, "link", A, None, None)
+        assert got.rulings[other] == Ruling(other, "reject", None, B, "a reaction piece")
+        assert (got.window, got.rule_commit, len(got.undecided_sample)) == (
+            "2026-11-02/2026-11-30",
+            "abc123",
+            1,
+        )
+
+    def test_a_link_ruling_without_a_film_is_refused(self):
+        with pytest.raises(ValueError, match="needs a film_id"):
+            parse_rulings({"rulings": [{"story_id": str(uuid4()), "truth": "link"}]})
+
+    def test_the_committed_hold_out_rulings_are_complete_for_the_frozen_rule(self):
+        # The gate's numbers (NEU-2950, ADR-0033) are recomputed from this file, so it must
+        # name the freezing commit, rule on every disagreement and answer the whole sample.
+        got = parse_rulings(json.loads(RULINGS_FIXTURE.read_text(encoding="utf-8")))
+        assert got.rule_commit == "2d52f4b759aa0f66bfed7cdd0a27902f2bda270f"
+        assert len(got.rulings) == 23
+        assert len(got.undecided_sample) == 100
+        assert all(
+            isinstance(row.get("decidable_with_spans"), bool) for row in got.undecided_sample
+        )
+
+
+class TestExports:
+    def test_a_row_has_the_shape_the_review_page_reads(self):
+        rule = RuleVerdict(
+            outcome="link",
+            film_id=A,
+            rule="title+person",
+            evidence={"title": "Heat 2", "person": "Michael Mann"},
+        )
+        row = ScoredStory(
+            measured=Measured(
+                story_id=uuid4(),
+                rule=rule,
+                model=ModelVerdict(outcome="reject", film_id=None, note="mention", confidence=0.8),
+            ),
+            headline="Michael Mann sets Heat 2 shoot",
+            dek="The sequel starts in spring.",
+            source="Deadline",
+            url="https://example.com/heat-2",
+            fetched_at=datetime(2026, 11, 3, 9, 0, tzinfo=UTC),
+            candidates=(
+                indexed_film(
+                    film_id=A,
+                    title="Heat 2",
+                    year=2027,
+                    director="Michael Mann",
+                    cast=("Adam Driver",),
+                ),
+            ),
+        )
+        assert export_row(row, {A: 1234}) == {
+            "story_id": str(row.measured.story_id),
+            "headline": "Michael Mann sets Heat 2 shoot",
+            "dek": "The sequel starts in spring.",
+            "source": "Deadline",
+            "url": "https://example.com/heat-2",
+            "fetched_at": "2026-11-03T09:00:00+00:00",
+            "candidates": [
+                {
+                    "film_id": str(A),
+                    "tmdb_id": 1234,
+                    "title": "Heat 2",
+                    "year": 2027,
+                    "director": "Michael Mann",
+                    "cast": ["Adam Driver"],
+                }
+            ],
+            "rule": {
+                "outcome": "link",
+                "film_id": str(A),
+                "rule": "title+person",
+                "evidence": {"title": "Heat 2", "person": "Michael Mann"},
+            },
+            "model": {"outcome": "reject", "film_id": None, "note": "mention", "confidence": 0.8},
+        }
+
+
+def test_every_bar_names_a_figure():
+    # A misspelled key would print the figure as "reported" and drop its gate silently.
+    assert set(BARS) <= set(Figures.__dataclass_fields__)
+    assert set(BARS) == {"link_survival", "reject_coverage", "full_precision", "link_coverage"}
+    assert set(REJECT_BARS) == {"link_survival", "reject_coverage"}
