@@ -128,10 +128,15 @@ def format_skip_detail(skip_counts: Mapping[str, int]) -> str:
     dialects of the same sentence. Reasons are sorted so the clause is diffable across runs.
     """
     total = sum(skip_counts.values())
-    if not skip_counts:
-        return f"skipped {total}"
-    breakdown = ", ".join(f"{reason}={n}" for reason, n in sorted(skip_counts.items()))
-    return f"skipped {total} ({breakdown})"
+    breakdown = format_skip_breakdown(skip_counts)
+    return f"skipped {total} ({breakdown})" if breakdown else f"skipped {total}"
+
+
+def format_skip_breakdown(skip_counts: Mapping[str, int]) -> str:
+    """The `reason=n, ...` inside `format_skip_detail`'s parentheses, sorted and zero-free, or
+    `""` when no reason fired. On its own for a clause that reports its skips beside another
+    count rather than as a `skipped N` total (the sweep's export clause, NEU-2964)."""
+    return ", ".join(f"{reason}={n}" for reason, n in sorted(skip_counts.items()) if n)
 
 
 async def create_run(session: AsyncSession, kind: str) -> UUID:
