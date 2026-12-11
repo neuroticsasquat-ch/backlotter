@@ -23,12 +23,14 @@ from scripts.measure_rule_verdicts import (
     Ruling,
     Truth,
     _StoredStory,
+    end_of_day,
     export_row,
     fixture_truth,
     is_disagreement,
     measurement_weeks,
     model_verdict,
     parse_rulings,
+    run_starts,
     score,
     split_weeks,
     undecided_sample,
@@ -348,7 +350,13 @@ class TestExports:
         assert len(undecided_sample(rows, size=100)) == 30
 
 
-def _stored(summary: object, *, has_summary: bool) -> _StoredStory:
+def _stored(
+    summary: object = "",
+    *,
+    has_summary: bool = True,
+    linked_at: datetime | None = None,
+    link_note: str = "no-match",
+) -> _StoredStory:
     return _StoredStory(
         id=uuid4(),
         title="Heat 2 shoots in spring",
@@ -356,11 +364,12 @@ def _stored(summary: object, *, has_summary: bool) -> _StoredStory:
         has_summary=has_summary,
         source="Deadline",
         url="https://example.com/heat-2",
-        fetched_at=_utc(2026, 11, 3),
+        fetched_at=_utc(2026, 11, 3, 22),
         film_id=None,
         link_status="rejected",
-        link_note="no-match",
+        link_note=link_note,
         link_confidence=None,
+        linked_at=linked_at,
     )
 
 
@@ -373,6 +382,36 @@ class TestStoredDek:
         assert _stored(None, has_summary=False).dek == ""
 
 
+class TestOfferedOn:
+    def test_the_catalog_is_the_one_on_the_day_the_story_was_linked(self):
+        # Fetched late on the 3rd, linked by the next morning's chain: the film the story
+        # reports was ingested that morning, and the model was offered it.
+        assert _stored(linked_at=_utc(2026, 11, 4, 9)).offered_on == date(2026, 11, 4)
+
+    def test_a_story_never_linked_falls_back_to_its_fetch_day(self):
+        assert _stored(linked_at=None).offered_on == date(2026, 11, 3)
+
+
+class TestRunStarts:
+    def test_a_days_run_starts_at_its_first_verdict(self):
+        stored = [
+            _stored(linked_at=_utc(2026, 11, 4, 9, 7)),
+            _stored(linked_at=_utc(2026, 11, 4, 9, 2)),
+        ]
+        assert run_starts(stored) == {date(2026, 11, 4): _utc(2026, 11, 4, 9, 2)}
+
+    def test_an_admin_unlink_is_not_a_run(self):
+        # The unlink rewrites `linked_at` at whatever hour the admin acted.
+        stored = [
+            _stored(linked_at=_utc(2026, 11, 4, 9, 2)),
+            _stored(linked_at=_utc(2026, 11, 4, 3), link_note="manual-unlink"),
+        ]
+        assert run_starts(stored) == {date(2026, 11, 4): _utc(2026, 11, 4, 9, 2)}
+
+    def test_a_story_never_linked_starts_no_run(self):
+        assert run_starts([_stored(linked_at=None)]) == {}
+
+
 def test_every_bar_names_a_figure():
     # A misspelled key would print the figure as "reported" and drop its gate silently.
     assert set(BARS) <= set(Figures.__dataclass_fields__)
@@ -380,16 +419,21 @@ def test_every_bar_names_a_figure():
 
 
 class TestCatalogAsOf:
-    def test_films_the_catalog_gained_after_the_date_are_dropped(self):
+    def test_films_the_catalog_gained_after_the_run_started_are_dropped(self):
+        # Ingested minutes after the run began: the run never offered it.
         kept, later = (
             indexed_film(film_id=A, title="Heat 2"),
             indexed_film(film_id=B, title="Ronin"),
         )
         index = build_index([kept, later])
+        run = _utc(2026, 11, 3, 9, 2)
         got = without_films_ingested_after(
-            index, date(2026, 11, 3), {A: date(2026, 11, 3), B: date(2026, 11, 4)}
+            index, run, {A: _utc(2026, 11, 3, 9, 1), B: _utc(2026, 11, 3, 9, 5)}
         )
         assert [f.film_id for f in got.films] == [A]
+
+    def test_the_end_of_a_day_keeps_everything_ingested_on_it(self):
+        assert end_of_day(date(2026, 11, 3)) == _utc(2026, 11, 4)
 
 
 class TestFixtureTruth:
