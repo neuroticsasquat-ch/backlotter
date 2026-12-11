@@ -405,9 +405,12 @@ class RunRuleVerdictHealth(Base):
     link_disagree: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     """Rule links the model rejected or linked to a different film."""
     audited: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
-    """Rule rejections sent to the model as the audit sample. 0 until NEU-2957 lands."""
+    """Rule rejections sent to the model as the audit sample that the model answered
+    (NEU-2957). Only with the reject side `on`; an audit the model gave no answer for is not
+    counted."""
     audit_agree: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
-    """Audited rule rejections the model also rejected. 0 until NEU-2957 lands."""
+    """Audited rule rejections the model also rejected. Summed with `audited` over the trailing
+    7 days for the audit breach (`link.rule_health.audit_breach`)."""
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

@@ -97,6 +97,9 @@ async def _run(session, *, client=None, batch_size=10, **kwargs):
     # film or two, so every mean is far under the production floor of 20, and a test of the
     # ceiling or the soft tier must not pass or fail on the floor instead.
     kwargs.setdefault("retrieval_min_mean_candidates", 0.0)
+    # The audit sample (NEU-2957) is random at its production rate, so it is off unless a test
+    # sets it: a test of `on` must not send a rule rejection to the model by chance.
+    kwargs.setdefault("rule_audit_rate", 0.0)
     run_id = await create_run(session, kind="link")
     await session.commit()
     await run_link_ingest(
@@ -558,6 +561,194 @@ class TestRuleRejectOn:
         health = await _rule_health(session, run_id)
         assert health is not None
         assert (health.stories_seen, health.rule_rejections, health.undecided) == (1, 1, 0)
+
+
+def _audit(story: Story) -> dict | None:
+    return (story.link_rule or {}).get("audit")
+
+
+async def _seed_audit_history(session, rows: list[tuple[int, int, int]]) -> None:
+    """Earlier link runs' health rows, as `(days ago, audited, audit_agree)`."""
+    now = datetime.now(UTC)
+    for days_ago, audited, agree in rows:
+        run_id = await create_run(session, kind="link")
+        session.add(
+            RunRuleVerdictHealth(
+                run_id=run_id,
+                stories_seen=audited,
+                rule_rejections=audited,
+                audited=audited,
+                audit_agree=agree,
+                created_at=now - timedelta(days=days_ago, hours=1),
+            )
+        )
+    await session.commit()
+
+
+# Seven daily runs of ten audits, eight agreeing: 56/70 = 80%, under the 90% hard floor.
+_BREACHING_WEEK = [(day, 10, 8) for day in range(7)]
+
+
+class TestRuleAudit:
+    """The audit sample (NEU-2957, rule-verdicts spec §4.9): with the reject side `on`, a share
+    of rule rejections still reaches the model. The rule verdict stands, the model's answer is
+    stored under `link_rule.audit`, and agreement over 7 days can fail the run."""
+
+    async def test_at_rate_one_every_rule_rejection_is_audited_and_keeps_its_verdict(self, session):
+        films = await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+        client = _MentionClient()
+
+        run_id = await _run(session, client=client, rule_reject_mode="on", rule_audit_rate=1.0)
+
+        # Both rule rejections reach the model; the zero-candidate rejection does not.
+        assert sorted(_sent_titles(client)) == sorted(
+            [_SHADOW_STORIES["https://e/hit"], _SHADOW_STORIES["https://e/mention"]]
+        )
+        rows = await _stories(session)
+        for url in ("https://e/hit", "https://e/mention"):
+            story = rows[url]
+            assert (
+                story.link_status,
+                story.film_id,
+                story.link_confidence,
+                story.link_note,
+                story.link_decided_by,
+            ) == ("rejected", None, None, "rule-reject:no-credible-mention", "rule"), url
+        # The model linked the "wraps" story and called the other a mention.
+        assert _audit(rows["https://e/hit"]) == {
+            "outcome": "link",
+            "film_id": str(films["Runner"].id),
+            "note": None,
+        }
+        assert _audit(rows["https://e/mention"]) == {
+            "outcome": "reject",
+            "film_id": None,
+            "note": "mention",
+        }
+        run = await _run_row(session, run_id)
+        assert run.status == "succeeded"
+        # An audit is not a model verdict on the story: nothing was linked.
+        assert run.detail is not None and run.detail.startswith("linked 0, rejected 3")
+        health = await _rule_health(session, run_id)
+        assert health is not None
+        assert (
+            health.rule_rejections,
+            health.reject_agree,
+            health.reject_disagree,
+            health.audited,
+            health.audit_agree,
+        ) == (2, 0, 0, 2, 1)
+
+    async def test_at_rate_zero_no_rule_rejection_reaches_the_model(self, session):
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+        client = _MentionClient()
+
+        run_id = await _run(session, client=client, rule_reject_mode="on", rule_audit_rate=0.0)
+
+        assert client.link_requests == []
+        rows = await _stories(session)
+        assert all("audit" not in (s.link_rule or {}) for s in rows.values())
+        health = await _rule_health(session, run_id)
+        assert health is not None and (health.audited, health.audit_agree) == (0, 0)
+
+    async def test_an_audit_sits_beside_the_undecided_stories_in_one_call(
+        self, session, monkeypatch
+    ):
+        _undecided_when_wrapping(monkeypatch)
+        films = await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+        client = _MentionClient()
+
+        await _run(session, client=client, rule_reject_mode="on", rule_audit_rate=1.0)
+
+        assert len(client.link_requests) == 1
+        rows = await _stories(session)
+        # The undecided story is the model's verdict as ever; the audited one stays the rule's.
+        hit = rows["https://e/hit"]
+        assert (hit.link_status, hit.film_id, hit.link_decided_by) == (
+            "linked",
+            films["Runner"].id,
+            "model",
+        )
+        assert _audit(hit) is None
+        mention = rows["https://e/mention"]
+        assert (mention.link_status, mention.link_decided_by) == ("rejected", "rule")
+        assert (_audit(mention) or {})["outcome"] == "reject"
+
+    async def test_an_outage_loses_only_the_audit(self, session):
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(
+            session, client=_OutageClient(), rule_reject_mode="on", rule_audit_rate=1.0
+        )
+
+        rows = await _stories(session)
+        for url in ("https://e/hit", "https://e/mention"):
+            story = rows[url]
+            assert (story.link_status, story.link_decided_by) == ("rejected", "rule"), url
+            assert _audit(story) is None, url
+        health = await _rule_health(session, run_id)
+        assert health is not None and (health.rule_rejections, health.audited) == (2, 0)
+
+    async def test_a_week_under_the_hard_floor_fails_the_run(self, session):
+        # A row from before the window agrees perfectly and would lift the week above the floor
+        # if it were read.
+        await _seed_audit_history(session, [*_BREACHING_WEEK, (8, 1000, 1000)])
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_MentionClient(), rule_reject_mode="on")
+
+        run = await _run_row(session, run_id)
+        assert run.status == "failed"
+        assert run.error is not None
+        assert "rule audit agreement 56/70" in run.error and "hard floor" in run.error
+        # The verdicts the run reached still stand.
+        rows = await _stories(session)
+        assert rows["https://e/mention"].link_note == "rule-reject:no-credible-mention"
+
+    async def test_this_runs_own_audits_count_toward_the_window(self, session):
+        # 43/48 in the history alone, under the minimum. This run's two audits split one-one,
+        # which makes 44/50 = 88%: the minimum is met, and the hard floor breached, only with
+        # this run's own audits counted.
+        await _seed_audit_history(session, [(1, 48, 43)])
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(
+            session, client=_MentionClient(), rule_reject_mode="on", rule_audit_rate=1.0
+        )
+
+        run = await _run_row(session, run_id)
+        assert run.status == "failed"
+        assert run.error is not None and "44/50" in run.error
+
+    async def test_under_the_minimum_count_nothing_fires(self, session):
+        await _seed_audit_history(session, [(1, 49, 0)])
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_MentionClient(), rule_reject_mode="on")
+
+        assert (await _run_row(session, run_id)).status == "succeeded"
+
+    async def test_a_soft_breach_logs_and_the_run_succeeds(self, session, caplog):
+        # 95/100: under the 97% soft floor, over the 90% hard one.
+        await _seed_audit_history(session, [(1, 100, 95)])
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        with caplog.at_level("WARNING", logger="upmovies.link.pipeline"):
+            run_id = await _run(session, client=_MentionClient(), rule_reject_mode="on")
+
+        assert (await _run_row(session, run_id)).status == "succeeded"
+        assert any(
+            r.levelname == "WARNING" and "soft floor" in r.getMessage() for r in caplog.records
+        )
+
+    async def test_in_shadow_the_window_is_not_judged(self, session):
+        # Flipping back to shadow is how a hard breach is answered, so shadow must not trip it.
+        await _seed_audit_history(session, _BREACHING_WEEK)
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_MentionClient(), rule_reject_mode="shadow")
+
+        assert (await _run_row(session, run_id)).status == "succeeded"
 
 
 class TestZeroCandidateRejection:

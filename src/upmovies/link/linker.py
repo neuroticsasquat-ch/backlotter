@@ -10,7 +10,7 @@ enough for any provider to cache (spec §5.5)."""
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from uuid import UUID
@@ -280,8 +280,84 @@ class _FilmChoice:
     out_of_list: bool = False
 
 
+@dataclass(frozen=True)
+class _ModelAnswer:
+    """The model's verdict on one story, before it is written anywhere: the film it linked the
+    story to, or None for a rejection, with the link's confidence and the rejection's note."""
+
+    film_id: UUID | None = None
+    confidence: float | None = None
+    note: str | None = None
+
+
+def _answer(decision: dict, choice: _FilmChoice, floor: float) -> _ModelAnswer:
+    """One decision, resolved and floored. The note vocabulary lives here once, because
+    downstream stages, `link_note` queries and the audit sample all read it."""
+    reason = decision.get("reason")
+    try:
+        confidence = float(decision.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    if reason == "about" and choice.film_id is not None and confidence >= floor:
+        return _ModelAnswer(film_id=choice.film_id, confidence=confidence)
+    if reason == "about" and choice.film_id is not None and confidence < floor:
+        return _ModelAnswer(note="below-floor")
+    if reason == "about" and choice.out_of_list:
+        # Its own note rather than `no-match`: the model did not reach a verdict of "no
+        # tracked film", it answered with a number naming none of the films this story
+        # offered. Folding the two together would hide a numbering regression inside the
+        # ordinary majority outcome — in the one stage where a lost story is lost for good.
+        return _ModelAnswer(note="out-of-list")
+    if reason == "mention":
+        return _ModelAnswer(note="mention")
+    if reason == "not-news":
+        category = decision.get("category")
+        return _ModelAnswer(
+            note=f"not-news:{category}" if category in _NOT_NEWS_CATEGORIES else "not-news"
+        )
+    return _ModelAnswer(note="no-match")
+
+
+def _write_model_verdict(story: Story, answer: _ModelAnswer, now: datetime) -> None:
+    story.linked_at = now
+    # A story the model was asked about and gave no answer for is still the model's verdict,
+    # not a rule's.
+    story.link_decided_by = "model"
+    story.film_id = answer.film_id
+    story.link_confidence = answer.confidence
+    story.link_note = answer.note
+    story.link_status = "linked" if answer.film_id is not None else "rejected"
+
+
+def _write_audit(story: Story, answer: _ModelAnswer) -> None:
+    """Store the model's answer on an audited rule rejection (rule-verdicts spec §4.9). The
+    rule verdict stands: no other column changes. Reassigned rather than mutated in place, so
+    the JSONB change is seen and flushed.
+
+    `outcome` is None when the model gave no answer (`note` is `no-decision`): it did not judge
+    the story, so a reader going by `outcome` alone must not see a rejection that agrees."""
+    if answer.film_id is not None:
+        outcome: str | None = "link"
+    elif answer.note == NO_DECISION_NOTE:
+        outcome = None
+    else:
+        outcome = "reject"
+    story.link_rule = {
+        **(story.link_rule or {}),
+        "audit": {
+            "outcome": outcome,
+            "film_id": str(answer.film_id) if answer.film_id is not None else None,
+            "note": answer.note,
+        },
+    }
+
+
 def apply_retrieval_link_decisions(
-    *, raw: str, batch: Sequence[StoryCandidates], floor: float
+    *,
+    raw: str,
+    batch: Sequence[StoryCandidates],
+    floor: float,
+    audited: Collection[UUID] = frozenset(),
 ) -> BatchLinkResult:
     """Apply the classifier's JSON decisions to each Story in place: resolve each reply's
     `film` against **that story's own candidate list**, apply the floor, and stamp the note.
@@ -292,8 +368,9 @@ def apply_retrieval_link_decisions(
     story, so a number valid in a neighbour's list names nothing here, and quietly linking
     to the nearest candidate would turn a defective reply into a confident wrong link.
 
-    The floor, the note vocabulary and the no-decision fallback are what downstream stages
-    and `link_note` queries read, so they live here once."""
+    A story in `audited` is a rule rejection sent as the audit sample (NEU-2957). Its answer
+    goes to `link_rule.audit` alone, and it is in neither count returned: its verdict is the
+    rule's, already written and counted."""
     decisions = json.loads(_extract_json_array(raw))  # raises on un-parseable output
 
     candidates_by_story = {str(entry.story.id): entry.candidates for entry in batch}
@@ -305,63 +382,30 @@ def apply_retrieval_link_decisions(
         return _FilmChoice(film_id=film_id, out_of_list=film_id is None)
 
     by_id = {str(entry.story.id): entry.story for entry in batch}
+    audited_ids = {str(story_id) for story_id in audited}
     now = datetime.now(UTC)
-    decided: set[str] = set()
-    linked = rejected = 0
+    answers: dict[str, _ModelAnswer] = {}
 
     for decision in decisions:
         sid = str(decision.get("id"))
         story = by_id.get(sid)
         if story is None:
             continue
-        decided.add(sid)
-        choice = choose(story, decision.get("film"))
-        reason = decision.get("reason")
-        try:
-            confidence = float(decision.get("confidence") or 0.0)
-        except (TypeError, ValueError):
-            confidence = 0.0
+        answers[sid] = _answer(decision, choose(story, decision.get("film")), floor)
 
-        story.linked_at = now
-        story.link_decided_by = "model"
-        if reason == "about" and choice.film_id is not None and confidence >= floor:
-            story.link_status = "linked"
-            story.film_id = choice.film_id
-            story.link_confidence = confidence
-            story.link_note = None
+    linked = rejected = 0
+    for sid, story in by_id.items():
+        answer = answers.get(sid)
+        if answer is None:
+            log.warning("linker returned no decision for story %s", sid)
+            answer = _ModelAnswer(note=NO_DECISION_NOTE)
+        if sid in audited_ids:
+            _write_audit(story, answer)
+            continue
+        _write_model_verdict(story, answer, now)
+        if answer.film_id is not None:
             linked += 1
         else:
-            story.link_status = "rejected"
-            story.film_id = None
-            story.link_confidence = None
-            if reason == "about" and choice.film_id is not None and confidence < floor:
-                story.link_note = "below-floor"
-            elif reason == "about" and choice.out_of_list:
-                # Its own note rather than `no-match`: the model did not reach a verdict of
-                # "no tracked film", it answered with a number naming none of the films this
-                # story offered. Folding the two together would hide a numbering regression
-                # inside the ordinary majority outcome — in the one stage where a lost story
-                # is lost for good.
-                story.link_note = "out-of-list"
-            elif reason == "mention":
-                story.link_note = "mention"
-            elif reason == "not-news":
-                category = decision.get("category")
-                story.link_note = (
-                    f"not-news:{category}" if category in _NOT_NEWS_CATEGORIES else "not-news"
-                )
-            else:
-                story.link_note = "no-match"
-            rejected += 1
-
-    for sid, story in by_id.items():
-        if sid not in decided:
-            log.warning("linker returned no decision for story %s", sid)
-            story.link_status = "rejected"
-            story.link_note = NO_DECISION_NOTE
-            story.linked_at = now
-            # The model was asked and gave no answer: still the model's verdict, not a rule's.
-            story.link_decided_by = "model"
             rejected += 1
 
     return BatchLinkResult(linked, rejected)
@@ -423,10 +467,15 @@ async def link_retrieval_story_batch(
     floor: float,
     run_date: date,
     calls: CallLog,
+    audited: Collection[UUID] = frozenset(),
 ) -> BatchLinkResult:
     """One classifier call for one batch of stories and their candidate sets, recorded into
     `calls` — including the parse outcome, which `link` deliberately raises on rather than
     swallowing (spec §12).
+
+    `audited` names the stories in `batch` that are rule rejections sent as the audit sample:
+    the model judges them like any other, and its answer is stored under `link_rule.audit`
+    without changing their verdict (`apply_retrieval_link_decisions`).
 
     `batch` carries only stories with candidates — a zero-candidate story is rejected by
     `reject_zero_candidate_stories` without ever reaching a model — so an empty batch here
@@ -436,7 +485,9 @@ async def link_retrieval_story_batch(
     prompt = build_retrieval_link_request(batch, run_date)
     result = await client.complete_call(model=model, prompt=prompt, calls=calls)
     try:
-        decisions = apply_retrieval_link_decisions(raw=result.text, batch=batch, floor=floor)
+        decisions = apply_retrieval_link_decisions(
+            raw=result.text, batch=batch, floor=floor, audited=audited
+        )
     except Exception:
         # `apply_retrieval_link_decisions` does no I/O, so anything it raises is the model's
         # output being unusable — a bare JSONDecodeError when the reply isn't JSON, but

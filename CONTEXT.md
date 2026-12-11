@@ -231,6 +231,13 @@ rejection: it is the rule declining to answer.
 _Avoid_: deferred, held (a **held story** is a release-date story awaiting TMDB), pending
 (that's a `link_status`), ambiguous.
 
+**Audit sample** (of rule verdicts):
+The random share of **rule rejections** a run still sends to the model once the reject side is
+`on` (`LINK_RULE_AUDIT_RATE`, NEU-2957). The **rule verdict** stands; the model's answer is only
+recorded, under `link_rule.audit`, so the rule keeps being compared with the model after cutover.
+Its agreement over the trailing 7 days is a collapse detector: too low, and the run fails.
+_Avoid_: spot check, re-verification (nothing is re-decided), shadow (that is before cutover).
+
 **Shadow mode**:
 The middle state of a `off | shadow | on` setting: a new decider runs beside the incumbent on
 live traffic and records what it *would* have decided, while the incumbent still decides. It

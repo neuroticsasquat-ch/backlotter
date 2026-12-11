@@ -4,6 +4,7 @@ only touches `pending` stories inside the recency window; re-runs with nothing p
 a no-op. One batch's failure never rolls back others."""
 
 import logging
+import random
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -59,7 +60,16 @@ from upmovies.link.retrieval.select import (
     select_candidates,
 )
 from upmovies.link.rule import RuleVerdict, as_record, decide
-from upmovies.link.rule_health import RuleVerdictTally
+from upmovies.link.rule_health import (
+    AUDIT_HARD,
+    AUDIT_MIN_AUDITED,
+    AUDIT_RATE,
+    AUDIT_SOFT,
+    AUDIT_WINDOW,
+    AuditBreach,
+    RuleVerdictTally,
+    audit_breach,
+)
 from upmovies.llm.types import CallLog, StageGateway, Usage
 from upmovies.news.models import EventStory, Story
 
@@ -100,6 +110,7 @@ async def _link_stage_retrieval(
     tally: RetrievalTally,
     rule_reject_mode: RuleMode,
     rule_tally: RuleVerdictTally,
+    rule_audit_rate: float,
 ) -> tuple[int, int, Usage, StageCounts]:
     """The link stage: retrieve per story, reject the ones with no candidates without a
     model call, and classify the rest against their own lists.
@@ -117,7 +128,12 @@ async def _link_stage_retrieval(
     With the reject side `on` (NEU-2956), a story the rule rejects is written as a rule
     rejection and left out of the model's batch, committed before the call like the
     zero-candidate rejects and, like them, kept out of `StageCounts`. Undecided stories and
-    rule links go to the model as in shadow: ADR-0033 closed the link side."""
+    rule links go to the model as in shadow: ADR-0033 closed the link side.
+
+    In `on`, a random `rule_audit_rate` share of the rule rejections joins the model's batch
+    anyway, as the audit sample (NEU-2957). Their verdict stands, already committed; the model's
+    answer goes to `link_rule.audit` and is folded into `rule_tally` once the batch commits. An
+    audit is not `processed` either, and none is at risk: a failed call loses only the answer."""
     # One resolution for the whole stage: the provider is a property of the stage, not of a
     # batch, and resolving per batch would let a mid-run config change split one stage's rows
     # across two providers.
@@ -159,6 +175,8 @@ async def _link_stage_retrieval(
                     at_risk -= rejected_here
 
                 verdicts = _rule_verdicts(to_classify) if rule_reject_mode != "off" else []
+                audited: set[UUID] = set()
+                audit_entries: list[StoryCandidates] = []
                 if rule_reject_mode == "on":
                     # The reject side cut over: a rule rejection skips the model. Committed
                     # before the call and kept out of `StageCounts`, as the zero-candidate
@@ -175,6 +193,8 @@ async def _link_stage_retrieval(
                         for _, verdict in rule_rejected:
                             rule_tally.add(verdict, model_film_id=None, model_answered=False)
                         skipped = {st.id for st, _ in rule_rejected}
+                        audited = _audit_sample(skipped, rule_audit_rate)
+                        audit_entries = [e for e in to_classify if e.story.id in audited]
                         to_classify = [e for e in to_classify if e.story.id not in skipped]
                         verdicts = [(st, v) for st, v in verdicts if st.id not in skipped]
 
@@ -185,10 +205,11 @@ async def _link_stage_retrieval(
                 result = await link_retrieval_story_batch(
                     client=client,
                     model=model,
-                    batch=to_classify,
+                    batch=[*to_classify, *audit_entries],
                     floor=floor,
                     run_date=run_date,
                     calls=calls,
+                    audited=audited,
                 )
                 # Read before the commit and counted after it: a batch that fails to commit is
                 # retried whole next run, so its verdicts must not reach this run's row.
@@ -196,13 +217,16 @@ async def _link_stage_retrieval(
                     (verdict, story.film_id, story.link_note != NO_DECISION_NOTE)
                     for story, verdict in shadowed
                 ]
-                if to_classify:
+                audits = [_audit_answer(e.story) for e in audit_entries]
+                if to_classify or audit_entries:
                     await record_progress(
                         s, run_id, processed_delta=result.linked + result.rejected
                     )
                     await s.commit()
             for verdict, model_film_id, model_answered in decided:
                 rule_tally.add(verdict, model_film_id=model_film_id, model_answered=model_answered)
+            for model_film_id, model_answered in audits:
+                rule_tally.add_audit(model_film_id=model_film_id, model_answered=model_answered)
             linked += result.linked
             classified_rejected += result.rejected
         except Exception:
@@ -261,6 +285,20 @@ def _rule_verdicts(batch: Sequence[StoryCandidates]) -> list[tuple[Story, RuleVe
     return verdicts
 
 
+def _audit_sample(rejected: set[UUID], rate: float) -> set[UUID]:
+    """The rule rejections sent to the model as the audit sample: each with probability
+    `rate`, so 1.0 sends every one and 0 none (rule-verdicts spec §4.9)."""
+    return {story_id for story_id in rejected if random.random() < rate}
+
+
+def _audit_answer(story: Story) -> tuple[UUID | None, bool]:
+    """What the model answered for an audited story, as `RuleVerdictTally.add_audit` reads it:
+    the film it linked, and whether it answered at all."""
+    audit = (story.link_rule or {}).get("audit") or {}
+    film_id = audit.get("film_id")
+    return UUID(film_id) if film_id else None, audit.get("outcome") is not None
+
+
 def _store_shadow_verdicts(
     verdicts: list[tuple[Story, RuleVerdict]],
 ) -> list[tuple[Story, RuleVerdict]]:
@@ -306,7 +344,8 @@ async def _record_rule_verdict_health(
             await s.commit()
         log.info(
             "rule verdict health: seen=%d links=%d rejections=%d undecided=%d "
-            "reject_agree=%d reject_disagree=%d link_agree=%d link_disagree=%d",
+            "reject_agree=%d reject_disagree=%d link_agree=%d link_disagree=%d "
+            "audited=%d audit_agree=%d",
             tally.stories_seen,
             tally.rule_links,
             tally.rule_rejections,
@@ -315,9 +354,51 @@ async def _record_rule_verdict_health(
             tally.reject_disagree,
             tally.link_agree,
             tally.link_disagree,
+            tally.audited,
+            tally.audit_agree,
         )
     except Exception:
         log.exception("recording rule verdict health failed")
+
+
+async def _read_audit_breach(
+    session_factory: SessionFactory,
+    *,
+    run_id: UUID,
+    tally: RuleVerdictTally,
+    soft: float,
+    hard: float,
+    min_audited: int,
+) -> AuditBreach | None:
+    """Judge audit agreement over the trailing window (rule-verdicts spec §4.9): the earlier
+    health rows inside `AUDIT_WINDOW`, plus this run's own counts read off the tally rather than
+    its row, since that write is best-effort and a swallowed write must not disarm the guard.
+
+    A failed read is logged and judged as no breach. The stories are decided by now, and a
+    telemetry read is not worth stopping the daily chain over."""
+    try:
+        async with _owned_session(session_factory) as s:
+            prior_audited, prior_agree = (
+                await s.execute(
+                    select(
+                        func.coalesce(func.sum(RunRuleVerdictHealth.audited), 0),
+                        func.coalesce(func.sum(RunRuleVerdictHealth.audit_agree), 0),
+                    ).where(
+                        RunRuleVerdictHealth.created_at >= datetime.now(UTC) - AUDIT_WINDOW,
+                        RunRuleVerdictHealth.run_id != run_id,
+                    )
+                )
+            ).one()
+    except Exception:
+        log.exception("reading the rule audit window failed")
+        return None
+    return audit_breach(
+        int(prior_audited) + tally.audited,
+        int(prior_agree) + tally.audit_agree,
+        soft=soft,
+        hard=hard,
+        min_audited=min_audited,
+    )
 
 
 def _retrieve(index: CandidateIndex, story: Story, *, threshold: float, limit: int) -> CandidateSet:
@@ -438,6 +519,10 @@ async def run_link_ingest(
     resolve_mentions_per_run: int = DEFAULT_MENTIONS_PER_RUN,
     resolve_model: str = DEFAULT_RESOLVE_MODEL,
     rule_reject_mode: RuleMode = "off",
+    rule_audit_rate: float = AUDIT_RATE,
+    rule_audit_soft: float = AUDIT_SOFT,
+    rule_audit_hard: float = AUDIT_HARD,
+    rule_audit_min: int = AUDIT_MIN_AUDITED,
 ) -> LinkIngestResult:
     run_date = datetime.now(UTC).date()
     cutoff = datetime.now(UTC) - timedelta(days=recency_days)
@@ -474,6 +559,7 @@ async def run_link_ingest(
         tally=tally,
         rule_reject_mode=rule_reject_mode,
         rule_tally=rule_tally,
+        rule_audit_rate=rule_audit_rate,
     )
     # Both tiers are read off the tally rather than off the row: that write is best-effort by
     # contract, and an outage that swallowed it must not also disarm the guards.
@@ -491,6 +577,23 @@ async def run_link_ingest(
     )
     if rule_reject_mode != "off":
         await _record_rule_verdict_health(session_factory, run_id=run_id, tally=rule_tally)
+    # Judged only while the reject side is `on`: that is when rule rejections are acted on,
+    # and flipping the mode back to `shadow` is how a hard breach is answered.
+    audit = None
+    if rule_reject_mode == "on":
+        audit = await _read_audit_breach(
+            session_factory,
+            run_id=run_id,
+            tally=rule_tally,
+            soft=rule_audit_soft,
+            hard=rule_audit_hard,
+            min_audited=rule_audit_min,
+        )
+    audit_error = audit.message if audit is not None and audit.level == "hard" else None
+    if audit_error:
+        log.error("%s", audit_error)
+    elif audit is not None:
+        log.warning("%s", audit.message)
     if saturation_note:
         log.warning("%s", saturation_note)
     retrieval_breach = hard_breach_error(
@@ -604,15 +707,20 @@ async def run_link_ingest(
             carried_usage=resolution.usage,
         )
 
-    # Two independent guards, joined only here. `total_failure_error` watches model
-    # availability on its narrow "produced nothing at all" rule; the breach watches the rate
-    # at which retrieval disposes of stories no model ever sees (ADR-0010). A run can trip
-    # both — an outage on a broken index does — and the error names each one that fired.
+    # Independent guards, joined only here. `total_failure_error` watches model availability
+    # on its narrow "produced nothing at all" rule; the retrieval breach watches the rate at
+    # which retrieval disposes of stories no model ever sees (ADR-0010); the audit breach
+    # watches whether the rule still agrees with the model on the stories it decides alone
+    # (NEU-2957). A run can trip several, and the error names each one that fired.
     error = (
         "; ".join(
             filter(
                 None,
-                (total_failure_error(link=link_counts, cluster=cluster_counts), retrieval_breach),
+                (
+                    total_failure_error(link=link_counts, cluster=cluster_counts),
+                    retrieval_breach,
+                    audit_error,
+                ),
             )
         )
         or None

@@ -20,12 +20,34 @@ model's rejection, but the model did not judge it, and counting it would inflate
 agreement whenever the model drops stories.
 
 **One mode only.** ADR-0033 closed the link side, so the link-side counts are information
-only: nothing acts on a rule link. They stay on the row to keep the reading complete."""
+only: nothing acts on a rule link. They stay on the row to keep the reading complete.
+
+**The audit sample** (NEU-2957). With the reject side `on`, no model sees a rule rejection, so
+nothing would compare the rule with the model any more. Each run therefore sends a random share
+of its rule rejections to the model anyway. The rule verdict stands; the model's answer is
+stored under `link_rule.audit` and folded in here as `audited` and `audit_agree`, with agreement
+defined as for shadow: an audit agrees when the model rejected the story, and one the model
+returned no answer for is not counted at all. `audit_breach` reads those two counts summed over
+the trailing `AUDIT_WINDOW` of health rows, and is the collapse detector for a rule that drifts
+as the catalog and the story mix change."""
 
 from dataclasses import dataclass
+from datetime import timedelta
+from typing import Literal
 from uuid import UUID
 
 from upmovies.link.rule import RuleVerdict
+
+# The audit sample's defaults (rule-verdicts spec §4.9, RV-11). `config` repeats them as the
+# `LINK_RULE_AUDIT_*` settings' defaults, pinned against these by `tests/unit/test_config.py`.
+#
+# 5% of a day's rule rejections is about a dozen stories, which is why agreement is read over a
+# trailing week rather than per run, and why neither breach fires under `AUDIT_MIN_AUDITED`.
+AUDIT_RATE = 0.05
+AUDIT_SOFT = 0.97
+AUDIT_HARD = 0.90
+AUDIT_MIN_AUDITED = 50
+AUDIT_WINDOW = timedelta(days=7)
 
 
 @dataclass
@@ -40,7 +62,8 @@ class RuleVerdictTally:
     reject_disagree: int = 0
     link_agree: int = 0
     link_disagree: int = 0
-    # The audit sample (NEU-2957) has not landed: both stay 0 until it does.
+    # The audit sample (NEU-2957): rule rejections the model also judged, and of those, the
+    # ones it rejected too.
     audited: int = 0
     audit_agree: int = 0
 
@@ -71,3 +94,53 @@ class RuleVerdictTally:
                 self.link_disagree += 1
         else:
             self.undecided += 1
+
+    def add_audit(self, *, model_film_id: UUID | None, model_answered: bool = True) -> None:
+        """Fold in one audited rule rejection: the film the model linked it to, or None when
+        the model rejected it too. The rejection itself is already counted by `add`. An audit
+        the model returned no answer for is not counted, so it cannot pass for a disagreement."""
+        if not model_answered:
+            return
+        self.audited += 1
+        if model_film_id is None:
+            self.audit_agree += 1
+
+
+@dataclass(frozen=True)
+class AuditBreach:
+    """A breach of the audit's agreement floors. `hard` finalizes the run `failed`; `soft` is
+    a warning log line."""
+
+    level: Literal["soft", "hard"]
+    message: str
+
+
+def audit_breach(
+    audited: int,
+    audit_agree: int,
+    *,
+    soft: float = AUDIT_SOFT,
+    hard: float = AUDIT_HARD,
+    min_audited: int = AUDIT_MIN_AUDITED,
+) -> AuditBreach | None:
+    """Judge the audit's agreement over the trailing window, or None when it is healthy.
+
+    Pure, and kept apart from the health row's write, as `retrieval.health.hard_breach_error`
+    is: the caller sums the window and joins a hard breach's message into the run's `error`.
+
+    Agreement is `audit_agree / audited`. Below `min_audited` it is noise and is never read.
+    Both floors are the lowest *acceptable* agreement, so a value of 0 disarms its tier from
+    env without a deploy. The hard tier is checked first, so a hard breach is never reported
+    as a soft one."""
+    if audited <= 0 or audited < min_audited:
+        return None
+    agreement = audit_agree / audited
+    reading = (
+        f"rule audit agreement {audit_agree}/{audited} ({agreement:.1%}) "
+        f"over {AUDIT_WINDOW.days} days"
+    )
+    if agreement < hard:
+        return AuditBreach("hard", f"{reading}, under the {hard:.1%} hard floor")
+    if agreement < soft:
+        return AuditBreach("soft", f"{reading}, under the {soft:.1%} soft floor")
+    return None

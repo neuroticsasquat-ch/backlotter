@@ -480,6 +480,16 @@ class Settings(BaseSettings):
     # link-side setting: ADR-0033 closed the link side, so a rule link is never acted on, and
     # shadow stores one for information only.
     link_rule_reject_mode: RuleMode = Field(default="off", alias="LINK_RULE_REJECT_MODE")
+    # The audit sample (NEU-2957, rule-verdicts spec §4.9). With the reject side `on`, each run
+    # still sends this share of its rule rejections to the model; the rule verdict stands and
+    # the model's answer goes to `link_rule.audit`. Audit agreement over the trailing 7 days of
+    # health rows logs a warning under the soft floor and finalizes the run `failed` under the
+    # hard one, but neither reads fewer than the minimum audited stories. A floor of 0 disarms
+    # its tier. The defaults repeat `link.rule_health`'s, pinned by a test.
+    link_rule_audit_rate: float = Field(default=0.05, ge=0.0, le=1.0, alias="LINK_RULE_AUDIT_RATE")
+    link_rule_audit_soft: float = Field(default=0.97, ge=0.0, le=1.0, alias="LINK_RULE_AUDIT_SOFT")
+    link_rule_audit_hard: float = Field(default=0.90, ge=0.0, le=1.0, alias="LINK_RULE_AUDIT_HARD")
+    link_rule_audit_min: int = Field(default=50, ge=0, alias="LINK_RULE_AUDIT_MIN")
     # Person resolution (D-21, M4). Thresholds rather than constants because M4 ships before
     # there is a corpus of resolved mentions to tune them against, and the first weeks of
     # `/admin/resolution` are what will say whether the band is too wide or too narrow —
