@@ -347,8 +347,8 @@ it, and it never skips the model.
 - **`shadow`**: the rule runs on every story with a candidate set and its verdict is stored
   (§4.8). The model decides every story as today.
 - **`on`**: a story the rule rejects skips the model. Undecided stories, and stories the rule
-  would link, go to the model as today. Until the cutover ticket lands, `on` behaves as
-  `shadow`.
+  would link, go to the model as today (NEU-2956). A rule rejection commits before the model
+  call; the health row counts it on the rule's side and in no agreement figure.
 
 One health row per link run, `ingest.run_rule_verdict_health`, after `run_retrieval_health`:
 stories the rule saw, rule links, rule rejections, undecided, and, for stories that have

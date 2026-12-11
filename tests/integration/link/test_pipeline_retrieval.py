@@ -19,7 +19,7 @@ from upmovies.ingest.models import (
 )
 from upmovies.ingest.runs import create_run
 from upmovies.link.pipeline import run_link_ingest
-from upmovies.link.rule import decide
+from upmovies.link.rule import RuleVerdict, decide
 from upmovies.llm import CallResult, Prompt
 from upmovies.news.models import Story
 
@@ -198,6 +198,7 @@ class _MentionClient(_FakeClient):
     async def complete_call(self, *, model, prompt, calls):
         if "entity-linking classifier" not in prompt.stable_prefix:
             return await super().complete_call(model=model, prompt=prompt, calls=calls)
+        self.link_requests.append(prompt)
         stories = json.loads(prompt.user)["stories"]
         return calls.record(
             CallResult(
@@ -292,7 +293,7 @@ class TestRuleShadow:
     """The rule's reject side in shadow (NEU-2952, rule-verdicts spec §4.9): its verdict is
     stored beside the model's, and the model still decides every story."""
 
-    @pytest.mark.parametrize("mode", ["off", "shadow", "on"])
+    @pytest.mark.parametrize("mode", ["off", "shadow"])
     async def test_shadow_stores_the_rules_verdict_and_changes_no_outcome(
         self, session, monkeypatch, mode
     ):
@@ -327,8 +328,8 @@ class TestRuleShadow:
             assert rows["https://e/mention"].link_rule is None
             assert await _rule_health(session, run_id) is None
             return
-        # `on` runs as shadow until the cutover lands. "Runner" is only a common word in both
-        # headlines, so the rule rejects both, including the one the model linked.
+        # "Runner" is only a common word in both headlines, so the rule rejects both, including
+        # the one the model linked.
         assert sorted(calls) == sorted(
             rows[u].title for u in ("https://e/hit", "https://e/mention")
         )
@@ -412,6 +413,151 @@ class TestRuleShadow:
         # Nor do the rolled-back verdicts reach the run's health row.
         health = await _rule_health(session, run_id)
         assert health is not None and health.stories_seen == 0
+
+
+def _undecided_when_wrapping(monkeypatch):
+    """Patch the rule so the "wraps" headline is undecided and every other story gets the real
+    rule's verdict, which on `_SHADOW_STORIES` is a `no-credible-mention` rejection."""
+
+    def rule(headline, dek, candidates):
+        if "wraps" in headline:
+            return RuleVerdict(outcome="undecided", film_id=None, rule="none")
+        return decide(headline, dek, candidates)
+
+    monkeypatch.setattr("upmovies.link.pipeline.decide", rule)
+
+
+def _sent_titles(client) -> list[str]:
+    return [s["title"] for p in client.link_requests for s in json.loads(p.user)["stories"]]
+
+
+class TestRuleRejectOn:
+    """The reject side cut over (NEU-2956, rule-verdicts spec §4.8–4.9): a rule rejection
+    skips the model; undecided stories and rule links still go to it (ADR-0033)."""
+
+    async def test_a_rule_rejection_skips_the_model_and_is_stored_as_the_rules(
+        self, session, monkeypatch
+    ):
+        _undecided_when_wrapping(monkeypatch)
+        films = await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+        client = _MentionClient()
+
+        run_id = await _run(session, client=client, rule_reject_mode="on")
+
+        # Only the undecided story reaches the model.
+        assert _sent_titles(client) == ["Runner wraps filming"]
+        rows = await _stories(session)
+        mention = rows["https://e/mention"]
+        assert (
+            mention.link_status,
+            mention.film_id,
+            mention.link_confidence,
+            mention.link_note,
+            mention.link_decided_by,
+        ) == ("rejected", None, None, "rule-reject:no-credible-mention", "rule")
+        assert mention.linked_at is not None
+        assert mention.link_rule == {
+            "outcome": "reject",
+            "film_id": None,
+            "rule": "no-credible-mention",
+            "evidence": {
+                "candidates": 1,
+                "discounted": [{"film_id": str(films["Runner"].id), "title": "Runner"}],
+            },
+        }
+        hit = rows["https://e/hit"]
+        assert (hit.link_status, hit.film_id, hit.link_decided_by) == (
+            "linked",
+            films["Runner"].id,
+            "model",
+        )
+        assert hit.link_rule == {
+            "outcome": "undecided",
+            "film_id": None,
+            "rule": "none",
+            "evidence": {},
+        }
+        run = await _run_row(session, run_id)
+        assert run.status == "succeeded"
+        assert run.detail is not None and run.detail.startswith("linked 1, rejected 2")
+        # The rule rejection counts on the rule's side and in no agreement: no model judged it.
+        health = await _rule_health(session, run_id)
+        assert health is not None
+        assert (
+            health.stories_seen,
+            health.rule_rejections,
+            health.undecided,
+            health.reject_agree,
+            health.reject_disagree,
+        ) == (2, 1, 1, 0, 0)
+
+    async def test_a_rule_link_still_goes_to_the_model(self, session, monkeypatch):
+        def rule(headline, dek, candidates):
+            return RuleVerdict(
+                outcome="link",
+                film_id=candidates.film_id_for_index(1),
+                rule="quoted-title+person",
+            )
+
+        monkeypatch.setattr("upmovies.link.pipeline.decide", rule)
+        films = await _catalog(
+            session, films={1: "Runner"}, stories={"https://e/hit": "Runner wraps filming"}
+        )
+        client = _MentionClient()
+
+        await _run(session, client=client, rule_reject_mode="on")
+
+        assert _sent_titles(client) == ["Runner wraps filming"]
+        hit = (await _stories(session))["https://e/hit"]
+        # The model's link, with the model's confidence; the rule's is information only.
+        assert (hit.link_status, hit.link_confidence, hit.link_decided_by) == (
+            "linked",
+            0.95,
+            "model",
+        )
+        assert hit.link_rule is not None
+        assert hit.link_rule["outcome"] == "link"
+        assert hit.link_rule["film_id"] == str(films["Runner"].id)
+
+    async def test_every_story_rule_rejected_makes_no_model_call(self, session):
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+        client = _MentionClient()
+
+        run_id = await _run(session, client=client, rule_reject_mode="on")
+
+        assert client.link_requests == []
+        rows = await _stories(session)
+        assert {u: (s.link_note, s.link_decided_by) for u, s in rows.items()} == {
+            "https://e/hit": ("rule-reject:no-credible-mention", "rule"),
+            "https://e/mention": ("rule-reject:no-credible-mention", "rule"),
+            "https://e/miss": ("no-candidates", "rule"),
+        }
+        assert (await _run_row(session, run_id)).status == "succeeded"
+
+    async def test_an_outage_still_fails_the_run_although_the_rule_disposed_of_stories(
+        self, session, monkeypatch
+    ):
+        _undecided_when_wrapping(monkeypatch)
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_OutageClient(), rule_reject_mode="on")
+
+        run = await _run_row(session, run_id)
+        # Rule rejections are not `processed` (spec §4.9, ADR-0009): the outage still reads
+        # as 0 processed, 1 failed, and the fail-fast daily chain stops.
+        assert run.status == "failed"
+        assert run.error is not None and "link stage produced nothing" in run.error
+        rows = await _stories(session)
+        # Committed before the call, so the outage does not take the rule rejection back...
+        assert rows["https://e/mention"].link_decided_by == "rule"
+        assert rows["https://e/mention"].link_status == "rejected"
+        # ...while the story the model never decided stays pending with no rule record, to be
+        # decided whole next run.
+        hit = rows["https://e/hit"]
+        assert (hit.link_status, hit.link_rule) == ("pending", None)
+        health = await _rule_health(session, run_id)
+        assert health is not None
+        assert (health.stories_seen, health.rule_rejections, health.undecided) == (1, 1, 0)
 
 
 class TestZeroCandidateRejection:

@@ -111,7 +111,7 @@ class Story(Base):
     # The rule's verdict. A zero-candidate rejection writes `{"outcome": "reject", "rule":
     # "no-candidates"}` without calling `decide`. Once the rule runs in shadow (spec §4.9), it
     # also writes `{outcome, film_id, rule, evidence}` as `decide` returned it, beside a model
-    # verdict.
+    # verdict, or, for a rule rejection in `on` mode (NEU-2956), as the verdict that stood.
     link_rule: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     raw: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

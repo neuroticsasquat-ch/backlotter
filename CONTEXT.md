@@ -195,9 +195,10 @@ with no model call. Carries `link_note = no-candidates` so it stays distinguisha
 `StageCounts.processed`, since no classifier decided it — it feeds **retrieval health**
 instead. (The run row's own `items_processed` does count it: the stage really did dispose of
 the story. Only the total-failure guard reads `StageCounts`.) It is a **rule rejection**, and
-today the only **rule verdict** the link stage acts on. `link/rule.py` decides others, and with
-`LINK_RULE_REJECT_MODE=shadow` the pipeline stores them in `link_rule` beside the
-**model verdict** without acting on them (NEU-2952).
+the one **rule verdict** the link stage acts on in every mode. `link/rule.py` decides others:
+with `LINK_RULE_REJECT_MODE=shadow` the pipeline stores them in `link_rule` beside the
+**model verdict** without acting on them (NEU-2952), and with `on` a rule rejection skips the
+model and carries `link_note = rule-reject:<rule name>` (NEU-2956).
 _Avoid_: auto-reject, unmatched, filtered.
 
 **Link verdict**:

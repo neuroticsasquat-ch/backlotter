@@ -28,6 +28,7 @@ from upmovies.link.cluster import cluster_film_events
 from upmovies.link.linker import (
     NO_DECISION_NOTE,
     StoryCandidates,
+    apply_rule_rejections,
     link_retrieval_story_batch,
     reject_zero_candidate_stories,
     story_dek,
@@ -109,16 +110,21 @@ async def _link_stage_retrieval(
     outage's tally `0 processed / N failed` rather than a partial success (ADR-0009), and
     what the outage test in `test_pipeline_retrieval.py` pins.
 
-    With the reject side in `shadow` (or `on`, which behaves as shadow until NEU-2956), the
-    rule's verdict is stored beside the model's on every story the model is about to decide,
-    and folded into `rule_tally` with the model's once the batch commits. It changes no
-    outcome."""
+    With the reject side in `shadow`, the rule's verdict is stored beside the model's on every
+    story the model is about to decide, and folded into `rule_tally` with the model's once the
+    batch commits. It changes no outcome.
+
+    With the reject side `on` (NEU-2956), a story the rule rejects is written as a rule
+    rejection and left out of the model's batch, committed before the call like the
+    zero-candidate rejects and, like them, kept out of `StageCounts`. Undecided stories and
+    rule links go to the model as in shadow: ADR-0033 closed the link side."""
     # One resolution for the whole stage: the provider is a property of the stage, not of a
     # batch, and resolving per batch would let a mid-run config change split one stage's rows
     # across two providers.
     client = gateway.for_stage("link")
     provider = gateway.provider_for("link")
-    linked = classified_rejected = zero_candidate_rejected = failed_stories = 0
+    linked = classified_rejected = zero_candidate_rejected = rule_rejected_count = 0
+    failed_stories = 0
     total_usage = Usage()
     for batch_ids in _chunks(pending_ids, batch_size):
         # Owned outside the try so a batch that fails *after* its call still records what
@@ -152,11 +158,29 @@ async def _link_stage_retrieval(
                     zero_candidate_rejected += rejected_here
                     at_risk -= rejected_here
 
-                shadowed: list[tuple[Story, RuleVerdict]] = []
-                if rule_reject_mode != "off":
-                    # After the zero-candidate commit, so a model failure below rolls the
-                    # shadow verdicts back with the batch and the story is retried whole.
-                    shadowed = _shadow_rule(to_classify)
+                verdicts = _rule_verdicts(to_classify) if rule_reject_mode != "off" else []
+                if rule_reject_mode == "on":
+                    # The reject side cut over: a rule rejection skips the model. Committed
+                    # before the call and kept out of `StageCounts`, as the zero-candidate
+                    # rejects are, so no model failure takes it back and none is hidden by it.
+                    rule_rejected = [(st, v) for st, v in verdicts if v.outcome == "reject"]
+                    if rule_rejected:
+                        rejected_here = apply_rule_rejections(rule_rejected)
+                        await record_progress(s, run_id, processed_delta=rejected_here)
+                        await s.commit()
+                        rule_rejected_count += rejected_here
+                        at_risk -= rejected_here
+                        # The model never judged these, so they count on the rule's side and
+                        # in no agreement figure.
+                        for _, verdict in rule_rejected:
+                            rule_tally.add(verdict, model_film_id=None, model_answered=False)
+                        skipped = {st.id for st, _ in rule_rejected}
+                        to_classify = [e for e in to_classify if e.story.id not in skipped]
+                        verdicts = [(st, v) for st, v in verdicts if st.id not in skipped]
+
+                # Stored only now, after every commit above, so a model failure below rolls
+                # the shadow verdicts back with the batch and the story is retried whole.
+                shadowed = _store_shadow_verdicts(verdicts)
 
                 result = await link_retrieval_story_batch(
                     client=client,
@@ -205,37 +229,51 @@ async def _link_stage_retrieval(
                     await s.commit()
     return (
         linked,
-        classified_rejected + zero_candidate_rejected,
+        classified_rejected + zero_candidate_rejected + rule_rejected_count,
         total_usage,
         # **`processed` is classifier output only.** `total_failure` returns False the
         # instant `processed > 0`, so folding the zero-candidate rejects in here would let a
         # total Anthropic outage report ~30% processed, finalize the run `succeeded`, and let
         # the fail-fast daily chain proceed — while the stories the outage cost aged out of
         # the recency window unrecoverably, `link` being the repo's one lossy stage. The
-        # rejects feed retrieval health instead, via `tally` (ADR-0009, NEU-999).
+        # rejects feed retrieval health instead, via `tally` (ADR-0009, NEU-999). The same holds
+        # for rule rejections in `on` mode (rule-verdicts spec §4.9).
         StageCounts(processed=linked + classified_rejected, failed=failed_stories),
     )
 
 
-def _shadow_rule(batch: Sequence[StoryCandidates]) -> list[tuple[Story, RuleVerdict]]:
-    """Store what the rule would have decided on each story, without acting on it (rule-verdicts
-    spec §4.9). The model still decides every story and `link_decided_by` stays `model`.
+def _rule_verdicts(batch: Sequence[StoryCandidates]) -> list[tuple[Story, RuleVerdict]]:
+    """The rule's verdict on each story (rule-verdicts spec §4.9), without writing anything.
 
-    A rule link is stored too, for information only: ADR-0033 closed the link side, so nothing
-    acts on one. A failure inside the rule is logged and leaves `link_rule` NULL on that story
-    alone; it never fails the story or the batch, because shadow must not cost a model verdict.
-
-    Returns each story the rule reached a verdict on, with that verdict, for the health tally."""
+    A failure inside the rule is logged and leaves that story alone without a verdict, so it
+    goes to the model like an undecided one. It never fails the story or the batch, because the
+    rule must not cost a model verdict."""
     verdicts: list[tuple[Story, RuleVerdict]] = []
     for entry in batch:
         try:
             verdict = decide(entry.story.title, story_dek(entry.story), entry.candidates)
-            record = as_record(verdict)
+            # Rendered here, so a verdict that cannot be stored is dropped with the rest.
+            as_record(verdict)
         except Exception:
             log.exception("rule verdict failed for story %s", entry.story.id)
             continue
-        entry.story.link_rule = record
         verdicts.append((entry.story, verdict))
+    return verdicts
+
+
+def _store_shadow_verdicts(
+    verdicts: list[tuple[Story, RuleVerdict]],
+) -> list[tuple[Story, RuleVerdict]]:
+    """Store what the rule decided on each story the model is about to decide, without acting
+    on it. `link_decided_by` stays `model`.
+
+    In `shadow` that is every verdict. In `on` it is the undecided stories and the rule links:
+    the rule rejections have already been written as rule verdicts. A rule link is stored for
+    information only: ADR-0033 closed the link side, so it never skips the model.
+
+    Returns the verdicts, for the health tally once the model's batch commits."""
+    for story, verdict in verdicts:
+        story.link_rule = as_record(verdict)
     return verdicts
 
 
