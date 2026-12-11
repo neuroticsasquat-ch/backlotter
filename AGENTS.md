@@ -261,6 +261,37 @@ only runs Prefect started):
 - **A worker left on a compose seed runs a sweep that admits nothing and reports green**:
   `SWEEP_ENABLED` and the `SWEEP_ADMIT_*` tranches exist only in the Coolify UI.
 
+**The link stage's rule verdicts** (bl: Rule Verdicts, ADR-0033,
+`docs/specs/bl-rule-verdicts-project-spec.md` §4.8–§4.9). `link/rule.py` decides a story
+without a model call where it can: a **rule rejection**, a **rule link**, or **undecided**
+(`CONTEXT.md`). One setting governs it, `LINK_RULE_REJECT_MODE`, for the reject side:
+
+- **`off`** (the default in code, and the compose seed): the rule does not run. The model decides
+  every story and `link_decided_by` is `model`, and no health row is written. A zero-candidate
+  rejection is a rule rejection in every mode: `link_decided_by = 'rule'` and
+  `link_rule = {"outcome": "reject", "rule": "no-candidates"}`.
+- **`shadow`**: the rule runs on every story with a candidate set and its verdict is stored in
+  `news.story.link_rule`. The model still decides every story and `link_decided_by` stays
+  `model`. A rule that raises is logged and leaves that story's `link_rule` NULL.
+- **`on`**: a story the rule rejects will skip the model. Until the cutover ticket (NEU-2956)
+  lands it behaves as `shadow`, so the flip can be an environment change.
+
+**There is no link-side setting.** ADR-0033 closed the link side: only the model links a story.
+A rule link in `link_rule` is information only. Nothing acts on it, and it never skips the model.
+
+Each link run with the mode not `off` writes one `ingest.run_rule_verdict_health` row, beside
+`run_retrieval_health`: the stories the rule saw, its links, rejections and undecided, and, per
+side, how often it agreed with the model. A zero-candidate rejection is not in it (retrieval health
+counts those), and the write never fails the run. `scripts/score_rule_shadow.py` scores a shadow
+window against the model for the cutover (RV-10: at least 14 consecutive daily runs in shadow
+clearing the spec §4.4 bars, with every disagreement adjudicated).
+
+**The flip is an environment change in both resources' Coolify UIs**: `backlotter-worker` runs the
+`daily` job's `link` stage, and the API runs the link runs started from `/admin/ingest/link`. Both
+compose files pass `LINK_RULE_REJECT_MODE` with a fallback of `off`, which is a seed only (see the
+gotcha below). Set it in both UIs, redeploy both, and prove them equal with the hash command in
+[The worker resource](#the-worker-resource).
+
 **The hourly job** waits for no other job and none waits for it, and it overlaps the daily job's
 `feeds` stage at 09:00. As the job that runs most often, it is the first to fail on a bad value in
 the worker's environment (the gotchas below) or on a schema the worker's image disagrees with

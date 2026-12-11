@@ -162,6 +162,15 @@ models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
   misattribute cost and latency. The set is closed: `ingest.llm_call` and `ingest.run_llm_usage`
   check-constrain `stage` to those four plus the retired `source_judge` (NEU-2686), so past rows
   stand, and a new stage needs a migration too.
+- **The link stage has two deciders** (bl: Rule Verdicts, ADR-0033). `link/rule.py` reaches a
+  **rule verdict** with no model call, and the model reaches a **model verdict**; each story the
+  link stage decides records which in `news.story.link_decided_by` (NULL on stories decided
+  before NEU-2951, no backfill). Only the model links a story: a rule may reject one, and a rule
+  link is stored for information only. `LINK_RULE_REJECT_MODE` (`off | shadow | on`, default
+  `off`) is the one setting, for the reject side; there is no link-side setting. In `shadow` the
+  rule's verdict is stored in `news.story.link_rule` while the model still decides every story,
+  and any mode but `off` writes an `ingest.run_rule_verdict_health` row per link run. Modes and
+  the production flip are in `AGENTS.md` → *The scheduled jobs*.
 - **Rate limiting** is one dependency, `Depends(rate_limit("<bucket>"))` (`app/rate_limit.py`):
   per-IP token buckets, in-process, keyed on `request.client.host` — which is the real caller only
   because both CMDs pass `--proxy-headers`. A request signed with `SSR_ORIGIN_SECRET` names its
