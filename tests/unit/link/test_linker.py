@@ -353,6 +353,8 @@ class TestDecisionRules:
 
         assert result.rejected == 1
         assert story.link_note == "no-decision"
+        # The model was asked and said nothing: still its verdict, not a rule's (NEU-2951).
+        assert story.link_decided_by == "model"
 
 
 class TestZeroCandidateRejection:
@@ -369,6 +371,8 @@ class TestZeroCandidateRejection:
             assert story.film_id is None
             assert story.link_confidence is None
             assert story.linked_at is not None
+            assert story.link_decided_by == "rule"
+            assert story.link_rule == {"outcome": "reject", "rule": "no-candidates"}
 
     def test_nothing_to_reject_is_a_no_op(self):
         assert reject_zero_candidate_stories([]) == 0

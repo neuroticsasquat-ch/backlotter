@@ -2,7 +2,7 @@
 
 **Linear project:** bl: Rule Verdicts (P-NEU-136) · initiative backlotter · team Neuroticsasquatch
 **Repo:** `backlotter`.
-**Decisions recorded:** none yet. The gate in §4.7 writes the ADR. Vocabulary in `CONTEXT.md` (*Link verdict*, *Rule verdict*, *Model verdict*, *Undecided*, *Identity*, *News value*).
+**Decisions recorded:** ADR-0033, the M1 gate (2026-12-11): the reject side passed, the link side failed, M4 does not open. Vocabulary in `CONTEXT.md` (*Link verdict*, *Rule verdict*, *Model verdict*, *Undecided*, *Identity*, *News value*).
 **Written:** 2026-12-10, from the `/projectit` grilling session. **Verified against:** `main` @ 56e22cf and a local database copy refreshed from production through 2026-12-04.
 **Source:** the Claude doc *NER vs LLM for Backlotter entity linking and clustering* (2026-12-10). §3.1 lists which of its proposals were already built or decided against.
 
@@ -206,13 +206,21 @@ call a model.
   |---|---|
   | `linked`, `film_id` set | link to that film |
   | `rejected` with `no-match`, `mention`, `not-news:*` or `below-floor` | rejection |
-  | `rejected` with `off-topic`, `stale-stage:*`, `release-date-unchanged` or `casting-recorded` | excluded: the model linked it, but the cluster stage nulled `film_id` |
-  | `rejected` with `no-candidates` or `no-decision`, or `pending` | excluded: no model verdict |
+  | `rejected` with `off-topic`, `stale-stage:*`, `release-date-unchanged`, `release-date-restated`, `release-date-uncorroborated` or `casting-recorded` | excluded: the model linked it, but the cluster stage nulled `film_id` |
+  | `rejected` with `manual-unlink` | excluded: the model linked it, but an admin unlinked it and nulled `film_id` |
+  | `rejected` with `no-candidates`, `no-decision` or `out-of-list`, or `pending` | excluded: no model verdict (`out-of-list` is the model answering with a number that names none of the offered films) |
+  | any other note | excluded: unrecognized, reported as such rather than guessed at |
 
   Excluded stories are counted and reported, never scored.
-- **Candidates** are recomputed per story at the production T and K, from an index built
-  with `as_of` set to the story's `fetched_at` date. One index per distinct date. Films whose
-  `created_at` is after that date are dropped from the set, as `films_ingested_after` does.
+- **Candidates** are recomputed per story at the production T and K, from the catalog the
+  link stage offered: an index built with `as_of` set to the day the story was linked
+  (`linked_at`), with film status and release date rewound from `catalog.film_field_change`
+  to that day's first `linked_at` (`history_at`), the start of its link run, which an admin
+  unlink does not count toward. One index per distinct day. Films whose `created_at` is at or
+  after that instant are dropped from the set, as `films_ingested_after` does.
+  Amended by NEU-2949: indexed as of `fetched_at` with today's statuses, 396 of the tuning
+  set's 1,183 model links named a film the replay never offered. The measurement note
+  breaks down what each part of the amendment recovered.
 - **Hold-out discipline:** the script has a `--split tuning|holdout` flag. The hold-out is
   run once the rule is frozen. The commit that freezes the rule is named in the measurement
   note. A rule change after the hold-out has been read voids the result, and the window
@@ -221,7 +229,9 @@ call a model.
   `disagreements.json` for the review page, and `undecided_sample.json` (§4.6).
 
 A known limit: the model saw the candidate set of its day, at that day's T and K. The replay
-shows the rule today's selection. Adjudication absorbs the difference.
+shows the rule today's selection. Adjudication absorbs the difference. The catalog itself is
+rewound (above), except for config drift such as which statuses were admitted, which no
+history records.
 
 ### 4.4 Scoring and the bars
 
@@ -243,11 +253,16 @@ Link side (RV-3, RV-8):
   **≥ 0.98**.
 - **Coverage** = true links the rule linked correctly ÷ true links. Bar: **≥ 0.50**.
 
+Both sides:
+
+- **Decided share** = stories the rule decided (link or reject) ÷ stories scored. Reported,
+  not gated. It is the project's own question, how many verdicts a rule can reach.
+
 A side passes only when it clears both of its bars on the hold-out. The two sides pass or
 fail independently (RV-2, RV-9). Each figure is reported with its numerator and denominator.
 
 The fixture runs as a secondary check: the frozen rule is scored against
-`validation_set.json` at its pinned date and the same four figures are reported. It does not
+`validation_set.json` at its pinned date and the same figures are reported. It does not
 gate.
 
 ### 4.5 Adjudication
@@ -324,33 +339,44 @@ confidence floor applies to model verdicts only.
 
 ### 4.9 Shadow, cutover and the audit sample
 
-Two settings, one per side: `LINK_RULE_REJECT_MODE` and `LINK_RULE_LINK_MODE`, each
-`off | shadow | on`, default `off`.
+One setting, for the reject side: `LINK_RULE_REJECT_MODE`, `off | shadow | on`, default
+`off`. ADR-0033 closed the link side, so no link-side setting exists (NEU-2952). A rule link
+is still stored in `link_rule` as `decide` returned it, for information only. Nothing acts on
+it, and it never skips the model.
 
 - **`shadow`**: the rule runs on every story with a candidate set and its verdict is stored
   (§4.8). The model decides every story as today.
-- **`on`**: a story the side decides skips the model. Undecided stories go to the model as
-  today.
+- **`on`**: a story the rule rejects skips the model. Undecided stories, and stories the rule
+  would link, go to the model as today. Until the cutover ticket lands, `on` behaves as
+  `shadow`.
 
 One health row per link run, `ingest.run_rule_verdict_health`, after `run_retrieval_health`:
 stories the rule saw, rule links, rule rejections, undecided, and, for stories that have
-both verdicts, agreements and disagreements per side. The write never raises.
+both verdicts, agreements and disagreements per side. The link-side counts are information
+only. The row is written whenever the mode is not `off`, and the write never raises.
+
+The row counts the stories `decide` ran on (NEU-2953). A zero-candidate rejection is a rule
+rejection, but it is not in the row's `rule_rejections`: no model sees it, so it has no
+agreement to count, and `run_retrieval_health` already counts it. A story the model returned
+no answer for (`no-decision`) counts on its rule side but not in agreement, because the model
+did not judge it.
 
 **Rule verdicts stay out of `StageCounts.processed`**, as zero-candidate rejections do
 (ADR-0009). A provider outage must not finalize `succeeded` because a rule disposed of
 stories.
 
-**Cutover (RV-10).** A side moves from `shadow` to `on` when:
+**Cutover (RV-10).** The reject side moves from `shadow` to `on` when:
 
 1. it has run in shadow for at least 14 consecutive daily runs;
 2. over those runs it clears the same two bars as §4.4, with every disagreement adjudicated
    on the same review page. `scripts/score_rule_shadow.py` reads the stored verdicts.
 
-The flip is an environment change the user makes on the `backlotter-worker` resource. It is
-a manual step on the cutover ticket.
+The flip is an environment change the user makes on the `backlotter-worker` resource, which
+runs the scheduled link job, and on the API resource, which runs link runs started from
+`/admin/ingest`. It is a manual step on the cutover ticket.
 
-**Audit sample (RV-11).** While a side is `on`, each run also sends a random share of that
-side's rule-decided stories to the model, `LINK_RULE_AUDIT_RATE` (default 0.05). The rule
+**Audit sample (RV-11).** While the reject side is `on`, each run also sends a random share
+of its rule rejections to the model, `LINK_RULE_AUDIT_RATE` (default 0.05). The rule
 verdict stands. The model's answer is stored under `link_rule.audit` and tallied on the
 health row.
 

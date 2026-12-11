@@ -73,6 +73,10 @@ class Story(Base):
             "link_status IN ('pending', 'linked', 'rejected')",
             name="ck_story_link_status",
         ),
+        CheckConstraint(
+            "link_decided_by IN ('rule', 'model')",
+            name="ck_story_link_decided_by",
+        ),
         {"schema": "news"},
     )
 
@@ -99,6 +103,16 @@ class Story(Base):
     link_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     link_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Who reached the link verdict, `rule` or `model` (rule-verdicts spec §4.8). NULL on a
+    # story the link stage has not decided, and on every story decided before NEU-2951: there
+    # is no backfill. The cluster stage and a manual unlink can reject a linked story later
+    # without touching it, because they do not change who decided the link.
+    link_decided_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The rule's verdict. A zero-candidate rejection writes `{"outcome": "reject", "rule":
+    # "no-candidates"}` without calling `decide`. Once the rule runs in shadow (spec §4.9), it
+    # also writes `{outcome, film_id, rule, evidence}` as `decide` returned it, beside a model
+    # verdict.
+    link_rule: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     raw: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")

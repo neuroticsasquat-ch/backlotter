@@ -13,6 +13,8 @@ from uuid import UUID
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.config import RuleMode
+from upmovies.ingest.models import RunRuleVerdictHealth
 from upmovies.ingest.runs import (
     StageCounts,
     finalize_run,
@@ -24,6 +26,7 @@ from upmovies.ingest.runs import (
 from upmovies.ingest.tmdb.client import TMDBClient
 from upmovies.link.cluster import cluster_film_events
 from upmovies.link.linker import (
+    NO_DECISION_NOTE,
     StoryCandidates,
     link_retrieval_story_batch,
     reject_zero_candidate_stories,
@@ -54,6 +57,8 @@ from upmovies.link.retrieval.select import (
     CandidateSet,
     select_candidates,
 )
+from upmovies.link.rule import RuleVerdict, as_record, decide
+from upmovies.link.rule_health import RuleVerdictTally
 from upmovies.llm.types import CallLog, StageGateway, Usage
 from upmovies.news.models import EventStory, Story
 
@@ -92,6 +97,8 @@ async def _link_stage_retrieval(
     threshold: float,
     limit: int,
     tally: RetrievalTally,
+    rule_reject_mode: RuleMode,
+    rule_tally: RuleVerdictTally,
 ) -> tuple[int, int, Usage, StageCounts]:
     """The link stage: retrieve per story, reject the ones with no candidates without a
     model call, and classify the rest against their own lists.
@@ -100,7 +107,12 @@ async def _link_stage_retrieval(
     **commit before the classifier call** and are counted as committed straight away. No
     model decided them, so no model failure may take them back — which is what makes an
     outage's tally `0 processed / N failed` rather than a partial success (ADR-0009), and
-    what the outage test in `test_pipeline_retrieval.py` pins."""
+    what the outage test in `test_pipeline_retrieval.py` pins.
+
+    With the reject side in `shadow` (or `on`, which behaves as shadow until NEU-2956), the
+    rule's verdict is stored beside the model's on every story the model is about to decide,
+    and folded into `rule_tally` with the model's once the batch commits. It changes no
+    outcome."""
     # One resolution for the whole stage: the provider is a property of the stage, not of a
     # batch, and resolving per batch would let a mid-run config change split one stage's rows
     # across two providers.
@@ -140,6 +152,12 @@ async def _link_stage_retrieval(
                     zero_candidate_rejected += rejected_here
                     at_risk -= rejected_here
 
+                shadowed: list[tuple[Story, RuleVerdict]] = []
+                if rule_reject_mode != "off":
+                    # After the zero-candidate commit, so a model failure below rolls the
+                    # shadow verdicts back with the batch and the story is retried whole.
+                    shadowed = _shadow_rule(to_classify)
+
                 result = await link_retrieval_story_batch(
                     client=client,
                     model=model,
@@ -148,11 +166,19 @@ async def _link_stage_retrieval(
                     run_date=run_date,
                     calls=calls,
                 )
+                # Read before the commit and counted after it: a batch that fails to commit is
+                # retried whole next run, so its verdicts must not reach this run's row.
+                decided = [
+                    (verdict, story.film_id, story.link_note != NO_DECISION_NOTE)
+                    for story, verdict in shadowed
+                ]
                 if to_classify:
                     await record_progress(
                         s, run_id, processed_delta=result.linked + result.rejected
                     )
                     await s.commit()
+            for verdict, model_film_id, model_answered in decided:
+                rule_tally.add(verdict, model_film_id=model_film_id, model_answered=model_answered)
             linked += result.linked
             classified_rejected += result.rejected
         except Exception:
@@ -189,6 +215,71 @@ async def _link_stage_retrieval(
         # rejects feed retrieval health instead, via `tally` (ADR-0009, NEU-999).
         StageCounts(processed=linked + classified_rejected, failed=failed_stories),
     )
+
+
+def _shadow_rule(batch: Sequence[StoryCandidates]) -> list[tuple[Story, RuleVerdict]]:
+    """Store what the rule would have decided on each story, without acting on it (rule-verdicts
+    spec §4.9). The model still decides every story and `link_decided_by` stays `model`.
+
+    A rule link is stored too, for information only: ADR-0033 closed the link side, so nothing
+    acts on one. A failure inside the rule is logged and leaves `link_rule` NULL on that story
+    alone; it never fails the story or the batch, because shadow must not cost a model verdict.
+
+    Returns each story the rule reached a verdict on, with that verdict, for the health tally."""
+    verdicts: list[tuple[Story, RuleVerdict]] = []
+    for entry in batch:
+        try:
+            verdict = decide(entry.story.title, story_dek(entry.story), entry.candidates)
+            record = as_record(verdict)
+        except Exception:
+            log.exception("rule verdict failed for story %s", entry.story.id)
+            continue
+        entry.story.link_rule = record
+        verdicts.append((entry.story, verdict))
+    return verdicts
+
+
+async def _record_rule_verdict_health(
+    session_factory: SessionFactory, *, run_id: UUID, tally: RuleVerdictTally
+) -> None:
+    """Write the run's rule-verdict health row (rule-verdicts spec §4.9). Logs and returns on
+    failure; never raises.
+
+    A telemetry row is not worth failing a run whose stories are already decided, as with
+    retrieval health. Written even when the rule saw nothing, so that a *missing* row keeps its
+    own meaning: the mode was `off`, or the link stage never ran."""
+    try:
+        async with _owned_session(session_factory) as s:
+            s.add(
+                RunRuleVerdictHealth(
+                    run_id=run_id,
+                    stories_seen=tally.stories_seen,
+                    rule_links=tally.rule_links,
+                    rule_rejections=tally.rule_rejections,
+                    undecided=tally.undecided,
+                    reject_agree=tally.reject_agree,
+                    reject_disagree=tally.reject_disagree,
+                    link_agree=tally.link_agree,
+                    link_disagree=tally.link_disagree,
+                    audited=tally.audited,
+                    audit_agree=tally.audit_agree,
+                )
+            )
+            await s.commit()
+        log.info(
+            "rule verdict health: seen=%d links=%d rejections=%d undecided=%d "
+            "reject_agree=%d reject_disagree=%d link_agree=%d link_disagree=%d",
+            tally.stories_seen,
+            tally.rule_links,
+            tally.rule_rejections,
+            tally.undecided,
+            tally.reject_agree,
+            tally.reject_disagree,
+            tally.link_agree,
+            tally.link_disagree,
+        )
+    except Exception:
+        log.exception("recording rule verdict health failed")
 
 
 def _retrieve(index: CandidateIndex, story: Story, *, threshold: float, limit: int) -> CandidateSet:
@@ -308,6 +399,7 @@ async def run_link_ingest(
     resolve_thresholds: Thresholds | None = None,
     resolve_mentions_per_run: int = DEFAULT_MENTIONS_PER_RUN,
     resolve_model: str = DEFAULT_RESOLVE_MODEL,
+    rule_reject_mode: RuleMode = "off",
 ) -> LinkIngestResult:
     run_date = datetime.now(UTC).date()
     cutoff = datetime.now(UTC) - timedelta(days=recency_days)
@@ -328,6 +420,7 @@ async def run_link_ingest(
     async with _owned_session(session_factory) as s:
         index = await build_candidate_index(s)
     tally = RetrievalTally()
+    rule_tally = RuleVerdictTally()
     linked, rejected, link_usage, link_counts = await _link_stage_retrieval(
         session_factory=session_factory,
         gateway=gateway,
@@ -341,6 +434,8 @@ async def run_link_ingest(
         threshold=retrieval_threshold,
         limit=retrieval_max_candidates,
         tally=tally,
+        rule_reject_mode=rule_reject_mode,
+        rule_tally=rule_tally,
     )
     # Both tiers are read off the tally rather than off the row: that write is best-effort by
     # contract, and an outage that swallowed it must not also disarm the guards.
@@ -356,6 +451,8 @@ async def run_link_ingest(
     await record_retrieval_health(
         session_factory, run_id=run_id, tally=tally, soft_breach=saturation_note is not None
     )
+    if rule_reject_mode != "off":
+        await _record_rule_verdict_health(session_factory, run_id=run_id, tally=rule_tally)
     if saturation_note:
         log.warning("%s", saturation_note)
     retrieval_breach = hard_breach_error(

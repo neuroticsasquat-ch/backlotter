@@ -24,9 +24,10 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
 - **`CONTEXT.md`** — the domain glossary. Terms there are *enforced in code* (e.g. `provenance` vs
   `news_backed`, "total stage failure" vs partial failure). When naming a concept in code, tests, or
   a PR, use the glossary's term and avoid the listed synonyms.
-- **`docs/adr/`** — 32 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
+- **`docs/adr/`** — 33 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
   (0026–0027) the web app, (0028) overload handling, (0029) the entity-page edge cache,
-  (0030) account deletion, (0031) Prefect and the deploy gate, and (0032) admin-managed feeds.
+  (0030) account deletion, (0031) Prefect and the deploy gate, (0032) admin-managed feeds, and
+  (0033) the rule-verdict gate: a rule may reject a story, only the model links one.
   Read the ones touching your area; flag explicitly if your change contradicts one.
 - **`docs/specs/NEU-*.md`** — per-ticket specs (`specs_dir: docs`). Implementation work is spec-driven.
   A ticket with a backend and a frontend half may have two specs; the frontend one carries a
@@ -161,6 +162,15 @@ models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
   misattribute cost and latency. The set is closed: `ingest.llm_call` and `ingest.run_llm_usage`
   check-constrain `stage` to those four plus the retired `source_judge` (NEU-2686), so past rows
   stand, and a new stage needs a migration too.
+- **The link stage has two deciders** (bl: Rule Verdicts, ADR-0033). `link/rule.py` reaches a
+  **rule verdict** with no model call, and the model reaches a **model verdict**; each story the
+  link stage decides records which in `news.story.link_decided_by` (NULL on stories decided
+  before NEU-2951, no backfill). Only the model links a story: a rule may reject one, and a rule
+  link is stored for information only. `LINK_RULE_REJECT_MODE` (`off | shadow | on`, default
+  `off`) is the one setting, for the reject side; there is no link-side setting. In `shadow` the
+  rule's verdict is stored in `news.story.link_rule` while the model still decides every story,
+  and any mode but `off` writes an `ingest.run_rule_verdict_health` row per link run. Modes and
+  the production flip are in `AGENTS.md` → *The scheduled jobs*.
 - **Rate limiting** is one dependency, `Depends(rate_limit("<bucket>"))` (`app/rate_limit.py`):
   per-IP token buckets, in-process, keyed on `request.client.host` — which is the real caller only
   because both CMDs pass `--proxy-headers`. A request signed with `SSR_ORIGIN_SECRET` names its

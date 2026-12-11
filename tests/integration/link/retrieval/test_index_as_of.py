@@ -7,9 +7,9 @@ those items score as recall failures of the path under test rather than as catal
 Pinning the date makes the fixture a stable oracle instead of a decaying one.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
-from upmovies.catalog.models import Film
+from upmovies.catalog.models import Film, FilmFieldChange
 from upmovies.link.retrieval.index import build_candidate_index
 
 
@@ -68,3 +68,79 @@ async def test_omitting_as_of_uses_wall_clock(session):
     index = await build_candidate_index(session)
 
     assert index.size == 1
+
+
+# --- history_at (NEU-2949) ------------------------------------------------------------------
+
+# A link run's start on the replay day.
+RUN = datetime(2026, 9, 10, 9, tzinfo=UTC)
+
+
+def _change(film: Film, field: str, old: object, new: object, at: datetime) -> FilmFieldChange:
+    return FilmFieldChange(
+        film_id=film.id, field=field, old_value=old, new_value=new, changed_at=at
+    )
+
+
+async def test_history_keeps_a_film_whose_status_changed_since(session):
+    """Released now, in post-production when the run read the catalog: only the rewind
+    offers it."""
+    film = Film(tmdb_id=6, title="Artificial", release_date=date(2026, 10, 2), status="Released")
+    session.add(film)
+    await session.flush()
+    session.add(
+        _change(film, "status", "Post Production", "Released", datetime(2026, 10, 2, tzinfo=UTC))
+    )
+    await session.commit()
+
+    plain = await build_candidate_index(session, as_of=RUN.date())
+    rewound = await build_candidate_index(session, history_at=RUN)
+
+    assert plain.size == 0
+    assert rewound.films_for_token("artificial") == frozenset({film.id})
+
+
+async def test_history_reads_a_change_minutes_after_the_instant_as_not_yet_made(session):
+    """TMDB marked it released minutes after the run had read the catalog: the run was
+    offered it, so the replay must be too."""
+    film = Film(tmdb_id=7, title="Closing Night", release_date=date(2026, 9, 12), status="Released")
+    session.add(film)
+    await session.flush()
+    session.add(_change(film, "status", "Post Production", "Released", RUN + timedelta(minutes=12)))
+    await session.commit()
+
+    before = await build_candidate_index(session, history_at=RUN)
+    after = await build_candidate_index(session, history_at=RUN + timedelta(minutes=13))
+
+    assert before.films_for_token("closing") == frozenset({film.id})
+    assert after.size == 0
+
+
+async def test_history_still_excludes_a_status_reached_before_the_instant(session):
+    """Canceled before the run: out of its set, rewound or not."""
+    film = Film(tmdb_id=8, title="Shelved", release_date=date(2027, 1, 1), status="Canceled")
+    session.add(film)
+    await session.flush()
+    session.add(_change(film, "status", "Planned", "Canceled", datetime(2026, 8, 1, tzinfo=UTC)))
+    await session.commit()
+
+    index = await build_candidate_index(session, history_at=RUN)
+
+    assert index.size == 0
+
+
+async def test_history_reads_the_release_date_of_that_instant(session):
+    """Moved earlier since: dated before the replay day now, still to come on it."""
+    film = Film(tmdb_id=9, title="Pulled Forward", release_date=date(2026, 9, 5))
+    session.add(film)
+    await session.flush()
+    session.add(
+        _change(film, "release_date", "2026-12-01", "2026-09-05", datetime(2026, 9, 15, tzinfo=UTC))
+    )
+    await session.commit()
+
+    plain = await build_candidate_index(session, as_of=RUN.date())
+    rewound = await build_candidate_index(session, history_at=RUN)
+
+    assert plain.size == 0
+    assert rewound.films_for_token("pulled") == frozenset({film.id})

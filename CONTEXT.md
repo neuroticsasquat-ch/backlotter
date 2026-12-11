@@ -195,7 +195,9 @@ with no model call. Carries `link_note = no-candidates` so it stays distinguisha
 `StageCounts.processed`, since no classifier decided it — it feeds **retrieval health**
 instead. (The run row's own `items_processed` does count it: the stage really did dispose of
 the story. Only the total-failure guard reads `StageCounts`.) It is a **rule rejection**, and
-today the only **rule verdict** there is.
+today the only **rule verdict** the link stage acts on. `link/rule.py` decides others, and with
+`LINK_RULE_REJECT_MODE=shadow` the pipeline stores them in `link_rule` beside the
+**model verdict** without acting on them (NEU-2952).
 _Avoid_: auto-reject, unmatched, filtered.
 
 **Link verdict**:
@@ -228,15 +230,24 @@ rejection: it is the rule declining to answer.
 _Avoid_: deferred, held (a **held story** is a release-date story awaiting TMDB), pending
 (that's a `link_status`), ambiguous.
 
-**Shadow mode** (historical):
-The middle state of the retired `LINK_RETRIEVAL_MODE`, between `off` and `on`: the roster path
-still decided, while retrieval ran beside it and recorded what it *would* have offered. Because
-retrieval is pure and needs no model call, this measured recall against the incumbent on live
-traffic at full scale for no added cost — it is where the cutover evidence came from. The mode,
-the flag and the roster were all deleted at NEU-1004; the term survives because the evidence and
-the **retrieval probe** rows it produced are still read.
-_Avoid_: dry run (it recorded, and the records were the point), dark launch, A/B test (nothing
-was split — both paths saw every story).
+**Shadow mode**:
+The middle state of a `off | shadow | on` setting: a new decider runs beside the incumbent on
+live traffic and records what it *would* have decided, while the incumbent still decides. It
+costs nothing extra when the new decider is pure, and its records are the cutover evidence.
+Two settings have had it:
+- **`LINK_RULE_REJECT_MODE=shadow`** (live): the rule runs on every story with a candidate set,
+  its **rule verdict** is stored in `link_rule` beside the **model verdict**, and nothing acts on
+  it. The model decides every story and `link_decided_by` stays `model`. Each run writes a
+  rule-verdict health row. The reject side cuts over to `on` once at least 14 consecutive daily
+  runs in shadow clear the bars, with every disagreement adjudicated (rule-verdicts spec §4.9,
+  ADR-0033). There is no link-side mode.
+- **`LINK_RETRIEVAL_MODE=shadow`** (historical): the roster path still decided, while retrieval
+  ran beside it and recorded what it would have offered. This measured recall against the
+  incumbent on live traffic at full scale. The mode, the flag and the roster were all deleted
+  at NEU-1004. The term survives for it because the evidence and the **retrieval probe** rows it
+  produced are still read.
+_Avoid_: dry run (it records, and the records are the point), dark launch, A/B test (nothing
+is split: the incumbent still decides every story).
 
 **Retrieval probe** (historical):
 One shadow-mode observation: for a story the **roster linked**, where retrieval put that pick —

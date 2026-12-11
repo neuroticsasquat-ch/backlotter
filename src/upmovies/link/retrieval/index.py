@@ -269,7 +269,7 @@ def build_index(films: Iterable[IndexedFilm]) -> CandidateIndex:
 
 
 async def build_candidate_index(
-    session: AsyncSession, *, as_of: date | None = None
+    session: AsyncSession, *, as_of: date | None = None, history_at: datetime | None = None
 ) -> CandidateIndex:
     """Read the active catalog once and build the index over it.
 
@@ -280,7 +280,15 @@ async def build_candidate_index(
 
     `as_of` reconstructs the active set as it stood on a past date, for scoring a dated
     fixture against the catalog its stories were news in. Production passes nothing and
-    reads the catalog as of today."""
+    reads the catalog as of today.
+
+    By itself `as_of` rewinds only the release-date term: a film's *current* status still
+    applies, so one released since `as_of` is missing. `history_at` also reads status and
+    release date as they stood at that instant (`in_play_clause`); `as_of` defaults to its
+    UTC date. The rule-verdict replay passes it (NEU-2949); the fixture tooling does not,
+    because its labels were bounded by the index without it."""
+    if history_at is not None and as_of is None:
+        as_of = history_at.astimezone(UTC).date()
     started = time.perf_counter()
     settings = get_settings()
     today = as_of or datetime.now(UTC).date()
@@ -290,6 +298,7 @@ async def build_candidate_index(
         today=today,
         excluded_statuses=settings.tmdb_excluded_statuses,
         dormancy_days=settings.sweep_dormancy_days,
+        history_at=history_at,
     )
     active_ids = select(Film.id).where(is_active).scalar_subquery()
 

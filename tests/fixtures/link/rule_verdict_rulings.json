@@ -1,0 +1,669 @@
+{
+  "window": "hold-out, weeks 10–13: fetched_at in [2026-11-09, 2026-12-07) UTC",
+  "rule_commit": "2d52f4b759aa0f66bfed7cdd0a27902f2bda270f",
+  "rulings": [
+    {
+      "story_id": "355ce4c9-09ae-4a79-82d9-e099ef75f8dd",
+      "truth": "link",
+      "film_id": "6d493942-4497-49bb-b07b-d8076bac4d6a",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "62acc04d-43bd-444e-ae47-02ff2fac714a",
+      "truth": "link",
+      "film_id": "6d493942-4497-49bb-b07b-d8076bac4d6a",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "dc7a4948-62ad-4c74-b4a8-9aac1a8c99bd",
+      "truth": "link",
+      "film_id": "f891d260-da48-40b1-9cbe-e450512fcf52",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "bc0b47f0-5c83-4884-b61d-ca76d007006a",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "67759ded-e9fa-4b87-80a8-612c7d2b79c6",
+      "truth": "link",
+      "film_id": "f891d260-da48-40b1-9cbe-e450512fcf52",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "618889c6-2411-40c5-9c13-97f8a43be981",
+      "truth": "link",
+      "film_id": "d353dedd-a1af-4ff8-bd16-fbaa27acc82a",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "f646e7fb-c718-451e-8cfb-c6f4d0715ea4",
+      "truth": "link",
+      "film_id": "d353dedd-a1af-4ff8-bd16-fbaa27acc82a",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "4c1bb609-3321-43f5-8b53-625d1ea11fed",
+      "truth": "link",
+      "film_id": "21c7378b-3d6d-4b1a-9c41-8f8a1a56bb1b",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "3f55c29a-bef1-46bd-baa6-b48bf8c3ed14",
+      "truth": "link",
+      "film_id": "d353dedd-a1af-4ff8-bd16-fbaa27acc82a",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "b6eaac78-c94f-4cc2-9a60-eb1c4acf89b8",
+      "truth": "link",
+      "film_id": "d353dedd-a1af-4ff8-bd16-fbaa27acc82a",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "82c69544-a773-48a0-91b1-72063c63e3c5",
+      "truth": "link",
+      "film_id": "a391f543-d70b-424e-8636-e49a01fa830d",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "86e932d8-c285-417b-a20b-d7f3318b5f30",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "5954261d-dc13-4e7a-8e85-ae62a8615337",
+      "truth": "link",
+      "film_id": "e67e35cf-3016-436a-916e-feccb0bd9d4b",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "3256bf15-aa77-461a-8db3-8fcf66ad2664",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "b6c08aea-96b7-434b-ad47-5ea66b591e2d",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "bc51d797-6b50-4ca7-980f-78e8c3061098",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "9284b1ad-b831-41cb-8964-ace7816321ca",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "362e651d-a177-4823-997c-1f38b12db487",
+      "truth": "link",
+      "film_id": "e97c8556-5213-48c3-9c2d-6799e2227acd",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "781e0b7a-b664-49f9-a36d-a64c423c3fdd",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "c48337e7-7f00-4f2a-8e2b-a2d180190357",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "408225aa-fb27-44d7-8b70-a5b90df503c8",
+      "truth": "link",
+      "film_id": "78b8e30a-9b79-4d37-9ff6-f85583c55f24",
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "6cff9e2c-081d-42d7-948f-7156ed714e10",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    },
+    {
+      "story_id": "53c4b87e-0838-4979-b867-5e894af600e7",
+      "truth": "reject",
+      "film_id": null,
+      "identity_film_id": null,
+      "note": null
+    }
+  ],
+  "undecided_sample": [
+    {
+      "story_id": "8b92504e-91c7-473d-b640-90f3244c27c0",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "bd0730dc-a6e2-4783-9677-91f0134bfcf5",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "ebdbd8b9-003e-40af-988e-1d810817853e",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "5aca2ac9-b199-48dd-bc84-2cc6dd773e0d",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "5c02c5f2-5c14-457e-9a03-c601405f91da",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "19daa3aa-0d09-492b-8467-d760c84580fa",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "3b33445d-8034-472a-b897-81f02678fbec",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a8d287d8-bcc8-42d2-b793-d1e2588168e5",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "7b9b80b7-f5ac-470c-ae6a-a7515265e658",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "583d633d-193d-4958-bae1-1116cf361583",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "7d9e5398-55ed-42ce-8106-b00e9043aec7",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "f2e1fa25-bf20-45f3-9731-1b6cbefb0520",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "18bce7f8-b522-4392-b1df-625da2c277c6",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "3dbdba70-24a2-451d-8b13-7a43b6d1461a",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a4024d4b-b31e-457f-a6c5-3dcbd7628a9a",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "3e0cf9bf-f8bd-47c0-a450-5592beeb201e",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "d1aaa5c5-df78-44fc-81ba-fc3139707633",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "75e1178f-e950-4e30-ae50-e8763357e8e9",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "f364a6ed-7025-4482-b32b-0854fe15fe81",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "b31da6f4-1944-425a-8e0a-f3bc0cd80c79",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "9ea940f2-d5aa-4dbb-8099-75d100b22c32",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "052e7d32-6a68-454f-a886-5fe4884d9f3e",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "40f0b521-3bea-4a3b-801a-628a5fff03d9",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a55ea890-304b-4cd4-9f70-e7a5e074ff9f",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "e2b1baa1-a451-4791-82c8-c39dfa48e950",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "e4b27ea5-6cfe-4cd8-9a8e-1122948a7b7d",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "dc83bf56-a819-404a-b605-b04bea0c537c",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "5739ef94-3327-467e-b33c-e7577c6e1b1e",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "efa4cefd-9be7-4fee-88bd-0ed7515fd2a0",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "ae7899a7-2db0-4454-b8b9-621505a16fd3",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "87859cb0-fede-47bd-ab28-51238f0a8a2e",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "d51cbb90-e01e-4beb-8ff4-23b69d246a0b",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a5bb8717-c2c0-45ba-8954-214b9b546cd3",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "6ef09d22-cd71-4d4e-8e17-66990e795abf",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a518727c-6ad1-4a2a-8c12-ed21ec0a7826",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "f282d5cf-681a-458d-ba1e-6df168457b75",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "70593d2b-ba15-46d3-9104-40e209788b72",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "fe0813c5-8856-4da3-9a08-5849a203938d",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "299a2e49-bdf8-4655-9d9f-86c5d83b07a2",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "f539bb07-1dd6-4f4b-89c1-7f8603caa1b5",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "6b2ee402-24f2-40bf-a166-7354a1332f98",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "fd61270d-7288-4345-89b6-fef95dd10f4c",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "4d80e6d3-45f4-4052-85d1-6107650e84c8",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "038be98b-405f-417e-abb7-6fffcb5591be",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "3f71d26e-cd49-4656-a3f2-9a3f7fa265e0",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "4959a654-3b9f-49e8-b573-210f2227abf6",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "7011c24b-b1d8-47f4-96d8-5b030ffc8cd3",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "779a603b-08df-469e-b808-deec519bbead",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "fdb6b94c-dc35-4f07-a6da-af2a3d2b0e0e",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a468a641-8200-4880-97a7-42f6f5428234",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "41ac4954-d274-4fd2-9539-acf92905112b",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "57019f79-c149-41ec-a87b-8fbace9d2311",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "ca3b3194-2cd5-47fe-b1f3-04d563171ae1",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "1e869e12-572f-450b-af6e-47f038e60960",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "332ebea5-7dfe-4e8e-9a38-6b1dae63b39d",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "7f0f9d97-fcc4-4a42-8a90-b63a191e0d87",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "edbe6398-63fd-403a-a174-373f962aa7e5",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "9fb4389a-20eb-47be-be95-933c18b08788",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "673652ab-a77c-4e5f-87bf-6612a06f6978",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "91873f74-9359-41ea-a489-55d8d61ee78f",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "b35c89e3-d184-4574-9951-0c673c0276dd",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "1bcf715d-e501-467e-a06b-07e32820f199",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "33010649-4e3d-49ae-87b7-b131bb2e3c50",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "1f43225d-f370-4866-85a8-e384632878fa",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "d2d5685f-72da-488f-882d-1d104a84502e",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "8240af22-0779-4f6d-9dce-4033d1f9a5d4",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "dce68662-22b7-4a7f-a35d-1feea2006013",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "9e326508-c945-4284-bd7e-002b67a00617",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "4ea9626e-a470-4288-a214-0c854c978d68",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "1a4a5933-47e6-4123-8f46-6a6103f27151",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "abe7aa01-6655-4989-b620-8801c8e9769a",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "ad7ab2c2-ce8c-4b78-9562-da1f2071033c",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "3342058a-bceb-4e53-9501-d7b1d596ce45",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a22d5869-1070-476f-b73a-e638e7be54df",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "ee8ca501-eaac-4881-9469-506deba4ed29",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "31b8aa09-f49d-453e-b8ab-f4cac954d525",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "c66bdceb-22a7-4877-9563-58d35a7c90cd",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "f23406c1-4322-4dbe-a510-891e25c2ea61",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "68a05ea2-f559-469c-87fc-7753ee207636",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "8c75f191-1355-4dc6-97ca-f5fb8437c9fa",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "a9d231b1-01d8-42cf-b328-1abc11d971e4",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a61acc52-e4e1-442b-9c0c-77dcf71b21d0",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "a9bc25fb-8975-4f1a-a9a4-19b755c6b3e7",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "67f8ba68-4fcf-4f1c-afba-c5b6c3076ae0",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "9b262719-0973-4a15-af23-21eb021d9eb8",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "abcf7437-8edc-4e3d-8be6-e88b561e91ef",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "7df1204c-8d6f-45b6-838f-4ab410174989",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "6d224798-b465-4f43-8596-9df75683839e",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "34f025e5-21ac-42de-8c3e-40a6981066c4",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "b77d5adc-dae1-47ed-8ef0-5d190ac1224a",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "47b4a160-efe7-4b79-afec-23887393d5ce",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "e48a7e19-a3ae-425f-8392-a29bacd06ed7",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "272f75b0-48a4-4166-9400-893d68e20ebe",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "2b1b8c70-a568-428e-992d-1dd92d5e634f",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "f0f16dc5-947b-4893-96f7-01c9d7906d30",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "b172172a-cbb7-4173-a0c3-0971708c9ca0",
+      "decidable_with_spans": true,
+      "note": null
+    },
+    {
+      "story_id": "c5f59d56-aed6-4813-96d2-1eb375a6b285",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "bb246507-35e5-4198-8098-3ce8718ee20a",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "66bbb1b6-8a79-4f63-804a-51e391d052b4",
+      "decidable_with_spans": false,
+      "note": null
+    },
+    {
+      "story_id": "27ce256e-d1bd-4eb1-85f7-3f020efb9d0e",
+      "decidable_with_spans": false,
+      "note": null
+    }
+  ]
+}

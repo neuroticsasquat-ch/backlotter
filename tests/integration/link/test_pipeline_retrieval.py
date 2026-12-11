@@ -11,9 +11,15 @@ from sqlalchemy import select
 
 from tests.fixtures.gateway import StubGateway
 from upmovies.catalog.models import Film
-from upmovies.ingest.models import IngestRun, LinkRetrievalProbe, RunRetrievalHealth
+from upmovies.ingest.models import (
+    IngestRun,
+    LinkRetrievalProbe,
+    RunRetrievalHealth,
+    RunRuleVerdictHealth,
+)
 from upmovies.ingest.runs import create_run
 from upmovies.link.pipeline import run_link_ingest
+from upmovies.link.rule import decide
 from upmovies.llm import CallResult, Prompt
 from upmovies.news.models import Story
 
@@ -136,6 +142,15 @@ async def _health(session, run_id) -> RunRetrievalHealth | None:
     ).scalar_one_or_none()
 
 
+async def _rule_health(session, run_id) -> RunRuleVerdictHealth | None:
+    return (
+        await session.execute(
+            select(RunRuleVerdictHealth).where(RunRuleVerdictHealth.run_id == run_id),
+            execution_options={"populate_existing": True},
+        )
+    ).scalar_one_or_none()
+
+
 class TestRetrievalDecides:
     async def test_a_retrieved_film_is_linked_from_the_storys_own_candidates(self, session):
         films = await _catalog(
@@ -174,6 +189,229 @@ class TestRetrievalDecides:
 
         story = json.loads(client.link_requests[0].user)["stories"][0]
         assert [c["title"] for c in story["candidates"]] == ["Runner"]
+
+
+class _MentionClient(_FakeClient):
+    """Links a story whose headline says "wraps" and rejects any other as a mention, so one
+    batch carries both model verdicts."""
+
+    async def complete_call(self, *, model, prompt, calls):
+        if "entity-linking classifier" not in prompt.stable_prefix:
+            return await super().complete_call(model=model, prompt=prompt, calls=calls)
+        stories = json.loads(prompt.user)["stories"]
+        return calls.record(
+            CallResult(
+                text=json.dumps(
+                    [
+                        {
+                            "id": s["id"],
+                            "film": 1,
+                            "confidence": 0.95,
+                            "reason": "about" if "wraps" in s["title"] else "mention",
+                        }
+                        for s in stories
+                    ]
+                )
+            )
+        )
+
+
+class TestWhoDecided:
+    """`link_decided_by` and `link_rule` (NEU-2951, rule-verdicts spec §4.8)."""
+
+    async def test_a_model_verdict_is_stamped_model_whether_linked_or_rejected(self, session):
+        await _catalog(
+            session,
+            films={1: "Runner"},
+            stories={
+                "https://e/hit": "Runner wraps filming",
+                "https://e/mention": "Runner star seen at a premiere",
+            },
+        )
+
+        await _run(session, client=_MentionClient())
+
+        rows = await _stories(session)
+        hit, mention = rows["https://e/hit"], rows["https://e/mention"]
+        assert (hit.link_status, hit.link_decided_by) == ("linked", "model")
+        assert (mention.link_status, mention.link_note) == ("rejected", "mention")
+        assert mention.link_decided_by == "model"
+        # Nothing runs the rule beside the model yet, so no model verdict carries one.
+        assert hit.link_rule is None and mention.link_rule is None
+
+    async def test_a_zero_candidate_rejection_is_stamped_with_the_no_candidates_rule(self, session):
+        await _catalog(
+            session,
+            films={1: "Runner"},
+            stories={"https://e/miss": "Unrelated television coverage"},
+        )
+
+        await _run(session)
+
+        story = (await _stories(session))["https://e/miss"]
+        assert story.link_decided_by == "rule"
+        assert story.link_rule == {"outcome": "reject", "rule": "no-candidates"}
+        assert story.link_note == "no-candidates"
+
+    async def test_a_story_the_stage_never_decided_has_neither_column(self, session):
+        await _catalog(
+            session,
+            films={1: "Runner"},
+            stories={"https://e/hit": "Runner wraps filming"},
+        )
+        session.add(
+            Story(
+                source="X",
+                url="https://e/old",
+                title="Runner wraps filming",
+                # Outside the recency window, so the run leaves it pending.
+                published_at=datetime.now(UTC) - timedelta(days=400),
+                link_status="pending",
+                raw={"summary": ""},
+            )
+        )
+        await session.commit()
+
+        await _run(session)
+
+        rows = await _stories(session)
+        assert rows["https://e/hit"].link_decided_by == "model"
+        old = rows["https://e/old"]
+        assert old.link_status == "pending"
+        assert (old.link_decided_by, old.link_rule) == (None, None)
+
+
+_SHADOW_STORIES = {
+    "https://e/hit": "Runner wraps filming",
+    "https://e/mention": "Runner star seen at a premiere",
+    "https://e/miss": "Unrelated television coverage",
+}
+
+
+class TestRuleShadow:
+    """The rule's reject side in shadow (NEU-2952, rule-verdicts spec §4.9): its verdict is
+    stored beside the model's, and the model still decides every story."""
+
+    @pytest.mark.parametrize("mode", ["off", "shadow", "on"])
+    async def test_shadow_stores_the_rules_verdict_and_changes_no_outcome(
+        self, session, monkeypatch, mode
+    ):
+        calls = []
+
+        def counted(headline, dek, candidates):
+            calls.append(headline)
+            return decide(headline, dek, candidates)
+
+        monkeypatch.setattr("upmovies.link.pipeline.decide", counted)
+        films = await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_MentionClient(), rule_reject_mode=mode)
+
+        rows = await _stories(session)
+        # The same input gives the same verdicts in every mode: shadow changes no outcome.
+        assert {
+            url: (s.link_status, s.film_id, s.link_note, s.link_decided_by)
+            for url, s in rows.items()
+        } == {
+            "https://e/hit": ("linked", films["Runner"].id, None, "model"),
+            "https://e/mention": ("rejected", None, "mention", "model"),
+            "https://e/miss": ("rejected", None, "no-candidates", "rule"),
+        }
+        assert (await _run_row(session, run_id)).status == "succeeded"
+        # The zero-candidate rejection keeps its own record and never reaches `decide`.
+        assert rows["https://e/miss"].link_rule == {"outcome": "reject", "rule": "no-candidates"}
+
+        if mode == "off":
+            assert calls == []
+            assert rows["https://e/hit"].link_rule is None
+            assert rows["https://e/mention"].link_rule is None
+            assert await _rule_health(session, run_id) is None
+            return
+        # `on` runs as shadow until the cutover lands. "Runner" is only a common word in both
+        # headlines, so the rule rejects both, including the one the model linked.
+        assert sorted(calls) == sorted(
+            rows[u].title for u in ("https://e/hit", "https://e/mention")
+        )
+        for url in ("https://e/hit", "https://e/mention"):
+            assert rows[url].link_rule == {
+                "outcome": "reject",
+                "film_id": None,
+                "rule": "no-credible-mention",
+                "evidence": {
+                    "candidates": 1,
+                    "discounted": [{"film_id": str(films["Runner"].id), "title": "Runner"}],
+                },
+            }, url
+        # One health row: the rule saw the two stories with candidates and rejected both; the
+        # model rejected one (agree) and linked the other (disagree). The zero-candidate
+        # rejection is retrieval health's, not this row's.
+        health = await _rule_health(session, run_id)
+        assert health is not None
+        assert (
+            health.stories_seen,
+            health.rule_links,
+            health.rule_rejections,
+            health.undecided,
+            health.reject_agree,
+            health.reject_disagree,
+            health.link_agree,
+            health.link_disagree,
+            health.audited,
+            health.audit_agree,
+        ) == (2, 0, 2, 0, 1, 1, 0, 0, 0, 0)
+
+    async def test_a_failed_health_write_still_finalizes_the_run_succeeded(
+        self, session, monkeypatch
+    ):
+        def broken(**kwargs):
+            raise RuntimeError("write broke")
+
+        monkeypatch.setattr("upmovies.link.pipeline.RunRuleVerdictHealth", broken)
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_MentionClient(), rule_reject_mode="shadow")
+
+        assert (await _run_row(session, run_id)).status == "succeeded"
+        assert await _rule_health(session, run_id) is None
+
+    async def test_a_failing_rule_leaves_the_model_verdict_standing(self, session, monkeypatch):
+        def flaky(headline, dek, candidates):
+            if "wraps" in headline:
+                raise RuntimeError("rule broke")
+            return decide(headline, dek, candidates)
+
+        monkeypatch.setattr("upmovies.link.pipeline.decide", flaky)
+        films = await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_MentionClient(), rule_reject_mode="shadow")
+
+        rows = await _stories(session)
+        hit, mention = rows["https://e/hit"], rows["https://e/mention"]
+        assert (hit.link_status, hit.film_id, hit.link_decided_by) == (
+            "linked",
+            films["Runner"].id,
+            "model",
+        )
+        assert hit.link_rule is None
+        # The failure is the one story's: the rest of the batch still carries its verdict.
+        assert mention.link_rule is not None
+        assert (mention.link_status, mention.link_decided_by) == ("rejected", "model")
+        assert (await _run_row(session, run_id)).status == "succeeded"
+
+    async def test_an_outage_rolls_the_shadow_verdicts_back_with_the_batch(self, session):
+        await _catalog(session, films={1: "Runner"}, stories=_SHADOW_STORIES)
+
+        run_id = await _run(session, client=_OutageClient(), rule_reject_mode="shadow")
+
+        rows = await _stories(session)
+        # The stories the model never decided stay pending with no rule record, so the next
+        # run decides them whole; the zero-candidate rejection committed before the call.
+        for url in ("https://e/hit", "https://e/mention"):
+            assert (rows[url].link_status, rows[url].link_rule) == ("pending", None), url
+        assert rows["https://e/miss"].link_decided_by == "rule"
+        # Nor do the rolled-back verdicts reach the run's health row.
+        health = await _rule_health(session, run_id)
+        assert health is not None and health.stories_seen == 0
 
 
 class TestZeroCandidateRejection:

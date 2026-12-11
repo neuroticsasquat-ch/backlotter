@@ -26,6 +26,10 @@ MailProvider = Literal["resend", "noop"]
 Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 WEEKDAYS: tuple[Weekday, ...] = get_args(Weekday)
 
+# A rule-verdict side's mode (rule-verdicts spec §4.9). `off` never calls the rule; `shadow`
+# stores its verdict beside the model's and changes no outcome; `on` lets the side decide.
+RuleMode = Literal["off", "shadow", "on"]
+
 # `API_BASE_URL`'s default: the dev API. Named because `mail.gateway` compares against it — a
 # transmitting provider still on the default would mail a localhost unsubscribe link (DC-10).
 DEFAULT_API_BASE_URL = "http://localhost:8000"
@@ -469,6 +473,13 @@ class Settings(BaseSettings):
     link_retrieval_saturation_warn_rate: float = Field(
         default=0.75, ge=0.0, le=1.0, alias="LINK_RETRIEVAL_SATURATION_WARN_RATE"
     )
+    # The rule's reject side (bl: Rule Verdicts, ADR-0033). In `shadow` the link stage runs
+    # `link.rule.decide` on every story with a candidate set and stores the verdict in
+    # `news.story.link_rule`; the model still decides every story. `on` is accepted so the
+    # cutover is an env change, and behaves as `shadow` until NEU-2956 lands. There is no
+    # link-side setting: ADR-0033 closed the link side, so a rule link is never acted on, and
+    # shadow stores one for information only.
+    link_rule_reject_mode: RuleMode = Field(default="off", alias="LINK_RULE_REJECT_MODE")
     # Person resolution (D-21, M4). Thresholds rather than constants because M4 ships before
     # there is a corpus of resolved mentions to tune them against, and the first weeks of
     # `/admin/resolution` are what will say whether the band is too wide or too narrow —
