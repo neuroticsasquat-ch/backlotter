@@ -355,6 +355,12 @@ stories the rule saw, rule links, rule rejections, undecided, and, for stories t
 both verdicts, agreements and disagreements per side. The link-side counts are information
 only. The row is written whenever the mode is not `off`, and the write never raises.
 
+The row counts the stories `decide` ran on (NEU-2953). A zero-candidate rejection is a rule
+rejection, but it is not in the row's `rule_rejections`: no model sees it, so it has no
+agreement to count, and `run_retrieval_health` already counts it. A story the model returned
+no answer for (`no-decision`) counts on its rule side but not in agreement, because the model
+did not judge it.
+
 **Rule verdicts stay out of `StageCounts.processed`**, as zero-candidate rejections do
 (ADR-0009). A provider outage must not finalize `succeeded` because a rule disposed of
 stories.

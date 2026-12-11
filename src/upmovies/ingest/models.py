@@ -73,6 +73,9 @@ class IngestRun(Base):
     surface reads it also carries recall, which is an aggregate over `LinkRetrievalProbe` and
     not on this row. Keeping the names apart stops a read model that mirrors the concept from
     silently extracting this relationship instead (NEU-997)."""
+    rule_verdict_health_row: Mapped["RunRuleVerdictHealth | None"] = relationship(
+        "RunRuleVerdictHealth", cascade="all, delete-orphan", back_populates="run", uselist=False
+    )
 
 
 class RunLLMUsage(Base):
@@ -336,6 +339,79 @@ class RunRetrievalHealth(Base):
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     run: Mapped["IngestRun"] = relationship("IngestRun", back_populates="retrieval_health_row")
+
+
+class RunRuleVerdictHealth(Base):
+    """Per-run rule-verdict aggregates (rule-verdicts spec §4.9, NEU-2953): how many stories
+    the rule decided, and, over the stories that also have a model verdict, how often the two
+    agreed. Written by every `link` run whose `LINK_RULE_REJECT_MODE` is not `off`; a run with
+    the mode `off` writes none. The tally and its definitions are `link/rule_health.py`.
+
+    The link-side counts are information only: ADR-0033 closed the link side, and nothing
+    acts on a rule link."""
+
+    __tablename__ = "run_rule_verdict_health"
+    __table_args__ = (
+        CheckConstraint("stories_seen >= 0", name="ck_run_rule_verdict_health_denominator"),
+        # Every story the rule saw is exactly one of a link, a rejection or undecided, so each
+        # count is also within the denominator.
+        CheckConstraint(
+            "rule_links >= 0 AND rule_rejections >= 0 AND undecided >= 0 "
+            "AND rule_links + rule_rejections + undecided = stories_seen",
+            name="ck_run_rule_verdict_health_outcomes",
+        ),
+        # Agreement is counted only where the model also answered, so a side's agreements and
+        # disagreements together never exceed that side's verdicts.
+        CheckConstraint(
+            "reject_agree >= 0 AND reject_disagree >= 0 "
+            "AND reject_agree + reject_disagree <= rule_rejections",
+            name="ck_run_rule_verdict_health_reject_side",
+        ),
+        CheckConstraint(
+            "link_agree >= 0 AND link_disagree >= 0 AND link_agree + link_disagree <= rule_links",
+            name="ck_run_rule_verdict_health_link_side",
+        ),
+        # The audit samples rule rejections (spec §4.9).
+        CheckConstraint(
+            "audit_agree >= 0 AND audit_agree <= audited AND audited <= rule_rejections",
+            name="ck_run_rule_verdict_health_audit",
+        ),
+        # The grain, enforced — one row per run.
+        UniqueConstraint("run_id", name="uq_run_rule_verdict_health_run"),
+        {"schema": "ingest"},
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("ingest.ingest_run.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    stories_seen: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """The denominator: every story the rule returned a verdict for. Zero-candidate rejections
+    are not in it; retrieval health counts those."""
+    rule_links: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    rule_rejections: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    undecided: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """Stories the rule left to the model."""
+    reject_agree: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """Rule rejections the model also rejected."""
+    reject_disagree: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """Rule rejections the model linked."""
+    link_agree: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """Rule links the model linked to the same film."""
+    link_disagree: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """Rule links the model rejected or linked to a different film."""
+    audited: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """Rule rejections sent to the model as the audit sample. 0 until NEU-2957 lands."""
+    audit_agree: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """Audited rule rejections the model also rejected. 0 until NEU-2957 lands."""
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    run: Mapped["IngestRun"] = relationship("IngestRun", back_populates="rule_verdict_health_row")
 
 
 HOLD_BURST = "burst"
