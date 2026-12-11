@@ -176,6 +176,96 @@ class TestRetrievalDecides:
         assert [c["title"] for c in story["candidates"]] == ["Runner"]
 
 
+class _MentionClient(_FakeClient):
+    """Links a story whose headline says "wraps" and rejects any other as a mention, so one
+    batch carries both model verdicts."""
+
+    async def complete_call(self, *, model, prompt, calls):
+        if "entity-linking classifier" not in prompt.stable_prefix:
+            return await super().complete_call(model=model, prompt=prompt, calls=calls)
+        stories = json.loads(prompt.user)["stories"]
+        return calls.record(
+            CallResult(
+                text=json.dumps(
+                    [
+                        {
+                            "id": s["id"],
+                            "film": 1,
+                            "confidence": 0.95,
+                            "reason": "about" if "wraps" in s["title"] else "mention",
+                        }
+                        for s in stories
+                    ]
+                )
+            )
+        )
+
+
+class TestWhoDecided:
+    """`link_decided_by` and `link_rule` (NEU-2951, rule-verdicts spec §4.8)."""
+
+    async def test_a_model_verdict_is_stamped_model_whether_linked_or_rejected(self, session):
+        await _catalog(
+            session,
+            films={1: "Runner"},
+            stories={
+                "https://e/hit": "Runner wraps filming",
+                "https://e/mention": "Runner star seen at a premiere",
+            },
+        )
+
+        await _run(session, client=_MentionClient())
+
+        rows = await _stories(session)
+        hit, mention = rows["https://e/hit"], rows["https://e/mention"]
+        assert (hit.link_status, hit.link_decided_by) == ("linked", "model")
+        assert (mention.link_status, mention.link_note) == ("rejected", "mention")
+        assert mention.link_decided_by == "model"
+        # Nothing runs the rule beside the model yet, so no model verdict carries one.
+        assert hit.link_rule is None and mention.link_rule is None
+
+    async def test_a_zero_candidate_rejection_is_stamped_with_the_no_candidates_rule(self, session):
+        await _catalog(
+            session,
+            films={1: "Runner"},
+            stories={"https://e/miss": "Unrelated television coverage"},
+        )
+
+        await _run(session)
+
+        story = (await _stories(session))["https://e/miss"]
+        assert story.link_decided_by == "rule"
+        assert story.link_rule == {"outcome": "reject", "rule": "no-candidates"}
+        assert story.link_note == "no-candidates"
+
+    async def test_a_story_the_stage_never_decided_has_neither_column(self, session):
+        await _catalog(
+            session,
+            films={1: "Runner"},
+            stories={"https://e/hit": "Runner wraps filming"},
+        )
+        session.add(
+            Story(
+                source="X",
+                url="https://e/old",
+                title="Runner wraps filming",
+                # Outside the recency window, so the run leaves it pending.
+                published_at=datetime.now(UTC) - timedelta(days=400),
+                link_status="pending",
+                raw={"summary": ""},
+            )
+        )
+        await session.commit()
+
+        await _run(session)
+
+        rows = await _stories(session)
+        assert rows["https://e/hit"].link_decided_by == "model"
+        old = rows["https://e/old"]
+        assert old.link_status == "pending"
+        assert (old.link_decided_by, old.link_rule) == (None, None)
+
+
 class TestZeroCandidateRejection:
     async def test_a_story_with_no_candidates_is_rejected_without_a_model_call(self, session):
         await _catalog(

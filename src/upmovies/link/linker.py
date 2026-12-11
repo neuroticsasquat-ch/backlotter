@@ -17,6 +17,7 @@ from uuid import UUID
 
 from upmovies.link.retrieval.render import render_candidates
 from upmovies.link.retrieval.select import CandidateSet
+from upmovies.link.rule import RULE_NO_CANDIDATES
 from upmovies.llm.types import CallLog, Completer, Prompt
 from upmovies.news.models import Story
 
@@ -314,6 +315,7 @@ def apply_retrieval_link_decisions(
             confidence = 0.0
 
         story.linked_at = now
+        story.link_decided_by = "model"
         if reason == "about" and choice.film_id is not None and confidence >= floor:
             story.link_status = "linked"
             story.film_id = choice.film_id
@@ -350,6 +352,8 @@ def apply_retrieval_link_decisions(
             story.link_status = "rejected"
             story.link_note = "no-decision"
             story.linked_at = now
+            # The model was asked and gave no answer: still the model's verdict, not a rule's.
+            story.link_decided_by = "model"
             rejected += 1
 
     return BatchLinkResult(linked, rejected)
@@ -375,6 +379,8 @@ def reject_zero_candidate_stories(stories: Sequence[Story]) -> int:
         story.link_confidence = None
         story.link_note = "no-candidates"
         story.linked_at = now
+        story.link_decided_by = "rule"
+        story.link_rule = {"outcome": "reject", "rule": RULE_NO_CANDIDATES}
     return len(stories)
 
 
