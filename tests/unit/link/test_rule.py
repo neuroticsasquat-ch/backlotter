@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from upmovies.link.retrieval.index import IndexedFilm, indexed_film
 from upmovies.link.retrieval.select import DEFAULT_CANDIDATE_LIMIT, CandidateSet, ScoredCandidate
-from upmovies.link.rule import RuleVerdict, decide
+from upmovies.link.rule import RuleVerdict, as_record, decide
 
 
 def _film(title: str, **kwargs) -> IndexedFilm:
@@ -325,3 +325,33 @@ class TestPerson:
         film = _film("Q", director="X")
         got = decide("Q and X walk into a bar", "", _candidates(film))
         assert got.rule == "no-credible-mention"
+
+
+class TestAsRecord:
+    """`news.story.link_rule`'s shape (NEU-2952, rule-verdicts spec §4.8)."""
+
+    def test_a_rule_link_stores_its_film_as_a_string(self):
+        film_id = uuid4()
+        verdict = RuleVerdict(
+            outcome="link",
+            film_id=film_id,
+            rule="quoted-title+person",
+            evidence={"title": "Heat", "person": "Michael Mann"},
+        )
+        assert as_record(verdict) == {
+            "outcome": "link",
+            "film_id": str(film_id),
+            "rule": "quoted-title+person",
+            "evidence": {"title": "Heat", "person": "Michael Mann"},
+        }
+
+    def test_a_rejection_stores_no_film(self):
+        verdict = RuleVerdict(
+            outcome="reject", film_id=None, rule="no-credible-mention", evidence={"candidates": 2}
+        )
+        assert as_record(verdict) == {
+            "outcome": "reject",
+            "film_id": None,
+            "rule": "no-credible-mention",
+            "evidence": {"candidates": 2},
+        }

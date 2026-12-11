@@ -184,6 +184,16 @@ class RuleVerdict:
     evidence: dict[str, Any] = field(default_factory=dict)
 
 
+def as_record(verdict: RuleVerdict) -> dict[str, Any]:
+    """The verdict as `news.story.link_rule` stores it (rule-verdicts spec §4.8)."""
+    return {
+        "outcome": verdict.outcome,
+        "film_id": str(verdict.film_id) if verdict.film_id is not None else None,
+        "rule": verdict.rule,
+        "evidence": verdict.evidence,
+    }
+
+
 # --- The story, read once --------------------------------------------------------------
 
 

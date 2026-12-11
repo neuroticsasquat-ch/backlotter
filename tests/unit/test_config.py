@@ -326,6 +326,7 @@ _RETRIEVAL_ENV = (
     "LINK_RETRIEVAL_MIN_MEAN_CANDIDATES",
     "LINK_RETRIEVAL_HEALTH_MIN_STORIES",
     "LINK_RETRIEVAL_SATURATION_WARN_RATE",
+    "LINK_RULE_REJECT_MODE",
 )
 
 
@@ -532,6 +533,28 @@ def test_settings_retrieval_saturation_warn_rate_rejects_out_of_range(monkeypatc
         Settings()  # type: ignore[call-arg]
 
 
+def test_settings_rule_reject_mode_defaults_to_off(monkeypatch):
+    """The rule runs nowhere until production asks for it (NEU-2952)."""
+    _set_required(monkeypatch)
+    monkeypatch.delenv("LINK_RULE_REJECT_MODE", raising=False)
+    assert Settings().link_rule_reject_mode == "off"  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "on"])
+def test_settings_rule_reject_mode_accepts_each_mode(monkeypatch, mode):
+    """`on` is accepted before the cutover lands, so the flip is an env change, not a deploy."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("LINK_RULE_REJECT_MODE", mode)
+    assert Settings().link_rule_reject_mode == mode  # type: ignore[call-arg]
+
+
+def test_settings_rule_reject_mode_rejects_an_unknown_mode(monkeypatch):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("LINK_RULE_REJECT_MODE", "shadowed")
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]
+
+
 # --- prod compose drift (NEU-1088) ---------------------------------------------------
 
 _PROD_COMPOSE = Path(__file__).parents[2] / "docker-compose.prod.yml"
@@ -546,6 +569,9 @@ _PINNED_PROD_FALLBACKS = (
     ("LINK_RETRIEVAL_MIN_MEAN_CANDIDATES", "link_retrieval_min_mean_candidates"),
     ("LINK_RETRIEVAL_HEALTH_MIN_STORIES", "link_retrieval_health_min_stories"),
     ("LINK_RETRIEVAL_SATURATION_WARN_RATE", "link_retrieval_saturation_warn_rate"),
+    # The rule's reject side (NEU-2952). A fallback left at `shadow` would run the rule on a
+    # fresh environment that never asked for it.
+    ("LINK_RULE_REJECT_MODE", "link_rule_reject_mode"),
     # Not a tuning constant, but the same failure: the day the code default moves to `resend`,
     # a fallback left at `noop` is a production that goes on sending nothing while the deploy
     # reports success.
