@@ -145,6 +145,9 @@ services:
       # construction, so expect to turn it from Coolify rather than by a redeploy. A Coolify UI
       # entry for it, if one exists, overrides this seed exactly as K's does.
       LINK_RETRIEVAL_SATURATION_WARN_RATE: "${LINK_RETRIEVAL_SATURATION_WARN_RATE:-0.75}"
+      # The rule's reject side (ADR-0033): off | shadow | on. Shadow stores the rule's verdict
+      # beside the model's and changes no outcome; `on` behaves as shadow until NEU-2956.
+      LINK_RULE_REJECT_MODE: "${LINK_RULE_REJECT_MODE:-off}"
       # How long an undated film may stay quiescent before it goes dormant (ADR-0015). Here
       # for the same reason as T and K — it is a measured constant (held at 365, NEU-1118),
       # and moving it should be a Coolify env change rather than a redeploy. The fallback

@@ -195,8 +195,9 @@ with no model call. Carries `link_note = no-candidates` so it stays distinguisha
 `StageCounts.processed`, since no classifier decided it — it feeds **retrieval health**
 instead. (The run row's own `items_processed` does count it: the stage really did dispose of
 the story. Only the total-failure guard reads `StageCounts`.) It is a **rule rejection**, and
-today the only **rule verdict** the link stage reaches (`link/rule.py` decides others, but is
-measured offline before the pipeline calls it).
+today the only **rule verdict** the link stage acts on. `link/rule.py` decides others, and with
+`LINK_RULE_REJECT_MODE=shadow` the pipeline stores them in `link_rule` beside the
+**model verdict** without acting on them (NEU-2952).
 _Avoid_: auto-reject, unmatched, filtered.
 
 **Link verdict**:
@@ -230,6 +231,8 @@ _Avoid_: deferred, held (a **held story** is a release-date story awaiting TMDB)
 (that's a `link_status`), ambiguous.
 
 **Shadow mode** (historical):
+Not `LINK_RULE_REJECT_MODE=shadow`, which is live: there the **rule verdict** is stored beside
+the **model verdict** and acted on by nothing (rule-verdicts spec §4.9).
 The middle state of the retired `LINK_RETRIEVAL_MODE`, between `off` and `on`: the roster path
 still decided, while retrieval ran beside it and recorded what it *would* have offered. Because
 retrieval is pure and needs no model call, this measured recall against the incumbent on live

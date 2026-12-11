@@ -342,6 +342,10 @@ confidence floor applies to model verdicts only.
 Two settings, one per side: `LINK_RULE_REJECT_MODE` and `LINK_RULE_LINK_MODE`, each
 `off | shadow | on`, default `off`.
 
+**As built (NEU-2952):** only `LINK_RULE_REJECT_MODE` exists. ADR-0033 closed the link side,
+so no link-side flag is built. In shadow, `link_rule` still stores a rule link as `decide`
+returned it, for information only; nothing acts on it.
+
 - **`shadow`**: the rule runs on every story with a candidate set and its verdict is stored
   (§4.8). The model decides every story as today.
 - **`on`**: a story the side decides skips the model. Undecided stories go to the model as

@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.config import RuleMode
 from upmovies.ingest.runs import (
     StageCounts,
     finalize_run,
@@ -54,6 +55,7 @@ from upmovies.link.retrieval.select import (
     CandidateSet,
     select_candidates,
 )
+from upmovies.link.rule import as_record, decide
 from upmovies.llm.types import CallLog, StageGateway, Usage
 from upmovies.news.models import EventStory, Story
 
@@ -92,6 +94,7 @@ async def _link_stage_retrieval(
     threshold: float,
     limit: int,
     tally: RetrievalTally,
+    rule_reject_mode: RuleMode,
 ) -> tuple[int, int, Usage, StageCounts]:
     """The link stage: retrieve per story, reject the ones with no candidates without a
     model call, and classify the rest against their own lists.
@@ -100,7 +103,11 @@ async def _link_stage_retrieval(
     **commit before the classifier call** and are counted as committed straight away. No
     model decided them, so no model failure may take them back — which is what makes an
     outage's tally `0 processed / N failed` rather than a partial success (ADR-0009), and
-    what the outage test in `test_pipeline_retrieval.py` pins."""
+    what the outage test in `test_pipeline_retrieval.py` pins.
+
+    With the reject side in `shadow` (or `on`, which behaves as shadow until NEU-2956), the
+    rule's verdict is stored beside the model's on every story the model is about to decide.
+    It changes no outcome."""
     # One resolution for the whole stage: the provider is a property of the stage, not of a
     # batch, and resolving per batch would let a mid-run config change split one stage's rows
     # across two providers.
@@ -139,6 +146,11 @@ async def _link_stage_retrieval(
                     await s.commit()
                     zero_candidate_rejected += rejected_here
                     at_risk -= rejected_here
+
+                if rule_reject_mode != "off":
+                    # After the zero-candidate commit, so a model failure below rolls the
+                    # shadow verdicts back with the batch and the story is retried whole.
+                    _shadow_rule(to_classify)
 
                 result = await link_retrieval_story_batch(
                     client=client,
@@ -189,6 +201,22 @@ async def _link_stage_retrieval(
         # rejects feed retrieval health instead, via `tally` (ADR-0009, NEU-999).
         StageCounts(processed=linked + classified_rejected, failed=failed_stories),
     )
+
+
+def _shadow_rule(batch: Sequence[StoryCandidates]) -> None:
+    """Store what the rule would have decided on each story, without acting on it (rule-verdicts
+    spec §4.9). The model still decides every story and `link_decided_by` stays `model`.
+
+    A rule link is stored too, for information only: ADR-0033 closed the link side, so nothing
+    acts on one. A failure inside the rule is logged and leaves `link_rule` NULL on that story
+    alone; it never fails the story or the batch, because shadow must not cost a model verdict."""
+    for entry in batch:
+        try:
+            record = as_record(decide(entry.story.title, story_dek(entry.story), entry.candidates))
+        except Exception:
+            log.exception("rule verdict failed for story %s", entry.story.id)
+            continue
+        entry.story.link_rule = record
 
 
 def _retrieve(index: CandidateIndex, story: Story, *, threshold: float, limit: int) -> CandidateSet:
@@ -308,6 +336,7 @@ async def run_link_ingest(
     resolve_thresholds: Thresholds | None = None,
     resolve_mentions_per_run: int = DEFAULT_MENTIONS_PER_RUN,
     resolve_model: str = DEFAULT_RESOLVE_MODEL,
+    rule_reject_mode: RuleMode = "off",
 ) -> LinkIngestResult:
     run_date = datetime.now(UTC).date()
     cutoff = datetime.now(UTC) - timedelta(days=recency_days)
@@ -341,6 +370,7 @@ async def run_link_ingest(
         threshold=retrieval_threshold,
         limit=retrieval_max_candidates,
         tally=tally,
+        rule_reject_mode=rule_reject_mode,
     )
     # Both tiers are read off the tally rather than off the row: that write is best-effort by
     # contract, and an outage that swallowed it must not also disarm the guards.
