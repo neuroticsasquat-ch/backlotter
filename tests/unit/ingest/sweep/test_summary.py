@@ -471,6 +471,7 @@ def test_the_export_clause_reports_read_new_fetched_and_admitted_next_to_enumera
         fetched=640,
         reached=20,
         admitted=12,
+        unreached=615,
         left_export=3,
         missing=1,
     )
@@ -479,8 +480,25 @@ def test_the_export_clause_reports_read_new_fetched_and_admitted_next_to_enumera
 
     assert parts[1] == (
         "export 2026-12-01: 1280874 ids, 698 new (30 video), 640 fetched, 20 reached, "
-        "12 admitted, 3 left the export (1 missing)"
+        "12 admitted, 615 unreached, 3 left the export (1 missing)"
     )
+
+
+def test_the_export_clause_names_the_diffs_skips_by_reason_sorted_and_zero_free():
+    exported = ExportDiffResult(
+        day=date(2026, 12, 8),
+        ids_read=1_281_000,
+        new=700,
+        fetched=582,
+        reached=29,
+        admitted=4,
+        skip_counts=Counter(status=4, dated=12, corroboration=9, no_tranche=0),
+        unreached=524,
+    )
+
+    clause = _detail(EnumerateResult(export=exported)).split("; ")[1]
+
+    assert "29 reached, 4 admitted (corroboration=9, dated=12, status=4), 524 unreached" in clause
 
 
 def test_a_failed_diff_says_so_and_why():

@@ -41,6 +41,7 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -83,6 +84,9 @@ log = logging.getLogger(__name__)
 # precisely the just-announced projects the sweep exists to find.
 _MIN_RUNTIME = 0
 
+SkipReason = Literal["dated", "status", "no_tranche", "corroboration"]
+"""Why `_judge` skipped a fetched candidate: the key of the matching `skip_counts` reason."""
+
 
 @dataclass
 class ExportDiffResult:
@@ -106,6 +110,14 @@ class ExportDiffResult:
     """Fetched films whose credits name an enumerated person at an admitting role: the diff's
     candidates, judged by the same bar as the walk's."""
     admitted: int = 0
+    skip_counts: Counter[str] = field(default_factory=Counter)
+    """The diff's own candidates the judge skipped, by reason, in `EnumerateResult.skip_counts`'
+    keys (NEU-2964). The enumerate-wide counters count these too, beside the walk's, so this is
+    the only place the two are told apart. With `admitted` it sums to `reached`, less a
+    candidate whose admission write failed, which is counted under `failures`."""
+    unreached: int = 0
+    """Fetched films whose credits name no enumerated person at an admitting role, so never
+    judged (NEU-2964)."""
     left_export: int = 0
     """Catalog films, not already tombstoned, whose id left the export and so were asked about.
     Not yet **missing**: that takes TMDB's 404."""
@@ -465,9 +477,12 @@ async def _judge(
     corroboration_threshold: int,
     tranches: AdmissionTranches,
     result: EnumerateResult,
-) -> bool:
+) -> SkipReason | None:
     """The admission bar and the tranche gate over one fetched candidate, and the write when
-    it clears both. Returns whether it was admitted.
+    it clears both. Returns why it was skipped, or None when it was admitted.
+
+    The enumerate-wide counter for the reason is incremented here, whichever path reached the
+    film; the export diff's caller also tallies the returned reason on its own result.
 
     Shared by the walk's candidates and the export diff's, so a film is judged the same way
     whichever path reached it."""
@@ -475,10 +490,10 @@ async def _judge(
     # belongs to discover rather than to the sweep.
     if details.release_date is not None:
         result.skipped_dated_on_details += 1
-        return False
+        return "dated"
     if classify_skip(details, excluded_statuses=excluded_statuses, min_runtime=_MIN_RUNTIME):
         result.skipped_excluded_status += 1
-        return False
+        return "status"
     # Counted before the threshold rather than after it: this histogram is what the M4 tuning
     # ticket reads the threshold *off* (§4.3), so letting today's value truncate it would hide
     # the evidence that it should be lowered.
@@ -496,16 +511,16 @@ async def _judge(
             _roles(tally),
             tally.seed_attachment_count,
         )
-        return False
+        return "no_tranche"
     if tally.seed_attachment_count < corroboration_threshold:
         result.skipped_below_corroboration += 1
-        return False
+        return "corroboration"
     async with owned_session(session_factory) as s:
         await upsert_film(s, details)
         await record_progress(s, run_id, processed_delta=1)
         await s.commit()
     result.admitted += 1
-    return True
+    return None
 
 
 async def _run_export_diff(
@@ -566,7 +581,7 @@ async def _run_export_diff(
             if attachments:
                 exported.reached += 1
                 result.candidates_found += 1
-                if await _judge(
+                skipped = await _judge(
                     session_factory=session_factory,
                     run_id=run_id,
                     details=details,
@@ -575,8 +590,13 @@ async def _run_export_diff(
                     corroboration_threshold=corroboration_threshold,
                     tranches=tranches,
                     result=result,
-                ):
+                )
+                if skipped is None:
                     exported.admitted += 1
+                else:
+                    exported.skip_counts[skipped] += 1
+            else:
+                exported.unreached += 1
             guard.succeeded()
             if i % log_every == 0:
                 log.info("enumerate: %d/%d export ids fetched", i, len(to_fetch))

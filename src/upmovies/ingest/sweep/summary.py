@@ -58,10 +58,14 @@ too tight.
 The export clause (NEU-2704) reports the diff of TMDB's daily movie export beside the
 enumerate clause it feeds: which day's file, how many ids it held, how many were new, how many
 of those cost a request, and what they reached and admitted, then the catalog films whose id
-left the file and how many of those TMDB confirmed **missing** with a 404. It is the half of the
-enumerate request bill the `(N reused)` clause does not show, so the run's whole enumerate cost
-reads off this line: seeds less reused, plus candidates less already known, plus the export's
-fetched and left-the-export counts.
+left the file and how many of those TMDB confirmed **missing** with a 404. Its `admitted` is
+followed by the diff's own skips by reason, and then by `unreached`, the fetched films no
+enumerated person is credited on (NEU-2964). The enumerate clause's skip counts sum the walk's
+candidates and the diff's, and only this clause tells whether the diff's new films failed on
+being dated, which no re-check fixes, or on corroboration or status, which a few days can
+change. It is the half of the enumerate request bill the `(N reused)` clause does not show, so
+the run's whole enumerate cost reads off this line: seeds less reused, plus candidates less
+already known, plus the export's fetched and left-the-export counts.
 A diff that failed says so and why, because the run otherwise looks healthy: the walk still
 finds films, only later.
 
@@ -85,7 +89,7 @@ still off and every candidate it finds is withheld.
 from collections import Counter
 
 from upmovies.catalog.seed_grade import ROLE_ORDER
-from upmovies.ingest.runs import format_skip_detail
+from upmovies.ingest.runs import format_skip_breakdown, format_skip_detail
 from upmovies.ingest.sweep.collection_events import CollectionEventResult
 from upmovies.ingest.sweep.company_events import CompanyEventResult
 from upmovies.ingest.sweep.confirm_events import ConfirmEventResult
@@ -156,10 +160,14 @@ def _format_export_detail(exported: ExportDiffResult | None) -> str:
         return "export: off"
     if exported.error is not None:
         return f"export: failed ({exported.error})"
+    # In the enumerate clause's `reason=n` form, beside `admitted` rather than as a `skipped N`
+    # total: the diff's skips are part of that clause's, and `reached` is already their total.
+    skipped = format_skip_breakdown(exported.skip_counts)
     return (
         f"export {exported.day}: {exported.ids_read} ids, {exported.new} new "
         f"({exported.video} video), {exported.fetched} fetched, {exported.reached} reached, "
-        f"{exported.admitted} admitted, {exported.left_export} left the export "
+        f"{exported.admitted} admitted{f' ({skipped})' if skipped else ''}, "
+        f"{exported.unreached} unreached, {exported.left_export} left the export "
         f"({exported.missing} missing)"
     )
 

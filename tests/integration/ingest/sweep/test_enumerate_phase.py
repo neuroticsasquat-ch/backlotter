@@ -1413,6 +1413,90 @@ async def test_a_new_film_the_walk_already_reached_is_fetched_once(
     assert result.admitted == 1
 
 
+def _mock_credited_film(tmdb_id: int, *, director: int | None, cast: int | None, **overrides):
+    crew = [] if director is None else [{"id": director, "name": "D", "job": "Director"}]
+    cast_list = [] if cast is None else [{"id": cast, "name": "C", "order": 0}]
+    for i, entry in enumerate([*crew, *cast_list]):
+        entry["credit_id"] = f"c{tmdb_id}-{i}"
+    respx.get(f"{BASE_URL}/movie/{tmdb_id}").mock(
+        return_value=httpx.Response(
+            200,
+            json=make_details(
+                tmdb_id,
+                **{
+                    "release_date": "",
+                    "status": "Planned",
+                    "credits": {"cast": cast_list, "crew": crew},
+                    **overrides,
+                },
+            ),
+        )
+    )
+
+
+@respx.mock
+async def test_the_diff_reports_its_own_skips_by_reason_beside_the_enumerate_wide_ones(
+    session, session_factory, tmdb_client, run_id
+):
+    """NEU-2964: the enumerate clause's skips sum the walk's candidates and the diff's, so the
+    export clause names the diff's alone, and counts the fetched films no seed is credited on.
+    Here the walk and the diff each lose a film to `dated`, and the enumerate-wide count is
+    both of them."""
+    film = await _seed_director(session)
+    await add_credit(session, film, 20, credit_type="cast", department="Acting", credit_order=0)
+    await session.commit()
+    _mock_credits(10, crew=[make_credit_entry(800, job="Director")])
+    _mock_credits(20)
+    _mock_credited_film(800, director=10, cast=None, release_date="2026-11-08")
+    # Yesterday's file padded with ids that left it, none in the catalog, so seven new ones
+    # stay inside the 95% floor.
+    _mock_exports(today_ids=[1, *range(700, 707)], yesterday_ids=[1, 900, 901, 902])
+    _mock_credited_film(700, director=10, cast=20)
+    _mock_credited_film(701, director=10, cast=None)
+    _mock_credited_film(702, director=10, cast=None, release_date="2026-11-08")
+    _mock_credited_film(703, director=10, cast=None, status="Released")
+    _mock_credited_film(704, director=None, cast=20)
+    _mock_credited_film(705, director=999, cast=None)
+    respx.get(f"{BASE_URL}/movie/706").mock(return_value=httpx.Response(404))
+
+    result = await _run(
+        session_factory,
+        tmdb_client,
+        run_id,
+        tranches=DIRECTORS_ONLY,
+        corroboration_threshold=2,
+        export_source=EXPORT,
+    )
+
+    exported = result.export
+    assert exported is not None
+    assert (exported.fetched, exported.reached, exported.admitted) == (7, 5, 1)
+    assert exported.skip_counts == Counter(dated=1, status=1, corroboration=1, no_tranche=1)
+    assert exported.unreached == 1
+    assert sum(exported.skip_counts.values()) + exported.admitted == exported.reached
+    assert result.skip_counts == Counter(dated=2, status=1, corroboration=1, no_tranche=1)
+    parts = sweep_detail(
+        result,
+        RefreshResult(),
+        FieldEventResult(),
+        CreditEventResult(),
+        CreditDetachmentResult(),
+        ReleaseEventResult(),
+        CompanyEventResult(),
+        CollectionEventResult(),
+        ConfirmEventResult(),
+    ).split("; ")
+    assert parts[0] == (
+        "enumerate: 2 seeds (0 missing), 6 candidates, 1 admitted, "
+        "skipped 5 (corroboration=1, dated=2, no_tranche=1, status=1), 0 failed"
+    )
+    assert parts[1] == (
+        f"export {TODAY}: {len(STEADY) + 8} ids, 7 new (0 video), 7 fetched, 5 reached, "
+        "1 admitted (corroboration=1, dated=1, no_tranche=1, status=1), 1 unreached, "
+        "0 left the export (0 missing)"
+    )
+
+
 @respx.mock
 async def test_a_catalog_film_that_left_the_export_is_tombstoned_only_on_a_404(
     session, session_factory, tmdb_client, run_id
