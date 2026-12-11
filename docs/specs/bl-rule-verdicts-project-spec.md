@@ -206,8 +206,10 @@ call a model.
   |---|---|
   | `linked`, `film_id` set | link to that film |
   | `rejected` with `no-match`, `mention`, `not-news:*` or `below-floor` | rejection |
-  | `rejected` with `off-topic`, `stale-stage:*`, `release-date-unchanged` or `casting-recorded` | excluded: the model linked it, but the cluster stage nulled `film_id` |
-  | `rejected` with `no-candidates` or `no-decision`, or `pending` | excluded: no model verdict |
+  | `rejected` with `off-topic`, `stale-stage:*`, `release-date-unchanged`, `release-date-restated`, `release-date-uncorroborated` or `casting-recorded` | excluded: the model linked it, but the cluster stage nulled `film_id` |
+  | `rejected` with `manual-unlink` | excluded: the model linked it, but an admin unlinked it and nulled `film_id` |
+  | `rejected` with `no-candidates`, `no-decision` or `out-of-list`, or `pending` | excluded: no model verdict (`out-of-list` is the model answering with a number that names none of the offered films) |
+  | any other note | excluded: unrecognized, reported as such rather than guessed at |
 
   Excluded stories are counted and reported, never scored.
 - **Candidates** are recomputed per story at the production T and K, from an index built
@@ -243,11 +245,16 @@ Link side (RV-3, RV-8):
   **≥ 0.98**.
 - **Coverage** = true links the rule linked correctly ÷ true links. Bar: **≥ 0.50**.
 
+Both sides:
+
+- **Decided share** = stories the rule decided (link or reject) ÷ stories scored. Reported,
+  not gated. It is the project's own question, how many verdicts a rule can reach.
+
 A side passes only when it clears both of its bars on the hold-out. The two sides pass or
 fail independently (RV-2, RV-9). Each figure is reported with its numerator and denominator.
 
 The fixture runs as a secondary check: the frozen rule is scored against
-`validation_set.json` at its pinned date and the same four figures are reported. It does not
+`validation_set.json` at its pinned date and the same figures are reported. It does not
 gate.
 
 ### 4.5 Adjudication
