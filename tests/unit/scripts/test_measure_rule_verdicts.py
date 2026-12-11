@@ -7,7 +7,9 @@ stated in (project spec `bl-rule-verdicts-project-spec.md` §4.3–4.4), and the
 page reads and writes.
 """
 
+import json
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -39,6 +41,10 @@ from scripts.measure_rule_verdicts import (
 from upmovies.link.retrieval.index import build_index, indexed_film
 from upmovies.link.rule import RuleVerdict
 from upmovies.link.validation import ValidationItem
+
+RULINGS_FIXTURE = (
+    Path(__file__).resolve().parents[2] / "fixtures" / "link" / "rule_verdict_rulings.json"
+)
 
 FILM = uuid4()
 
@@ -276,6 +282,17 @@ class TestRulings:
     def test_a_link_ruling_without_a_film_is_refused(self):
         with pytest.raises(ValueError, match="needs a film_id"):
             parse_rulings({"rulings": [{"story_id": str(uuid4()), "truth": "link"}]})
+
+    def test_the_committed_hold_out_rulings_are_complete_for_the_frozen_rule(self):
+        # The gate's numbers (NEU-2950, ADR-0033) are recomputed from this file, so it must
+        # name the freezing commit, rule on every disagreement and answer the whole sample.
+        got = parse_rulings(json.loads(RULINGS_FIXTURE.read_text(encoding="utf-8")))
+        assert got.rule_commit == "2d52f4b759aa0f66bfed7cdd0a27902f2bda270f"
+        assert len(got.rulings) == 23
+        assert len(got.undecided_sample) == 100
+        assert all(
+            isinstance(row.get("decidable_with_spans"), bool) for row in got.undecided_sample
+        )
 
 
 def _replayed(rule: RuleVerdict, *, story_id=None, fetched_at=None) -> Replayed:

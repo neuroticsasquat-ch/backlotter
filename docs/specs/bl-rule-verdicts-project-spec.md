@@ -2,7 +2,7 @@
 
 **Linear project:** bl: Rule Verdicts (P-NEU-136) · initiative backlotter · team Neuroticsasquatch
 **Repo:** `backlotter`.
-**Decisions recorded:** none yet. The gate in §4.7 writes the ADR. Vocabulary in `CONTEXT.md` (*Link verdict*, *Rule verdict*, *Model verdict*, *Undecided*, *Identity*, *News value*).
+**Decisions recorded:** ADR-0033, the M1 gate (2026-12-11): the reject side passed, the link side failed, M4 does not open. Vocabulary in `CONTEXT.md` (*Link verdict*, *Rule verdict*, *Model verdict*, *Undecided*, *Identity*, *News value*).
 **Written:** 2026-12-10, from the `/projectit` grilling session. **Verified against:** `main` @ 56e22cf and a local database copy refreshed from production through 2026-12-04.
 **Source:** the Claude doc *NER vs LLM for Backlotter entity linking and clustering* (2026-12-10). §3.1 lists which of its proposals were already built or decided against.
 
