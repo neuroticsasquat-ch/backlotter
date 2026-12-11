@@ -72,6 +72,12 @@ services:
       # The rule's reject side (ADR-0033): off | shadow | on. Shadow stores the rule's verdict
       # beside the model's and changes no outcome; `on` lets a rule rejection skip the model.
       LINK_RULE_REJECT_MODE: "${LINK_RULE_REJECT_MODE:-off}"
+      # The audit sample with the reject side `on` (NEU-2957): the share of rule rejections
+      # still sent to the model, and the 7-day agreement floors (soft logs, hard fails the run).
+      LINK_RULE_AUDIT_RATE: "${LINK_RULE_AUDIT_RATE:-0.05}"
+      LINK_RULE_AUDIT_SOFT: "${LINK_RULE_AUDIT_SOFT:-0.97}"
+      LINK_RULE_AUDIT_HARD: "${LINK_RULE_AUDIT_HARD:-0.90}"
+      LINK_RULE_AUDIT_MIN: "${LINK_RULE_AUDIT_MIN:-50}"
       PROVIDER_POLL_MIN_AGE_DAYS: "${PROVIDER_POLL_MIN_AGE_DAYS:-14}"
       PROVIDER_POLL_MAX_AGE_DAYS: "${PROVIDER_POLL_MAX_AGE_DAYS:-365}"
       SWEEP_DORMANCY_DAYS: "${SWEEP_DORMANCY_DAYS:-365}"

@@ -148,6 +148,12 @@ services:
       # The rule's reject side (ADR-0033): off | shadow | on. Shadow stores the rule's verdict
       # beside the model's and changes no outcome; `on` lets a rule rejection skip the model.
       LINK_RULE_REJECT_MODE: "${LINK_RULE_REJECT_MODE:-off}"
+      # The audit sample with the reject side `on` (NEU-2957): the share of rule rejections
+      # still sent to the model, and the 7-day agreement floors (soft logs, hard fails the run).
+      LINK_RULE_AUDIT_RATE: "${LINK_RULE_AUDIT_RATE:-0.05}"
+      LINK_RULE_AUDIT_SOFT: "${LINK_RULE_AUDIT_SOFT:-0.97}"
+      LINK_RULE_AUDIT_HARD: "${LINK_RULE_AUDIT_HARD:-0.90}"
+      LINK_RULE_AUDIT_MIN: "${LINK_RULE_AUDIT_MIN:-50}"
       # How long an undated film may stay quiescent before it goes dormant (ADR-0015). Here
       # for the same reason as T and K — it is a measured constant (held at 365, NEU-1118),
       # and moving it should be a Coolify env change rather than a redeploy. The fallback

@@ -357,6 +357,86 @@ class TestDecisionRules:
         assert story.link_decided_by == "model"
 
 
+def _rule_rejected(title="A headline"):
+    """A story already written as a rule rejection, as the pipeline hands it to the audit."""
+    story = _story(title=title)
+    story.link_status = "rejected"
+    story.link_note = "rule-reject:no-credible-mention"
+    story.link_decided_by = "rule"
+    story.link_rule = {"outcome": "reject", "film_id": None, "rule": "no-credible-mention"}
+    return story
+
+
+class TestAuditedStories:
+    """An audited rule rejection (NEU-2957): the model's answer goes to `link_rule.audit` and
+    changes no other column, and the story is in neither count."""
+
+    def test_a_link_answer_is_recorded_and_the_rule_verdict_stands(self):
+        audited, other = _rule_rejected(), _story(title="Sunup news")
+        runner, sunup = _candidates("Runner"), _candidates("Sunup")
+
+        result = apply_retrieval_link_decisions(
+            raw=_reply(_decision(audited, 1), _decision(other, 1)),
+            batch=_batch((audited, runner), (other, sunup)),
+            floor=0.7,
+            audited={audited.id},
+        )
+
+        assert (result.linked, result.rejected) == (1, 0)
+        assert (
+            audited.link_status,
+            audited.film_id,
+            audited.link_confidence,
+            audited.link_note,
+            audited.link_decided_by,
+        ) == ("rejected", None, None, "rule-reject:no-credible-mention", "rule")
+        assert audited.link_rule == {
+            "outcome": "reject",
+            "film_id": None,
+            "rule": "no-credible-mention",
+            "audit": {"outcome": "link", "film_id": str(runner.film_ids[0]), "note": None},
+        }
+        assert other.film_id == sunup.film_ids[0]
+
+    def test_a_rejection_answer_carries_its_note(self):
+        audited = _rule_rejected()
+
+        apply_retrieval_link_decisions(
+            raw=_reply(_decision(audited, 1, reason="mention")),
+            batch=_batch((audited, _candidates("Runner"))),
+            floor=0.7,
+            audited={audited.id},
+        )
+
+        assert audited.link_rule is not None
+        assert audited.link_rule["audit"] == {
+            "outcome": "reject",
+            "film_id": None,
+            "note": "mention",
+        }
+        assert audited.link_note == "rule-reject:no-credible-mention"
+
+    def test_an_unanswered_audit_is_recorded_as_no_decision(self):
+        audited = _rule_rejected()
+
+        result = apply_retrieval_link_decisions(
+            raw=_reply(),
+            batch=_batch((audited, _candidates("Runner"))),
+            floor=0.7,
+            audited={audited.id},
+        )
+
+        assert (result.linked, result.rejected) == (0, 0)
+        assert audited.link_rule is not None
+        # Not a rejection: the model did not judge the story.
+        assert audited.link_rule["audit"] == {
+            "outcome": None,
+            "film_id": None,
+            "note": "no-decision",
+        }
+        assert audited.link_decided_by == "rule"
+
+
 class TestZeroCandidateRejection:
     def test_it_stamps_its_own_note_and_counts_the_stories(self):
         stories = [_story(), _story()]

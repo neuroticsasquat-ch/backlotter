@@ -9,7 +9,7 @@ from upmovies.link.rule import (
     RULE_QUOTED_TITLE_PERSON,
     RuleVerdict,
 )
-from upmovies.link.rule_health import RuleVerdictTally
+from upmovies.link.rule_health import RuleVerdictTally, audit_breach
 
 _FILM_A = uuid4()
 _FILM_B = uuid4()
@@ -67,3 +67,63 @@ def test_a_story_the_model_gave_no_answer_for_counts_on_neither_side_of_agreemen
 
 def test_an_empty_tally_is_all_zeros():
     assert set(asdict(RuleVerdictTally()).values()) == {0}
+
+
+class TestAuditTally:
+    """The audit sample's counts (NEU-2957): agreement as for shadow, and an audit the model
+    returned no answer for counted nowhere."""
+
+    def test_an_audit_the_model_also_rejected_agrees(self):
+        tally = RuleVerdictTally()
+        tally.add_audit(model_film_id=None)
+        assert (tally.audited, tally.audit_agree) == (1, 1)
+
+    def test_an_audit_the_model_linked_disagrees(self):
+        tally = RuleVerdictTally()
+        tally.add_audit(model_film_id=_FILM_A)
+        assert (tally.audited, tally.audit_agree) == (1, 0)
+
+    def test_an_audit_the_model_did_not_answer_is_not_counted(self):
+        tally = RuleVerdictTally()
+        tally.add_audit(model_film_id=None, model_answered=False)
+        assert (tally.audited, tally.audit_agree) == (0, 0)
+
+    def test_an_audit_leaves_the_rule_side_counts_alone(self):
+        tally = RuleVerdictTally()
+        tally.add(_reject(), model_film_id=None, model_answered=False)
+        tally.add_audit(model_film_id=_FILM_A)
+        assert (tally.rule_rejections, tally.reject_agree, tally.reject_disagree) == (1, 0, 0)
+
+
+class TestAuditBreach:
+    """The breach decision over the trailing window (rule-verdicts spec §4.9): pure, soft below
+    0.97, hard below 0.90, and silent under the minimum audited count."""
+
+    def test_below_the_minimum_count_nothing_fires_however_low_agreement_is(self):
+        assert audit_breach(49, 0, min_audited=50) is None
+
+    def test_no_audits_is_no_breach_even_with_no_minimum(self):
+        assert audit_breach(0, 0, min_audited=0) is None
+
+    def test_healthy_agreement_is_no_breach(self):
+        assert audit_breach(100, 97) is None
+
+    def test_between_soft_and_hard_is_a_soft_breach(self):
+        breach = audit_breach(100, 95)
+        assert breach is not None
+        assert breach.level == "soft"
+        assert "95/100" in breach.message and "soft floor" in breach.message
+
+    def test_below_hard_is_a_hard_breach(self):
+        breach = audit_breach(100, 89)
+        assert breach is not None
+        assert breach.level == "hard"
+        assert "89/100" in breach.message and "hard floor" in breach.message
+
+    def test_exactly_at_a_floor_is_not_under_it(self):
+        assert audit_breach(100, 90, soft=0.90, hard=0.90) is None
+
+    def test_a_floor_of_zero_disarms_its_tier(self):
+        assert audit_breach(100, 0, soft=0.0, hard=0.0) is None
+        breach = audit_breach(100, 0, hard=0.0)
+        assert breach is not None and breach.level == "soft"

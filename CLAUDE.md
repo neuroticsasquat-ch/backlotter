@@ -167,9 +167,12 @@ models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
   link stage decides records which in `news.story.link_decided_by` (NULL on stories decided
   before NEU-2951, no backfill). Only the model links a story: a rule may reject one, and a rule
   link is stored for information only. `LINK_RULE_REJECT_MODE` (`off | shadow | on`, default
-  `off`) is the one setting, for the reject side; there is no link-side setting. In `shadow` the
-  rule's verdict is stored in `news.story.link_rule` while the model still decides every story,
-  and any mode but `off` writes an `ingest.run_rule_verdict_health` row per link run. Modes and
+  `off`) is the one mode setting, for the reject side; there is no link-side setting. In `shadow`
+  the rule's verdict is stored in `news.story.link_rule` while the model still decides every
+  story, and any mode but `off` writes an `ingest.run_rule_verdict_health` row per link run. In
+  `on` a random `LINK_RULE_AUDIT_RATE` share of rule rejections still goes to the model as the
+  **audit sample** (NEU-2957): the rule verdict stands, the answer lands in `link_rule.audit`,
+  and 7-day audit agreement under `LINK_RULE_AUDIT_HARD` fails the run. Modes, the audit and
   the production flip are in `AGENTS.md` → *The scheduled jobs*.
 - **Rate limiting** is one dependency, `Depends(rate_limit("<bucket>"))` (`app/rate_limit.py`):
   per-IP token buckets, in-process, keyed on `request.client.host` — which is the real caller only

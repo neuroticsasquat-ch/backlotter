@@ -15,6 +15,7 @@ from upmovies.link.retrieval import (
     MIN_STORIES_FOR_BREACH,
     SATURATION_WARN_RATE,
 )
+from upmovies.link.rule_health import AUDIT_HARD, AUDIT_MIN_AUDITED, AUDIT_RATE, AUDIT_SOFT
 from upmovies.llm.registry import PROVIDERS
 from upmovies.mail.registry import MAIL_PROVIDERS
 
@@ -555,6 +556,62 @@ def test_settings_rule_reject_mode_rejects_an_unknown_mode(monkeypatch):
         Settings()  # type: ignore[call-arg]
 
 
+_AUDIT_ENV = (
+    "LINK_RULE_AUDIT_RATE",
+    "LINK_RULE_AUDIT_SOFT",
+    "LINK_RULE_AUDIT_HARD",
+    "LINK_RULE_AUDIT_MIN",
+)
+
+
+def test_settings_rule_audit_defaults_match_rule_health(monkeypatch):
+    """The audit settings' defaults must not drift from `link.rule_health`'s own (NEU-2957),
+    which `run_link_ingest` falls back to when a caller passes none."""
+    _set_required(monkeypatch)
+    for key in _AUDIT_ENV:
+        monkeypatch.delenv(key, raising=False)
+    s = Settings()  # type: ignore[call-arg]
+    assert (
+        s.link_rule_audit_rate,
+        s.link_rule_audit_soft,
+        s.link_rule_audit_hard,
+        s.link_rule_audit_min,
+    ) == (AUDIT_RATE, AUDIT_SOFT, AUDIT_HARD, AUDIT_MIN_AUDITED)
+    assert (AUDIT_RATE, AUDIT_SOFT, AUDIT_HARD, AUDIT_MIN_AUDITED) == (0.05, 0.97, 0.90, 50)
+
+
+def test_settings_rule_audit_overrides_from_env(monkeypatch):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("LINK_RULE_AUDIT_RATE", "1.0")
+    monkeypatch.setenv("LINK_RULE_AUDIT_SOFT", "0.95")
+    monkeypatch.setenv("LINK_RULE_AUDIT_HARD", "0")
+    monkeypatch.setenv("LINK_RULE_AUDIT_MIN", "10")
+    s = Settings()  # type: ignore[call-arg]
+    assert (
+        s.link_rule_audit_rate,
+        s.link_rule_audit_soft,
+        s.link_rule_audit_hard,
+        s.link_rule_audit_min,
+    ) == (1.0, 0.95, 0.0, 10)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("LINK_RULE_AUDIT_RATE", "1.5"),
+        ("LINK_RULE_AUDIT_RATE", "-0.1"),
+        ("LINK_RULE_AUDIT_SOFT", "1.1"),
+        ("LINK_RULE_AUDIT_HARD", "-1"),
+        ("LINK_RULE_AUDIT_MIN", "-1"),
+    ],
+)
+def test_settings_rule_audit_rejects_out_of_range(monkeypatch, key, value):
+    _set_required(monkeypatch)
+    monkeypatch.setenv(key, value)
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]
+
+
 # --- prod compose drift (NEU-1088) ---------------------------------------------------
 
 _PROD_COMPOSE = Path(__file__).parents[2] / "docker-compose.prod.yml"
@@ -572,6 +629,12 @@ _PINNED_PROD_FALLBACKS = (
     # The rule's reject side (NEU-2952). A fallback left at `shadow` would run the rule on a
     # fresh environment that never asked for it.
     ("LINK_RULE_REJECT_MODE", "link_rule_reject_mode"),
+    # The audit sample (NEU-2957). A stale floor would arm or disarm the collapse detector
+    # without anyone asking.
+    ("LINK_RULE_AUDIT_RATE", "link_rule_audit_rate"),
+    ("LINK_RULE_AUDIT_SOFT", "link_rule_audit_soft"),
+    ("LINK_RULE_AUDIT_HARD", "link_rule_audit_hard"),
+    ("LINK_RULE_AUDIT_MIN", "link_rule_audit_min"),
     # Not a tuning constant, but the same failure: the day the code default moves to `resend`,
     # a fallback left at `noop` is a production that goes on sending nothing while the deploy
     # reports success.

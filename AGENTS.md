@@ -284,6 +284,22 @@ without a model call where it can: a **rule rejection**, a **rule link**, or **u
 **There is no link-side setting.** ADR-0033 closed the link side: only the model links a story.
 A rule link in `link_rule` is information only. Nothing acts on it, and it never skips the model.
 
+**The audit sample** (NEU-2957, spec §4.9). With the mode `on`, each run still sends a random
+`LINK_RULE_AUDIT_RATE` share (default 0.05) of its rule rejections to the model, in the same
+batches as the undecided stories and metered under the `link` stage. The rule verdict stands: the
+model's answer is stored under `link_rule.audit = {outcome, film_id, note}` and changes no other
+column. The health row counts them in `audited` and `audit_agree` (an audit agrees when the model
+rejected the story too; one it gave no answer for is not counted). Agreement is read over the
+trailing 7 days of health rows, this run's included: under `LINK_RULE_AUDIT_SOFT` (0.97) the run
+logs a warning; under `LINK_RULE_AUDIT_HARD` (0.90) it **finalizes `failed`**, which stops the
+daily chain and pings the deadman, and keeps doing so until the window recovers. Neither fires
+under `LINK_RULE_AUDIT_MIN` (50) audited stories. The window is judged only in `on`, so **a hard
+breach is answered by setting the mode back to `shadow`** in both UIs, not by lowering the floor;
+a floor of 0 disarms its tier. The breaching rows stay in the window for 7 days, so **flipping back
+to `on` sooner fails the next run at once**; wait out the window, or score the shadow period first.
+An audit the model gave no answer for is stored with `outcome` null. All four settings are passed
+by both compose files.
+
 Each link run with the mode not `off` writes one `ingest.run_rule_verdict_health` row, beside
 `run_retrieval_health`: the stories the rule saw, its links, rejections and undecided, and, per
 side, how often it agreed with the model. A zero-candidate rejection is not in it (retrieval health

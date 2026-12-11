@@ -239,6 +239,10 @@ async def run_link_stage(run_id: UUID, settings: Settings) -> None:
                 retrieval_health_min_stories=settings.link_retrieval_health_min_stories,
                 retrieval_saturation_warn_rate=settings.link_retrieval_saturation_warn_rate,
                 rule_reject_mode=settings.link_rule_reject_mode,
+                rule_audit_rate=settings.link_rule_audit_rate,
+                rule_audit_soft=settings.link_rule_audit_soft,
+                rule_audit_hard=settings.link_rule_audit_hard,
+                rule_audit_min=settings.link_rule_audit_min,
                 tmdb_client=tmdb_client,
                 resolve_thresholds=Thresholds(
                     accept_floor=settings.resolve_accept_floor,
