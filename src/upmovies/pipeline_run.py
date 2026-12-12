@@ -78,6 +78,7 @@ from uuid import UUID
 import httpx
 import sentry_sdk
 from opentelemetry import trace
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from upmovies.app.services.digest_sender import (
@@ -89,7 +90,7 @@ from upmovies.app.services.digest_sender import (
 )
 from upmovies.app.services.notify_service import notify_detail, run_notify_pass
 from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
-from upmovies.config import Settings, get_settings
+from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.providers import providers_detail, run_provider_poll
@@ -700,7 +701,7 @@ MAX_PING_MESSAGE = 250
 
 
 async def _ping(
-    url: str | None,
+    url: SecretStr | None,
     status: Literal["up", "down"],
     msg: str,
     *,
@@ -711,15 +712,20 @@ async def _ping(
     No-op when `url` is unset; a ping failure is logged and swallowed so it never affects the
     pipeline's own outcome. The params replace any query string already on `url`, so a push
     URL pasted from Kuma with its default `?status=up&msg=OK&ping=` still works.
+
+    `url` arrives as a `SecretStr` and is unwrapped only here, because its path is the
+    monitor's push token: no caller's frame holds it in clear text, and the warning below logs
+    it masked (NEU-3008).
     """
-    if not url:
+    push = secret_value(url)
+    if push is None:
         return
     params = {"status": status, "msg": msg[:MAX_PING_MESSAGE]}
     if duration_ms is not None:
         params["ping"] = str(duration_ms)
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            await client.get(httpx.URL(url).copy_with(params=params))
+            await client.get(httpx.URL(push).copy_with(params=params))
     except Exception:
         log.warning("deadman ping to %s failed", url, exc_info=True)
 
@@ -731,7 +737,7 @@ def _exception_summary(exc: BaseException) -> str:
 
 
 @asynccontextmanager
-async def _pings_down_on_crash(url: str | None) -> AsyncIterator[None]:
+async def _pings_down_on_crash(url: SecretStr | None) -> AsyncIterator[None]:
     """Ping `url` down with the exception's summary if the body raises, then re-raise.
 
     A stage that fails *inside* its runner finalizes its run `failed` and reaches the deadman
@@ -746,7 +752,7 @@ async def _pings_down_on_crash(url: str | None) -> AsyncIterator[None]:
         raise
 
 
-async def _ping_up(url: str | None, started: float) -> None:
+async def _ping_up(url: SecretStr | None, started: float) -> None:
     """Report success, with the milliseconds since `started` (a `time.monotonic()` reading)."""
     await _ping(url, "up", "ok", duration_ms=round((time.monotonic() - started) * 1000))
 
@@ -767,7 +773,7 @@ _NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify", "purge"})
 
 # Every scheduled job's deadman, by mode and cadence: what the schema check pings, since it runs
 # before a job's own runner has read its setting (NEU-2656). Only `digest` has a cadence.
-_DEADMANS: dict[tuple[str, DigestCadence | None], Callable[[Settings], str | None]] = {
+_DEADMANS: dict[tuple[str, DigestCadence | None], Callable[[Settings], SecretStr | None]] = {
     ("daily", None): lambda s: s.healthcheck_daily_url,
     ("hourly", None): lambda s: s.healthcheck_hourly_url,
     ("sweep", None): lambda s: s.healthcheck_sweep_url,
@@ -779,7 +785,7 @@ _DEADMANS: dict[tuple[str, DigestCadence | None], Callable[[Settings], str | Non
 }
 
 
-def _deadman(settings: Settings, mode: str, cadence: DigestCadence | None) -> str | None:
+def _deadman(settings: Settings, mode: str, cadence: DigestCadence | None) -> SecretStr | None:
     return _DEADMANS[(mode, cadence)](settings)
 
 
@@ -910,7 +916,7 @@ async def run_notify(settings: Settings) -> bool:
         return True
 
 
-def _digest_deadman(settings: Settings, cadence: DigestCadence) -> str | None:
+def _digest_deadman(settings: Settings, cadence: DigestCadence) -> SecretStr | None:
     if cadence == "daily":
         return settings.healthcheck_digest_daily_url
     return settings.healthcheck_digest_weekly_url
@@ -957,7 +963,7 @@ async def run_purge(settings: Settings) -> bool:
 SCHEMA_MISMATCH = "the image and the schema disagree: redeploy the worker"
 
 
-async def _refuses_on_a_schema_mismatch(settings: Settings, deadman: str | None) -> bool:
+async def _refuses_on_a_schema_mismatch(settings: Settings, deadman: SecretStr | None) -> bool:
     """Ping `deadman` down and return True when the database's revision is not this image's head.
 
     In either direction: an image behind the schema runs old code against new tables, and one

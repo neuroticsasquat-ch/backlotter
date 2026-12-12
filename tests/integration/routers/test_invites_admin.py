@@ -50,7 +50,7 @@ async def test_bearer_token_no_longer_authenticates(client):
     # D-1408.1: the ADMIN_TOKEN path is removed, not kept alongside the session gate.
     r = await client.get(
         "/admin/invites",
-        headers={"Authorization": f"Bearer {get_settings().admin_token}"},
+        headers={"Authorization": f"Bearer {get_settings().admin_token.get_secret_value()}"},
     )
     assert r.status_code == 401
 

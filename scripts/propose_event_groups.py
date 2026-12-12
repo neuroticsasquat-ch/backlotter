@@ -66,7 +66,7 @@ async def main(model: str) -> None:
     print(f"{len(by_film)} film(s) with linkable about-rows | proposer model: {model}", file=sys.stderr)
 
     event_group: dict[int, str] = {}
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
         for tmdb_id, idxs in by_film.items():
             film = film_by_tmdb[tmdb_id]
             payload = [

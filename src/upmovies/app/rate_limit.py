@@ -44,7 +44,7 @@ from typing import Protocol
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 
-from upmovies.config import Settings, get_settings
+from upmovies.config import Settings, get_settings, secret_value
 
 log = logging.getLogger(__name__)
 
@@ -306,7 +306,7 @@ def client_ip(request: Request, settings: Settings) -> str:
     a test most wants to drive with a handful of different secrets the one function it cannot,
     since the route's own `Settings` arrives through a dependency override."""
     socket_ip = request.client.host if request.client else None
-    secret = settings.ssr_origin_secret
+    secret = secret_value(settings.ssr_origin_secret)
     if secret:
         presented = request.headers.get(ORIGIN_HEADER)
         # Constant-time, because the comparison is against a shared secret and the header is

@@ -54,7 +54,7 @@ async def main(only_tmdb: int | None) -> None:
     predicted: list[set[str]] = []
     n_films = 0
 
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
         for tmdb, fitems in by_film.items():
             if only_tmdb and tmdb != only_tmdb:
                 continue

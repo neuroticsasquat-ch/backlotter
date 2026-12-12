@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal, get_args
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The host a stage's model is served by — the gateway's second axis, alongside the per-stage
@@ -40,11 +40,34 @@ RuleMode = Literal["off", "shadow", "on"]
 DEFAULT_API_BASE_URL = "http://localhost:8000"
 
 
+def secret_value(secret: SecretStr | None) -> str | None:
+    """A secret setting's value, or None when it is unset **or empty**.
+
+    Empty counts as unset because compose passes an unconfigured secret as `""`
+    (`"${RESEND_API_KEY:-}"`), not as an absent variable. Call it where the value is used: a
+    clear-text value held in a caller's local, under a name the SDK's denylist does not
+    match, is back in the frame locals Sentry sends (NEU-3008)."""
+    if secret is None:
+        return None
+    return secret.get_secret_value() or None
+
+
 class Settings(BaseSettings):
+    """Every credential is a `SecretStr` (NEU-3008): the database URLs, every `*_api_key`,
+    `*_secret` and `*_token`, and every `healthcheck_*_url`, whose path is a Kuma push token.
+
+    The Sentry SDK sends each frame's locals, and its scrubber matches variable *names*, so a
+    `Settings` held as `settings`, `self` or `s` went to Bugsink with every secret in its repr.
+    A `SecretStr` reprs as `'**********'` wherever it lands, in an event or a log line. Read one
+    with `.get_secret_value()`, or `secret_value()` for an optional one.
+    `tests/unit/test_config.py` fails a secret field declared as a plain `str`, for every
+    name its `_SECRET_FIELD` pattern matches.
+    """
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = Field(..., alias="DATABASE_URL")
-    test_database_url: str | None = Field(default=None, alias="TEST_DATABASE_URL")
+    database_url: SecretStr = Field(..., alias="DATABASE_URL")
+    test_database_url: SecretStr | None = Field(default=None, alias="TEST_DATABASE_URL")
     # The engine's pool, per process (NEU-2271, D-2271.3, ADR-0028). Caps, not reservations:
     # overflow connections open on demand and close on return. Sized against the dedicated
     # Postgres's `max_connections` of 100: 30 for the API plus two `pipeline_run` tasks at
@@ -61,7 +84,7 @@ class Settings(BaseSettings):
     # connection, so every overload answer is an immediate shed, never the pool's 503 after
     # `DB_POOL_TIMEOUT`. Prod runs this default; resize it with the pool, not past it.
     max_in_flight_requests: int = Field(default=30, ge=1, alias="MAX_IN_FLIGHT_REQUESTS")
-    admin_token: str = Field(..., alias="ADMIN_TOKEN")
+    admin_token: SecretStr = Field(..., alias="ADMIN_TOKEN")
 
     # Where TMDB API calls go: tmdb-proxy, `http://tmdb-proxy:8000/3` on the `coolify` network
     # in production. Required, with no default, because the proxy is the only route to TMDB that
@@ -387,13 +410,13 @@ class Settings(BaseSettings):
         default=1, ge=1, alias="SWEEP_CORROBORATION_THRESHOLD"
     )
 
-    anthropic_api_key: str = Field(..., alias="ANTHROPIC_API_KEY")
+    anthropic_api_key: SecretStr = Field(..., alias="ANTHROPIC_API_KEY")
     # Optional, deliberately unlike ANTHROPIC_API_KEY above: every deploy today is Anthropic
     # for all four stages, and requiring these would break every one of them for a capability
     # none of them uses (design §8). Boot-time validation (NEU-981) is what makes optional
     # safe — it asserts a credential exists for each *configured* provider, at startup.
-    deepinfra_api_key: str | None = Field(default=None, alias="DEEPINFRA_API_KEY")
-    deepseek_api_key: str | None = Field(default=None, alias="DEEPSEEK_API_KEY")
+    deepinfra_api_key: SecretStr | None = Field(default=None, alias="DEEPINFRA_API_KEY")
+    deepseek_api_key: SecretStr | None = Field(default=None, alias="DEEPSEEK_API_KEY")
     link_model: str = Field(default="claude-haiku-4-5", alias="LINK_MODEL")
     link_provider: Provider = Field(default="anthropic", alias="LINK_PROVIDER")
     cluster_model: str = Field(default="claude-sonnet-4-6", alias="CLUSTER_MODEL")
@@ -565,34 +588,36 @@ class Settings(BaseSettings):
     # (tmdb → feeds → link → synthesize); `hourly` runs the same feeds pass alone; `sweep`
     # runs the undated-film pass as its own job ahead of daily, with its own deadman
     # because a sweep that stops running is invisible in the daily chain's ping (§6.1).
-    healthcheck_daily_url: str | None = Field(default=None, alias="HEALTHCHECK_DAILY_URL")
-    healthcheck_hourly_url: str | None = Field(default=None, alias="HEALTHCHECK_HOURLY_URL")
-    healthcheck_sweep_url: str | None = Field(default=None, alias="HEALTHCHECK_SWEEP_URL")
+    healthcheck_daily_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_DAILY_URL")
+    healthcheck_hourly_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_HOURLY_URL")
+    healthcheck_sweep_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_SWEEP_URL")
     # `providers` is the D-27 poll, its own job and so with its own deadman for the same
     # reason the sweep has one: it is not a stage in the daily chain, so a poll that stopped
     # running would leave every other check green while the home-release beat went silent.
-    healthcheck_providers_url: str | None = Field(default=None, alias="HEALTHCHECK_PROVIDERS_URL")
+    healthcheck_providers_url: SecretStr | None = Field(
+        default=None, alias="HEALTHCHECK_PROVIDERS_URL"
+    )
     # `notify` is the M7 decision pass (D-31), scheduled after the daily chain rather than
     # inside it: the chain publishes the events, and a decision pass that ran as a fifth stage
     # would abort with it and mail nobody about the four stages that did succeed. Its own
     # deadman for the same reason as the two above — and a sharper one, because this pass
     # failing is silence for the *user*, not just for the catalogue.
-    healthcheck_notify_url: str | None = Field(default=None, alias="HEALTHCHECK_NOTIFY_URL")
+    healthcheck_notify_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_NOTIFY_URL")
     # `digest daily` and `digest weekly` are the M7 digest sender (D-33) on two slots — one per
     # cadence, because a push monitor has one interval and a daily check cannot also
     # expect a weekly ping. Each carries its own deadman for the notify slot's reason: the
     # failure this reports is silence for the user.
-    healthcheck_digest_daily_url: str | None = Field(
+    healthcheck_digest_daily_url: SecretStr | None = Field(
         default=None, alias="HEALTHCHECK_DIGEST_DAILY_URL"
     )
-    healthcheck_digest_weekly_url: str | None = Field(
+    healthcheck_digest_weekly_url: SecretStr | None = Field(
         default=None, alias="HEALTHCHECK_DIGEST_WEEKLY_URL"
     )
     # `purge` removes accounts past their pending-deletion date and expired sessions (AM-22,
     # ADR-0030), as its own job with its own deadman, started by Prefect on the worker (NEU-2658):
     # if it stops, nothing is ever purged, and nothing else would notice — the terms' 30-day
     # promise would break silently.
-    healthcheck_purge_url: str | None = Field(default=None, alias="HEALTHCHECK_PURGE_URL")
+    healthcheck_purge_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_PURGE_URL")
     # The product's one slate day (DC-2). The daily slot reads it — on this weekday a daily
     # reader gets the slate after their cards — and it documents the day the weekly
     # Coolify slot must be scheduled on, which the repo cannot enforce (AGENTS.md). The weekly
@@ -693,7 +718,7 @@ class Settings(BaseSettings):
     # `None` by default — and an unset secret means the header is ignored entirely, never that
     # a signed request is refused, so this deploying before the Worker sibling costs nothing.
     # The header is scrubbed from Bugsink events (`telemetry.event_scrubber`, NEU-2274).
-    ssr_origin_secret: str | None = Field(default=None, alias="SSR_ORIGIN_SECRET")
+    ssr_origin_secret: SecretStr | None = Field(default=None, alias="SSR_ORIGIN_SECRET")
 
     # Cloudflare Turnstile's server-side secret (D-18, M1) — the whole of what stops `POST
     # /auth/signup` being a script's endpoint now that an invite code is no longer required.
@@ -708,7 +733,7 @@ class Settings(BaseSettings):
     #
     # `dev-bypass` is the one value that verifies without calling Cloudflare, for local work
     # and the suite, which have no site key and are forbidden the live network anyway.
-    turnstile_secret: str = Field(default="", alias="TURNSTILE_SECRET")
+    turnstile_secret: SecretStr = Field(default=SecretStr(""), alias="TURNSTILE_SECRET")
     # The rollback switch for open signup (D-18). False does not close signup — it restores
     # the invite requirement, which is what "rolling back" this change means: the state the
     # route was in before, with the comped-invite path still working and Turnstile still
@@ -749,7 +774,7 @@ class Settings(BaseSettings):
     # non-Anthropic LLM keys are: requiring it would break every deploy that is not sending
     # mail. Boot-time validation is what makes optional safe — it asserts a credential exists
     # for the *configured* provider, at startup.
-    resend_api_key: str | None = Field(default=None, alias="RESEND_API_KEY")
+    resend_api_key: SecretStr | None = Field(default=None, alias="RESEND_API_KEY")
     # What mail templates call the product. A setting rather than a constant in the template
     # because every template needs it and the name is the one thing in them that is a property
     # of the deployment: a staging environment sending mail that calls itself the production

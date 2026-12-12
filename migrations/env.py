@@ -17,7 +17,7 @@ if config.config_file_name is not None:
 
 # `attributes["url"]` is set only by `tests/integration/test_migrations.py`, which runs Alembic
 # in-process against scratch databases. The CLI never sets it, so prod reads the settings URL.
-url = config.attributes.get("url") or get_settings().database_url
+url = config.attributes.get("url") or get_settings().database_url.get_secret_value()
 config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 
 target_metadata = Base.metadata

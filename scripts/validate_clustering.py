@@ -62,7 +62,7 @@ async def main(path: str) -> None:
     predicted_type_by_cluster: list[str | None] = []
     n_films = n_no_film = n_unlabeled = n_unparseable = 0
 
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
         for tmdb_id, film_items in by_film.items():
             film = film_by_tmdb.get(tmdb_id)
             if film is None:

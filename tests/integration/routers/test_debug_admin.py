@@ -12,7 +12,7 @@ from upmovies.routers.debug_admin import TelemetryTestError
 
 
 def _admin_header() -> dict[str, str]:
-    return {"Authorization": f"Bearer {get_settings().admin_token}"}
+    return {"Authorization": f"Bearer {get_settings().admin_token.get_secret_value()}"}
 
 
 @pytest.fixture

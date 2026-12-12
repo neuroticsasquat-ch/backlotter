@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from alembic.script import ScriptDirectory
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
@@ -51,14 +52,14 @@ def image_heads() -> frozenset[str]:
     return frozenset(ScriptDirectory(str(MIGRATIONS_DIR)).get_heads())
 
 
-async def database_revisions(database_url: str) -> frozenset[str] | None:
+async def database_revisions(database_url: SecretStr) -> frozenset[str] | None:
     """The revision(s) in `app.alembic_version`, or None when that table does not exist.
 
     On an engine of its own, without a pool, and disposed before returning: the check runs in
     an event loop of its own ahead of the job's, and a pooled asyncpg connection cannot cross
     from one loop to the next.
     """
-    engine = create_async_engine(database_url, poolclass=NullPool)
+    engine = create_async_engine(database_url.get_secret_value(), poolclass=NullPool)
     try:
         async with engine.connect() as conn:
             exists = await conn.scalar(text("SELECT to_regclass('app.alembic_version')"))
@@ -70,7 +71,7 @@ async def database_revisions(database_url: str) -> frozenset[str] | None:
         await engine.dispose()
 
 
-async def find_mismatch(database_url: str) -> RevisionMismatch | None:
+async def find_mismatch(database_url: SecretStr) -> RevisionMismatch | None:
     """None when the database is at this image's head or has no `app.alembic_version`;
     otherwise what each side says."""
     database = await database_revisions(database_url)

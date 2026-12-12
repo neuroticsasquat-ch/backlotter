@@ -72,7 +72,7 @@ async def main(path: str, *, threshold: float, limit: int) -> None:
     item_by_id = {str(st.id): it for st, it in zip(stories, items, strict=True)}
 
     # floor=0.0 so the model's pick + confidence is captured for every story.
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
         for i in range(0, len(stories), settings.link_batch_size):
             chunk = stories[i : i + settings.link_batch_size]
             batch = [

@@ -10,12 +10,14 @@ import time
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 
 from upmovies import pipeline_run
 from upmovies.config import get_settings
 from upmovies.pipeline_run import MAX_PING_MESSAGE, StageOutcome, _ping, _ping_up
 
 PUSH = "https://kuma.example.com/api/push/abc123"
+PUSH_SECRET = SecretStr(PUSH)
 
 
 def _params(route: respx.Route) -> dict[str, str]:
@@ -26,7 +28,7 @@ def _params(route: respx.Route) -> dict[str, str]:
 async def test_up_sends_status_up_with_the_duration():
     route = respx.get(PUSH).mock(return_value=httpx.Response(200))
 
-    await _ping_up(PUSH, time.monotonic() - 1.5)
+    await _ping_up(PUSH_SECRET, time.monotonic() - 1.5)
 
     assert route.call_count == 1
     params = _params(route)
@@ -39,7 +41,7 @@ async def test_up_sends_status_up_with_the_duration():
 async def test_down_sends_status_down_with_the_message_and_no_duration():
     route = respx.get(PUSH).mock(return_value=httpx.Response(200))
 
-    await _ping(PUSH, "down", "link ended failed: provider timed out")
+    await _ping(PUSH_SECRET, "down", "link ended failed: provider timed out")
 
     assert route.call_count == 1
     assert _params(route) == {"status": "down", "msg": "link ended failed: provider timed out"}
@@ -49,7 +51,7 @@ async def test_down_sends_status_down_with_the_message_and_no_duration():
 async def test_down_url_encodes_and_truncates_the_message():
     route = respx.get(PUSH).mock(return_value=httpx.Response(200))
 
-    await _ping(PUSH, "down", "a&b=c " + "x" * 500)
+    await _ping(PUSH_SECRET, "down", "a&b=c " + "x" * 500)
 
     msg = _params(route)["msg"]
     assert len(msg) == MAX_PING_MESSAGE
@@ -63,12 +65,12 @@ async def test_the_query_replaces_one_pasted_from_kuma():
     whole into Coolify must not leave a stale `status=up` on a down."""
     route = respx.get(PUSH).mock(return_value=httpx.Response(200))
 
-    await _ping(f"{PUSH}?status=up&msg=OK&ping=", "down", "boom")
+    await _ping(SecretStr(f"{PUSH}?status=up&msg=OK&ping="), "down", "boom")
 
     assert _params(route) == {"status": "down", "msg": "boom"}
 
 
-@pytest.mark.parametrize("url", [None, ""])
+@pytest.mark.parametrize("url", [None, SecretStr("")])
 @respx.mock
 async def test_an_unset_url_sends_nothing(url):
     await _ping_up(url, time.monotonic())
@@ -81,10 +83,12 @@ async def test_an_unset_url_sends_nothing(url):
 async def test_a_ping_that_cannot_get_out_is_swallowed(caplog):
     respx.get(PUSH).mock(side_effect=httpx.ConnectError("no route"))
 
-    await _ping_up(PUSH, time.monotonic())
-    await _ping(PUSH, "down", "boom")
+    await _ping_up(PUSH_SECRET, time.monotonic())
+    await _ping(PUSH_SECRET, "down", "boom")
 
     assert "deadman ping" in caplog.text
+    # The push URL's path is the monitor's token: the warning logs it masked (NEU-3008).
+    assert not [m for m in caplog.messages if "abc123" in m]
 
 
 def test_failure_message_carries_the_first_line_of_the_recorded_error():
@@ -114,7 +118,7 @@ async def test_a_failed_stage_pings_down_with_its_recorded_error(monkeypatch, no
 
     monkeypatch.setattr(pipeline_run, "_run_tracked_stage", failed)
     route = respx.get(PUSH).mock(return_value=httpx.Response(200))
-    settings = get_settings().model_copy(update={"healthcheck_hourly_url": PUSH})
+    settings = get_settings().model_copy(update={"healthcheck_hourly_url": SecretStr(PUSH)})
 
     assert await pipeline_run.run_hourly(settings) is False
     assert route.call_count == 1
@@ -131,7 +135,7 @@ async def test_a_crash_outside_the_stage_pings_down_and_still_raises(monkeypatch
 
     monkeypatch.setattr(pipeline_run, "_run_tracked_stage", crash)
     route = respx.get(PUSH).mock(return_value=httpx.Response(200))
-    settings = get_settings().model_copy(update={"healthcheck_daily_url": PUSH})
+    settings = get_settings().model_copy(update={"healthcheck_daily_url": SecretStr(PUSH)})
 
     with pytest.raises(RuntimeError):
         await pipeline_run.run_daily(settings)

@@ -445,7 +445,7 @@ async def main() -> int:
 
     settings = get_settings()
     if not args.skip_capabilities:
-        await probe_capabilities(settings.anthropic_api_key)
+        await probe_capabilities(settings.anthropic_api_key.get_secret_value())
     await probe_matrix(settings)
     return 0
 

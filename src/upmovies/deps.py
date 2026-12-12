@@ -23,7 +23,7 @@ def require_admin(
     if authorization is None or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing bearer token")
     token = authorization.removeprefix("Bearer ").strip()
-    if token != settings.admin_token:
+    if token != settings.admin_token.get_secret_value():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token")
 
 
@@ -69,7 +69,7 @@ def get_turnstile(settings: Settings = Depends(get_settings)) -> turnstile.Verif
     reasoning: the fix is a deployment change, not something the caller can do anything
     about, so it is neither their fault (4xx) nor worth letting through. `app/turnstile.py`
     argues why the unconfigured direction is *refuse* rather than *allow*."""
-    verifier = turnstile.verifier_for(settings.turnstile_secret)
+    verifier = turnstile.verifier_for(settings.turnstile_secret.get_secret_value())
     if verifier is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

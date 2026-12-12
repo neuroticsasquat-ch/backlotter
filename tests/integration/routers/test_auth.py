@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi import HTTPException, Request, Response
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from upmovies.app.dto import (
@@ -282,7 +283,7 @@ async def test_signup_is_refused_when_no_turnstile_secret_is_configured(client, 
     autouse stub is dropped here precisely so `deps.get_turnstile` runs for real."""
     app.dependency_overrides.pop(get_turnstile, None)
 
-    with _settings_override(turnstile_secret=""):
+    with _settings_override(turnstile_secret=SecretStr("")):
         r = await client.post("/auth/signup", json=_signup_body(email="ungated@example.com"))
 
     assert r.status_code == 503
