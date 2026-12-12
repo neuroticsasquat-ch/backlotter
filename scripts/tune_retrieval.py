@@ -631,7 +631,7 @@ async def _window_stories(
 async def _amain(args: argparse.Namespace) -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     counter = (
-        AsyncAnthropic(api_key=get_settings().anthropic_api_key) if args.count_tokens else None
+        AsyncAnthropic(api_key=get_settings().anthropic_api_key.get_secret_value()) if args.count_tokens else None
     )
     window = traffic_window(days=args.days, until=args.until)
     try:

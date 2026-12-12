@@ -249,7 +249,7 @@ async def main(args: argparse.Namespace) -> None:
     # id == draft index, so proposals map back unambiguously regardless of model ordering.
     semaphore = asyncio.Semaphore(args.concurrency)
     progress = [0]
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
         batches = await asyncio.gather(
             *(
                 _propose_batch(

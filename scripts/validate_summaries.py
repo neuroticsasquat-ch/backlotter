@@ -32,7 +32,7 @@ async def main(path: str) -> None:
     cases = load_summary_cases(path)
     passed = 0
 
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
         for case in cases:
             raw = await client.complete(
                 model=settings.summary_model,

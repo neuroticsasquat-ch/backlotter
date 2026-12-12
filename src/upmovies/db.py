@@ -6,7 +6,7 @@ from upmovies.config import get_settings
 _settings = get_settings()
 
 engine = create_async_engine(
-    _settings.database_url,
+    _settings.database_url.get_secret_value(),
     pool_pre_ping=True,
     pool_size=_settings.db_pool_size,
     max_overflow=_settings.db_max_overflow,

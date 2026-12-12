@@ -31,7 +31,9 @@ module and force that harness to be rewritten instead of extended (design §5.3,
 from collections.abc import Mapping
 from contextlib import AsyncExitStack
 
-from upmovies.config import Settings
+from pydantic import SecretStr
+
+from upmovies.config import Settings, secret_value
 from upmovies.llm.anthropic import AnthropicClient
 from upmovies.llm.openai_compat import OpenAICompatClient
 from upmovies.llm.pricing import rates_for
@@ -106,12 +108,12 @@ def credential_for(settings: Settings, provider: str) -> str | None:
     Raises `KeyError` for a provider with no entry — the same discipline as `rates_for` and
     `base_url_for`, and the reason the offline scripts can share this resolver: they skip a
     provider they have no key for, while `Gateway` refuses to run a stage without one."""
-    keys: dict[str, str | None] = {
+    keys: dict[str, SecretStr | None] = {
         ANTHROPIC: settings.anthropic_api_key,
         DEEPINFRA: settings.deepinfra_api_key,
         DEEPSEEK: settings.deepseek_api_key,
     }
-    return keys[provider] or None
+    return secret_value(keys[provider])
 
 
 class StageConfigurationError(RuntimeError):

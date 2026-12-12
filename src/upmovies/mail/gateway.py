@@ -22,7 +22,9 @@ from collections.abc import Mapping
 from contextlib import AsyncExitStack
 from typing import Any
 
-from upmovies.config import DEFAULT_API_BASE_URL, Settings
+from pydantic import SecretStr
+
+from upmovies.config import DEFAULT_API_BASE_URL, Settings, secret_value
 from upmovies.llm.retry import RetryPolicy
 from upmovies.mail import templates
 from upmovies.mail.noop import NoopTransport
@@ -59,14 +61,14 @@ def credential_for(settings: Settings, provider: str) -> str | None:
 
     Raises `KeyError` for a provider with no entry — a provider nobody has written a line for
     is a mistake worth crashing on, not one worth guessing a credential for."""
-    keys: dict[str, str | None] = {
+    keys: dict[str, SecretStr | None] = {
         RESEND: settings.resend_api_key,
         # Not "unset": `noop` transmits nothing, so it has no credential to be missing. The
         # distinction matters to `Gateway._build`, which refuses to build a transport whose
         # credential is None — `noop` is never asked.
         NOOP: None,
     }
-    return keys[provider] or None
+    return secret_value(keys[provider])
 
 
 def validate_mail_configuration(settings: Settings) -> None:

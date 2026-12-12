@@ -10,6 +10,7 @@ import json
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 
 from upmovies.config import get_settings
 from upmovies.mail import Envelope, MailGateway, NoopTransport
@@ -31,7 +32,7 @@ def _resend_settings(**overrides: object):
         update={
             "mail_provider": "resend",
             "mail_from": "Backlotter <no-reply@upmovies.test>",
-            "resend_api_key": "re_integration",
+            "resend_api_key": SecretStr("re_integration"),
             **overrides,
         }
     )

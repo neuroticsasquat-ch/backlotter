@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from tests.fixtures.gateway import DEFAULT_ROUTING
@@ -66,7 +67,11 @@ async def test_lifespan_refuses_to_start_a_stage_it_cannot_price(monkeypatch):
     starts, the nightly link run reaches its clustering stage, and `rates_for` raises a bare
     `KeyError` after the run has already committed a few hundred link rows."""
     settings = get_settings().model_copy(
-        update={**DEFAULT_ROUTING, "cluster_provider": "deepinfra", "deepinfra_api_key": "di-x"}
+        update={
+            **DEFAULT_ROUTING,
+            "cluster_provider": "deepinfra",
+            "deepinfra_api_key": SecretStr("di-x"),
+        }
     )
     monkeypatch.setattr("upmovies.main.get_settings", lambda: settings)
     with pytest.raises(StageConfigurationError, match="cluster"):
@@ -99,7 +104,7 @@ async def test_lifespan_refuses_to_start_a_stage_with_no_credential(monkeypatch)
 RESEND_MAIL: dict[str, object] = {
     "mail_provider": "resend",
     "mail_from": "Backlotter <no-reply@upmovies.test>",
-    "resend_api_key": "re_test",
+    "resend_api_key": SecretStr("re_test"),
     "api_base_url": "https://api.upmovies.test",
 }
 NOOP_MAIL: dict[str, object] = {

@@ -4,6 +4,7 @@ boot check that refuses a configuration it cannot send with."""
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 
 from upmovies.config import DEFAULT_API_BASE_URL, get_settings
 from upmovies.mail import (
@@ -32,7 +33,7 @@ VERIFY_CONTEXT: dict[str, object] = {
 RESEND_CONFIG: dict[str, object] = {
     "mail_provider": "resend",
     "mail_from": "Backlotter <no-reply@example.com>",
-    "resend_api_key": "re_test",
+    "resend_api_key": SecretStr("re_test"),
     "api_base_url": "https://api.example.com",
 }
 
@@ -209,8 +210,8 @@ async def test_the_gateway_names_the_provider_a_message_id_should_be_read_agains
 def test_an_empty_credential_counts_as_unset():
     """The compose file passes `RESEND_API_KEY: "${RESEND_API_KEY:-}"`, so an unconfigured
     credential arrives as "" rather than as an absent variable."""
-    assert credential_for(settings_with(resend_api_key=""), "resend") is None
-    assert credential_for(settings_with(resend_api_key="re_x"), "resend") == "re_x"
+    assert credential_for(settings_with(resend_api_key=SecretStr("")), "resend") is None
+    assert credential_for(settings_with(resend_api_key=SecretStr("re_x")), "resend") == "re_x"
 
 
 def test_noop_has_no_credential_to_be_missing():
@@ -278,7 +279,7 @@ def test_every_fault_is_reported_from_one_failed_boot():
             settings_with(
                 **{
                     **RESEND_CONFIG,
-                    "resend_api_key": "",
+                    "resend_api_key": SecretStr(""),
                     "mail_from": "",
                     "mail_reply_to": "Backlotter",
                 }
@@ -327,7 +328,7 @@ async def test_an_unimplemented_provider_gets_no_transport_rather_than_a_resend_
     """Unreachable while the `Literal` guards `Settings`, and stated anyway: a third provider
     added to the registry must not fall through to a Resend client. Sending someone else's
     mail through Resend is a worse failure than refusing to build."""
-    mail = MailGateway(settings_with(mail_provider="postmark", resend_api_key="re_x"))
+    mail = MailGateway(settings_with(mail_provider="postmark", resend_api_key=SecretStr("re_x")))
     with pytest.raises(MailConfigurationError, match="postmark"):
         async with mail:
             await mail.send(to="a@example.com", template="verify", context=VERIFY_CONTEXT)

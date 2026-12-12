@@ -52,7 +52,7 @@ async def run_model(model: str, attach_limit: int, max_tokens: int, limit: int |
     Records the n->story_id and existing_idx->event_id maps so the diff can align by identity."""
     settings = get_settings()
     out: dict[str, dict] = {}
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client, SessionLocal() as s:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client, SessionLocal() as s:
         film_ids = await _unclustered_film_ids(s)
         if limit is not None:
             film_ids = film_ids[:limit]

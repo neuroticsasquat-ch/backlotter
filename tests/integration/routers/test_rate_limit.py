@@ -89,7 +89,7 @@ async def client(session):
 
 def _signed(settings: Settings, ip: str) -> dict[str, str]:
     assert settings.ssr_origin_secret is not None
-    return {ORIGIN_HEADER: settings.ssr_origin_secret, CLIENT_IP_HEADER: ip}
+    return {ORIGIN_HEADER: settings.ssr_origin_secret.get_secret_value(), CLIENT_IP_HEADER: ip}
 
 
 # --- the 429 itself ------------------------------------------------------------------

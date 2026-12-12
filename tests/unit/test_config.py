@@ -3,9 +3,9 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
-from upmovies.config import MailProvider, Provider, Settings
+from upmovies.config import MailProvider, Provider, Settings, secret_value
 from upmovies.link.resolve.scoring import ACCEPT_FLOOR, ACCEPT_MARGIN
 from upmovies.link.retrieval import (
     DEFAULT_CANDIDATE_LIMIT,
@@ -194,7 +194,7 @@ def test_settings_reads_the_mail_configuration_from_env(monkeypatch):
     s = Settings()  # type: ignore[call-arg]
     assert s.mail_provider == "resend"
     assert s.mail_from == "Backlotter <no-reply@example.com>"
-    assert s.resend_api_key == "re_x"
+    assert s.resend_api_key == SecretStr("re_x")
 
 
 def test_an_unknown_mail_provider_fails_the_container_at_boot(monkeypatch):
@@ -247,8 +247,8 @@ def test_settings_reads_provider_credentials_from_env(monkeypatch):
     monkeypatch.setenv("DEEPINFRA_API_KEY", "di-xxx")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-xxx")
     s = Settings()  # type: ignore[call-arg]
-    assert s.deepinfra_api_key == "di-xxx"
-    assert s.deepseek_api_key == "ds-xxx"
+    assert s.deepinfra_api_key == SecretStr("di-xxx")
+    assert s.deepseek_api_key == SecretStr("ds-xxx")
 
 
 @pytest.mark.parametrize("value", [None, ""])
@@ -841,3 +841,73 @@ def test_a_zero_day_deletion_grace_is_refused(monkeypatch):
     monkeypatch.setenv("ACCOUNT_DELETION_GRACE_DAYS", "0")
     with pytest.raises(ValidationError):
         Settings()  # type: ignore[call-arg]
+
+
+# --- secrets never reach a repr (NEU-3008) ---------------------------------------------------
+
+# A credential field, by name, so a new one is held to the rule the day it is declared: the
+# database URLs, every Kuma push URL (its path is the push token), and every `*_key`,
+# `*_secret`, `*_token`, `*password` and `*dsn`. A credential named outside these patterns
+# escapes both tests below, so name one into them.
+_SECRET_FIELD = re.compile(
+    r"^(database_url|test_database_url|healthcheck_\w+_url)$|(_key|_secret|_token|password|dsn)$"
+)
+
+
+def _secret_fields() -> list[str]:
+    return [name for name in Settings.model_fields if _SECRET_FIELD.search(name)]
+
+
+def test_the_secret_pattern_still_finds_every_known_secret():
+    """Guards the pattern itself: a rename it stops matching would drop a field from both tests
+    below without failing either."""
+    assert {
+        "database_url",
+        "test_database_url",
+        "admin_token",
+        "anthropic_api_key",
+        "deepinfra_api_key",
+        "deepseek_api_key",
+        "healthcheck_daily_url",
+        "healthcheck_hourly_url",
+        "healthcheck_sweep_url",
+        "healthcheck_providers_url",
+        "healthcheck_notify_url",
+        "healthcheck_digest_daily_url",
+        "healthcheck_digest_weekly_url",
+        "healthcheck_purge_url",
+        "ssr_origin_secret",
+        "turnstile_secret",
+        "resend_api_key",
+    } <= set(_secret_fields())
+
+
+@pytest.mark.parametrize("name", _secret_fields())
+def test_every_secret_field_is_a_secret_str(name: str):
+    """A plain `str` reprs its value, and Sentry sends the repr of every frame local."""
+    annotation = Settings.model_fields[name].annotation
+    assert annotation in (SecretStr, SecretStr | None), f"{name} is {annotation}"
+
+
+def test_the_settings_repr_carries_no_secret_value(monkeypatch):
+    """What Bugsink received: the repr of a `settings` local, 4,708 characters with every
+    credential in it (Bugsink event `67888699`)."""
+    _set_required(monkeypatch)
+    values = {name: f"sentinel-{name}-3008" for name in _secret_fields()}
+    for name, value in values.items():
+        alias = Settings.model_fields[name].alias
+        assert alias is not None
+        monkeypatch.setenv(alias, value)
+
+    s = Settings()  # type: ignore[call-arg]
+
+    assert {name: getattr(s, name).get_secret_value() for name in values} == values
+    shown = repr(s)
+    assert [name for name, value in values.items() if value in shown] == []
+
+
+@pytest.mark.parametrize(
+    ("secret", "expected"), [(None, None), (SecretStr(""), None), (SecretStr("x"), "x")]
+)
+def test_secret_value_reads_an_empty_secret_as_unset(secret: SecretStr | None, expected):
+    assert secret_value(secret) == expected

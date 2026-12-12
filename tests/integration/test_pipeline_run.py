@@ -12,6 +12,7 @@ import sentry_sdk
 from alembic.script import ScriptDirectory
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import StatusCode
+from pydantic import SecretStr
 from sentry_sdk.envelope import Envelope
 from sqlalchemy import select
 
@@ -22,7 +23,7 @@ from upmovies.app.services.digest_sender import DigestSendResult
 from upmovies.app.services.notify_service import NotifyResult
 from upmovies.app.services.purge_service import PurgeResult
 from upmovies.catalog.models import Film
-from upmovies.config import get_settings
+from upmovies.config import get_settings, secret_value
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.providers import ProvidersResult
 from upmovies.ingest.release_dates import ReleaseDatesResult
@@ -529,7 +530,7 @@ async def test_ping_swallows_network_errors(monkeypatch):
 
     monkeypatch.setattr("upmovies.pipeline_run.httpx.AsyncClient", BoomClient)
     # Must not raise despite the GET failing.
-    await pipeline_run._ping("https://hc.example/abc", "down", "boom")
+    await pipeline_run._ping(SecretStr("https://hc.example/abc"), "down", "boom")
 
 
 # --- the scheduled task refuses an unroutable stage before it starts ------------
@@ -851,11 +852,13 @@ async def test_run_sweep_opens_its_own_run_kind_and_pings(session, monkeypatch):
             await s.commit()
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status))
+        pings.append((secret_value(url), status))
 
     monkeypatch.setattr(pipeline_run, "run_sweep_stage", fake_stage)
     monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
-    settings = get_settings().model_copy(update={"healthcheck_sweep_url": "https://hc/sweep"})
+    settings = get_settings().model_copy(
+        update={"healthcheck_sweep_url": SecretStr("https://hc/sweep")}
+    )
 
     ok = await pipeline_run.run_sweep(settings)
 
@@ -1192,12 +1195,12 @@ async def test_run_providers_opens_its_own_run_kind_and_pings_its_own_deadman(se
             await s.commit()
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status))
+        pings.append((secret_value(url), status))
 
     monkeypatch.setattr(pipeline_run, "run_providers_stage", fake_stage)
     monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
     settings = get_settings().model_copy(
-        update={"healthcheck_providers_url": "https://hc/providers"}
+        update={"healthcheck_providers_url": SecretStr("https://hc/providers")}
     )
 
     ok = await pipeline_run.run_providers(settings)
@@ -1321,11 +1324,13 @@ async def test_run_notify_opens_its_own_run_kind_and_pings_its_own_deadman(sessi
             await s.commit()
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status))
+        pings.append((secret_value(url), status))
 
     monkeypatch.setattr(pipeline_run, "run_notify_stage", fake_stage)
     monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
-    settings = get_settings().model_copy(update={"healthcheck_notify_url": "https://hc/notify"})
+    settings = get_settings().model_copy(
+        update={"healthcheck_notify_url": SecretStr("https://hc/notify")}
+    )
 
     ok = await pipeline_run.run_notify(settings)
 
@@ -1453,14 +1458,14 @@ async def test_run_digest_opens_its_own_run_kind_and_pings_the_cadence_s_deadman
             await s.commit()
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status))
+        pings.append((secret_value(url), status))
 
     monkeypatch.setattr(pipeline_run, "run_digest_stage", fake_stage)
     monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
     settings = get_settings().model_copy(
         update={
-            "healthcheck_digest_daily_url": "https://hc/digest-daily",
-            "healthcheck_digest_weekly_url": "https://hc/digest-weekly",
+            "healthcheck_digest_daily_url": SecretStr("https://hc/digest-daily"),
+            "healthcheck_digest_weekly_url": SecretStr("https://hc/digest-weekly"),
         }
     )
 
@@ -1482,12 +1487,12 @@ async def test_run_digest_pings_fail_on_failure(session, monkeypatch):
             await s.commit()
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status))
+        pings.append((secret_value(url), status))
 
     monkeypatch.setattr(pipeline_run, "run_digest_stage", fake_stage)
     monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
     settings = get_settings().model_copy(
-        update={"healthcheck_digest_weekly_url": "https://hc/digest-weekly"}
+        update={"healthcheck_digest_weekly_url": SecretStr("https://hc/digest-weekly")}
     )
 
     ok = await pipeline_run.run_digest(settings, "weekly")
@@ -1749,11 +1754,13 @@ async def _run_purge_with(monkeypatch, result: PurgeResult) -> tuple[bool, list,
         return result
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status))
+        pings.append((secret_value(url), status))
 
     monkeypatch.setattr("upmovies.pipeline_run.run_purge_pass", fake_pass)
     monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
-    settings = get_settings().model_copy(update={"healthcheck_purge_url": "https://hc/purge"})
+    settings = get_settings().model_copy(
+        update={"healthcheck_purge_url": SecretStr("https://hc/purge")}
+    )
     ok = await pipeline_run.run_purge(settings)
     return ok, kinds, pings
 
@@ -1853,7 +1860,7 @@ def every_deadman_its_own(monkeypatch):
             "summary_provider": "deepseek",
             "summary_model": "deepseek-v4-flash",
             "deepseek_api_key": None,
-            **{setting: f"https://hc.invalid/{setting}" for _, setting in _JOBS},
+            **{setting: SecretStr(f"https://hc.invalid/{setting}") for _, setting in _JOBS},
         }
     )
     monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
@@ -1898,12 +1905,14 @@ async def test_a_refusal_logs_both_revisions(stamp_revision, caplog, monkeypatch
     pings: list[tuple[str | None, str, str]] = []
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status, msg))
+        pings.append((secret_value(url), status, msg))
 
     monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
 
     with caplog.at_level(logging.ERROR, logger=pipeline_run.__name__):
-        refused = await pipeline_run._refuses_on_a_schema_mismatch(get_settings(), "https://hc")
+        refused = await pipeline_run._refuses_on_a_schema_mismatch(
+            get_settings(), SecretStr("https://hc")
+        )
 
     assert refused is True
     assert f"image {_image_head()}, database {database}" in caplog.text
@@ -1938,13 +1947,13 @@ def test_the_test_error_mode_raises_whatever_the_schema_says(stamp_revision):
 
 def test_a_check_that_cannot_reach_the_database_pings_down_and_escapes(monkeypatch):
     settings = get_settings().model_copy(
-        update={**DEFAULT_ROUTING, "healthcheck_hourly_url": "https://hc/hourly"}
+        update={**DEFAULT_ROUTING, "healthcheck_hourly_url": SecretStr("https://hc/hourly")}
     )
     monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
     pings: list[tuple[str | None, str, str]] = []
 
     async def fake_ping(url, status, msg, **kwargs):
-        pings.append((url, status, msg))
+        pings.append((secret_value(url), status, msg))
 
     async def unreachable(database_url):
         raise OSError("connection refused")

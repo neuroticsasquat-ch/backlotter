@@ -403,7 +403,7 @@ async def main(
     run_date = catalog_date
 
     stories = build_stories(items)
-    async with AnthropicClient(api_key=settings.anthropic_api_key) as client:
+    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
         candidate_sets, tally = await run_retrieval_path(
             client=client,
             model=settings.link_model,
