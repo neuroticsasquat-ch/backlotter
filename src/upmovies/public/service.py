@@ -585,7 +585,7 @@ def _credit_rank(credit: PersonCreditOut) -> int:
 
 
 async def _entity_film_lists(
-    session: AsyncSession, films_of_entity: Select[tuple[Film]]
+    session: AsyncSession, films_of_entity: Select[Film]
 ) -> tuple[list[FilmRowOut], list[FilmRowOut]]:
     """The `(upcoming, recent)` pair every entity page returns, given a statement selecting that
     entity's films.
@@ -712,7 +712,7 @@ so they are not a follow target anywhere)."""
 @cache
 def _entity_events_page(
     entity_type: str, *, after_cursor: bool
-) -> Select[tuple[Event, str, datetime | None]]:
+) -> Select[Event, str, datetime | None]:
     """The `get_entity_events` page query, built once per type and cursor shape, every value
     left as a bind parameter: `entity_event_params`' two, `page_rows`, and
     `cursor_created_at` / `cursor_event_id` past the first page.

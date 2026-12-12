@@ -380,7 +380,7 @@ async def build_candidate_index(
 
 async def _top_billed_cast(
     session: AsyncSession, active_ids: ScalarSelect[UUID]
-) -> Sequence[Row[tuple[UUID, str]]]:
+) -> Sequence[Row[UUID, str]]:
     """The first `_CAST_LIMIT` billed cast names per active film, in billing order."""
     rank = (
         func.row_number()
@@ -405,7 +405,7 @@ async def _top_billed_cast(
     ).all()
 
 
-def _group(rows: Iterable[Row[tuple[UUID, str]]]) -> dict[UUID, list[str]]:
+def _group(rows: Iterable[Row[UUID, str]]) -> dict[UUID, list[str]]:
     """Collapse `(film_id, value)` rows into a per-film list, preserving row order."""
     grouped: dict[UUID, list[str]] = {}
     for film_id, value in rows:
