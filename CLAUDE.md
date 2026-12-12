@@ -159,8 +159,9 @@ models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
   `failed` on crash — because `routers/ingest_admin.py` reuses the same runners.
 - **LLM gateway** resolves a provider per *stage* (link, cluster, summarize, resolve), never per
   model, and **never falls back** — answering one stage from another provider would
-  misattribute cost and latency. The set is closed: `ingest.llm_call` and `ingest.run_llm_usage`
-  check-constrain `stage` to those four plus the retired `source_judge` (NEU-2686), so past rows
+  misattribute cost and latency. It also binds a stage's optional effort (`LINK_EFFORT` and
+  the like, Anthropic only, NEU-3011), so no pipeline passes one. The set is closed:
+  `ingest.llm_call` and `ingest.run_llm_usage` check-constrain `stage` to those four plus the retired `source_judge` (NEU-2686), so past rows
   stand, and a new stage needs a migration too.
 - **The link stage has two deciders** (bl: Rule Verdicts, ADR-0033). `link/rule.py` reaches a
   **rule verdict** with no model call, and the model reaches a **model verdict**; each story the

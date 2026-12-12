@@ -6,7 +6,11 @@ import pytest
 from upmovies.llm import Usage
 from upmovies.llm.pricing import (
     HAIKU_4_5,
+    HAIKU_5_5,
+    OPUS_5_5,
     SONNET_4_6,
+    SONNET_5_5,
+    LongPromptRates,
     Rates,
     price,
     rates_for,
@@ -33,6 +37,7 @@ def test_price_uses_the_entrys_own_cache_multipliers():
         output_per_mtok=5.00,
         cache_write_mult=1.00,
         cache_read_mult=0.02,
+        long_prompt=None,
     )
     u = Usage(cache_creation_input_tokens=1_000_000, cache_read_input_tokens=1_000_000)
     assert price(u, no_write_premium, batch=False) == 1.02
@@ -103,16 +108,69 @@ def test_rates_is_frozen():
         output_per_mtok=5.0,
         cache_write_mult=1.25,
         cache_read_mult=0.10,
+        long_prompt=None,
     )
     with pytest.raises(FrozenInstanceError):
         r.input_per_mtok = 2.0  # type: ignore[misc]
 
 
-def test_rates_requires_all_four_fields():
+def test_rates_requires_all_five_fields():
     """No defaults, deliberately: a new provider must state its own cache economics rather
-    than silently inheriting Anthropic's."""
+    than silently inheriting Anthropic's, and a new model its own rate cards rather than
+    silently pricing at one (D-3011.7)."""
     with pytest.raises(TypeError):
         Rates(input_per_mtok=1.0, output_per_mtok=5.0)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        Rates(  # type: ignore[call-arg]
+            input_per_mtok=1.0, output_per_mtok=5.0, cache_write_mult=1.25, cache_read_mult=0.1
+        )
+
+
+# --- the current Claude models (NEU-3011) ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("model", "rates"),
+    [
+        ("claude-haiku-5-5", HAIKU_5_5),
+        ("claude-sonnet-5-5", SONNET_5_5),
+        ("claude-opus-5-5", OPUS_5_5),
+    ],
+)
+def test_rates_for_the_current_claude_models(model: str, rates: Rates):
+    assert rates_for("anthropic", model) is rates
+
+
+def test_a_haiku_5_5_prompt_at_the_threshold_prices_on_the_lower_card():
+    # 100,000 input @ $0.10/Mtok + 1,000 output @ $0.50/Mtok = $0.0105
+    u = Usage(input_tokens=100_000, output_tokens=1_000)
+    assert price(u, HAIKU_5_5, batch=False) == pytest.approx(0.0105)
+
+
+def test_a_haiku_5_5_prompt_over_the_threshold_prices_on_the_higher_card():
+    # 100,001 input @ $0.50/Mtok + 1,000 output @ $2.50/Mtok
+    u = Usage(input_tokens=100_001, output_tokens=1_000)
+    assert price(u, HAIKU_5_5, batch=False) == pytest.approx(0.0500005 + 0.0025)
+
+
+def test_cache_reads_and_writes_count_toward_the_threshold():
+    """Anthropic counts a prompt's length over all of its input tokens, cache reads and writes
+    included: a mostly-cached prompt over the threshold still pays the higher card, and the
+    entry's cache multipliers apply to that card."""
+    u = Usage(input_tokens=1, cache_read_input_tokens=60_000, cache_creation_input_tokens=40_000)
+    # 1 + 60,000 + 40,000 = 100,001 > 100,000: base input is $0.50/Mtok.
+    expected = (1 * 0.50 + 60_000 * 0.50 * 0.10 + 40_000 * 0.50 * 1.25) / 1_000_000
+    assert price(u, HAIKU_5_5, batch=False) == pytest.approx(expected)
+
+
+def test_a_flat_entry_has_no_second_card():
+    """Only Haiku 5.5 is priced by prompt length; Sonnet and Opus 5.5 are flat at any length."""
+    assert HAIKU_5_5.long_prompt == LongPromptRates(
+        threshold=100_000, input_per_mtok=0.50, output_per_mtok=2.50
+    )
+    u = Usage(input_tokens=1_000_000)
+    assert price(u, SONNET_5_5, batch=False) == pytest.approx(2.00)
+    assert price(u, OPUS_5_5, batch=False) == pytest.approx(4.00)
 
 
 # Real `ingest.run_llm_usage` rows read from prod on 2026-08-08, before this rekey — the four

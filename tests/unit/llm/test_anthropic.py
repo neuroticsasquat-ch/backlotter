@@ -7,8 +7,17 @@ import pytest
 from anthropic import APIStatusError
 
 from upmovies.llm import AnthropicClient
+from upmovies.llm.anthropic import _CAPABILITIES, UnsupportedEffortError, capabilities_for
+from upmovies.llm.pricing import _RATES
 from upmovies.llm.retry import RetryPolicy
-from upmovies.llm.types import CallLog, CallResult, Prompt, Usage
+from upmovies.llm.types import (
+    CallLog,
+    CallResult,
+    Prompt,
+    RefusalError,
+    UnsupportedPromptError,
+    Usage,
+)
 
 from .conftest import mock_client
 
@@ -462,3 +471,190 @@ async def test_an_optional_prefill_is_still_sent_to_a_provider_that_supports_it(
 
     messages = json.loads(route.calls[-1].content)["messages"]
     assert messages[-1] == {"role": "assistant", "content": '{"summary": "'}
+
+
+# --- the current Claude models (NEU-3011) ---------------------------------------------------
+#
+# Each model accepts its own request shape: only Haiku 4.5 continues a prefill, Haiku 4.5
+# refuses `effort` outright, and the 5.5 models think by default, which counts against
+# `max_tokens`. The adapter's table (`_CAPABILITIES`) is what keeps those facts out of callers.
+
+_CURRENT = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
+
+
+async def _send(model: str, prompt: Prompt, response=None, *, effort=None):
+    """One call to `model`; returns the request body sent and the call recorded."""
+    http_client, route = mock_client(
+        return_value=response or _message_response([{"type": "text", "text": "ok"}])
+    )
+    calls = CallLog()
+    async with AnthropicClient(api_key="test-key", http_client=http_client) as c:
+        await c.complete_call(model=model, prompt=prompt, calls=calls, effort=effort)
+    return json.loads(route.calls[-1].content), calls.results[-1]
+
+
+@pytest.mark.parametrize("model", [*_CURRENT, "claude-sonnet-4-6"])
+async def test_a_model_that_rejects_a_prefill_is_sent_none_when_it_is_optional(model):
+    """Every model from 4.6 on answers a trailing assistant turn with a 400, so an optional
+    prefill is dropped for it, as the OpenAI-compatible adapter drops one (D-3011.2)."""
+    body, _ = await _send(
+        model, Prompt(stable_prefix="I", user="hi", prefill='{"s": "', prefill_required=False)
+    )
+    assert body["messages"] == [{"role": "user", "content": "hi"}]
+
+
+@pytest.mark.parametrize("model", [*_CURRENT, "claude-sonnet-4-6"])
+async def test_a_required_prefill_is_refused_before_sending_to_a_model_that_rejects_one(model):
+    http_client, route = mock_client(return_value=_message_response([]))
+    calls = CallLog()
+    async with AnthropicClient(api_key="test-key", http_client=http_client) as c:
+        with pytest.raises(UnsupportedPromptError):
+            await c.complete_call(
+                model=model, prompt=Prompt(stable_prefix="I", user="hi", prefill="{"), calls=calls
+            )
+    assert route.call_count == 0
+    assert calls.results == ()
+
+
+async def test_haiku_4_5_still_receives_an_optional_prefill():
+    body, _ = await _send(
+        "claude-haiku-4-5",
+        Prompt(stable_prefix="I", user="hi", prefill='{"s": "', prefill_required=False),
+    )
+    assert body["messages"][-1] == {"role": "assistant", "content": '{"s": "'}
+
+
+async def test_an_effort_is_sent_as_output_config_when_set():
+    body, _ = await _send("claude-haiku-5-5", Prompt(stable_prefix="I", user="hi"), effort="low")
+    assert body["output_config"] == {"effort": "low"}
+    assert "thinking" not in body
+
+
+async def test_no_output_config_is_sent_when_effort_is_unset():
+    body, _ = await _send("claude-haiku-5-5", Prompt(stable_prefix="I", user="hi"))
+    assert "output_config" not in body
+    assert "thinking" not in body
+
+
+@pytest.mark.parametrize(
+    ("model", "effort"), [("claude-haiku-4-5", "low"), ("claude-sonnet-4-6", "xhigh")]
+)
+async def test_an_effort_the_model_does_not_accept_is_refused_before_sending(model, effort):
+    http_client, route = mock_client(return_value=_message_response([]))
+    async with AnthropicClient(api_key="test-key", http_client=http_client) as c:
+        with pytest.raises(UnsupportedEffortError):
+            await c.complete_call(
+                model=model,
+                prompt=Prompt(stable_prefix="I", user="hi"),
+                calls=CallLog(),
+                effort=effort,
+            )
+    assert route.call_count == 0
+
+
+@pytest.mark.parametrize("model", _CURRENT)
+async def test_a_thinking_model_is_given_headroom_above_the_stages_ceiling(model):
+    headroom = capabilities_for(model).thinking_headroom
+    assert headroom >= 1024
+    body, _ = await _send(model, Prompt(stable_prefix="I", user="hi", max_tokens=256))
+    assert body["max_tokens"] == 256 + headroom
+
+
+async def test_haiku_4_5_is_sent_the_bare_ceiling():
+    body, _ = await _send("claude-haiku-4-5", Prompt(stable_prefix="I", user="hi", max_tokens=256))
+    assert body["max_tokens"] == 256
+
+
+def _thinking_response(output_tokens: int, thinking_tokens: int) -> httpx2.Response:
+    return _message_response(
+        [{"type": "text", "text": "ok"}],
+        usage={
+            "input_tokens": 10,
+            "output_tokens": output_tokens,
+            "output_tokens_details": {"thinking_tokens": thinking_tokens},
+        },
+    )
+
+
+async def test_a_visible_reply_longer_than_the_ceiling_is_recorded_truncated():
+    """The request allowed the ceiling plus headroom, so a reply can end on its own and still
+    have run past the stage's own ceiling. It is returned whole, and flagged (D-3011.4)."""
+    _, result = await _send(
+        "claude-haiku-5-5",
+        Prompt(stable_prefix="I", user="hi", max_tokens=256),
+        _thinking_response(output_tokens=900, thinking_tokens=600),
+    )
+    assert result.truncated is True
+    assert result.text == "ok"
+    assert result.thinking_tokens == 600
+
+
+async def test_a_visible_reply_within_the_ceiling_is_not_truncated_however_long_the_thinking():
+    _, result = await _send(
+        "claude-haiku-5-5",
+        Prompt(stable_prefix="I", user="hi", max_tokens=256),
+        _thinking_response(output_tokens=1_256, thinking_tokens=1_000),
+    )
+    assert result.truncated is False
+
+
+async def test_without_a_thinking_breakdown_only_the_stop_reason_decides_truncation():
+    """A response with no `output_tokens_details` cannot say how much of the reply was
+    thinking, so a long reply that stopped on its own is not called truncated."""
+    _, result = await _send(
+        "claude-haiku-5-5",
+        Prompt(stable_prefix="I", user="hi", max_tokens=256),
+        _message_response(
+            [{"type": "text", "text": "ok"}], usage={"input_tokens": 10, "output_tokens": 900}
+        ),
+    )
+    assert result.truncated is False
+    assert result.thinking_tokens is None
+
+
+async def test_a_refusal_is_recorded_as_a_failed_call_with_its_tokens_then_raised():
+    """A refusal arrives as a 200 with `stop_reason: "refusal"`. Passing its empty text to the
+    stage's parser would record a parse failure against a model that can hold the format, so
+    it is a failed call instead, and it is not retried (D-3011.6)."""
+    response = httpx2.Response(
+        200,
+        json={
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-haiku-5-5",
+            "content": [],
+            "stop_reason": "refusal",
+            "stop_details": {"type": "refusal", "category": "cyber"},
+            "stop_sequence": None,
+            "usage": {"input_tokens": 40, "output_tokens": 2},
+        },
+    )
+    http_client, route = mock_client(return_value=response)
+    calls = CallLog()
+    async with AnthropicClient(api_key="test-key", http_client=http_client) as c:
+        with pytest.raises(RefusalError) as excinfo:
+            await c.complete_call(
+                model="claude-haiku-5-5", prompt=Prompt(stable_prefix="I", user="hi"), calls=calls
+            )
+    assert excinfo.value.category == "cyber"
+    assert route.call_count == 1
+    (refused,) = calls.results
+    assert refused.ok is False
+    assert refused.error_type == "RefusalError"
+    assert refused.usage == Usage(input_tokens=40, output_tokens=2)
+
+
+async def test_an_unknown_model_is_refused_before_sending():
+    http_client, route = mock_client(return_value=_message_response([]))
+    async with AnthropicClient(api_key="test-key", http_client=http_client) as c:
+        with pytest.raises(KeyError, match="claude-opus-9-9"):
+            await c.complete(model="claude-opus-9-9", prompt=Prompt(stable_prefix="I", user="hi"))
+    assert route.call_count == 0
+
+
+def test_every_priced_anthropic_model_has_a_capability_entry():
+    """A priced model passes the boot check, so it must also be one the adapter knows how to
+    send: otherwise the first call is where the gap shows."""
+    priced = {model for provider, model in _RATES if provider == "anthropic"}
+    assert priced <= set(_CAPABILITIES)
