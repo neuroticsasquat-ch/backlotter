@@ -91,6 +91,27 @@ async def test_lifespan_refuses_to_start_a_stage_with_no_credential(monkeypatch)
             pass
 
 
+@pytest.mark.parametrize("effort", [None, "low"])
+async def test_lifespan_starts_with_a_stage_on_a_current_claude_model(monkeypatch, effort):
+    """NEU-3011: `claude-haiku-5-5` is priced and known to the adapter, with or without an
+    effort, so a stage routed to it boots."""
+    settings = get_settings().model_copy(
+        update={**DEFAULT_ROUTING, "link_model": "claude-haiku-5-5", "link_effort": effort}
+    )
+    monkeypatch.setattr("upmovies.main.get_settings", lambda: settings)
+    async with lifespan(app):
+        pass
+
+
+async def test_lifespan_refuses_an_effort_the_stages_model_does_not_accept(monkeypatch):
+    """`claude-haiku-4-5` answers any `effort` with a 400: refused at boot, not mid-run."""
+    settings = get_settings().model_copy(update={**DEFAULT_ROUTING, "summary_effort": "low"})
+    monkeypatch.setattr("upmovies.main.get_settings", lambda: settings)
+    with pytest.raises(StageConfigurationError, match="summarize"):
+        async with lifespan(app):
+            pass
+
+
 # --- mail configuration validation at startup (NEU-1338, D-30) -----------------
 
 # What a deploy that has turned mail on looks like. Applied with `Settings.model_copy` rather

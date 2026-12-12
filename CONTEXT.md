@@ -27,13 +27,32 @@ _Avoid_: request, attempt (that's the retry, not the call), round-trip.
 
 **Truncated**:
 A reply that stopped because it reached the `max_tokens` ceiling rather than because the model
-finished. Recorded per logical call, and only meaningful *beside* `parse_ok`: unparseable output
+finished, or whose visible part ran past the stage's own ceiling where the model was given
+**thinking headroom**. Recorded per logical call, and only meaningful *beside* `parse_ok`: unparseable output
 means two opposite things depending on it — the reply ran out of room (raise the ceiling, or
 shrink the batch), or the model cannot hold the output format (change model). Providers spell
 the signal differently, `finish_reason: "length"` against `stop_reason: "max_tokens"`, so what is
 stored is the predicate rather than either spelling. It is recorded and never acted on: the four
 stages keep their four different parse-failure behaviours.
 _Avoid_: cut off, incomplete, over-length, capped.
+
+**Effort**:
+How hard a stage asks its model to think before it replies, on a provider that has such a
+setting. Set per stage and optional: unset means the model's own default. A stage on a provider
+without the setting ignores it.
+_Avoid_: reasoning level, thinking budget, depth.
+
+**Thinking headroom**:
+The room a request is given, above the stage's own reply ceiling, for the thinking a model does
+before it replies. A measured property of the model, not a setting, so the stage's ceiling
+still bounds the visible reply alone.
+_Avoid_: thinking budget, buffer, padding, slack.
+
+**Refusal**:
+A reply the provider would not produce, on safety grounds. It is a failed **logical call**,
+not a parse failure: the model was never asked to hold the output format. It is never answered
+from another model.
+_Avoid_: decline, block, empty reply, safety error.
 
 **Provider**:
 The host a stage's model is served by — `anthropic`, `deepinfra`, `deepseek`. It is a

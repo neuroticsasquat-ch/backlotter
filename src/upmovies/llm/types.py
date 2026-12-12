@@ -5,7 +5,13 @@ Deliberately free of DB, SQLAlchemy and vendor SDK imports (spec §4) — these 
 both adapters and all four stages share, so anything vendor-shaped belongs one layer down."""
 
 from dataclasses import dataclass, replace
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
+
+# How hard a stage asks its model to think before it replies (CONTEXT.md, *Effort*). Only
+# Anthropic has the setting today, and each of its models accepts a subset
+# (`llm.anthropic._CAPABILITIES`). Restated in `config.Effort`, which cannot import this
+# package; a test pins the two together.
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 @dataclass(frozen=True)
@@ -87,6 +93,20 @@ class UnsupportedPromptError(ValueError):
     finds out at parse time or, worse, not at all."""
 
 
+class RefusalError(RuntimeError):
+    """The provider would not produce a reply, on safety grounds (CONTEXT.md, *Refusal*).
+
+    A failed logical call, not a parse failure: the model was never asked to hold the output
+    format, so handing its empty text to the stage's parser would record `parse_ok=False`
+    against a model that might hold it perfectly well. Never retried, and never answered by
+    another model (NEU-3011, D-3011.6). `category` is the provider's reason, None when it
+    gives none."""
+
+    def __init__(self, category: str | None):
+        super().__init__(f"the provider refused to reply (category: {category or 'unstated'})")
+        self.category = category
+
+
 @dataclass(frozen=True)
 class Usage:
     """Token counts for one Messages call. Cache fields are 0 when no caching occurred.
@@ -142,7 +162,11 @@ class CallResult:
 
     None on both fields means the question has no answer rather than a negative one — no parse
     was attempted, or no reply arrived to have been cut off. Storing False there would assert
-    something nobody observed."""
+    something nobody observed.
+
+    `thinking_tokens` is how many of `usage.output_tokens` the model spent thinking, where the
+    provider breaks them out (Anthropic's current models), and None where it does not. It is not
+    persisted: it is what `scripts/probe_claude_models.py` sizes the thinking headroom from."""
 
     text: str = ""
     usage: Usage = Usage()
@@ -152,6 +176,7 @@ class CallResult:
     error_type: str | None = None
     parse_ok: bool | None = None
     truncated: bool | None = None
+    thinking_tokens: int | None = None
 
 
 class CallLog:

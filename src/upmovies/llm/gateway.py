@@ -32,12 +32,12 @@ from collections.abc import Mapping
 from contextlib import AsyncExitStack
 
 from upmovies.config import Settings
-from upmovies.llm.anthropic import AnthropicClient
+from upmovies.llm.anthropic import AnthropicClient, capabilities_for
 from upmovies.llm.openai_compat import OpenAICompatClient
 from upmovies.llm.pricing import rates_for
 from upmovies.llm.registry import ANTHROPIC, DEEPINFRA, DEEPSEEK, PROVIDERS
 from upmovies.llm.retry import DEFAULT_RETRY_POLICY, RetryPolicy
-from upmovies.llm.types import Completer
+from upmovies.llm.types import CallLog, CallResult, Completer, Effort, Prompt
 
 # The stages a provider can be configured for. Closed, and enforced as such further down the
 # line — `ingest.llm_call` and `run_llm_usage` both check-constrain `stage` to the same set, so
@@ -86,6 +86,36 @@ def stage_models(settings: Settings) -> dict[str, str]:
     }
 
 
+def stage_efforts(settings: Settings) -> dict[str, Effort | None]:
+    """Which effort each stage is configured for, None where it is unset (NEU-3011, D-3011.3).
+
+    Bound by the gateway rather than passed down like the model: an effort is a setting of the
+    stage, not an axis an eval harness sweeps through the pipelines' arguments, and threading
+    it through both pipelines would touch every stage and every fake completer. A harness that
+    wants another effort sets it on a copy of the settings
+    (`settings.model_copy(update={"link_effort": "low"})`)."""
+    return {
+        "link": settings.link_effort,
+        "cluster": settings.cluster_effort,
+        "summarize": settings.summary_effort,
+        "resolve": settings.resolve_effort,
+    }
+
+
+class _EffortBoundCompleter:
+    """An Anthropic client with a stage's effort bound to every call. Pooling stays per
+    provider: this holds the shared client, it does not open another."""
+
+    def __init__(self, client: AnthropicClient, effort: Effort):
+        self._client = client
+        self.effort: Effort = effort
+
+    async def complete_call(self, *, model: str, prompt: Prompt, calls: CallLog) -> CallResult:
+        return await self._client.complete_call(
+            model=model, prompt=prompt, calls=calls, effort=self.effort
+        )
+
+
 class MissingCredentialError(RuntimeError):
     """A stage is configured for a provider whose API key is unset.
 
@@ -126,7 +156,9 @@ class StageConfigurationError(RuntimeError):
 
 
 def validate_stage_configuration(settings: Settings) -> None:
-    """Assert every stage's configured `(provider, model)` is priced and has a credential.
+    """Assert every stage's configured `(provider, model)` is priced and has a credential, and
+    that a stage on Anthropic is not set to an effort its model refuses (NEU-3011). A stage on
+    another provider ignores its effort, so its effort is not checked.
 
     Both halves are one check because they fail the same way: a stage that cannot be priced
     and a stage that cannot authenticate are each a `(provider, model)` this deployment
@@ -136,9 +168,10 @@ def validate_stage_configuration(settings: Settings) -> None:
     at once should learn about both from one failed boot rather than from two."""
     providers = stage_providers(settings)
     models = stage_models(settings)
+    efforts = stage_efforts(settings)
     problems: list[str] = []
     for stage in STAGES:
-        provider, model = providers[stage], models[stage]
+        provider, model, effort = providers[stage], models[stage], efforts[stage]
         try:
             rates_for(provider, model)
         except KeyError:
@@ -146,6 +179,18 @@ def validate_stage_configuration(settings: Settings) -> None:
                 f"stage {stage!r} is configured for provider {provider!r} and model {model!r}, "
                 f"which has no pricing entry — add one to `llm.pricing._RATES`"
             )
+        else:
+            # Only once priced: every priced Anthropic model has a capability entry (a test
+            # pins it), so the lookup cannot miss here, and an unpriced one is reported above.
+            if (
+                provider == ANTHROPIC
+                and effort is not None
+                and effort not in capabilities_for(model).efforts
+            ):
+                problems.append(
+                    f"stage {stage!r} is configured for effort {effort!r}, which Anthropic "
+                    f"model {model!r} does not accept"
+                )
         if credential_for(settings, provider) is None:
             problems.append(
                 f"stage {stage!r} is configured for provider {provider!r} (model {model!r}) "
@@ -194,7 +239,9 @@ class Gateway:
                     f"expected one of {', '.join(PROVIDERS)}"
                 )
             self._providers[stage] = provider
+        self._efforts = stage_efforts(settings)
         self._clients: dict[str, Completer] = {}
+        self._bound: dict[str, Completer] = {}
         self._stack = AsyncExitStack()
         self._closed = False
 
@@ -224,14 +271,26 @@ class Gateway:
 
     def for_stage(self, stage: str) -> Completer:
         """The completer bound to `stage`'s provider, built on first use and pooled by
-        provider thereafter. Raises `MissingCredentialError` when that provider has no key."""
+        provider thereafter. Raises `MissingCredentialError` when that provider has no key.
+
+        A stage on Anthropic with an effort set gets the pooled client with that effort bound
+        to it (D-3011.3). A stage on any other provider gets the bare client and its effort is
+        ignored, which is what lets an override or an env-only rollback move a stage off
+        Anthropic with its effort left set."""
         if self._closed:
             raise RuntimeError("this Gateway is closed: its clients have already been released")
         provider = self.provider_for(stage)
         client = self._clients.get(provider)
         if client is None:
             client = self._clients[provider] = self._build(provider)
-        return client
+        effort = self._efforts[stage]
+        if provider != ANTHROPIC or effort is None:
+            return client
+        bound = self._bound.get(stage)
+        if bound is None:
+            assert isinstance(client, AnthropicClient)
+            bound = self._bound[stage] = _EffortBoundCompleter(client, effort)
+        return bound
 
     def _build(self, provider: str) -> Completer:
         api_key = credential_for(self._settings, provider)

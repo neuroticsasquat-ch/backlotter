@@ -5,7 +5,7 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 
-from upmovies.config import MailProvider, Provider, Settings
+from upmovies.config import Effort, MailProvider, Provider, Settings
 from upmovies.link.resolve.scoring import ACCEPT_FLOOR, ACCEPT_MARGIN
 from upmovies.link.retrieval import (
     DEFAULT_CANDIDATE_LIMIT,
@@ -17,6 +17,7 @@ from upmovies.link.retrieval import (
 )
 from upmovies.link.rule_health import AUDIT_HARD, AUDIT_MIN_AUDITED, AUDIT_RATE, AUDIT_SOFT
 from upmovies.llm.registry import PROVIDERS
+from upmovies.llm.types import Effort as LLMEffort
 from upmovies.mail.registry import MAIL_PROVIDERS
 
 _REQUIRED_ENV = {
@@ -166,6 +167,44 @@ def test_provider_literal_matches_the_registry():
     package — `llm.gateway` reads `Settings`, so the import would be circular. Same bind as
     the retrieval constants, same pinning test."""
     assert set(get_args(Provider)) == set(PROVIDERS)
+
+
+_EFFORT_ENV = ("LINK_EFFORT", "CLUSTER_EFFORT", "SUMMARY_EFFORT", "RESOLVE_EFFORT")
+
+
+def test_every_stage_effort_is_unset_by_default(monkeypatch):
+    _set_required(monkeypatch)
+    for key in _EFFORT_ENV:
+        monkeypatch.delenv(key, raising=False)
+    s = Settings()  # type: ignore[call-arg]
+    assert (s.link_effort, s.cluster_effort, s.summary_effort, s.resolve_effort) == (None,) * 4
+
+
+@pytest.mark.parametrize("key", _EFFORT_ENV)
+def test_an_empty_effort_is_unset(monkeypatch, key):
+    """The compose files pass `"${LINK_EFFORT:-}"`, so an effort nobody set arrives as ""."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv(key, "")
+    s = Settings()  # type: ignore[call-arg]
+    assert getattr(s, key.lower().removesuffix("_effort") + "_effort") is None
+
+
+def test_settings_reads_a_stage_effort_from_env(monkeypatch):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("LINK_EFFORT", "low")
+    assert Settings().link_effort == "low"  # type: ignore[call-arg]
+
+
+def test_an_unknown_effort_fails_the_container_at_boot(monkeypatch):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("LINK_EFFORT", "extreme")
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]
+
+
+def test_effort_literal_matches_the_llm_one():
+    """`config` restates `llm.types.Effort` for the `Provider` reason: it cannot import `llm`."""
+    assert set(get_args(Effort)) == set(get_args(LLMEffort))
 
 
 def test_mail_provider_literal_matches_the_mail_registry():

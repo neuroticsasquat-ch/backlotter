@@ -19,10 +19,25 @@ _BATCH_DISCOUNT = 0.50
 
 
 @dataclass(frozen=True)
+class LongPromptRates:
+    """A second rate card that a request pays instead of its entry's own, once its prompt is
+    over `threshold` tokens (NEU-3011, D-3011.7).
+
+    The card is chosen per request, never per run: a prompt's length is a property of one call,
+    so `price` reads it off that call's own `Usage` — input, cache reads and cache writes
+    together, which is how Anthropic counts it. The cache multipliers of the entry this hangs
+    off apply to whichever card is chosen."""
+
+    threshold: int
+    input_per_mtok: float
+    output_per_mtok: float
+
+
+@dataclass(frozen=True)
 class Rates:
     """Per-million-token USD rates plus the provider's own cache economics.
 
-    All four fields are required — **no defaults, deliberately**. Cache pricing does not
+    All five fields are required — **no defaults, deliberately**. Cache pricing does not
     generalize across providers: Anthropic charges an explicit write premium (1.25x base input
     for the 5-minute ephemeral cache) because there is an explicit write to charge for, while
     automatic-caching providers match the longest byte-identical prefix and charge no write
@@ -41,6 +56,11 @@ class Rates:
     the cached count first (DeepSeek's `prompt_cache_miss_tokens` is already the disjoint
     figure); the obligation is the adapter's, because `price` cannot detect the overlap.
 
+    `long_prompt` is the second rate card a model priced by prompt length carries, and None for
+    every model priced flat. Required, like the rest: a default of None would price a new
+    length-priced model at its lower card alone, and every call over the threshold would be
+    stored at a fraction of what it cost (D-3011.7).
+
     VERIFY against the provider's published pricing page before trusting the $ figures — raw
     token counts are the recorded source of truth."""
 
@@ -48,6 +68,7 @@ class Rates:
     output_per_mtok: float
     cache_write_mult: float
     cache_read_mult: float
+    long_prompt: LongPromptRates | None
 
 
 # --- Anthropic --------------------------------------------------------------------------
@@ -59,12 +80,41 @@ HAIKU_4_5 = Rates(
     output_per_mtok=5.00,
     cache_write_mult=1.25,
     cache_read_mult=0.10,
+    long_prompt=None,
 )
 SONNET_4_6 = Rates(
     input_per_mtok=3.00,
     output_per_mtok=15.00,
     cache_write_mult=1.25,
     cache_read_mult=0.10,
+    long_prompt=None,
+)
+
+# Verified 2026-12-12 against the same page: Haiku 5.5 $0.10/$0.50 for a prompt up to 100,000
+# tokens and $0.50/$2.50 over it, Sonnet 5.5 $2.00/$10.00, Opus 5.5 $4.00/$20.00. 5-minute cache
+# write 1.25x base input on all three; cache hit 0.10x on Haiku 5.5 (on both cards) and 0.05x
+# on Sonnet 5.5 and Opus 5.5. A Haiku 5.5 prompt's length counts all of its input tokens, cache
+# reads and writes included, and each request is priced on its own.
+HAIKU_5_5 = Rates(
+    input_per_mtok=0.10,
+    output_per_mtok=0.50,
+    cache_write_mult=1.25,
+    cache_read_mult=0.10,
+    long_prompt=LongPromptRates(threshold=100_000, input_per_mtok=0.50, output_per_mtok=2.50),
+)
+SONNET_5_5 = Rates(
+    input_per_mtok=2.00,
+    output_per_mtok=10.00,
+    cache_write_mult=1.25,
+    cache_read_mult=0.05,
+    long_prompt=None,
+)
+OPUS_5_5 = Rates(
+    input_per_mtok=4.00,
+    output_per_mtok=20.00,
+    cache_write_mult=1.25,
+    cache_read_mult=0.05,
+    long_prompt=None,
 )
 
 # --- DeepSeek (first-party) -------------------------------------------------------------
@@ -77,12 +127,14 @@ DEEPSEEK_V4_FLASH = Rates(
     output_per_mtok=0.28,
     cache_write_mult=1.0,
     cache_read_mult=0.0028 / 0.14,  # $0.0028 cache-hit input against $0.14 base
+    long_prompt=None,
 )
 DEEPSEEK_V4_PRO = Rates(
     input_per_mtok=0.435,
     output_per_mtok=0.87,
     cache_write_mult=1.0,
     cache_read_mult=0.003625 / 0.435,  # $0.003625 cache-hit input against $0.435 base
+    long_prompt=None,
 )
 
 # --- DeepInfra --------------------------------------------------------------------------
@@ -94,12 +146,14 @@ DEEPINFRA_DEEPSEEK_V4_FLASH = Rates(
     output_per_mtok=0.18,
     cache_write_mult=1.0,
     cache_read_mult=0.018 / 0.09,  # $0.018 cached input against $0.09 base
+    long_prompt=None,
 )
 DEEPINFRA_DEEPSEEK_V4_PRO = Rates(
     input_per_mtok=1.30,
     output_per_mtok=2.60,
     cache_write_mult=1.0,
     cache_read_mult=0.10 / 1.30,  # $0.10 cached input against $1.30 base
+    long_prompt=None,
 )
 
 
@@ -109,6 +163,9 @@ DEEPINFRA_DEEPSEEK_V4_PRO = Rates(
 _RATES: dict[tuple[str, str], Rates] = {
     ("anthropic", "claude-haiku-4-5"): HAIKU_4_5,
     ("anthropic", "claude-sonnet-4-6"): SONNET_4_6,
+    ("anthropic", "claude-haiku-5-5"): HAIKU_5_5,
+    ("anthropic", "claude-sonnet-5-5"): SONNET_5_5,
+    ("anthropic", "claude-opus-5-5"): OPUS_5_5,
     ("deepseek", "deepseek-v4-flash"): DEEPSEEK_V4_FLASH,
     ("deepseek", "deepseek-v4-pro"): DEEPSEEK_V4_PRO,
     ("deepinfra", "deepseek-ai/DeepSeek-V4-Flash"): DEEPINFRA_DEEPSEEK_V4_FLASH,
@@ -123,12 +180,27 @@ def rates_for(provider: str, model: str) -> Rates:
     return _RATES[provider, model]
 
 
+def prompt_tokens(usage: Usage) -> int:
+    """A request's prompt length as a length-priced model's pricing counts it: every input
+    token, cache reads and cache writes included."""
+    return usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
+
+
 def price(usage: Usage, rates: Rates, *, batch: bool) -> float:
     """Dollar cost of `usage` at `rates`. Cache writes and reads are priced off base input by
     the entry's own multipliers; the batch path applies a flat 50% discount on the whole
-    total (historical rows only — ADR-0005)."""
-    base_in = rates.input_per_mtok / 1_000_000
-    out = rates.output_per_mtok / 1_000_000
+    total (historical rows only — ADR-0005).
+
+    `usage` must be **one request's** when `rates` has a `long_prompt` card: the card is chosen
+    from that request's prompt length, and a sum of many requests' usage has no prompt length
+    to choose by. `record_llm_usage` therefore sums the per-call costs rather than pricing a
+    summed usage (D-3011.7). For a flat entry the two are the same number."""
+    card_in, card_out = rates.input_per_mtok, rates.output_per_mtok
+    long = rates.long_prompt
+    if long is not None and prompt_tokens(usage) > long.threshold:
+        card_in, card_out = long.input_per_mtok, long.output_per_mtok
+    base_in = card_in / 1_000_000
+    out = card_out / 1_000_000
     cost = (
         usage.input_tokens * base_in
         + usage.cache_creation_input_tokens * base_in * rates.cache_write_mult

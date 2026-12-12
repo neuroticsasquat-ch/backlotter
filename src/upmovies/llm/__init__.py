@@ -4,6 +4,7 @@ from upmovies.llm.gateway import Gateway as Gateway
 from upmovies.llm.gateway import MissingCredentialError as MissingCredentialError
 from upmovies.llm.gateway import StageConfigurationError as StageConfigurationError
 from upmovies.llm.gateway import credential_for as credential_for
+from upmovies.llm.gateway import stage_efforts as stage_efforts
 from upmovies.llm.gateway import stage_models as stage_models
 from upmovies.llm.gateway import stage_providers as stage_providers
 from upmovies.llm.gateway import validate_stage_configuration as validate_stage_configuration
@@ -18,7 +19,9 @@ from upmovies.llm.retry import RetryPolicy as RetryPolicy
 from upmovies.llm.types import CallLog as CallLog
 from upmovies.llm.types import CallResult as CallResult
 from upmovies.llm.types import Completer as Completer
+from upmovies.llm.types import Effort as Effort
 from upmovies.llm.types import Prompt as Prompt
+from upmovies.llm.types import RefusalError as RefusalError
 from upmovies.llm.types import StageGateway as StageGateway
 from upmovies.llm.types import UnsupportedPromptError as UnsupportedPromptError
 from upmovies.llm.types import Usage as Usage
