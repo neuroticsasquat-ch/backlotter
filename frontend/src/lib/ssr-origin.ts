@@ -32,13 +32,13 @@ export function ssrOriginHeaders(env: AppEnv, request: Request): Record<string, 
     // Unset is fine locally and in tests. In a deployed Worker it is not: every SSR read then
     // keys on the handful of Cloudflare egress IPs, so once the backend's public bucket is
     // enabled the whole site 429s and reads as a backend outage. Say so once per isolate
-    // (`observability` is on in wrangler.jsonc) rather than failing silently — the same
+    // (`observability` is on in cloudflare.config.ts) rather than failing silently — the same
     // "a failure someone can read" rule as the empty Turnstile key in `src/env.ts`.
     if (import.meta.env.PROD && !warnedUnsigned) {
       warnedUnsigned = true;
       console.warn(
         "SSR_ORIGIN_SECRET is not set; SSR fetches are unsigned and the backend will rate-limit " +
-          "them on the Worker's egress IP. Run `wrangler secret put SSR_ORIGIN_SECRET`.",
+          "them on the Worker's egress IP. Set it with `cf workers secrets update SSR_ORIGIN_SECRET`.",
       );
     }
     return {};

@@ -545,7 +545,7 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   a Cloudflare Worker, so until then every anonymous visitor reaches the API from a handful of shared
   egress IPs and one bucket throttles all of them at once. (1) Deploy the backend — auth buckets
   live, public bucket inert, `--proxy-headers` on. (2) Set `SSR_ORIGIN_SECRET` in the Coolify UI
-  **and** as the Wrangler secret of the same name, then deploy the frontend. (3) Only then set
+  **and** as the frontend Worker's secret of the same name, then deploy the frontend. (3) Only then set
   `RATE_LIMIT_PUBLIC_ENABLED=true` in the Coolify UI and restart. Both are Coolify UI changes, not
   compose edits — the fallbacks in `docker-compose.prod.yml` are seeds, per the gotcha above.
 - **The DB pool is per process, and an exhausted one answers 503 (NEU-2271, ADR-0028).**
