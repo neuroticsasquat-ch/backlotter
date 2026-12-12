@@ -25,7 +25,9 @@ from upmovies.db import SessionLocal
 from upmovies.link.linker import _extract_json_array
 from upmovies.llm import AnthropicClient, Prompt
 
-PROPOSAL_MODEL = "claude-opus-4-8"  # stronger than cluster_model (Sonnet); override via argv[1]
+# Stronger than cluster_model; override via argv[1]. Must be a model `llm.anthropic._CAPABILITIES`
+# lists: the adapter refuses one it does not know (NEU-3011).
+PROPOSAL_MODEL = "claude-opus-5-5"
 MAX_TOKENS = 2048
 SUMMARY_MAX = 500
 
