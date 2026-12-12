@@ -41,7 +41,7 @@
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.70.2",
+    "@cloudflare/vite-plugin": "^2.0.1",
     "@cloudflare/workers-types": "^5.20261201.1",
     "@react-router/dev": "^8.5.3",
     "@sentry/vite-plugin": "^11.23.0",
