@@ -16,12 +16,14 @@ from upmovies.llm.gateway import (
     MissingCredentialError,
     StageConfigurationError,
     credential_for,
+    stage_efforts,
     stage_models,
     stage_providers,
     validate_stage_configuration,
 )
 from upmovies.llm.openai_compat import OpenAICompatClient
 from upmovies.llm.retry import RetryPolicy
+from upmovies.llm.types import CallLog, CallResult, Prompt
 
 _REQUIRED_ENV = {
     "DATABASE_URL": "postgresql+asyncpg://a:b@c:5432/d",
@@ -45,6 +47,10 @@ _GATEWAY_ENV = (
     "CLUSTER_MODEL",
     "SUMMARY_MODEL",
     "RESOLVE_MODEL",
+    "LINK_EFFORT",
+    "CLUSTER_EFFORT",
+    "SUMMARY_EFFORT",
+    "RESOLVE_EFFORT",
 )
 
 
@@ -397,3 +403,82 @@ def test_every_misconfigured_stage_is_named_in_one_error(monkeypatch):
     assert "DEEPINFRA_API_KEY" in message  # ...and no credential either
     assert "summarize" in message  # priced fine, but no credential
     assert "DEEPSEEK_API_KEY" in message
+
+
+# --- per-stage effort (NEU-3011, D-3011.3) ---------------------------------------
+
+
+def _capture_anthropic_calls(monkeypatch) -> list[dict]:
+    """Stand in for the Anthropic wire call, recording the keyword arguments it was given."""
+    sent: list[dict] = []
+
+    async def fake_complete_call(self, **kwargs):
+        sent.append(kwargs)
+        return CallResult()
+
+    monkeypatch.setattr(AnthropicClient, "complete_call", fake_complete_call)
+    return sent
+
+
+def test_the_effort_map_covers_every_stage(monkeypatch):
+    assert set(stage_efforts(_settings(monkeypatch))) == set(STAGES)
+
+
+async def test_a_stage_on_anthropic_carries_its_effort_to_the_request(monkeypatch):
+    sent = _capture_anthropic_calls(monkeypatch)
+    settings = _settings(monkeypatch, LINK_MODEL="claude-haiku-5-5", LINK_EFFORT="low")
+    async with Gateway(settings) as gw:
+        await gw.for_stage("link").complete_call(
+            model="claude-haiku-5-5", prompt=Prompt(stable_prefix="I", user="u"), calls=CallLog()
+        )
+        await gw.for_stage("cluster").complete_call(
+            model="claude-sonnet-4-6", prompt=Prompt(stable_prefix="I", user="u"), calls=CallLog()
+        )
+    assert sent[0]["effort"] == "low"
+    # `cluster` has no effort set, so it gets the bare client and sends none.
+    assert "effort" not in sent[1]
+
+
+async def test_bound_stages_still_share_one_pooled_client(monkeypatch):
+    settings = _settings(monkeypatch, LINK_EFFORT="low", CLUSTER_EFFORT="high")
+    async with Gateway(settings) as gw:
+        link, cluster, summarize = (gw.for_stage(s) for s in ("link", "cluster", "summarize"))
+        assert link is gw.for_stage("link")
+        assert link._client is cluster._client is summarize  # type: ignore[attr-defined]
+
+
+async def test_a_stage_overridden_off_anthropic_sends_no_effort(monkeypatch):
+    """The env-only rollback of ADR-0012 must keep working with `*_EFFORT` left set."""
+    settings = _settings(monkeypatch, LINK_EFFORT="low", DEEPINFRA_API_KEY="di-xxx")
+    async with Gateway(settings, overrides={"link": "deepinfra"}) as gw:
+        assert isinstance(gw.for_stage("link"), OpenAICompatClient)
+
+
+def test_an_effort_on_haiku_4_5_fails_the_boot(monkeypatch):
+    settings = _settings(monkeypatch, SUMMARY_EFFORT="low")
+    with pytest.raises(StageConfigurationError, match="'summarize'.*'low'.*claude-haiku-4-5"):
+        validate_stage_configuration(settings)
+
+
+def test_xhigh_on_sonnet_4_6_fails_the_boot(monkeypatch):
+    settings = _settings(monkeypatch, CLUSTER_EFFORT="xhigh")
+    with pytest.raises(StageConfigurationError, match="'cluster'.*'xhigh'.*claude-sonnet-4-6"):
+        validate_stage_configuration(settings)
+
+
+def test_an_effort_its_model_accepts_boots(monkeypatch):
+    settings = _settings(
+        monkeypatch, LINK_MODEL="claude-haiku-5-5", LINK_EFFORT="xhigh", CLUSTER_EFFORT="max"
+    )
+    validate_stage_configuration(settings)
+
+
+def test_an_effort_on_a_deepinfra_stage_is_ignored_by_the_boot_check(monkeypatch):
+    settings = _settings(
+        monkeypatch,
+        LINK_PROVIDER="deepinfra",
+        LINK_MODEL="deepseek-ai/DeepSeek-V4-Flash",
+        LINK_EFFORT="max",
+        DEEPINFRA_API_KEY="di-xxx",
+    )
+    validate_stage_configuration(settings)

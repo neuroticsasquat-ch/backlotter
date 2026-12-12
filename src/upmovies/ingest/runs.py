@@ -319,10 +319,18 @@ async def record_llm_usage(
     model: str,
     usage: Usage,
 ) -> None:
-    """UPSERT the per-stage LLM usage + estimated dollar cost for a run. Prices `usage` via
-    the shared pricing module (`rates_for(provider, model)` raises KeyError on an unknown pair)
-    and writes one row per (run_id, stage), overwriting on the uq_run_llm_usage_run_stage
-    conflict so a stage re-run refreshes rather than duplicates. Caller owns the commit.
+    """UPSERT the per-stage LLM usage + estimated dollar cost for a run, one row per
+    (run_id, stage), overwriting on the uq_run_llm_usage_run_stage conflict so a stage re-run
+    refreshes rather than duplicates. Caller owns the commit.
+
+    The cost is the sum of that run and stage's `ingest.llm_call.cost_usd`, or 0 when it has
+    none, rather than `usage` priced whole (NEU-3011, D-3011.7). A model priced by prompt length
+    (`Rates.long_prompt`) chooses its rate card per request, and a summed `usage` has no prompt
+    length to choose by. Every caller writes its call rows (`record_llm_calls`) before this, so
+    the sum is complete; for a flat-priced model it is the same figure pricing the sum gave.
+    The token columns are `usage`, which a caller therefore passes as the stage's total for the
+    whole run (resolve, which writes this once per pass, carries the earlier passes' usage).
+    `rates_for(provider, model)` is still called, so an unpriced pair still raises here.
 
     `provider` is required rather than defaulted, for the same reason `Rates`' cache
     multipliers are: a default is how a second provider silently inherits the first one's
@@ -331,7 +339,15 @@ async def record_llm_usage(
     `batched` is written as a constant `False`: the Message Batches path was removed
     (ADR-0005) so no new row can be batched, but the column stays because historical rows
     recorded under batch mode must keep pricing correctly."""
-    cost = Decimal(str(price(usage, rates_for(provider, model), batch=_BATCHED)))
+    rates_for(provider, model)  # raises on an unpriced pair; the cost itself is the rows' sum
+    calls_cost = (
+        await session.execute(
+            select(func.coalesce(func.sum(LLMCall.cost_usd), 0)).where(
+                LLMCall.run_id == run_id, LLMCall.stage == stage
+            )
+        )
+    ).scalar_one()
+    cost = Decimal(calls_cost)
     stmt = pg_insert(RunLLMUsage).values(
         run_id=run_id,
         stage=stage,

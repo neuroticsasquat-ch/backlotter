@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal, get_args
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The host a stage's model is served by — the gateway's second axis, alongside the per-stage
@@ -13,6 +13,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # reads `Settings`, so importing the `llm` package here would be a cycle — the same bind the
 # retrieval constants below are in, and a test pins the two together the same way.
 Provider = Literal["anthropic", "deepinfra", "deepseek"]
+
+# A stage's effort (NEU-3011, D-3011.3): how hard its model is asked to think, on a provider
+# that has the setting. Duplicated from `llm.types.Effort` rather than imported, for the
+# `Provider` reason above; a test pins the two together.
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 # Which provider sends transactional mail (D-30). A `Literal` for the same reason `Provider`
 # is one — a misspelled provider fails the container at boot rather than the signup that
@@ -546,6 +551,25 @@ class Settings(BaseSettings):
     # `Gateway` owns that one-line mapping rather than renaming a live env var.
     summary_provider: Provider = Field(default="anthropic", alias="SUMMARY_PROVIDER")
     summary_prompt_version: str = Field(default="9", alias="SUMMARY_PROMPT_VERSION")
+    # Each stage's effort (NEU-3011, D-3011.3), unset by default, which leaves the model at its
+    # own default. Sent to Anthropic only: a stage on DeepInfra or DeepSeek ignores its effort,
+    # so the env-only rollback of ADR-0012 works with these left set. An effort the stage's
+    # Anthropic model does not accept fails the boot (`validate_stage_configuration`). Only
+    # `low` and the default are measured (`scripts/probe_claude_models.py`); re-run the probe
+    # before setting a higher one.
+    link_effort: Effort | None = Field(default=None, alias="LINK_EFFORT")
+    cluster_effort: Effort | None = Field(default=None, alias="CLUSTER_EFFORT")
+    summary_effort: Effort | None = Field(default=None, alias="SUMMARY_EFFORT")
+    resolve_effort: Effort | None = Field(default=None, alias="RESOLVE_EFFORT")
+
+    @field_validator(
+        "link_effort", "cluster_effort", "summary_effort", "resolve_effort", mode="before"
+    )
+    @classmethod
+    def _empty_effort_is_unset(cls, value: object) -> object:
+        """The compose files pass `"${LINK_EFFORT:-}"`, so an unset effort arrives as ""."""
+        return None if value == "" else value
+
     feed_recency_days: int = Field(default=3, alias="FEED_RECENCY_DAYS")
 
     ingest_consecutive_failure_threshold: int = Field(

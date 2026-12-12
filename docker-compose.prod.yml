@@ -38,6 +38,10 @@ services:
       # deployment stays on one provider and one credential.
       RESOLVE_PROVIDER: "${RESOLVE_PROVIDER:-deepinfra}"
       RESOLVE_MODEL: "${RESOLVE_MODEL:-deepseek-ai/DeepSeek-V4-Pro}"
+      LINK_EFFORT: "${LINK_EFFORT:-}"
+      CLUSTER_EFFORT: "${CLUSTER_EFFORT:-}"
+      SUMMARY_EFFORT: "${SUMMARY_EFFORT:-}"
+      RESOLVE_EFFORT: "${RESOLVE_EFFORT:-}"
       # Both providers in scope are reasoning models, and reasoning tokens count against the
       # reply ceiling while staying invisible in the returned text. The batch size of 20 was
       # derived from a worst-case *Haiku* reply (config.py), so it is the number most likely to
