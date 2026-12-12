@@ -204,29 +204,26 @@ tasks:
     desc: Run the frontend tests in watch mode
     cmds:
       - "{{.FE_EXEC}} pnpm run test:watch {{.CLI_ARGS}}"
-  fe:cf-typegen:
-    desc: Regenerate the Cloudflare Worker types (Env, worker-configuration.d.ts)
-    cmds:
-      - "{{.FE_EXEC}} pnpm exec wrangler types"
   # Exception (CONVENTIONS.md names this `build:app`): `fe:build` is the name the monorepo
   # spec (ops, Decision 8) gives it. The rule exists so the bundle can't be confused with
   # `build`, the image rebuild, and the fe: prefix already keeps them apart.
   fe:build:
-    desc: Build the frontend for production (react-router build, what Workers Builds runs)
+    desc: Build the frontend for production (react-router build, what `cf deploy` runs)
     cmds:
       - "{{.FE_EXEC}} pnpm run build"
+  # `cf deploy` builds the project itself, then checks or uploads the Build Output in
+  # .cloudflare/output (@cloudflare/vite-plugin v2; Wrangler cannot deploy it).
   fe:deploy-dry-run:
-    desc: Build, then dry-run the Worker deploy (bundles the SSR Worker and lists the assets, uploads nothing)
+    desc: Build, then dry-run the Worker deploy (lists the assets and bindings, uploads nothing)
     cmds:
-      - "{{.FE_EXEC}} pnpm run build"
-      - "{{.FE_EXEC}} pnpm exec wrangler deploy --dry-run"
+      - "{{.FE_EXEC}} pnpm exec cf deploy --dry-run"
   # Workers Builds deploys every push to main that touches frontend/; this is the manual
   # escape hatch it replaces, kept from the frontend's own Taskfile. It ships whatever the
-  # last `fe:build` left in the build output.
+  # last `fe:build` left in .cloudflare/output.
   fe:deploy:
     desc: Deploy the last fe:build to Cloudflare (Workers Builds normally does this)
     cmds:
-      - "{{.FE_EXEC}} pnpm exec wrangler deploy"
+      - "{{.FE_EXEC}} pnpm exec cf deploy --prebuilt"
   fe:deps:add:
     desc: 'Add a frontend runtime dependency (task fe:deps:add -- <package>)'
     cmds:

@@ -20,8 +20,11 @@ pnpm-debug.log*
 # React Router framework-mode generated types
 .react-router/
 
-# Wrangler local state
+# Wrangler local state, from before the cf migration
 .wrangler/
+
+# cf / @cloudflare/vite-plugin v2: Build Output, generated types, local state
+.cloudflare/
 
 # tsc-emitted artifacts from workers/ composite build
 workers/*.js

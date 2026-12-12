@@ -15,7 +15,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
     "icons": "node scripts/icons.mjs",
     "typecheck": "react-router typegen && tsc -b",
-    "deploy": "pnpm build && wrangler deploy"
+    "deploy": "cf deploy"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
@@ -56,6 +56,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "cf": "^1.1.0",
     "isbot": "^5.2.5",
     "jsdom": "~30.0.1",
     "msw": "^3.0.10",
@@ -66,7 +67,6 @@
     "tailwindcss-animate": "^1.0.7",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.172.1"
+    "vitest": "^5.1.2"
   }
 }

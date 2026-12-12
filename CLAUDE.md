@@ -212,7 +212,7 @@ models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
 ## Frontend (`frontend/`)
 
 React Router v8 in **framework mode with SSR**, deployed as a Cloudflare Worker (`workers/app.ts`,
-`wrangler.jsonc`, custom domain `backlotter.com`) — not a client-only SPA. `src/routes.ts` declares
+`cloudflare.config.ts`, custom domain `backlotter.com`) — not a client-only SPA. `src/routes.ts` declares
 the route tree; `src/root.tsx` is the document shell (`Layout`/`App`/`ErrorBoundary`). Paths in this
 section are relative to `frontend/`, except that module paths without a `src/` prefix (`routes/…`,
 `api/…`, `lib/…`, `pages/…`, `components/…`, `test/…`, `env.ts`) are under `frontend/src/`. Its
@@ -229,10 +229,23 @@ on the host.
 | `task fe:lint` | `oxlint src --max-warnings 0` |
 | `task fe:typecheck` | `react-router typegen && tsc -b` (typegen must run first — routes use generated `+types/*` imports) |
 | `task fe:format` / `task fe:format:check` | `prettier --write` / `prettier --check` (`-- <files>` to scope) |
-| `task fe:build` | `react-router build` (SSR + client bundles), what Workers Builds runs |
-| `task fe:cf-typegen` | regenerate the Cloudflare `Env` type via `wrangler types` |
-| `task fe:deploy-dry-run` / `task fe:deploy` | build, then `wrangler deploy --dry-run` / deploy the last build (Workers Builds normally deploys) |
+| `task fe:build` | `react-router build` (SSR + client bundles into `.cloudflare/output`), what `cf deploy` runs |
+| `task fe:deploy-dry-run` / `task fe:deploy` | `cf deploy --dry-run` (builds, lists assets and bindings, uploads nothing) / `cf deploy --prebuilt`, the last build (Workers Builds normally deploys) |
 | `task fe:shell` / `task fe:logs` | shell in the container / stream its logs |
+
+### Deploy: `cf`, not Wrangler
+
+The Worker is configured in `cloudflare.config.ts` and deployed with `cf`, Cloudflare's CLI, a
+devDependency. `@cloudflare/vite-plugin` v2 refuses to build while a `wrangler.json[c]` exists, and
+Wrangler cannot deploy what v2 builds, so there is no Wrangler config and no `wrangler` command in
+this project. Workers Builds deploys every push to `main` that touches `frontend/`: its build
+command builds into `.cloudflare/output`, and its deploy command is `npx cf deploy --prebuilt`, which
+uploads that build rather than building again; a non-production branch's is `npx cf workers
+versions create --prebuilt`, which uploads a version without deploying it. The global `Env` is inferred from the config's `env` in
+`worker-configuration.d.ts`, so a new var needs no type regeneration. Secrets stay out of the config:
+`bindings.secret()` would make each one required, failing the deploy while one is unset, and `cf
+deploy` keeps the Worker's secrets anyway. Set one with `cf workers secrets update <NAME> --worker
+upcoming-movies-frontend --type secret_text` (or the dashboard, type **Secret**).
 
 ### Two route trees, two data paths
 
@@ -263,8 +276,8 @@ upstream), so it has no visitor to key on.
 
 A **dedicated header, never `X-Forwarded-For`**: Traefik strips forwarded headers from senders
 outside its trusted set and the Worker is not in it, so an `X-Forwarded-For` from here dies at the
-hop. `SSR_ORIGIN_SECRET` is an ASCII Wrangler secret (`wrangler secret put SSR_ORIGIN_SECRET`), not
-a var in `wrangler.jsonc`; unset, loaders send nothing and the backend falls back to the egress IP.
+hop. `SSR_ORIGIN_SECRET` is an ASCII Worker secret (`cf workers secrets update SSR_ORIGIN_SECRET`),
+not a var in `cloudflare.config.ts`; unset, loaders send nothing and the backend falls back to the egress IP.
 Deploy order matters — backend first, then this secret + the frontend, then flip
 `RATE_LIMIT_PUBLIC_ENABLED=true` in Coolify.
 
@@ -333,25 +346,25 @@ speaks the Sentry protocol — the `@sentry/*` SDKs stay, only the DSNs and uplo
 
 Two DSN settings, **both the same Bugsink DSN** — the tunnel drops any envelope whose DSN differs
 from the Worker's, so they always move together: `VITE_SENTRY_DSN` (Workers Builds build var,
-browser) and `SENTRY_DSN` (a Wrangler **secret**, `wrangler secret put SENTRY_DSN`, read at request
-time). It is a secret rather than a `wrangler.jsonc` var so the value lives in Cloudflare and a
+browser) and `SENTRY_DSN` (a Worker **secret**, `cf workers secrets update SENTRY_DSN`, read at
+request time). It is a secret rather than a `cloudflare.config.ts` var so the value lives in Cloudflare and a
 deploy doesn't overwrite it.
 
 **Source maps.** With `SENTRY_AUTH_TOKEN` set in the build env, `@sentry/vite-plugin` injects debug
 IDs, uploads the maps to `SENTRY_URL` (`SENTRY_ORG` defaults to Bugsink's `bugsinkhasnoorgs`,
-`SENTRY_PROJECT` to `upcoming-movies-frontend`) and deletes every `.map` from `dist/`, so none is
-deployed. No token → no maps, a build warning, and a successful build. The **release** is the
+`SENTRY_PROJECT` to `upcoming-movies-frontend`) and deletes every `.map` from `.cloudflare/output/`, so none
+is deployed. No token → no maps, a build warning, and a successful build. The **release** is the
 commit SHA (`VITE_GIT_SHA`, else Workers Builds' `WORKERS_CI_COMMIT_SHA`; `vite.config.ts` also
 reads `CF_PAGES_COMMIT_SHA` and Coolify's `SOURCE_COMMIT`, ignoring its `"unknown"`), compiled in as
 `__GIT_SHA__` and read by both inits through `lib/sentry.ts`; `environment` is the Vite mode.
 Redeploy by merging to `main`, never with the dashboard's *Retry build*: a dashboard-started build
 sets `WORKERS_CI_COMMIT_SHA` to the branch name, so the release reads `main` instead of the SHA. Add
 `SENTRY_DSN` and `SENTRY_AUTH_TOKEN` in the dashboard as type **Secret**, never Text: a Text value
-is not in `wrangler.jsonc`, so the next deploy deletes it and prints it in the build log.
+is not in `cloudflare.config.ts`, so the next deploy deletes it and prints it in the build log.
 
 **Test errors.** `/debug/error` (unlinked, client-only) has a button that throws a
 `BrowserTestError`; any URL with `?__test_error=<token>` makes the Worker throw a
-`WorkerTestError`, where `<token>` is the `SENTRY_TEST_ERROR_TOKEN` Wrangler secret (unset → the
+`WorkerTestError`, where `<token>` is the `SENTRY_TEST_ERROR_TOKEN` Worker secret (unset → the
 Worker trigger is off) (`lib/test-error.ts`). Distinct types, so each lands as its own Bugsink
 issue.
 

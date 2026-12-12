@@ -14,7 +14,7 @@ import { readTimelineHint } from "@/lib/timeline-hint";
  * client config; `workers/app.ts` hands it `caches.default` and the execution context.
  */
 
-/** How long a stored page is served. A constant: a `wrangler.jsonc` var needs a merge anyway. */
+/** How long a stored page is served. A constant: a `cloudflare.config.ts` var needs a merge anyway. */
 export const ENTITY_PAGE_TTL_SECONDS = 3600;
 
 /** Says what the cache did on every entity-path response: `HIT`, `MISS` or `BYPASS`. */

@@ -36,7 +36,7 @@ export default defineConfig({
   // Read by `lib/sentry.ts` in both the client and the Worker bundle, so they share one release.
   define: gitSha ? { __GIT_SHA__: JSON.stringify(gitSha) } : {},
   // "hidden" emits source maps (so the Sentry plugin can upload them) but omits the
-  // //# sourceMappingURL= comment — otherwise `wrangler deploy` fails reading a map that
+  // //# sourceMappingURL= comment — otherwise the deploy fails reading a map that
   // filesToDeleteAfterUpload has already removed. Bugsink resolves via debug IDs.
   build: { sourcemap: sentryAuthToken ? "hidden" : false },
   base: "/",
@@ -58,8 +58,9 @@ export default defineConfig({
             authToken: sentryAuthToken,
             release: { name: gitSha, create: false, finalize: false, inject: true },
             // Upload the maps, then delete them from the build output so they aren't served
-            // publicly on backlotter.com.
-            sourcemaps: { filesToDeleteAfterUpload: ["./dist/**/*.map"] },
+            // publicly on backlotter.com. The plugin (v2) builds into .cloudflare/output, the
+            // Build Output that `cf deploy` uploads, not into react-router's `dist`.
+            sourcemaps: { filesToDeleteAfterUpload: ["./.cloudflare/output/**/*.map"] },
             // The plugin reports its own usage to sentry.io by default; nothing here uses Sentry.
             telemetry: false,
           }),

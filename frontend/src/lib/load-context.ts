@@ -6,7 +6,7 @@ import { createContext } from "react-router";
 export interface AppEnv {
   API_BASE_URL: string;
   /** Shared secret that identifies a loader fetch to the backend rate limiter (NEU-1344 §4).
-   *  A Wrangler secret, so it is absent locally and in tests — see `lib/ssr-origin.ts`. */
+   *  A Worker secret, so it is absent locally and in tests — see `lib/ssr-origin.ts`. */
   SSR_ORIGIN_SECRET?: string;
 }
 

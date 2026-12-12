@@ -280,7 +280,7 @@ services:
       # malformed one fails the container at boot rather than the route at its first caller.
       RATE_LIMIT_ENABLED: "${RATE_LIMIT_ENABLED:-true}"
       # **Ships false, and this is the rollout order** (spec §5): deploy this, then set
-      # SSR_ORIGIN_SECRET here and as a Wrangler secret and deploy the frontend sibling
+      # SSR_ORIGIN_SECRET here and as a Worker secret and deploy the frontend sibling
       # (NEU-1389), and only then flip this to true in the Coolify UI and restart. Flipped
       # before the Worker signs its requests, it throttles the entire server-rendered site
       # through a handful of Cloudflare egress IPs.
@@ -299,7 +299,7 @@ services:
       # rendering for instead of being metered as one caller. Seeded **empty**, like
       # TURNSTILE_SECRET above: unset means the signature header is ignored, never that a
       # signed request is refused, so this deploying ahead of the Worker costs nothing. Must
-      # match the Wrangler secret of the same name exactly.
+      # match the frontend Worker's secret of the same name exactly.
       SSR_ORIGIN_SECRET: "${SSR_ORIGIN_SECRET:-}"
       # Fallback release for a run without the resource attributes above.
       GIT_SHA: "${SOURCE_COMMIT:-unknown}"

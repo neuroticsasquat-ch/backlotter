@@ -6,11 +6,11 @@ import { sentryRelease, workerSentryOptions } from "@/lib/sentry";
 import { SENTRY_TUNNEL_PATH, sentryTunnelUpstream } from "@/lib/sentry-tunnel";
 import { throwIfWorkerTestError } from "@/lib/test-error";
 
-// `SENTRY_DSN` is a Wrangler secret (`wrangler secret put SENTRY_DSN`), not a var in
-// wrangler.jsonc, so the Bugsink DSN is set in Cloudflare and survives deploys (NEU-1594).
-// `wrangler types` only sees vars, hence the declaration here. Unset → Sentry is disabled and
-// the tunnel rejects every envelope. `SENTRY_TEST_ERROR_TOKEN` is a secret too: it arms the
-// `?__test_error=<token>` trigger, which is off while it is unset.
+// `SENTRY_DSN` is a Worker secret (`cf workers secrets update SENTRY_DSN`), not a var in
+// cloudflare.config.ts, so the Bugsink DSN is set in Cloudflare and survives deploys (NEU-1594).
+// `Env` is inferred from the config's vars only, hence the declaration here. Unset → Sentry is
+// disabled and the tunnel rejects every envelope. `SENTRY_TEST_ERROR_TOKEN` is a secret too: it
+// arms the `?__test_error=<token>` trigger, which is off while it is unset.
 type WorkerEnv = Env & { SENTRY_DSN?: string; SENTRY_TEST_ERROR_TOKEN?: string };
 
 // The Worker's own cache, read per request rather than at module load. The tsconfig's DOM lib
