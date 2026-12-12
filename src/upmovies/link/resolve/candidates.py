@@ -419,7 +419,7 @@ def _dedupe(values: Iterable[int]) -> list[int]:
     return list(dict.fromkeys(values))
 
 
-def _catalog_person(row: Row[Any]) -> CatalogPerson:
+def _catalog_person(row: Row[*tuple[Any, ...]]) -> CatalogPerson:
     """The `catalog.person` half of a credit or change row. Both loaders select the same six
     person columns, and one spelling of that mapping keeps them from disagreeing about which
     stored fact reaches the scorer.

@@ -176,7 +176,7 @@ async def _fetch_public(url: str) -> bytes:
 # --- Reads ------------------------------------------------------------------------------------
 
 
-def _with_story_count() -> Select[tuple[Feed, int]]:
+def _with_story_count() -> Select[Feed, int]:
     count = (select(func.count(Story.id)).where(Story.feed_id == Feed.id).scalar_subquery()).label(
         "story_count"
     )

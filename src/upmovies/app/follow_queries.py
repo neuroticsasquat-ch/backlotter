@@ -83,7 +83,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import aliased
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.elements import ColumnElement, Label
 from sqlalchemy.sql.selectable import Subquery
 
 from upmovies.app.models import Follow
@@ -240,7 +240,7 @@ def _int_id_guard(entity_id: Any) -> ColumnElement[bool]:
 
 def followed_tmdb_ids(
     user_id: UUID, entity_type: str, *, entity_id: str | None = None
-) -> Select[tuple[int]]:
+) -> Select[int]:
     """The TMDB ids this user follows under `entity_type`, or just `entity_id` when one is named.
 
     `entity_id` narrows the graph to one row for the callers that ask about a single follow —
@@ -264,7 +264,7 @@ def followed_tmdb_ids(
     return stmt if entity_id is None else stmt.where(Follow.entity_id == entity_id)
 
 
-def followed_film_uuids(user_id: UUID, *, entity_id: str | None = None) -> Select[tuple[UUID]]:
+def followed_film_uuids(user_id: UUID, *, entity_id: str | None = None) -> Select[UUID]:
     """The film ids this user follows by title — `entity_id` is our UUID for that type — or just
     `entity_id` when one is named, on the same terms as `followed_tmdb_ids`.
 
@@ -280,7 +280,7 @@ def followed_film_uuids(user_id: UUID, *, entity_id: str | None = None) -> Selec
     return stmt if entity_id is None else stmt.where(Follow.entity_id == entity_id)
 
 
-def _followed_by_anyone(entity_type: str) -> Select[tuple[int]]:
+def _followed_by_anyone(entity_type: str) -> Select[int]:
     """`SELECT DISTINCT` the TMDB ids **somebody** follows under one integer-keyed type.
 
     The system-wide counterpart to `followed_tmdb_ids`, and the shared body of the three
@@ -300,7 +300,7 @@ def _followed_by_anyone(entity_type: str) -> Select[tuple[int]]:
     )
 
 
-def followed_people() -> Select[tuple[int]]:
+def followed_people() -> Select[int]:
     """`SELECT DISTINCT person_id` for every person **somebody** follows (EF-2).
 
     One of the three builders in this module that ask nothing about a user: the callers are
@@ -322,7 +322,7 @@ def followed_people() -> Select[tuple[int]]:
     return _followed_by_anyone("person")
 
 
-def followed_companies() -> Select[tuple[int]]:
+def followed_companies() -> Select[int]:
     """`SELECT DISTINCT company_id` for every production company **somebody** follows (EF-4).
 
     `followed_people` for studios, and read for one reason only: a film admitted with a
@@ -335,7 +335,7 @@ def followed_companies() -> Select[tuple[int]]:
     return _followed_by_anyone("company")
 
 
-def followed_franchises() -> Select[tuple[int]]:
+def followed_franchises() -> Select[int]:
     """`SELECT DISTINCT collection_id` for every franchise **somebody** follows (EF-4).
 
     `followed_companies` for collections, read at the same point and for the same reason: a
@@ -373,7 +373,7 @@ def _title_follows(*, user_id: UUID | None = None) -> Subquery:
     return stmt.subquery()
 
 
-def title_follow_film_ids(user_id: UUID) -> Select[tuple[UUID]]:
+def title_follow_film_ids(user_id: UUID) -> Select[UUID]:
     """`SELECT film.id` for every film this user follows **by title**, in any state.
 
     Written to be used as `Film.id.in_(title_follow_film_ids(u))` — or, on the timeline and in
@@ -433,16 +433,14 @@ def follow_scope(user_id: UUID) -> ColumnElement[bool]:
     return or_(*follow_reach(user_id))
 
 
-def _no_events() -> Select[tuple[UUID]]:
+def _no_events() -> Select[UUID]:
     """`SELECT event.id` selecting nothing — what a branch set narrowed to a type it does not
     own comes to. A statement rather than an empty id list, so a caller composing `IN` against
     it gets valid SQL, and `false()` rather than `or_()` of nothing, which SQLAlchemy refuses."""
     return select(Event.id).where(false()).correlate(None)
 
 
-def _int_id_source(
-    entity_type: str, *, user_id: UUID | None, entity_id: str | None
-) -> Select[tuple[int]]:
+def _int_id_source(entity_type: str, *, user_id: UUID | None, entity_id: str | None) -> Select[int]:
     """The TMDB ids a branch covers, as integers: this user's follows of `entity_type`, or the
     single entity a public entity page names (`user_id is None`).
 
@@ -485,24 +483,26 @@ def _text_id_source(entity_type: str, *, user_id: UUID | None, entity_id: str | 
     return stmt.subquery("followed_organisations")
 
 
-def _pair(entity_type: str, entity_id: Any) -> list[Any]:
+def _pair(
+    entity_type: str, entity_id: Any
+) -> tuple[Label[str], Label[str], Label[UUID], Label[datetime]]:
     """The four columns every branch below projects: which entity this card belongs to, the
     card, and its `created_at`.
 
     `cast` on both key columns so the `UNION ALL` that stacks the branches sees one type per
     position — a bind parameter in a union arm is `unknown` to Postgres otherwise, and the two
     id columns come variously from `catalog` integer keys and `app.follow`'s text."""
-    return [
+    return (
         cast(literal(entity_type), Text).label("entity_type"),
         cast(entity_id, Text).label("entity_id"),
         Event.id.label("event_id"),
         Event.created_at.label("created_at"),
-    ]
+    )
 
 
 def entity_attachment_event_ids(
     user_id: UUID, *, only: tuple[str, str] | None = None
-) -> Select[tuple[UUID]]:
+) -> Select[UUID]:
     """`SELECT event.id` for every published card this user's **person, studio and franchise**
     follows deliver (EF-3, EF-13).
 
@@ -548,7 +548,7 @@ def entity_attachment_event_ids(
     return select(Event.id).where(Event.id.in_(select(reached.c.event_id))).correlate(None)
 
 
-def entity_event_ids(entity_type: str, entity_id: int) -> Select[tuple[UUID]]:
+def entity_event_ids(entity_type: str, entity_id: int) -> Select[UUID]:
     """`SELECT event.id` for one entity's own attach, detach and `canceled` cards, with nobody
     following anything (EF-18).
 
@@ -572,7 +572,7 @@ def entity_event_ids(entity_type: str, entity_id: int) -> Select[tuple[UUID]]:
 
 
 @cache
-def entity_event_statement(entity_type: str) -> Select[tuple[UUID]]:
+def entity_event_statement(entity_type: str) -> Select[UUID]:
     """`entity_event_ids` for any entity of `entity_type`, built once per process: execute it,
     or a statement composing it, with `entity_event_params(entity_id)` (NEU-2288).
 
@@ -599,7 +599,7 @@ def entity_event_params(entity_id: int) -> dict[str, Any]:
     return {ENTITY_ID_PARAM: entity_id, ENTITY_ID_TEXT_PARAM: str(entity_id)}
 
 
-def _entity_event_ids(entity_type: str, entity_id: str) -> Select[tuple[UUID]]:
+def _entity_event_ids(entity_type: str, entity_id: str) -> Select[UUID]:
     pairs = _entity_event_pairs(user_id=None, only=(entity_type, entity_id))
     if pairs is None:
         return _no_events()
@@ -609,7 +609,7 @@ def _entity_event_ids(entity_type: str, entity_id: str) -> Select[tuple[UUID]]:
 
 def _entity_event_pairs(
     *, user_id: UUID | None, only: tuple[str, str] | None
-) -> CompoundSelect[tuple[str, str, UUID, datetime]] | None:
+) -> CompoundSelect[str, str, UUID, datetime] | None:
     """`(entity_type, entity_id, event_id, created_at)` for every card an entity follow
     delivers — the shape every consumer in this module reduces.
 
@@ -626,9 +626,7 @@ def _entity_event_pairs(
         return only is None or only[0] == entity_type
 
     scoped_id = None if only is None else only[1]
-    branches: list[
-        Select[tuple[str, str, UUID, datetime]] | CompoundSelect[tuple[str, str, UUID, datetime]]
-    ] = []
+    branches: list[Select[str, str, UUID, datetime] | CompoundSelect[str, str, UUID, datetime]] = []
     if wants("person"):
         branches.append(_person_attachment_pairs(user_id=user_id, entity_id=scoped_id))
     # Outside the per-type blocks, because the clause owns all three kinds now (EF-13,
@@ -650,7 +648,7 @@ def _entity_event_pairs(
     return union_all(*branches)
 
 
-def entity_attribution_pairs(user_id: UUID) -> Select[tuple[str, str, UUID]]:
+def entity_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
     """`(entity_type, entity_id, event_id)` — which of this user's person, studio and franchise
     follows reached which published card: `follow_attribution_pairs`' entity arms on their own.
 
@@ -676,7 +674,7 @@ def entity_attribution_pairs(user_id: UUID) -> Select[tuple[str, str, UUID]]:
     )
 
 
-def follow_attribution_pairs(user_id: UUID) -> Select[tuple[str, str, UUID]]:
+def follow_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
     """`(entity_type, entity_id, event_id)` — which of this user's follows reached which
     published card (DC-6), across both grains.
 
@@ -722,7 +720,7 @@ def follow_attribution_pairs(user_id: UUID) -> Select[tuple[str, str, UUID]]:
 
 def _person_attachment_pairs(
     *, user_id: UUID | None, entity_id: str | None
-) -> Select[tuple[str, str, UUID, datetime]]:
+) -> Select[str, str, UUID, datetime]:
     """The person branch: every published credit attach or detach card naming one of the people
     in scope, keyed to the person it names.
 
@@ -882,7 +880,7 @@ _ORGANISATION_BRANCHES: dict[str, _Organisation] = {
 
 def _organisation_attachment_pairs(
     entity_type: str, *, user_id: UUID | None, entity_id: str | None
-) -> Select[tuple[str, str, UUID, datetime]]:
+) -> Select[str, str, UUID, datetime]:
     """The studio and franchise branches (D-1437.4): an exact match on the id token a card
     carries, which is what makes these two branches lossless where the person branch is not.
 
@@ -907,7 +905,7 @@ def _organisation_attachment_pairs(
 
 def _canceled_pairs(
     *, user_id: UUID | None, only: tuple[str, str] | None
-) -> list[Select[tuple[str, str, UUID, datetime]]]:
+) -> list[Select[str, str, UUID, datetime]]:
     """The `canceled` branches (D-1437.6): a film being called off reaches every follower of an
     entity **currently attached** to it — a credit of any kind, a production-company row, the
     film's collection.
@@ -942,7 +940,7 @@ def _canceled_pairs(
             .correlate(None)
         )
 
-    branches: list[Select[tuple[str, str, UUID, datetime]]] = []
+    branches: list[Select[str, str, UUID, datetime]] = []
     if wants("person"):
         branches.append(
             canceled(
@@ -984,7 +982,7 @@ def _canceled_pairs(
 
 def first_association_clause(
     *, user_id: UUID | None, only: tuple[str, str] | None = None
-) -> CompoundSelect[tuple[str, str, UUID, datetime]] | None:
+) -> CompoundSelect[str, str, UUID, datetime] | None:
     """The story-backed attach and detach cards whose resolved mentions make an entity's
     **first association** with, or first detachment from, the film (EF-13), as
     `_entity_event_pairs` rows — or `None` when `only` names a type this clause does not own.
@@ -1063,7 +1061,7 @@ def first_association_clause(
     def wants(entity_type: str) -> bool:
         return only is None or only[0] == entity_type
 
-    arms: list[Select[tuple[str, str, UUID, datetime]]] = []
+    arms: list[Select[str, str, UUID, datetime]] = []
     if wants("person"):
         arms.append(_first_association_arm(user_id=user_id, entity_id=entity_id))
         arms.append(_first_detachment_arm(user_id=user_id, entity_id=entity_id))
@@ -1086,7 +1084,7 @@ def first_association_clause(
 
 def first_association_event_ids(
     *, user_id: UUID, only: tuple[str, str] | None = None
-) -> Select[tuple[UUID]]:
+) -> Select[UUID]:
     """`SELECT DISTINCT event.id` over `first_association_clause` — the clause as the readers
     that only ask *whether* a card qualifies want it.
 
@@ -1114,7 +1112,7 @@ def _mentioning_pairs(
     mention: type[StoryPerson],
     person: type[Person],
     extra: list[ColumnElement[bool]],
-) -> Select[tuple[str, str, UUID, datetime]]:
+) -> Select[str, str, UUID, datetime]:
     """Published cards of `card_types` carrying a resolved mention, typed as one of
     `mention_types`, of a person in scope — keyed to that person, with `extra` narrowing.
 
@@ -1181,7 +1179,7 @@ def _card_names_person(
 
 def _first_association_arm(
     *, user_id: UUID | None, entity_id: str | None
-) -> Select[tuple[str, str, UUID, datetime]]:
+) -> Select[str, str, UUID, datetime]:
     """The attach arm of `first_association_clause` — see its docstring for the three terms."""
     mention = aliased(StoryPerson)
     person = aliased(Person)
@@ -1220,7 +1218,7 @@ def _first_association_arm(
 
 def _first_detachment_arm(
     *, user_id: UUID | None, entity_id: str | None
-) -> Select[tuple[str, str, UUID, datetime]]:
+) -> Select[str, str, UUID, datetime]:
     """The **person** detach arm of `first_association_clause`, which selects nothing while
     `STORY_PERSON_DETACH_MENTION_TYPES` is empty — spelled in full because the day a prompt
     fills that constant, an arm written then is an arm written against a rule nobody is holding
@@ -1296,7 +1294,7 @@ def _organisation_mentioning_pairs(
     card_type: str,
     mention: type[StoryEntity],
     extra: list[ColumnElement[bool]],
-) -> Select[tuple[str, str, UUID, datetime]]:
+) -> Select[str, str, UUID, datetime]:
     """`_mentioning_pairs` for `news.story_entity`: published cards of `card_type` carrying a
     resolved mention of that same type, of an organisation in scope, keyed to it.
 
@@ -1365,7 +1363,7 @@ def _card_names_organisation(
 
 def _organisation_association_arm(
     entity_type: str, *, user_id: UUID | None, entity_id: str | None, attaching: bool
-) -> Select[tuple[str, str, UUID, datetime]]:
+) -> Select[str, str, UUID, datetime]:
     """One organisation arm of `first_association_clause` — attach when `attaching`, detach
     otherwise. See that docstring for the terms; this is the person arms' rule over
     `news.story_entity` and the kind's own tables.
@@ -1485,7 +1483,7 @@ def _credit_carded_by_this_event(mention: type[StoryPerson]) -> ColumnElement[bo
 
 def follow_last_activity(
     user_id: UUID, *, only: tuple[str, str] | None = None
-) -> Select[tuple[str, str, datetime]]:
+) -> Select[str, str, datetime]:
     """`(entity_type, entity_id, last_activity_at)` — the `created_at` of the newest visible
     card each of this user's follows delivers (EF-15), for every follow that has delivered one.
 
@@ -1519,7 +1517,7 @@ def follow_last_activity(
     `only` narrows to one `(entity_type, entity_id)`, for the follow routes that answer with a
     single row — the same seam, and the same reason, as on the builders above.
     """
-    arms: list[Select[tuple[str, str, datetime]]] = []
+    arms: list[Select[str, str, datetime]] = []
 
     if only is None or only[0] == "title":
         title_follows = _title_follows(user_id=user_id)

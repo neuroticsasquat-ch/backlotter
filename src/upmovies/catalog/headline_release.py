@@ -178,6 +178,7 @@ async def headline_releases(
         )
     )
     for film_id, primary_date in primaries:
+        assert primary_date is not None  # the query's is_not(None)
         resolved[film_id] = HeadlineRelease(
             date=primary_date, kind="primary", country=None, bucket=None
         )

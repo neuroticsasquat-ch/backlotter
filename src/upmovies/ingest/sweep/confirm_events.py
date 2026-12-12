@@ -40,7 +40,6 @@ consecutive failures, and **no `finalize_run`** — all phases share one `ingest
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Select, select
@@ -181,7 +180,7 @@ async def _aged_candidates(
     floor = now - quarantine
     candidates: list[_Candidate] = []
 
-    def rumored[T: tuple[Any, ...]](stmt: Select[T]) -> Select[T]:
+    def rumored[*Ts](stmt: Select[*Ts]) -> Select[*Ts]:
         """The three terms that make a stamped row's card a candidate, spelled once. Story
         provenance and `rumored` are what "still a rumor" means; `published` keeps a card a
         detachment already superseded out of it."""

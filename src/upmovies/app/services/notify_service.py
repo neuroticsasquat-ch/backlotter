@@ -105,7 +105,7 @@ class Recipient:
         return "queued" if self.deliverable else "suppressed"
 
 
-def deliverable_events(since: datetime) -> Select[tuple[UUID]]:
+def deliverable_events(since: datetime) -> Select[UUID]:
     """`SELECT event.id` for every event this pass may tell *anyone* about.
 
     Written to be used as `Event.id.in_(deliverable_events(since))`, so the digest branch and

@@ -377,6 +377,7 @@ async def _resolved_organisation_cards(
     for card_id, film_id, event_type, occurred_at, kind, entity_id in await session.execute(stmt):
         if _ORGANISATION_CARD_KINDS[event_type] != kind:
             continue
+        assert entity_id is not None  # the query's isnot(None)
         cards.setdefault((film_id, kind, entity_id, event_type), []).append((card_id, occurred_at))
     # Oldest first, so the match below takes the *earliest* qualifying card — the scoop rather
     # than the corroboration, for the reason the person half spells out above.

@@ -83,7 +83,7 @@ async def delete_held(db: AsyncSession, *, user_id: UUID) -> None:
     await db.execute(delete(WaitlistEntry).where(WaitlistEntry.user_id == user_id))
 
 
-async def take_bare(db: AsyncSession, *, email: str) -> Row[tuple[UUID, str, datetime]] | None:
+async def take_bare(db: AsyncSession, *, email: str) -> Row[UUID, str, datetime] | None:
     """Delete the bare entry for `email`, if there is one, and answer its `id`, `remove_token`
     and `created_at`. A held entry is never matched: its `email` is NULL."""
     result = await db.execute(

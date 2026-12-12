@@ -26,7 +26,7 @@ class _RecordingSession:
     def __init__(self) -> None:
         self.tables: list[str] = []
 
-    async def execute(self, stmt: Select[Any]) -> list[tuple[int, str]]:
+    async def execute(self, stmt: Select[*tuple[Any, ...]]) -> list[tuple[int, str]]:
         (table,) = stmt.get_final_froms()
         name = cast(Any, table).name
         self.tables.append(name)

@@ -1209,7 +1209,7 @@ async def load_lines(
         )
     )
     unsendable: list[tuple[UUID, str]] = []
-    sendable: list[Row[Any]] = []
+    sendable: list[Row[*tuple[Any, ...]]] = []
     for row in rows:
         if row.event_status != "published":
             unsendable.append((row.id, "the event is no longer published"))
