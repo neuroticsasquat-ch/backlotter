@@ -14,3 +14,8 @@ orchestration/tests/
 
 # The frontend has its own image (frontend/Dockerfile); keep it out of the backend's.
 frontend
+
+# The NEU-3031 spike's local data (Hugging Face weights among it) and replay outputs: never in
+# an image, and large enough to slow every build that sends them as context.
+spike-data
+replays

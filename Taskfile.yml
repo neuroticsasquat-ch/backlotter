@@ -75,6 +75,24 @@ tasks:
     desc: Re-resolve orchestration/uv.lock, Prefect's environment (then `task build`)
     cmds:
       - docker run --rm --pull always -v "$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.13-trixie-slim uv lock --project orchestration {{.CLI_ARGS}}
+  # ml/ is a third uv project, the NEU-3031 spike's (NEU-3037, spec D-3031.15): its own
+  # lockfile, its own image behind the `ml` compose profile, never imported by the app.
+  ml:lock:
+    desc: Re-resolve ml/uv.lock, the spike ML environment (then `task ml:build`)
+    cmds:
+      - docker run --rm --pull always -v "$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.12-trixie-slim uv lock --project ml {{.CLI_ARGS}}
+  ml:build:
+    desc: Build the spike ML image (upmovies-ml, profile ml)
+    cmds:
+      - "{{.COMPOSE}} --profile ml build upmovies-ml"
+  ml:run:
+    desc: "Run a spike ML command: task ml:run -- tag --tagger gliner …"
+    cmds:
+      - "{{.COMPOSE}} --profile ml run --rm upmovies-ml python -m spike_ml {{.CLI_ARGS}}"
+  ml:test:
+    desc: Run the spike ML project's own tests, in its container
+    cmds:
+      - "{{.COMPOSE}} --profile ml run --rm -w /ml upmovies-ml pytest {{.CLI_ARGS}}"
   logs:
     desc: Follow backend logs
     cmds:

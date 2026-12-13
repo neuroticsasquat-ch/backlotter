@@ -7,6 +7,8 @@ sanity check against production's stored verdicts. The replay itself calls model
 hand.
 """
 
+import dataclasses
+import json
 import re
 from datetime import UTC, date, datetime
 from functools import cache
@@ -14,21 +16,44 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import make_url
 
 from scripts.replay_arrangement import (
+    _CLUSTER_INSTRUCTIONS,
+    CLUSTER_NEWS_INSTRUCTIONS,
+    IDENTITY_LINK_INSTRUCTIONS,
     TODAY,
+    Arrangement,
+    CallCache,
     HoldOutRefused,
+    StepInputs,
     StoredVerdict,
+    Tally,
     check_window,
     compare_verdicts,
+    decisions_by_story,
+    gate_verdict_key,
+    load_step_inputs,
+    offered_set,
     parse_args,
+    parse_gate,
+    pre_model_rejection,
+    replay_cache,
     replay_days,
+    replayed_reply,
     rule_reject_days,
     run_starts,
+    scratch_url,
     window_days,
 )
 from upmovies.config import Settings
+from upmovies.link.linker import StoryCandidates
+from upmovies.link.retrieval.index import IndexedFilm
+from upmovies.link.retrieval.select import CandidateSet, ScoredCandidate
 from upmovies.link.rule_scoring import ADMIN_UNLINK_NOTE
+from upmovies.llm import Prompt
+from upmovies.llm.types import CallResult, Usage
+from upmovies.news.models import Story
 
 _PROD_COMPOSE = Path(__file__).parents[3] / "docker-compose.prod.yml"
 
@@ -242,3 +267,135 @@ def test_a_story_replays_on_the_day_production_linked_it_clamped_into_the_window
         unlinked.story_id: date(2026, 12, 3),
         after_window.story_id: last,
     }
+
+
+# --- Pre-model steps, prompts and caches (NEU-3037) -------------------------------------
+
+
+def _set(*titles: str) -> CandidateSet:
+    films = [IndexedFilm(film_id=uuid4(), title=t, original_title=None, titles=()) for t in titles]
+    return CandidateSet(
+        scored=tuple(ScoredCandidate(film=f, score=1.0 - i / 10) for i, f in enumerate(films)),
+        limit=len(films),
+    )
+
+
+def _arrangement(**changes) -> Arrangement:
+    return dataclasses.replace(TODAY, name="test", **changes)
+
+
+def test_today_runs_no_pre_model_step_beyond_the_rule():
+    assert TODAY.split == "today"
+    assert TODAY.candidate_set == "retrieved"
+    assert not TODAY.reject_no_span and TODAY.news_cutoff is None
+    assert not TODAY.untracked_hint and TODAY.gate_model is None
+    assert not TODAY.needs_spans
+
+
+def test_a_span_pruned_set_keeps_the_named_films_in_retrieval_order():
+    cands = _set("A", "B", "C")
+    a, _, c = cands.film_ids
+    inputs = StepInputs(spans={"u": {"matched_film_ids": [str(c), str(a)]}})
+    pruned = offered_set(_arrangement(candidate_set="span"), "u", cands, inputs)
+    assert pruned.film_ids == (a, c)
+
+
+def test_a_ranked_set_keeps_the_top_k_in_ranker_order():
+    cands = _set("A", "B", "C")
+    a, b, c = cands.film_ids
+    inputs = StepInputs(ranks={"u": [str(c), str(a), str(b)]})
+    ranked = offered_set(_arrangement(candidate_set="ranker", ranker_k=2), "u", cands, inputs)
+    assert ranked.film_ids == (c, a)
+
+
+def test_rejecters_fire_in_order_and_a_kept_story_goes_to_the_model():
+    arrangement = _arrangement(candidate_set="span", reject_no_span=True, news_cutoff=0.5)
+    empty = CandidateSet(scored=(), limit=0)
+    inputs = StepInputs(
+        spans={"u": {"spans": [], "matched_film_ids": []}, "v": {"spans": ["X"]}},
+        news={"u": 0.9, "v": 0.1, "w": 0.9},
+    )
+    assert pre_model_rejection(arrangement, "u", empty, inputs) == "prune-empty"
+    kept = _set("A")
+    assert pre_model_rejection(arrangement, "u", kept, inputs) == "no-span"
+    assert pre_model_rejection(arrangement, "v", kept, inputs) == "news-classifier"
+    inputs_w = StepInputs(spans={"w": {"spans": ["A"]}}, news={"w": 0.9})
+    assert pre_model_rejection(arrangement, "w", kept, inputs_w) is None
+
+
+def test_an_arrangement_needing_a_file_it_was_not_given_is_refused():
+    with pytest.raises(SystemExit, match="--spans"):
+        load_step_inputs(_arrangement(reject_no_span=True), spans=None, news=None, ranks=None)
+
+
+def test_the_identity_prompt_drops_news_value_and_keeps_the_traps():
+    assert "announces or confirms something NEW" not in IDENTITY_LINK_INSTRUCTIONS
+    assert "WHATEVER its news value" in IDENTITY_LINK_INSTRUCTIONS
+    assert "franchise-generic casting/announcement traps" in IDENTITY_LINK_INSTRUCTIONS
+    assert IDENTITY_LINK_INSTRUCTIONS.count('- "not-news":') == 0
+
+
+def test_the_cluster_news_prompt_is_production_s_plus_the_news_paragraph():
+    assert CLUSTER_NEWS_INSTRUCTIONS.startswith(_CLUSTER_INSTRUCTIONS)
+    assert "NEWS VALUE." in CLUSTER_NEWS_INSTRUCTIONS[len(_CLUSTER_INSTRUCTIONS) :]
+
+
+def test_the_gate_reads_each_listed_story_and_only_an_explicit_false_rejects():
+    raw = (
+        '[{"id": "a", "production_news": false}, {"id": "b", "production_news": true}, {"id": "c"}]'
+    )
+    assert parse_gate(raw) == {"a": False, "b": True, "c": True}
+
+
+def test_the_gate_cache_key_covers_the_provider_and_what_the_story_shows():
+    story = Story(id=uuid4(), url="u", title="t")
+    haiku = _arrangement(gate_provider="anthropic", gate_model="m")
+    key = gate_verdict_key(haiku, date(2026, 12, 1), story)
+    assert key != gate_verdict_key(
+        dataclasses.replace(haiku, gate_provider="deepinfra"), date(2026, 12, 1), story
+    )
+    assert key != gate_verdict_key(
+        haiku, date(2026, 12, 1), Story(id=story.id, url="u", title="t2")
+    )
+
+
+def test_a_hold_out_run_never_reuses_a_cached_reply():
+    on = parse_args(["--arrangement", "today", "--from", "2026-12-07", "--hold-out"])
+    assert replay_cache(on) is None
+    off = parse_args(["--arrangement", "today", "--from", "2026-11-30"])
+    assert replay_cache(off) == Path("replays/cache")
+
+
+def test_a_cached_link_decision_replays_against_its_candidate_set():
+    cands = _set("A", "B")
+    entry = StoryCandidates(story=Story(id=uuid4(), url="u", title="t"), candidates=cands)
+    raw = json.dumps([{"id": str(entry.story.id), "film": 2, "confidence": 0.9, "reason": "about"}])
+    decisions = decisions_by_story(raw, [entry])
+    assert decisions[entry.story.id]["film"] == str(cands.film_ids[1])
+    replayed = json.loads(replayed_reply(decisions, [entry]))
+    assert replayed == [
+        {"id": str(entry.story.id), "film": 2, "confidence": 0.9, "reason": "about"}
+    ]
+
+
+def test_the_call_cache_returns_a_stored_reply_and_skips_a_failed_one(tmp_path):
+    cache = CallCache(tmp_path / "c.jsonl")
+    prompt = Prompt(stable_prefix="p", user="u", max_tokens=10)
+    key = cache.key("anthropic", "m", prompt)
+    cache.put(key, CallResult(text="x", ok=False))
+    assert cache.get(key) is None
+    cache.put(key, CallResult(text="reply", usage=Usage(input_tokens=3, output_tokens=1)))
+    again = CallCache(tmp_path / "c.jsonl").get(key)
+    assert again is not None and again.text == "reply" and again.usage.input_tokens == 3
+
+
+def test_each_arrangement_replays_on_its_own_scratch_database():
+    source = make_url("postgresql+asyncpg://u@h/upmovies")
+    assert scratch_url(source, "gate>link-haiku").database == "upmovies_replay_gate_link_haiku"
+    assert scratch_url(source, "today").database != scratch_url(source, "span").database
+
+
+def test_a_tally_with_pre_model_rejections_writes_as_json():
+    tally = Tally()
+    tally.pre_model_rejected["news-classifier"] += 2
+    assert json.loads(json.dumps(tally.as_json()))["pre_model_rejected"] == {"news-classifier": 2}
