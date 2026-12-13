@@ -261,6 +261,27 @@ only runs Prefect started):
 - **A worker left on a compose seed runs a sweep that admits nothing and reports green**:
   `SWEEP_ENABLED` and the `SWEEP_ADMIT_*` tranches exist only in the Coolify UI.
 
+**Stage routing** (ADR-0034, NEU-3013; ADR-0012 for the stages that stayed). Which provider and
+model answer each model stage:
+
+| Stage | Provider | Model | Effort |
+|---|---|---|---|
+| link | `deepinfra` | `deepseek-ai/DeepSeek-V4-Flash` | unset |
+| cluster | `anthropic` | `claude-opus-5-5` | unset |
+| summarize | `anthropic` | `claude-haiku-5-5` | unset |
+| resolve | `deepinfra` | `deepseek-ai/DeepSeek-V4-Pro` | unset |
+
+The values (`<STAGE>_PROVIDER`, `<STAGE>_MODEL`, `<STAGE>_EFFORT`, with `SUMMARY_*` for
+summarize) and both keys live in **both resources' Coolify UIs**; the compose fallbacks are
+seeds. Production's `ANTHROPIC_API_KEY` is from a workspace only backlotter uses, with a $40
+monthly spend limit. After any change, `docker exec <container> python
+scripts/check_stage_routing.py` in the API container and then the worker's: it prints each
+stage's pair and makes one real call per stage, and exits 0 only when all four are ok. Change the
+API first, prove it, then the worker. **To roll back**, set `CLUSTER_PROVIDER`, `CLUSTER_MODEL`,
+`SUMMARY_PROVIDER` and `SUMMARY_MODEL` back to the DeepInfra pairs (`deepseek-ai/DeepSeek-V4-Pro`
+and `deepseek-ai/DeepSeek-V4-Flash`) in both UIs, redeploy both, and run the script again;
+`DEEPINFRA_API_KEY` stays set.
+
 **The link stage's rule verdicts** (bl: Rule Verdicts, ADR-0033,
 `docs/specs/bl-rule-verdicts-project-spec.md` §4.8–§4.9). `link/rule.py` decides a story
 without a model call where it can: a **rule rejection**, a **rule link**, or **undecided**

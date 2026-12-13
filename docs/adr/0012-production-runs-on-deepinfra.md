@@ -1,7 +1,9 @@
 # Production runs on DeepInfra, not Anthropic
 
 **Status:** accepted — *backlotter: LLM Provider Gateway*, NEU-1015. Reverses the
-capability-only exit criterion this project was scoped under.
+capability-only exit criterion this project was scoped under. Superseded in part by
+[ADR-0034](0034-cluster-and-summarize-run-on-claude.md) (2026-12-13): cluster and summarize
+run on Anthropic.
 
 ## Context
 

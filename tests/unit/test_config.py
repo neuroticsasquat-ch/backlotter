@@ -1,3 +1,4 @@
+import functools
 import re
 from pathlib import Path
 from typing import get_args
@@ -16,6 +17,7 @@ from upmovies.link.retrieval import (
     SATURATION_WARN_RATE,
 )
 from upmovies.link.rule_health import AUDIT_HARD, AUDIT_MIN_AUDITED, AUDIT_RATE, AUDIT_SOFT
+from upmovies.llm.gateway import validate_stage_configuration
 from upmovies.llm.registry import PROVIDERS
 from upmovies.llm.types import Effort as LLMEffort
 from upmovies.mail.registry import MAIL_PROVIDERS
@@ -707,6 +709,12 @@ _PINNED_PROD_FALLBACKS = (
 )
 
 
+@functools.cache
+def _prod_compose_text() -> str:
+    """Read once per session: every pinned fallback and the stage-routing seeds come from it."""
+    return _PROD_COMPOSE.read_text()
+
+
 def _compose_fallback(env_name: str) -> str:
     """The `VALUE` out of a `NAME: "${NAME:-VALUE}"` line in the prod compose file.
 
@@ -715,7 +723,7 @@ def _compose_fallback(env_name: str) -> str:
     opaquely `${NAME:-VALUE}`, so parsing would buy nothing and cost a dependency."""
     match = re.search(
         rf'^\s*{env_name}:\s*"\$\{{{env_name}:-(?P<value>[^}}]*)\}}"\s*$',
-        _PROD_COMPOSE.read_text(),
+        _prod_compose_text(),
         re.MULTILINE,
     )
     assert match is not None, f"{env_name} is not passed through docker-compose.prod.yml"
@@ -765,6 +773,44 @@ def test_prod_compose_fallbacks_match_the_code_defaults(monkeypatch, env_name, f
     # Compared as the *field's* type, not as text: "0.10" and "0.1" are the same threshold,
     # and a test that insisted on the spelling would fail on a harmless reformat.
     assert type(expected)(_compose_fallback(env_name)) == expected
+
+
+# The stage routing `docker-compose.prod.yml` seeds. `docker-compose.worker.yml` is held equal
+# to it by `tests/unit/test_worker_compose.py`, so checking the API's file checks both.
+_STAGE_ROUTING_ENV = (
+    "LINK_PROVIDER",
+    "LINK_MODEL",
+    "CLUSTER_PROVIDER",
+    "CLUSTER_MODEL",
+    "SUMMARY_PROVIDER",
+    "SUMMARY_MODEL",
+    "RESOLVE_PROVIDER",
+    "RESOLVE_MODEL",
+    "LINK_EFFORT",
+    "CLUSTER_EFFORT",
+    "SUMMARY_EFFORT",
+    "RESOLVE_EFFORT",
+)
+
+
+@pytest.mark.skipif(
+    not _PROD_COMPOSE.exists(),
+    reason=(
+        "docker-compose.prod.yml is not visible from inside the dev container — CI runs "
+        "pytest against the checkout, where it is, and is the enforcement point"
+    ),
+)
+def test_prod_compose_stage_routing_seeds_pass_boot_validation(monkeypatch):
+    """The stage pairs a fresh environment is seeded with would boot (NEU-3013, D-3013.5).
+
+    A mistyped model id, a pair with no pricing entry, or an effort the Anthropic model
+    refuses would otherwise pass CI and fail the container on its first deploy from a fresh
+    environment. Pins no particular pair, so a later routing change needs no edit here."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("DEEPINFRA_API_KEY", "deepinfra-xxx")
+    for env_name in _STAGE_ROUTING_ENV:
+        monkeypatch.setenv(env_name, _compose_fallback(env_name))
+    validate_stage_configuration(Settings())  # type: ignore[call-arg]
 
 
 def test_settings_has_sanity_hold_defaults(monkeypatch):
