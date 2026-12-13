@@ -244,7 +244,13 @@ data](#training-data)), so an event score there ranks arrangements and proves no
   retrieval's T and K are not varied), and the rule audit sample.
 - **Known approximations,** the same for every arrangement and listed in each doc: catalog
   state read by `apply_cluster_decisions` is today's, not the day's; an existing event's
-  `occurred_at` is today's value; one replayed day stands for that day's several runs.
+  `occurred_at` is today's value; one replayed day stands for that day's several runs; catalog
+  events carded during the window are deleted by the rewind and not recreated; an event
+  created before the window keeps what the window did to it since (a `subject_key` extended,
+  a confidence raised, a `superseded` status). Added by NEU-3036's review.
+- **A story replays on the day production's link run judged it** (`linked_at`), clamped into
+  the window, with that day's catalog and date, and only if published within
+  `LINK_RECENCY_DAYS` of that run, as production selects it. Added by NEU-3036's review.
 - **Sanity check, reported and not gated:** for one training week, how many of `today`'s
   replayed link verdicts match production's stored verdicts.
 

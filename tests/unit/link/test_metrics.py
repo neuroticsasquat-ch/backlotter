@@ -1,6 +1,14 @@
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
 from upmovies.link.metrics import (
+    PublishedEvent,
+    TrueEvent,
     cluster_purity,
     compute_cluster_metrics,
+    compute_event_metrics,
     compute_link_metrics,
     compute_news_value_metrics,
 )
@@ -98,3 +106,89 @@ def test_cluster_metrics_over_split_drops_recall():
     assert m.pairwise_precision == 1.0  # no predicted pair → none false
     assert m.purity == 1.0  # purity is blind to splitting
     assert m.n_predicted_pairs == 0 and m.n_gold_pairs == 1
+
+
+# --- The event score (NEU-3036) ------------------------------------------------------------
+
+FILM_A, FILM_B = uuid4(), uuid4()
+T0 = datetime(2026, 11, 30, tzinfo=UTC)
+
+
+def _pub(key: str, urls: str, *, film=FILM_A, minute: int = 0) -> PublishedEvent:
+    return PublishedEvent(key, film, T0 + timedelta(minutes=minute), frozenset(urls.split()))
+
+
+def _true(key: str, urls: str, *, film=FILM_A) -> TrueEvent:
+    return TrueEvent(key, film, frozenset(urls.split()))
+
+
+def test_event_score_right_event():
+    m = compute_event_metrics([_pub("p1", "a b c")], [_true("t1", "a b")])
+    assert m is not None
+    assert m.matches == {"p1": "t1"}  # two of three stories are t1's: a majority
+    assert (m.precision, m.recall, m.f1) == (1.0, 1.0, 1.0)
+
+
+def test_event_score_non_news_event_is_wrong():
+    # p2 holds stories that should not publish: in no true event at all.
+    m = compute_event_metrics([_pub("p1", "a"), _pub("p2", "x y")], [_true("t1", "a")])
+    assert m is not None
+    assert m.matches == {"p1": "t1"}
+    assert m.precision == 0.5 and m.recall == 1.0
+
+
+def test_event_score_wrong_film_event_is_wrong():
+    m = compute_event_metrics([_pub("p1", "a b", film=FILM_B)], [_true("t1", "a b")])
+    assert m is not None
+    assert m.matches == {}
+    assert (m.precision, m.recall, m.f1) == (0.0, 0.0, 0.0)
+
+
+def test_event_score_duplicate_of_a_true_event_is_wrong():
+    # Two published events for one true event: the one holding more of it is right.
+    m = compute_event_metrics(
+        [_pub("p1", "a", minute=0), _pub("p2", "b c", minute=1)], [_true("t1", "a b c")]
+    )
+    assert m is not None
+    assert m.matches == {"p2": "t1"}
+    assert m.precision == 0.5 and m.recall == 1.0
+
+
+def test_event_score_duplicate_tie_goes_to_the_earliest_created():
+    m = compute_event_metrics(
+        [_pub("late", "c d", minute=5), _pub("early", "a b", minute=1)], [_true("t1", "a b c d")]
+    )
+    assert m is not None
+    assert m.matches == {"early": "t1"}
+    assert m.n_right == 1 and m.n_published == 2
+
+
+def test_event_score_merge_without_a_majority_is_wrong():
+    # One published event merges two true events half and half: right for neither.
+    m = compute_event_metrics([_pub("p1", "a b c d")], [_true("t1", "a b"), _true("t2", "c d")])
+    assert m is not None
+    assert m.matches == {}
+    assert m.precision == 0.0 and m.recall == 0.0
+
+
+def test_event_score_true_event_nobody_published_is_missed():
+    m = compute_event_metrics([_pub("p1", "a")], [_true("t1", "a"), _true("t2", "z")])
+    assert m is not None
+    assert m.n_found == 1 and m.n_true == 2
+    assert m.precision == 1.0 and m.recall == 0.5
+    assert m.f1 == pytest.approx(2 / 3)
+
+
+def test_event_score_no_published_events_scores_zero():
+    m = compute_event_metrics([], [_true("t1", "a")])
+    assert m is not None
+    assert (m.precision, m.recall, m.f1) == (0.0, 0.0, 0.0)
+
+
+def test_event_score_no_true_events_is_not_judged():
+    assert compute_event_metrics([_pub("p1", "a")], []) is None
+
+
+def test_event_score_refuses_a_story_in_two_true_events():
+    with pytest.raises(ValueError, match="shares stories"):
+        compute_event_metrics([], [_true("t1", "a b"), _true("t2", "b")])

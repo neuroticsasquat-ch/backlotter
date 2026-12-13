@@ -4,7 +4,9 @@ runner feeds these (predicted, expected) pairs and predicted clusters."""
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from itertools import combinations
+from uuid import UUID
 
 
 @dataclass
@@ -137,3 +139,119 @@ def compute_news_value_metrics(
     precision = tp / (tp + fp) if (tp + fp) else 0.0
     recall = tp / (tp + fn) if (tp + fn) else 0.0
     return NewsValueMetrics(tp, fp, fn, tn, precision, recall, dict(leaks))
+
+
+# --- The event score (NEU-3031 spec § *The event score*) -----------------------------------
+
+
+@dataclass(frozen=True)
+class PublishedEvent:
+    """An event an arrangement published over a window: one its replay created, or attached
+    one of the window's stories to. `story_urls` holds the window's stories in it only."""
+
+    key: str
+    film_id: UUID
+    created_at: datetime
+    story_urls: frozenset[str]
+
+
+@dataclass(frozen=True)
+class TrueEvent:
+    """A set of should-publish stories the labels place in the same event of the same film."""
+
+    key: str
+    film_id: UUID
+    story_urls: frozenset[str]
+
+
+@dataclass(frozen=True)
+class EventMetrics:
+    n_published: int
+    n_right: int
+    n_true: int
+    n_found: int
+    precision: float
+    recall: float
+    f1: float
+    # Each right published event's key, mapped to the key of the true event it is right for.
+    matches: dict[str, str]
+
+
+def compute_event_metrics(
+    published: Iterable[PublishedEvent], true_events: Iterable[TrueEvent]
+) -> EventMetrics | None:
+    """Score an arrangement's published events against the window's true events, keyed on
+    story URL. Returns None when there are no true events: the score is undefined and the run
+    is not judged.
+
+    A published event is **right** for a true event when more than half of its stories belong
+    to that true event, it is on the same film, and no other published event holds more of
+    that true event's stories; on a tie the earliest-created one is right. Every other
+    published event is wrong: a non-news or wrong-film event, a duplicate of a true event
+    already matched, a merge of two true events without a majority. A true event is **found**
+    when some published event is right for it. With no published events precision is 0."""
+    published = list(published)
+    true_events = list(true_events)
+    _check_partition("published", ((p.key, p.story_urls) for p in published))
+    _check_partition("true", ((t.key, t.story_urls) for t in true_events))
+    if not true_events:
+        return None
+
+    true_by_url = {url: t for t in true_events for url in t.story_urls}
+    # How many of each true event's stories each published event holds.
+    held: dict[str, dict[str, int]] = {t.key: {} for t in true_events}
+    for p in published:
+        for true_key, n in Counter(
+            true_by_url[url].key for url in p.story_urls if url in true_by_url
+        ).items():
+            held[true_key][p.key] = n
+
+    by_key = {p.key: p for p in published}
+    matches: dict[str, str] = {}
+    for t in true_events:
+        holders = held[t.key]
+        if not holders:
+            continue
+        most = max(holders.values())
+        right = [
+            by_key[key]
+            for key, n in holders.items()
+            if n == most
+            and 2 * n > len(by_key[key].story_urls)
+            and by_key[key].film_id == t.film_id
+        ]
+        if right:
+            first = min(right, key=lambda p: (p.created_at, p.key))
+            matches[first.key] = t.key
+
+    n_right = len(matches)
+    precision = n_right / len(published) if published else 0.0
+    recall = n_right / len(true_events)
+    f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
+    return EventMetrics(
+        n_published=len(published),
+        n_right=n_right,
+        n_true=len(true_events),
+        n_found=n_right,
+        precision=precision,
+        recall=recall,
+        f1=f1,
+        matches=matches,
+    )
+
+
+def _check_partition(side: str, events: Iterable[tuple[str, frozenset[str]]]) -> None:
+    """Every event holds at least one story, no story is in two events, and keys are unique:
+    a story belongs to one event on either side, so an overlap is a broken input, not a case
+    the score has a rule for."""
+    keys: set[str] = set()
+    seen: set[str] = set()
+    for key, urls in events:
+        if key in keys:
+            raise ValueError(f"two {side} events share the key {key!r}")
+        if not urls:
+            raise ValueError(f"{side} event {key!r} holds no stories")
+        if overlap := seen & urls:
+            raise ValueError(f"{side} event {key!r} shares stories with another: {sorted(overlap)}")
+        keys.add(key)
+        seen |= urls
