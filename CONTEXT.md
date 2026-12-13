@@ -17,6 +17,12 @@ is configured independently. The set is closed, and enforced as such in the sche
 allows the retired `source_judge` so its past cost rows stand.
 _Avoid_: step, phase, pass.
 
+**Arrangement**:
+One way of dividing the pipeline's jobs (name the film, judge **news value**, group stories
+into events, summarize) among pre-model steps and model calls, with the model for each call.
+Today's four **stages** are one arrangement, not the only possible one.
+_Avoid_: pipeline (that's the code that runs one), configuration, variant, architecture.
+
 **Logical call**:
 One request a stage makes of a model, counted **once** however many HTTP attempts it took.
 Its latency is the total wall-clock the pipeline experienced, retries included — that is the
@@ -233,6 +239,12 @@ _Avoid_: match, entity (an entity is a followed person, studio or franchise).
 Whether a story reports something new about a film's production. A story can be unmistakably
 about a film and still carry none: an interview quote, a roundup, a re-report of a known beat.
 _Avoid_: newsworthiness, relevance, significance (that is an event's type and confidence).
+
+**Should publish** (of a story):
+A story whose correct **link verdict** is a link: it is about one tracked film and it carries
+**news value**. It is a property of the story, whatever any decider answered.
+_Avoid_: positive, relevant, linkable (a story about a film with no news value is linkable
+on identity alone), publishable.
 
 **Rule verdict**:
 A **link verdict** reached by a deterministic rule, with no model call: a **rule link** or a
