@@ -197,3 +197,6 @@ tests/fixtures/link/eventgroup_review.html
 
 # NEU-2286 throughput bench: results, profiles, flame graphs
 bench-out/
+
+# Replay output (scripts/replay_arrangement.py, NEU-3036): raw model replies, regenerable.
+/replays/
