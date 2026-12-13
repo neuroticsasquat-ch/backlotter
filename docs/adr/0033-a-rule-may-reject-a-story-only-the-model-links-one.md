@@ -7,6 +7,12 @@
 shadowed and cut over (M2, M3). Until then every link verdict past the zero-candidate
 rejection is still the model's.
 
+**Note, 2026-12-13 (NEU-3031):** a spike re-tests both closed sides, a non-model decider
+linking a story and NER, on an end-to-end event score instead of the per-side bars below. It
+does so by Tom's decision, setting aside the conditions under *Re-opening a closed side*. This
+ADR stays the decision in force until that result is read (NEU-3038), which will add its
+outcome here. Spec: `../specs/NEU-3031-end-to-end-split-spike.md`.
+
 ## Context
 
 The link stage sends every story with a candidate set to the model. The project asked how
