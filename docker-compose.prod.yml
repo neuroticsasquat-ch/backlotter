@@ -11,31 +11,36 @@ services:
       # fallback: the proxy holds the one TMDB credential and this app sends none, so TMDB itself
       # is no longer a route (NEU-2701, ops ADR-0012). Unset, the container fails at boot.
       TMDB_BASE_URL: "${TMDB_BASE_URL}"
-      # Kept populated even though no stage routes here today: rollback off DeepInfra is then
-      # eight Coolify env vars and a restart, with no redeploy and no key to go and find.
+      # Both keys are required: production routes stages to both providers (ADR-0034). The
+      # Anthropic key is from a workspace only backlotter uses, with a monthly spend limit,
+      # so a cost overrun fails the cluster call rather than the bill.
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
       DEEPINFRA_API_KEY: "${DEEPINFRA_API_KEY}"
-      # All four stages run on DeepInfra (ADR-0012). The fallbacks below are the production
-      # values, not the code defaults — the code still defaults to Anthropic, because that is
-      # what a test or a script with no environment should get. Overriding any of these in
-      # Coolify is the rollback path, and boot-time validation (NEU-981) refuses an unknown
+      # `link` and `resolve` run on DeepInfra (ADR-0012); `cluster` and `summarize` run on
+      # Anthropic, the stages that passed NEU-3012's benchmark (ADR-0034). The fallbacks below
+      # are seeds for a fresh environment, not the code defaults — the code still defaults to
+      # Anthropic's older models, because that is what a test or a script with no environment
+      # should get. On Coolify each resource's UI holds the live values. Rollback is an env
+      # change in both UIs, and boot-time validation (NEU-981) refuses an unknown
       # `(provider, model)` pair or a missing credential rather than failing mid-publish.
+      # `python scripts/check_stage_routing.py` in a container proves where it routes.
       #
-      # `cluster` is the one stage on the Pro tier. It carries the highest quality bar —
-      # ADR-0004, seven jobs in one call — and its failure mode is asymmetric: an over-merge
-      # swallows a beat out of the timeline entirely rather than showing something wrong.
+      # `cluster` is on Opus, the strongest model, because it carries the highest quality
+      # bar — ADR-0004, seven jobs in one call — and its failure mode is asymmetric: an
+      # over-merge swallows a beat out of the timeline entirely rather than showing something
+      # wrong.
       LINK_PROVIDER: "${LINK_PROVIDER:-deepinfra}"
       LINK_MODEL: "${LINK_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
-      CLUSTER_PROVIDER: "${CLUSTER_PROVIDER:-deepinfra}"
-      CLUSTER_MODEL: "${CLUSTER_MODEL:-deepseek-ai/DeepSeek-V4-Pro}"
-      SUMMARY_PROVIDER: "${SUMMARY_PROVIDER:-deepinfra}"
-      SUMMARY_MODEL: "${SUMMARY_MODEL:-deepseek-ai/DeepSeek-V4-Flash}"
-      # `resolve` is the second stage on the Pro tier, for the same asymmetry as `cluster`:
+      CLUSTER_PROVIDER: "${CLUSTER_PROVIDER:-anthropic}"
+      CLUSTER_MODEL: "${CLUSTER_MODEL:-claude-opus-5-5}"
+      SUMMARY_PROVIDER: "${SUMMARY_PROVIDER:-anthropic}"
+      SUMMARY_MODEL: "${SUMMARY_MODEL:-claude-haiku-5-5}"
+      # `resolve` is on the Pro tier, for the same asymmetry as `cluster`:
       # it is only asked about mentions the deterministic scorer could not separate — two
       # people TMDB knows by one name (D-22) — and getting that wrong is news about
       # somebody who was never in the story. It answers ≤10% of mentions, so the tier costs
-      # little; routed here explicitly rather than left on the code default so the whole
-      # deployment stays on one provider and one credential.
+      # little. It was not benchmarked against Claude (no labelled set), so it stays on
+      # DeepInfra (ADR-0034).
       RESOLVE_PROVIDER: "${RESOLVE_PROVIDER:-deepinfra}"
       RESOLVE_MODEL: "${RESOLVE_MODEL:-deepseek-ai/DeepSeek-V4-Pro}"
       LINK_EFFORT: "${LINK_EFFORT:-}"
