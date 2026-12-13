@@ -84,9 +84,9 @@ def build_judge_request(case: SummaryCase, blurb: str) -> Prompt:
     )
 
 
-def parse_judge_verdict(raw: str) -> JudgeVerdict:
-    """Read the judge's {"pass", "reason"} object. Anything unparseable is treated as a
-    FAIL (a judge that did not answer cleanly must not silently pass a case)."""
+def try_parse_judge_verdict(raw: str) -> JudgeVerdict | None:
+    """Read the judge's {"pass", "reason"} object, or None when there is none to read — so a
+    caller can ask the judge again rather than score its silence (NEU-3012, D-3012.4)."""
     start, end = raw.find("{"), raw.rfind("}")
     if start != -1 and end != -1 and end > start:
         try:
@@ -96,4 +96,13 @@ def parse_judge_verdict(raw: str) -> JudgeVerdict:
         if isinstance(obj, dict) and isinstance(obj.get("pass"), bool):
             reason = obj.get("reason")
             return JudgeVerdict(passed=obj["pass"], reason=str(reason) if reason else "")
-    return JudgeVerdict(passed=False, reason=f"unparseable judge output: {raw[:120]!r}")
+    return None
+
+
+def parse_judge_verdict(raw: str) -> JudgeVerdict:
+    """Read the judge's {"pass", "reason"} object. Anything unparseable is treated as a
+    FAIL (a judge that did not answer cleanly must not silently pass a case)."""
+    verdict = try_parse_judge_verdict(raw)
+    if verdict is None:
+        return JudgeVerdict(passed=False, reason=f"unparseable judge output: {raw[:120]!r}")
+    return verdict

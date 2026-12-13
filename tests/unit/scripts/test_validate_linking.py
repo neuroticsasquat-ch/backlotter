@@ -1,3 +1,4 @@
+import gzip
 import json
 from datetime import date
 from uuid import uuid4
@@ -8,14 +9,19 @@ from scripts.validate_linking import (
     build_stories,
     format_retrieval_report,
     link_pairs,
+    publish_pairs,
     retrieval_coverage,
     run_retrieval_path,
+    score_repeats,
 )
 from upmovies.link.retrieval.health import RetrievalTally
 from upmovies.link.retrieval.index import build_index, indexed_film
 from upmovies.link.validation import ValidationItem
 from upmovies.llm import CallResult
+from upmovies.llm.offline import Arm, CallRecorder
 from upmovies.news.models import Story
+
+_ARM = Arm(stage="link", provider="anthropic", model="claude-haiku-5-5", effort=None)
 
 
 def _about(tmdb_id: int, title: str = "t", **kw) -> ValidationItem:
@@ -207,3 +213,125 @@ def test_neutralized_pick_scores_a_none_row_as_a_true_negative():
     )
 
     assert scored == [(None, None)]  # a correct decline, not a false positive
+
+
+class _FailingCall:
+    """A provider that fails every call after retries, recording the failure as the adapters
+    do before raising."""
+
+    async def complete_call(self, *, model, prompt, calls):
+        calls.record(CallResult(ok=False, error_type="APIError", latency_ms=5))
+        raise RuntimeError("upstream 529")
+
+
+def _linkable_stories():
+    film_id = uuid4()
+    index = build_index([indexed_film(film_id=film_id, title="Nagabandham")])
+    items = [
+        _about(7, "Naga Bandham Movie Trailer Launch"),
+        _about(8, "Nagabandham shoot wraps", url="u8b"),
+    ]
+    return index, items
+
+
+async def _run(client, index, stories, recorder, run=1):
+    return await run_retrieval_path(
+        client=client,
+        model="m",
+        index=index,
+        stories=stories,
+        floor=0.7,
+        batch_size=15,
+        run_date=date(2026, 8, 7),
+        threshold=0.34,
+        limit=10,
+        recorder=recorder,
+        run=run,
+    )
+
+
+async def test_a_failed_batch_leaves_its_stories_unlinked_and_the_run_finishes():
+    """D-3012.3: a call that fails after retries counts against the arm. Its stories are what
+    production would publish from a failed batch: nothing."""
+    index, items = _linkable_stories()
+    stories = build_stories(items)
+    recorder = CallRecorder(_ARM)
+
+    await _run(_FailingCall(), index, stories, recorder)
+
+    assert [s.film_id for s in stories] == [None, None]
+    summary = recorder.summary(1)
+    assert (summary.calls, summary.failed, summary.parse_ok) == (1, 1, 0)
+
+
+async def test_repeats_score_fresh_stories_and_keep_each_runs_calls_apart(capsys):
+    """`--repeats 2` scores twice, on new `Story` objects each time: the path decides by
+    mutating them, so a second run on the first's stories would score the first's verdicts."""
+    index, items = _linkable_stories()
+    recorder = CallRecorder(_ARM)
+    client = _LinkFirstCandidate()
+
+    await score_repeats(
+        client=client,
+        model="m",
+        items=items,
+        index=index,
+        tmdb_by_film_id={},
+        unscoreable=frozenset(),
+        indexed=set(),
+        floor=0.7,
+        batch_size=15,
+        run_date=date(2026, 8, 7),
+        threshold=0.34,
+        limit=10,
+        repeats=2,
+        recorder=recorder,
+    )
+
+    first, second = client.seen_story_ids[:2], client.seen_story_ids[2:]
+    assert len(first) == len(second) == 2 and set(first).isdisjoint(second)
+    assert (recorder.summary(1).calls, recorder.summary(2).calls) == (1, 1)
+    out = capsys.readouterr().out
+    assert "=== run 1 ===" in out and "=== run 2 ===" in out
+
+
+async def test_the_raw_file_has_one_line_per_call_with_the_call_fields(tmp_path):
+    index, items = _linkable_stories()
+    recorder = CallRecorder(_ARM)
+    await _run(_LinkFirstCandidate(), index, build_stories(items), recorder, run=1)
+    await _run(_FailingCall(), index, build_stories(items), recorder, run=2)
+    path = tmp_path / "link.jsonl.gz"
+
+    recorder.write_raw(str(path))
+
+    with gzip.open(path, "rt") as fh:
+        rows = [json.loads(line) for line in fh]
+    assert [(r["run"], r["position"], r["ok"]) for r in rows] == [(1, 1, True), (2, 1, False)]
+    assert rows[0]["keys"] == ["u7", "u8b"]
+    assert set(rows[0]) == {
+        "run",
+        "position",
+        "keys",
+        "ok",
+        "error_type",
+        "parse_ok",
+        "truncated",
+        "latency_ms",
+        "attempts",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "thinking_tokens",
+        "cost_usd",
+        "text",
+    }
+    assert rows[0]["parse_ok"] is True and rows[0]["text"]
+    assert rows[1]["text"] is None and rows[1]["error_type"] == "APIError"
+
+
+def test_publish_pairs_expect_a_link_only_for_production_news_about_the_film():
+    """A reaction story about the film is one link F1 wants linked and production does not
+    publish: here its link is a false positive, and declining it is right."""
+    items = [_about(7), _about(8, is_production_news=False, exclusion_category="reaction"), _none()]
+    assert publish_pairs(items, [7, 8, None]) == [(7, 7), (8, None), (None, None)]

@@ -35,6 +35,12 @@ model is a number about a model nobody runs (`upmovies.llm.offline`).
         < docs/measurements/2026-12-03-neu-2741-queries.sql | grep '^{' > payloads.jsonl
     docker compose exec -T upmovies-backend python scripts/replay_cluster_casting_rule.py \\
         --repeats 3 --out replay.csv < payloads.jsonl
+
+**As a benchmark arm** (NEU-3012). Only the wordings `--wordings` names are built, so
+`--wordings old` runs whatever `--candidate` says. `--labelled-only` drops a payload with no row
+in the decisions CSV instead of exiting: Section E, run today, also returns decisions made after
+the hand reading. The first line on stdout is the arm, each `--raw` row carries the call's
+fields (`upmovies.llm.offline.call_row`), and each run ends with its call summary.
 """
 
 # ruff: noqa: E501  -- long print lines in a localdev diagnostic
@@ -52,7 +58,8 @@ from typing import TextIO
 
 from upmovies.config import get_settings
 from upmovies.link.cluster import _INSTRUCTIONS, ClusterGroup, parse_cluster_groups
-from upmovies.llm import CallLog, Gateway, Prompt, price, rates_for
+from upmovies.llm import CallLog, CallResult, Gateway, Prompt
+from upmovies.llm.offline import Arm, call_row, resolve_arm, summarize_calls
 
 DECISIONS = "docs/measurements/2026-12-03-neu-2741-decisions.csv"
 
@@ -159,17 +166,25 @@ class Case:
         return "new casting" if self.expects_new else f"attach #{self.was_existing}"
 
 
-def _load_cases(lines: list[str], decisions_path: str) -> list[Case]:
+def _load_cases(
+    lines: list[str], decisions_path: str, *, labelled_only: bool = False
+) -> list[Case]:
+    """The payloads as cases. A payload with no row in the decisions CSV exits, unless
+    `labelled_only`, which drops it and says how many were dropped."""
     with open(decisions_path, newline="") as fh:
         later = {
             (r["set_name"], r["film"], r["run_day"], r["event"]): r["later_signing"]
             for r in csv.DictReader(fh)
         }
     cases: list[Case] = []
+    dropped = 0
     for line in lines:
         row = json.loads(line)
         key = (row["set"], row["film"], row["run_day"], row["event"])
         if key not in later:
+            if labelled_only:
+                dropped += 1
+                continue
             raise SystemExit(f"payload {key} has no row in {decisions_path}")
         cases.append(
             Case(
@@ -182,6 +197,12 @@ def _load_cases(lines: list[str], decisions_path: str) -> list[Case]:
                 placed=row["placed"],
                 payload=row["payload"],
             )
+        )
+    if labelled_only:
+        print(
+            f"--labelled-only: dropped {dropped} payload(s) with no row in {decisions_path}, "
+            f"kept {len(cases)}",
+            file=sys.stderr,
         )
     return cases
 
@@ -237,36 +258,32 @@ def _open_text(path: str, *, write: bool) -> TextIO:
 
 
 async def _call_model(
-    args: argparse.Namespace, cases: list[Case], wordings: dict[str, str]
-) -> dict[ReplyKey, str | None]:
-    """Send every (case, wording, run) once. A failed call is None, so one error does not
-    discard a paid run."""
+    args: argparse.Namespace, arm: Arm, cases: list[Case], wordings: dict[str, str]
+) -> dict[ReplyKey, CallResult]:
+    """Send every (case, wording, run) once. A failed call is kept as its failed `CallResult`,
+    so one error does not discard a paid run. `parse_ok` is stamped as production stamps it."""
     settings = get_settings()
-    rates = rates_for(args.provider, args.model)
-    print(f"[cluster] provider={args.provider} model={args.model}", file=sys.stderr)
     sem = asyncio.Semaphore(args.concurrency)
-    cost = 0.0
 
-    async with Gateway(settings, overrides={"cluster": args.provider}) as gw:
+    async with Gateway(settings, overrides={"cluster": arm.provider}) as gw:
         completer = gw.for_stage("cluster")
 
-        async def run_one(case: Case, wording: str, rep: int) -> str | None:
-            nonlocal cost
+        async def run_one(case: Case, wording: str, rep: int) -> CallResult:
             prompt = Prompt(
                 stable_prefix=wordings[wording],
                 user=json.dumps(case.payload),
                 max_tokens=settings.link_cluster_max_tokens,
             )
+            calls = CallLog()
             async with sem:
                 try:
-                    res = await completer.complete_call(
-                        model=args.model, prompt=prompt, calls=CallLog()
-                    )
+                    res = await completer.complete_call(model=arm.model, prompt=prompt, calls=calls)
                 except Exception as exc:
                     print(f"error: {case.film} {case.run_day} {wording}: {exc!r}", file=sys.stderr)
-                    return None
-            cost += price(res.usage, rates, batch=False)
-            return res.text
+                    return calls.results[-1] if calls.results else CallResult(ok=False)
+            n = len(case.payload["new_stories"])
+            calls.set_parse_ok(parse_cluster_groups(res.text, n_stories=n) is not None)
+            return calls.results[-1]
 
         jobs = [
             (case, wording, rep)
@@ -274,22 +291,30 @@ async def _call_model(
             for case in cases
             for wording in wordings
         ]
-        texts = await asyncio.gather(*(run_one(c, w, r) for c, w, r in jobs))
+        results = await asyncio.gather(*(run_one(c, w, r) for c, w, r in jobs))
+    cost = summarize_calls(results, arm.rates).cost_usd
     print(f"cost: ${cost:.4f} over {len(jobs)} calls", file=sys.stderr)
-    return {_reply_key(c, w, r): t for (c, w, r), t in zip(jobs, texts, strict=True)}
+    return {_reply_key(c, w, r): res for (c, w, r), res in zip(jobs, results, strict=True)}
 
 
-def _write_raw(path: str, replies: dict[ReplyKey, str | None]) -> None:
-    fields = ("set", "film", "run_day", "event", "wording", "rep")
+_KEY_FIELDS = ("set", "film", "run_day", "event", "wording", "rep")
+
+
+def _write_raw(path: str, arm: Arm, results: dict[ReplyKey, CallResult]) -> None:
+    """One row per call, failed ones included with `text: null`, which `_read_raw` reads back
+    as an `error` landing."""
+    rates = arm.rates
     with _open_text(path, write=True) as fh:
-        for key, text in replies.items():
-            if text is not None:
-                fh.write(json.dumps({**dict(zip(fields, key, strict=True)), "text": text}) + "\n")
+        for key, res in results.items():
+            row = {**dict(zip(_KEY_FIELDS, key, strict=True)), **call_row(res, rates)}
+            fh.write(json.dumps(row) + "\n")
 
 
 def _read_raw(path: str) -> dict[ReplyKey, str | None]:
     with _open_text(path, write=False) as fh:
         rows = [json.loads(line) for line in fh if line.strip()]
+    # Rows written since NEU-3012 carry the call's fields too, and a failed call as
+    # `text: null`; only the key and the text are read, so old and new files read alike.
     return {
         (r["set"], r["film"], r["run_day"], r["event"], r["wording"], r["rep"]): r["text"]
         for r in rows
@@ -323,7 +348,7 @@ def _write_csv(path, cases, wordings, repeats, got) -> None:
                 w.writerow(row)
 
 
-def _report(cases, wordings, repeats, got) -> None:
+def _report(cases, wordings, repeats, got, summaries: dict[int, str] | None = None) -> None:
     sets = (
         (
             "over-merge, later signing (want: new casting)",
@@ -371,22 +396,43 @@ def _report(cases, wordings, repeats, got) -> None:
                 f"  {wording}: continuation calls with a story in a new casting group: "
                 f"{', '.join(f'{c.film} {c.run_day}' for c in leaks) or 'none'}"
             )
+        if summaries is not None:
+            print(f"  calls:\n{summaries[rep]}")
+
+
+def _build_wordings(candidate: str, wordings: list[str]) -> dict[str, str]:
+    """Only the wordings asked for: a candidate that has shipped refuses to build, and a run
+    of `old` alone must not need it."""
+    every = {"old": lambda: _INSTRUCTIONS, "new": lambda: _candidate_instructions(candidate)}
+    return {w: every[w]() for w in wordings}
 
 
 async def main(args: argparse.Namespace) -> None:
-    cases = _load_cases([ln for ln in sys.stdin if ln.strip()], args.decisions)
+    cases = _load_cases(
+        [ln for ln in sys.stdin if ln.strip()], args.decisions, labelled_only=args.labelled_only
+    )
     wordings: list[str] = args.wordings
+    summaries: dict[int, str] | None = None
     if args.rescore:
         # Scoring reads only the replies, so no wording is built: a candidate that has since
         # shipped can still be rescored.
         replies = _read_raw(args.rescore)
         repeats = max(key[-1] for key in replies)
     else:
-        every = {"old": _INSTRUCTIONS, "new": _candidate_instructions(args.candidate)}
-        replies = await _call_model(args, cases, {w: every[w] for w in wordings})
+        built = _build_wordings(args.candidate, wordings)
+        arm = resolve_arm(get_settings(), "cluster", args.provider, args.model)
+        print(arm.label())
+        results = await _call_model(args, arm, cases, built)
         repeats = args.repeats
         if args.raw:
-            _write_raw(args.raw, replies)
+            _write_raw(args.raw, arm, results)
+        replies = {k: (r.text if r.ok else None) for k, r in results.items()}
+        summaries = {
+            rep: summarize_calls(
+                (r for k, r in results.items() if k[-1] == rep), arm.rates
+            ).format()
+            for rep in range(1, repeats + 1)
+        }
     got = {
         _reply_key(c, w, r): _land(c, replies.get(_reply_key(c, w, r)))
         for r in range(1, repeats + 1)
@@ -394,7 +440,7 @@ async def main(args: argparse.Namespace) -> None:
         for w in wordings
     }
     _write_csv(args.out, cases, wordings, repeats, got)
-    _report(cases, wordings, repeats, got)
+    _report(cases, wordings, repeats, got, summaries)
 
 
 if __name__ == "__main__":
@@ -407,6 +453,11 @@ if __name__ == "__main__":
         "--rescore", metavar="RAW", help="score the replies in RAW (from --raw); call no model"
     )
     p.add_argument("--decisions", default=DECISIONS)
+    p.add_argument(
+        "--labelled-only",
+        action="store_true",
+        help="drop payloads with no row in the decisions CSV instead of exiting",
+    )
     p.add_argument("--candidate", choices=sorted(CANDIDATES), default="casting-rule")
     p.add_argument(
         "--wordings",

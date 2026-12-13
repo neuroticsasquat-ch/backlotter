@@ -41,6 +41,12 @@ events it was shown.
     docker compose exec -T upmovies-backend python scripts/score_cluster_casting_reroute.py \\
         --cast docs/measurements/2026-12-03-neu-2744-decision-cast.jsonl --out reroute.csv \\
         < payloads.jsonl
+
+Each run also prints where its decisions end (NEU-3012, D-3012.6): later signings ending as a
+new casting event, re-routed or formed by the model itself, and continuation calls ending
+attached, kept or stale-kept. Those two, not the re-routed counts, are what a benchmark arm is
+judged on. `--labelled-only` drops a payload with no row in the decisions CSV, as the replay's
+does.
 """
 
 # ruff: noqa: E501  -- long print lines in a localdev diagnostic
@@ -246,6 +252,24 @@ SETS = (
 )
 
 
+# Where a decision ends, by the verdicts that end it there (D-3012.6).
+NEW_CASTING_ENDS = frozenset({"rerouted", "model-new-casting"})
+ATTACHED_ENDS = frozenset({"kept", "stale-kept"})
+
+
+def end_outcomes(
+    cases: list[Case], got: dict[tuple[int, int], Verdict], rep: int
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """`(ended, of)` for later signings ending as a new casting event, and for continuation
+    calls ending attached, in run `rep`."""
+    later = [i for i, c in enumerate(cases) if _wants_reroute(c)]
+    cont = [i for i, c in enumerate(cases) if c.set_name == "continuation"]
+    return (
+        (sum(got[(i, rep)].label in NEW_CASTING_ENDS for i in later), len(later)),
+        (sum(got[(i, rep)].label in ATTACHED_ENDS for i in cont), len(cont)),
+    )
+
+
 def _report(
     cases: list[Case],
     got: dict[tuple[int, int], Verdict],
@@ -258,6 +282,9 @@ def _report(
         attached = [y for y in over if y is not None]
         if attached:
             print(f"mention yield: {sum(attached)} of {len(attached)} over-merge attaches carry a casting-beat mention")
+        (new_casting, n_later), (kept, n_cont) = end_outcomes(cases, got, rep)
+        print(f"later signings ending as a new casting event: {new_casting} of {n_later}")
+        print(f"continuation calls ending attached: {kept} of {n_cont}")
         for name, keep in SETS:
             idx = [i for i, c in enumerate(cases) if keep(c)]
             labels = Counter(got[(i, rep)].label for i in idx)
@@ -273,7 +300,9 @@ def _report(
 
 
 def main(args: argparse.Namespace) -> None:
-    cases = _load_cases([ln for ln in sys.stdin if ln.strip()], args.decisions)
+    cases = _load_cases(
+        [ln for ln in sys.stdin if ln.strip()], args.decisions, labelled_only=args.labelled_only
+    )
     cast = _load_cast(args.cast, with_tmdb=args.subtract_tmdb)
     stale = _load_stale(args.stage)
 
@@ -343,4 +372,9 @@ if __name__ == "__main__":
     p.add_argument("--replies", default=REPLIES)
     p.add_argument("--wording", default="old", help="which wording's replies to score")
     p.add_argument("--decisions", default=DECISIONS)
+    p.add_argument(
+        "--labelled-only",
+        action="store_true",
+        help="drop payloads with no row in the decisions CSV instead of exiting",
+    )
     main(p.parse_args())

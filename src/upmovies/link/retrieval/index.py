@@ -285,8 +285,9 @@ async def build_candidate_index(
     By itself `as_of` rewinds only the release-date term: a film's *current* status still
     applies, so one released since `as_of` is missing. `history_at` also reads status and
     release date as they stood at that instant (`in_play_clause`); `as_of` defaults to its
-    UTC date. The rule-verdict replay passes it (NEU-2949); the fixture tooling does not,
-    because its labels were bounded by the index without it."""
+    UTC date. The rule-verdict replay passes it (NEU-2949). The fixture tooling does not,
+    because its labels were bounded by the index without it; `validate_linking.py --history`
+    does, for a pinned fixture whose labelled films have been released since (NEU-3012)."""
     if history_at is not None and as_of is None:
         as_of = history_at.astimezone(UTC).date()
     started = time.perf_counter()

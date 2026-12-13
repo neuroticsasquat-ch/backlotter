@@ -5,6 +5,13 @@ Run in the container with a real key in .env:
     task shell
     python scripts/validate_linking.py
     python scripts/validate_linking.py --threshold 0.5 --limit 5
+    python scripts/validate_linking.py --provider deepinfra --model deepseek-ai/DeepSeek-V4-Flash \
+        --repeats 3 --raw link.jsonl.gz
+
+**An arm** (NEU-3012). `--provider` and `--model` together run the stage on that pair through
+the gateway; with neither, the configured pair, which must be Anthropic (`upmovies.llm.offline`).
+A batch whose call fails, or whose reply does not parse, leaves its stories unlinked and the run
+goes on: that is what production would have published.
 
 **One link path.** The incumbent roster path this used to score against — and the
 roster → retrieval delta that was cutover gate #3 — went with the roster itself (NEU-1004,
@@ -25,7 +32,7 @@ import argparse
 import asyncio
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -57,8 +64,8 @@ from upmovies.link.validation import (
     films_ingested_after,
     load_validation_set,
 )
-from upmovies.llm import AnthropicClient, CallLog, Completer
-from upmovies.llm.offline import require_anthropic_stage, stage_label
+from upmovies.llm import CallLog, Completer, Gateway
+from upmovies.llm.offline import CallRecorder, add_arm_arguments, resolve_arm
 from upmovies.news.models import Story
 
 DEFAULT_FIXTURE = "tests/fixtures/link/validation_set.json"
@@ -177,6 +184,37 @@ def format_link_report(label: str, m: LinkMetrics) -> str:
     )
 
 
+def publish_pairs(
+    items: Sequence[ValidationItem], predicted_tmdb_ids: Sequence[int | None]
+) -> list[tuple[int | None, int | None]]:
+    """Like `link_pairs`, but against what production should publish: an item's film only when
+    it is `about` that film *and* production news (NEU-3012).
+
+    Link F1 counts an `about` story that is not production news as one to link, so it rewards
+    a path that publishes reactions and roundups. This scores identity and news value as one
+    verdict, the one a reader of the feed sees."""
+    return [
+        (
+            predicted,
+            item.expected_film_tmdb_id
+            if item.relation == "about" and item.is_production_news is not False
+            else None,
+        )
+        for item, predicted in zip(items, predicted_tmdb_ids, strict=True)
+    ]
+
+
+def format_publish_report(label: str, m: LinkMetrics) -> str:
+    return "\n".join(
+        [
+            f"=== {label.upper()} — SHOULD-PUBLISH (about + production news; reported) ===",
+            f"TP={m.true_positives} FP={m.false_positives} "
+            f"FN={m.false_negatives} TN={m.true_negatives}",
+            f"precision={m.precision:.3f}  recall={m.recall:.3f}  f1={m.f1:.3f}",
+        ]
+    )
+
+
 def format_news_value_report(label: str, nv: NewsValueMetrics) -> str:
     lines = [
         f"=== {label.upper()} — NEWS-VALUE (production-news axis, 'about' rows) ===",
@@ -260,9 +298,16 @@ async def run_retrieval_path(
     run_date: date,
     threshold: float,
     limit: int,
+    recorder: CallRecorder | None = None,
+    run: int = 1,
 ) -> tuple[list[CandidateSet], RetrievalTally]:
     """Retrieve per story, reject the zero-candidate ones without a model call, classify the
     rest against their own candidate lists. Returns each story's candidate set, in order.
+
+    A batch whose call fails or whose reply does not parse is caught here, and its stories
+    stay unlinked: production leaves a failed batch's stories unpublished, so that is how the
+    run scores them (NEU-3012, D-3012.3). Every call is kept in `recorder` with the URLs of
+    the stories it covered.
 
     Chunked *then* split, matching `link/pipeline.py`: the zero-candidate stories drop out of
     a chunk rather than being packed around, so the classified batches here are the sizes
@@ -292,14 +337,23 @@ async def run_retrieval_path(
         # Dropping them would flatter retrieval by scoring it only on the stories it had
         # something to say about — on this corpus, a minority of them (ADR-0009).
         reject_zero_candidate_stories([e.story for e in batch if e.candidates.is_empty])
-        await link_retrieval_story_batch(
-            client=client,
-            model=model,
-            batch=[e for e in batch if not e.candidates.is_empty],
-            floor=floor,
-            run_date=run_date,
-            calls=CallLog(),
-        )
+        asked = [e for e in batch if not e.candidates.is_empty]
+        calls = CallLog()
+        try:
+            await link_retrieval_story_batch(
+                client=client,
+                model=model,
+                batch=asked,
+                floor=floor,
+                run_date=run_date,
+                calls=calls,
+            )
+        except Exception as exc:
+            print(f"WARNING: link batch of {len(asked)} failed: {exc!r}")
+            for e in asked:
+                e.story.film_id = None
+        if recorder is not None:
+            recorder.add(run, (e.story.url for e in asked), calls.results)
     return candidate_sets, tally
 
 
@@ -348,9 +402,15 @@ async def main(
     batch_size: int,
     floor: float,
     as_of: date | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    repeats: int = 1,
+    raw: str | None = None,
+    history: bool = False,
 ) -> None:
     settings = get_settings()
-    require_anthropic_stage(settings, 'link')
+    arm = resolve_arm(settings, "link", provider, model)
+    print(arm.label())
     validation_set = load_validation_set(path)
     items = validation_set.items
     catalog_date, pinned, pin_source = _resolve_catalog_date(validation_set.as_of_date, as_of)
@@ -359,8 +419,11 @@ async def main(
         f"fixture: {len(items)} items total, {n_about} 'about' (linkable), "
         f"{len(items) - n_about} mention/none"
     )
-    print(f"catalog read as of: {catalog_date} ({pin_source})")
-    print(f"floor={floor}  {stage_label(settings, 'link')}  batch_size={batch_size}")
+    print(
+        f"catalog read as of: {catalog_date} ({pin_source})"
+        + ("  [status and release date as they stood that day]" if history else "")
+    )
+    print(f"floor={floor}  batch_size={batch_size}")
     print(f"retrieval: threshold={threshold}  max_candidates={limit}")
 
     # One session for both catalog reads, so the index and the ingestion dates describe the
@@ -369,7 +432,11 @@ async def main(
         catalog = (await s.execute(select(Film))).scalars().all()
         tmdb_by_film_id = {row.id: row.tmdb_id for row in catalog}
         ingested_at = {row.tmdb_id: row.created_at.date() for row in catalog}
-        index = await build_candidate_index(s, as_of=catalog_date)
+        # `--history` also rewinds each film's status (NEU-3012): without it, a labelled film
+        # released since the pin is out of the index by its *current* status, and a pinned
+        # fixture aborts on the coverage check below.
+        history_at = datetime.combine(catalog_date, time.max, tzinfo=UTC) if history else None
+        index = await build_candidate_index(s, as_of=catalog_date, history_at=history_at)
 
     # Picks naming films the catalog gained after labeling are not scoreable against these
     # labels (NEU-1011). Keyed off the fixture's own date, not the --as-of override: the
@@ -402,11 +469,54 @@ async def main(
     # "downstream" on the strength of the clock rather than the copy.
     run_date = catalog_date
 
-    stories = build_stories(items)
-    async with AnthropicClient(api_key=settings.anthropic_api_key.get_secret_value()) as client:
+    recorder = CallRecorder(arm)
+    async with Gateway(settings, overrides={"link": arm.provider}) as gw:
+        await score_repeats(
+            client=gw.for_stage("link"),
+            model=arm.model,
+            items=items,
+            index=index,
+            tmdb_by_film_id=tmdb_by_film_id,
+            unscoreable=unscoreable,
+            indexed=indexed,
+            floor=floor,
+            batch_size=batch_size,
+            run_date=run_date,
+            threshold=threshold,
+            limit=limit,
+            repeats=repeats,
+            recorder=recorder,
+        )
+    if raw:
+        recorder.write_raw(raw)
+
+
+async def score_repeats(
+    *,
+    client: Completer,
+    model: str,
+    items: Sequence[ValidationItem],
+    index: CandidateIndex,
+    tmdb_by_film_id: dict[UUID, int],
+    unscoreable: frozenset[int],
+    indexed: set[int],
+    floor: float,
+    batch_size: int,
+    run_date: date,
+    threshold: float,
+    limit: int,
+    repeats: int,
+    recorder: CallRecorder,
+) -> None:
+    """Score the fixture `repeats` times and print each run's reports under `=== run k ===`.
+
+    Fresh stories per run: the path decides by mutating them, so a second run on the first's
+    stories would score the first's verdicts."""
+    for run in range(1, repeats + 1):
+        stories = build_stories(items)
         candidate_sets, tally = await run_retrieval_path(
             client=client,
-            model=settings.link_model,
+            model=model,
             index=index,
             stories=stories,
             floor=floor,
@@ -414,26 +524,32 @@ async def main(
             run_date=run_date,
             threshold=threshold,
             limit=limit,
+            recorder=recorder,
+            run=run,
         )
-    metrics = compute_link_metrics(
-        link_pairs(items, _predicted_tmdb_ids(stories, tmdb_by_film_id, unscoreable=unscoreable))
-    )
-    nv = compute_news_value_metrics(
-        news_value_rows((it, st.film_id is not None) for st, it in zip(stories, items, strict=True))
-    )
-    offered = [
-        tuple(tmdb_by_film_id[fid] for fid in cs.film_ids if fid in tmdb_by_film_id)
-        for cs in candidate_sets
-    ]
-    coverage = retrieval_coverage(items, offered, indexed_tmdb_ids=indexed)
+        predicted = _predicted_tmdb_ids(stories, tmdb_by_film_id, unscoreable=unscoreable)
+        metrics = compute_link_metrics(link_pairs(items, predicted))
+        publish = compute_link_metrics(publish_pairs(items, predicted))
+        nv = compute_news_value_metrics(
+            news_value_rows(
+                (it, st.film_id is not None) for st, it in zip(stories, items, strict=True)
+            )
+        )
+        offered = [
+            tuple(tmdb_by_film_id[fid] for fid in cs.film_ids if fid in tmdb_by_film_id)
+            for cs in candidate_sets
+        ]
+        coverage = retrieval_coverage(items, offered, indexed_tmdb_ids=indexed)
 
-    print(f"\nn={len(items)}")
-    for report in (
-        format_retrieval_report(coverage, tally),
-        format_link_report("retrieval", metrics),
-        format_news_value_report("retrieval", nv),
-    ):
-        print(f"\n{report}")
+        print(f"\n=== run {run} ===\nn={len(items)}")
+        for report in (
+            format_retrieval_report(coverage, tally),
+            format_link_report("retrieval", metrics),
+            format_news_value_report("retrieval", nv),
+            format_publish_report("retrieval", publish),
+            f"=== CALLS ===\n{recorder.summary(run).format()}",
+        ):
+            print(f"\n{report}")
 
 
 def _parse_args() -> argparse.Namespace:
@@ -456,6 +572,15 @@ def _parse_args() -> argparse.Namespace:
             "which is what you want when searching for a new pin date"
         ),
     )
+    parser.add_argument(
+        "--history",
+        action="store_true",
+        help=(
+            "read each film's status and release date as they stood on the catalog date, not "
+            "only its release date: a labelled film released since then stays in the index"
+        ),
+    )
+    add_arm_arguments(parser)
     return parser.parse_args()
 
 
@@ -469,5 +594,10 @@ if __name__ == "__main__":
             batch_size=args.batch_size,
             floor=args.floor,
             as_of=args.as_of,
+            provider=args.provider,
+            model=args.model,
+            repeats=args.repeats,
+            raw=args.raw,
+            history=args.history,
         )
     )
