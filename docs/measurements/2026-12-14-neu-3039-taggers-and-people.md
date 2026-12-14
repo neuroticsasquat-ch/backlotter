@@ -42,9 +42,11 @@
 - **Only seed-grade credits are read.** A first pass also read producers, composers and cast
   below 5th, which have no history and so leak future credits. It was redone on seed-grade
   credits alone; the ranker held its recall and every figure here is from the redo.
-- **The shortlist, proposed by D-3039.13** (§ *The shortlist*): `news-ranker-haiku`,
+- **The shortlist, confirmed by Tom on 2026-12-14** (§ *The shortlist*): `news-ranker-haiku`,
   `identity>cluster-news-sonnet`, `gate>link-haiku`, `news-ranker-hint` and
-  `identity>cluster-news-people`, each $6.54–$16.64 a month. **Tom confirms or changes it.**
+  `identity>cluster-news`, each $6.54–$14.94 a month. D-3039.13 proposed
+  `identity>cluster-news-people` for slot 5; Tom put its parent there instead, so the people
+  source does not go to the hold-out.
 - **Spend: $6.81 of this ticket's $20; the spike's total is $50.81 of $120** (§ *Spend*).
 
 ## The rewind (D-3039.1)
@@ -254,8 +256,9 @@ and 2 only.
   0.993 (`spike-data/rank/people-source.report.json`).
 - **D-3039.8 and D-3039.11 differ** on how the source reaches the arrangements. D-3039.8 adds
   its films to *each* replayed arrangement; D-3039.11 replays *its candidate set* as one new
-  arrangement. The replays follow D-3039.11: slots 1–4 below do not read the source. Tom rules
-  on which the spec meant if the source's arrangement is kept.
+  arrangement. The replays follow D-3039.11: slots 1–4 below do not read the source. **Tom
+  ruled on 2026-12-14 that D-3039.11 stands:** the source's one arrangement lost to its parent,
+  so the source is dropped and nothing is re-run.
 
 ## Identity decider (D-3039.9)
 
@@ -328,10 +331,11 @@ differences are the rewind, the ranker and the tagger. Columns as in NEU-3037.
   (`replays/3039-leaky/`). The rerun on seed-grade credits moved event F1 by 0.004 to 0.018
   per arrangement, within the week's noise, and left the shortlist the same.
 
-## The shortlist (proposed; Tom confirms)
+## The shortlist (confirmed 2026-12-14)
 
 One slot per idea (D-3039.13). Within an idea the highest event F1 wins, and within 0.03 the
-lower projected cost. Every one projects under the $139 Anthropic headroom (D-3031.13).
+lower projected cost. Every one projects under the $139 Anthropic headroom (D-3031.13). Slot 5
+is Tom's ruling, not the rule's pick (below).
 
 | # | Idea | Arrangement | Event F1 (P / R) | Anthropic / month | Why it wins its slot |
 |---|---|---|---|---|---|
@@ -339,11 +343,13 @@ lower projected cost. Every one projects under the $139 Anthropic headroom (D-30
 | 2 | News value judged by the cluster call | `identity>cluster-news-sonnet` | 0.667 (0.667 / 0.667) | $6.54 | within 0.03 of `identity>cluster-news` (0.694, $14.94) and $8.40 cheaper |
 | 3 | A news gate before an identity-only link call | `gate>link-haiku` | 0.643 (0.837 / 0.522) | $8.38 | the only one replayed |
 | 4 | No Claude call in the link stage | `news-ranker-hint` | 0.649 (0.598 / 0.710) | $12.27 | the only one replayed |
-| 5 | The best new idea from this ticket | `identity>cluster-news-people` | 0.677 (0.721 / 0.638) | $16.64 | the only new arrangement |
+| 5 | The best new idea from this ticket | `identity>cluster-news` | 0.694 (0.782 / 0.623) | $14.94 | Tom's ruling: beats the rule's pick, `identity>cluster-news-people` (0.677, $16.64), on F1 and cost |
 
-- **Slot 5 is the rule's pick, not a recommendation.** The people source's arrangement is beaten
-  on F1 and cost by `identity>cluster-news`, which lost slot 2 only on cost. Tom may prefer
-  `identity>cluster-news` in slot 5, or no fifth arrangement.
+- **Slot 5 was ruled by Tom on 2026-12-14.** D-3039.13 gives the slot to this ticket's only
+  new arrangement, `identity>cluster-news-people`. It is beaten on F1 and cost by its parent,
+  `identity>cluster-news`, which lost slot 2 to its Sonnet variant only on cost. Tom put the
+  parent in slot 5, at this ticket's ranker (k = 2, rewound credits); the people source does
+  not go to the hold-out.
 - **Slot 2 changed** from NEU-3037's `identity>cluster-news` to its Sonnet variant, by the
   within-0.03 cost rule.
 
@@ -360,7 +366,7 @@ every Claude call. Credits are rewound in every arrangement.
 | 2 | news classifier ≥ 0.05117; ranker top 2 | DeepSeek V4-Flash (DeepInfra), identity prompt | — | Sonnet 5.5, cluster-news prompt |
 | 3 | ranker top 2 | DeepSeek V4-Flash (DeepInfra), identity prompt | Haiku 5.5, gate prompt | Opus 5.5, production prompt |
 | 4 | news classifier ≥ 0.05117; ranker top 2; best tagger's spans for the hint | DeepSeek V4-Flash (DeepInfra), production prompt + untracked hint | — | Opus 5.5, production prompt |
-| 5 | news classifier ≥ 0.05117; people source's films added; people-source ranker top 3 | DeepSeek V4-Flash (DeepInfra), identity prompt | — | Opus 5.5, cluster-news prompt |
+| 5 | news classifier ≥ 0.05117; ranker top 2 | DeepSeek V4-Flash (DeepInfra), identity prompt | — | Opus 5.5, cluster-news prompt |
 
 The prompts are NEU-3037's, unchanged (its doc's *Prompts* table and checksums).
 
@@ -375,10 +381,11 @@ out-of-fold scores. The tagger is trained on the archive only, which neither pop
 | Tagger: GLiNER news, archive-trained, "film title" at 0.5 | `ft/gliner-news-archive/pytorch_model.bin` (with its directory) | `18d4fcc5bc6587766742604482df0bbe9f9213a518002c259a98d0ad36319f82` |
 | News-value classifier, cut-off 0.05117 (NEU-3037's, unchanged) | `ml/news.joblib` | `d8a28954a52a5884bcd12bb1dcedcf36b546b345581a28d155d8dfa26d5a92ce` |
 | Ranker with the people features, k = 2 | `rank/people.joblib` | `be61ce9f24917c3abc160ef4895526d0e1ae3e843ee43129aea3ad2807aad43c` |
-| Ranker with the people source's films, k = 3 (slot 5 only) | `rank/people-source.joblib` | `58ef36ce2f8529b278cf51a33ecf4ba2136f600a2ef089ff4b681c18307b8c17` |
+| Ranker with the people source's films, k = 3 (not shortlisted; kept for the record) | `rank/people-source.joblib` | `58ef36ce2f8529b278cf51a33ecf4ba2136f600a2ef089ff4b681c18307b8c17` |
 
-- **People source parameters:** `python -m spike_ml people --min-score 1.5 --top 2`, on
-  seed-grade rewound credits; the replay reads its films through `--people`.
+- **People source parameters,** for the record (no shortlisted arrangement reads it):
+  `python -m spike_ml people --min-score 1.5 --top 2`, on seed-grade rewound credits; the
+  replay reads its films through `--people`.
 - **Rewound credits on the hold-out.** `spike_export.py credits` and the replay's rewind both
   run up to the hold-out guard; NEU-3038 needs the same export over its window, then
   `python -m spike_ml apply --credits` with the saved models.
