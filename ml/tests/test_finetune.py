@@ -1,5 +1,7 @@
 """Derived span labels for the fine-tuned tagger (NEU-3037, spec D-3031.8)."""
 
+from pathlib import Path
+
 from spike_ml.finetune import find_spans, words
 
 
@@ -90,3 +92,26 @@ def test_word_by_word_entities_one_space_apart_merge_into_one():
         {"start": 18, "end": 25, "text": "Weapons"},
     ]
     assert [e["text"] for e in merge_adjacent(text, entities)] == ["The Long Walk", "Weapons"]
+
+
+def test_a_gliner_fine_tune_leaves_only_its_final_model(monkeypatch, tmp_path):
+    import gliner
+
+    from spike_ml.finetune import train_gliner
+
+    seen = {}
+
+    class Fake:
+        def train_model(self, *, output_dir, **kwargs):
+            seen.update(kwargs)
+            (Path(output_dir) / "checkpoint-1").mkdir(parents=True)
+
+        def save_pretrained(self, path):
+            Path(path).mkdir()
+            (Path(path) / "pytorch_model.bin").write_bytes(b"")
+
+    monkeypatch.setattr(gliner.GLiNER, "from_pretrained", lambda base: Fake())
+    example = {"tokenized_text": ["Dune"], "ner": [[0, 0, "film title"]]}
+    train_gliner("base", [example], tmp_path / "news-ft", epochs=1, device="cpu")
+    assert seen["save_strategy"] == "no"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["news-ft"]

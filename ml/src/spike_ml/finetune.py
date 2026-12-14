@@ -25,6 +25,7 @@ import re
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from spike_ml.contract import Row, labelled_film, story_text
@@ -180,29 +181,31 @@ def archive_examples(
 def train_gliner(
     base: str, data: Sequence[Example], out: Path, *, epochs: int, device: str, batch: int = 8
 ) -> dict[str, Any]:
-    """NEU-3037's recipe: learning rate 5e-6, 1e-5 for the span head, focal loss."""
+    """NEU-3037's recipe: learning rate 5e-6, 1e-5 for the span head, focal loss. Only the final
+    model is written, to `out`: no checkpoint is saved, and the trainer's working directory is
+    a temporary one, removed when training ends."""
     from gliner import GLiNER
 
     model = GLiNER.from_pretrained(base)
     steps = epochs * -(-len(data) // batch)
     started = time.perf_counter()
-    model.train_model(
-        train_dataset=list(data),
-        eval_dataset=None,
-        output_dir=str(out.with_name(out.name + "-checkpoints")),
-        learning_rate=5e-6,
-        others_lr=1e-5,
-        weight_decay=0.01,
-        per_device_train_batch_size=batch,
-        max_steps=steps,
-        save_steps=steps,
-        save_total_limit=1,
-        focal_loss_alpha=0.75,
-        focal_loss_gamma=2,
-        use_cpu=device == "cpu",
-        dataloader_num_workers=0,
-        report_to=[],
-    )
+    with TemporaryDirectory() as scratch:
+        model.train_model(
+            train_dataset=list(data),
+            eval_dataset=None,
+            output_dir=scratch,
+            learning_rate=5e-6,
+            others_lr=1e-5,
+            weight_decay=0.01,
+            per_device_train_batch_size=batch,
+            max_steps=steps,
+            save_strategy="no",
+            focal_loss_alpha=0.75,
+            focal_loss_gamma=2,
+            use_cpu=device == "cpu",
+            dataloader_num_workers=0,
+            report_to=[],
+        )
     model.save_pretrained(str(out))
     return {"steps": steps, "train_seconds": round(time.perf_counter() - started)}
 
@@ -224,7 +227,8 @@ def train_token(
     base: str, data: Sequence[Example], out: Path, *, epochs: int, device: str, batch: int = 8
 ) -> dict[str, Any]:
     """A token classifier over the same word splits, B-/I-TITLE tags on each word's first
-    sub-token, with the Trainer's token-classification defaults (learning rate 2e-5)."""
+    sub-token, with the Trainer's token-classification defaults (learning rate 2e-5). Like
+    `train_gliner`, it writes only the final model."""
     from transformers import (
         AutoModelForTokenClassification,
         AutoTokenizer,
@@ -255,25 +259,26 @@ def train_token(
         return {**enc, "labels": labels}
 
     encoded = [encode(ex) for ex in data]
-    args = TrainingArguments(
-        output_dir=str(out.with_name(out.name + "-checkpoints")),
-        num_train_epochs=epochs,
-        learning_rate=2e-5,
-        per_device_train_batch_size=batch,
-        save_strategy="no",
-        report_to=[],
-        use_cpu=device == "cpu",
-        dataloader_num_workers=0,
-        remove_unused_columns=False,
-    )
     started = time.perf_counter()
-    trainer = Trainer(
-        model=model,
-        args=args,
-        train_dataset=encoded,
-        data_collator=DataCollatorForTokenClassification(tokenizer),
-    )
-    result = trainer.train()
+    with TemporaryDirectory() as scratch:
+        args = TrainingArguments(
+            output_dir=scratch,
+            num_train_epochs=epochs,
+            learning_rate=2e-5,
+            per_device_train_batch_size=batch,
+            save_strategy="no",
+            report_to=[],
+            use_cpu=device == "cpu",
+            dataloader_num_workers=0,
+            remove_unused_columns=False,
+        )
+        trainer = Trainer(
+            model=model,
+            args=args,
+            train_dataset=encoded,
+            data_collator=DataCollatorForTokenClassification(tokenizer),
+        )
+        result = trainer.train()
     trainer.save_model(str(out))
     tokenizer.save_pretrained(str(out))
     return {"steps": result.global_step, "train_seconds": round(time.perf_counter() - started)}
