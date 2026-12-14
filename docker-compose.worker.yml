@@ -82,6 +82,17 @@ services:
       LINK_RULE_AUDIT_SOFT: "${LINK_RULE_AUDIT_SOFT:-0.97}"
       LINK_RULE_AUDIT_HARD: "${LINK_RULE_AUDIT_HARD:-0.90}"
       LINK_RULE_AUDIT_MIN: "${LINK_RULE_AUDIT_MIN:-50}"
+      # Which models link and cluster (NEU-3047, ADR-0035): today | identity>cluster-news. The
+      # second needs ML_SERVICE_URL, the backlotter-ml resource, and refuses
+      # LINK_RULE_REJECT_MODE=on; setting it back to `today` is the rollback.
+      LINK_ARRANGEMENT: "${LINK_ARRANGEMENT:-today}"
+      ML_SERVICE_URL: "${ML_SERVICE_URL:-}"
+      # The classifier's rejection band: outside low..high a run is noted, at max it fails,
+      # and neither fires under the minimum of scored stories.
+      LINK_CLASSIFIER_REJECT_WARN_LOW: "${LINK_CLASSIFIER_REJECT_WARN_LOW:-0.30}"
+      LINK_CLASSIFIER_REJECT_WARN_HIGH: "${LINK_CLASSIFIER_REJECT_WARN_HIGH:-0.80}"
+      LINK_CLASSIFIER_REJECT_MAX: "${LINK_CLASSIFIER_REJECT_MAX:-0.95}"
+      LINK_CLASSIFIER_HEALTH_MIN_STORIES: "${LINK_CLASSIFIER_HEALTH_MIN_STORIES:-50}"
       PROVIDER_POLL_MIN_AGE_DAYS: "${PROVIDER_POLL_MIN_AGE_DAYS:-14}"
       PROVIDER_POLL_MAX_AGE_DAYS: "${PROVIDER_POLL_MAX_AGE_DAYS:-365}"
       SWEEP_DORMANCY_DAYS: "${SWEEP_DORMANCY_DAYS:-365}"

@@ -194,6 +194,11 @@ library: they exchange JSONL files. If fine-tuning is triggered, that one step m
 host for its GPU, from the same lockfile. Ruff lints `ml/` from the root config. If NEU-3038
 adopts no ML step, it removes `ml/` and the service.
 
+> **2026-12-14, NEU-3047.** NEU-3038 adopted ML steps, so `ml/` stays and becomes production
+> code: it also serves them as an inference service (`ml_serve`, ADR-0035), and the app and
+> `ml/` now exchange JSON over HTTP as well as JSONL files. Everything else here stands: the
+> app image and `/opt/prefect-venv` gain no ML library, and neither project imports the other.
+
 **D-3031.16 — The replay uses a scratch database and the real cluster apply.** See [The
 replay](#the-replay). Rejected: an in-memory replay, which skips the rules that shape what is
 published. Rejected: a date parameter on `run_link_ingest`, which changes production code.

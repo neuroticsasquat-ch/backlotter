@@ -676,6 +676,14 @@ _PINNED_PROD_FALLBACKS = (
     ("LINK_RULE_AUDIT_SOFT", "link_rule_audit_soft"),
     ("LINK_RULE_AUDIT_HARD", "link_rule_audit_hard"),
     ("LINK_RULE_AUDIT_MIN", "link_rule_audit_min"),
+    # The arrangement (NEU-3047). A fallback left at `identity>cluster-news` would seed a fresh
+    # environment with an arrangement that needs a service it may not have; the band, like the
+    # audit floors, would arm or disarm the run's failure without anyone asking.
+    ("LINK_ARRANGEMENT", "link_arrangement"),
+    ("LINK_CLASSIFIER_REJECT_WARN_LOW", "link_classifier_reject_warn_low"),
+    ("LINK_CLASSIFIER_REJECT_WARN_HIGH", "link_classifier_reject_warn_high"),
+    ("LINK_CLASSIFIER_REJECT_MAX", "link_classifier_reject_max"),
+    ("LINK_CLASSIFIER_HEALTH_MIN_STORIES", "link_classifier_health_min_stories"),
     # Not a tuning constant, but the same failure: the day the code default moves to `resend`,
     # a fallback left at `noop` is a production that goes on sending nothing while the deploy
     # reports success.

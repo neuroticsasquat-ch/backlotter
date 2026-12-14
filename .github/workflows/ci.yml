@@ -26,6 +26,7 @@ jobs:
       backend: ${{ steps.backend.outputs.backend }}
       frontend: ${{ steps.frontend.outputs.frontend }}
       orchestration: ${{ steps.orchestration.outputs.orchestration }}
+      ml: ${{ steps.ml.outputs.ml }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,6 +70,14 @@ jobs:
               - "pyproject.toml"
               - "uv.lock"
               - ".python-version"
+              - ".github/workflows/ci.yml"
+      # The ML project (ml/, NEU-3047): its own uv project, lockfile and Python.
+      - id: ml
+        uses: dorny/paths-filter@v4.0.3
+        with:
+          filters: |
+            ml:
+              - "ml/**"
               - ".github/workflows/ci.yml"
 
   # uv sync, ruff check, ruff format --check, pyright, the Alembic head and drift checks, pytest.
@@ -115,6 +124,25 @@ jobs:
       - run: .venv/bin/pyright -p orchestration --pythonpath orchestration/.venv/bin/python
       - run: orchestration/.venv/bin/python -m pytest orchestration/tests
 
+  # The ML project's own tests (ml/, NEU-3047, ADR-0035), on its own interpreter: Python 3.12,
+  # the service's dependencies and the dev group, without the spike's (the `prod` image's set
+  # plus pytest). Its ruff runs in `python`, from the root config. The tests stub the tagger
+  # and fit small models, so nothing is downloaded but the wheels.
+  ml:
+    needs: changes
+    if: needs.changes.outputs.ml == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Sync the ML project without the spike group
+        run: uv sync --locked --project ml --python 3.12 --no-default-groups --group dev
+      - name: Run its tests
+        working-directory: ml
+        run: .venv/bin/python -m pytest
+
   # Builds the image Coolify deploys (docker-compose.prod.yml: Dockerfile, target prod) without
   # pushing, and checks it doesn't run as root. Gated with `python`: .dockerignore keeps
   # frontend/ and docs/ out of the build context and the Dockerfile copies no Markdown, so a
@@ -130,7 +158,7 @@ jobs:
     if: always()
     # Every other job. `changes` is here too: if it fails, the jobs gated on it are skipped, and
     # the gate passes a skip.
-    needs: [changes, python, js, image, orchestration]
+    needs: [changes, python, js, image, orchestration, ml]
     runs-on: ubuntu-latest
     steps:
       - uses: neuroticsasquat-ch/workflows/actions/gate@v1

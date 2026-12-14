@@ -93,6 +93,14 @@ tasks:
     desc: Run the spike ML project's own tests, in its container
     cmds:
       - "{{.COMPOSE}} --profile ml run --rm -w /ml upmovies-ml pytest {{.CLI_ARGS}}"
+  ml:stage:
+    desc: "Lay the three frozen models out under spike-data/models/ and verify them against ml/models.toml: task ml:stage -- --tagger … --news … --ranker …"
+    cmds:
+      - "{{.COMPOSE}} --profile ml run --rm upmovies-ml python -m ml_serve stage --out /work/spike-data/models {{.CLI_ARGS}}"
+  ml:serve:
+    desc: Serve the staged models locally as http://upmovies-ml-serve:8000 on the proxy network (NEU-3047)
+    cmds:
+      - "{{.COMPOSE}} --profile ml run --rm --name upmovies-ml-serve upmovies-ml python -m ml_serve serve --host 0.0.0.0 --port 8000 {{.CLI_ARGS}}"
   logs:
     desc: Follow backend logs
     cmds:

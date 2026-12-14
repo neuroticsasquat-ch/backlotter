@@ -123,6 +123,8 @@ from upmovies.ingest.tmdb.client import TMDBClient
 from upmovies.ingest.tmdb.export import MovieExportSource
 from upmovies.ingest.tmdb.service import run_tmdb_ingest
 from upmovies.ingest.videos import run_video_poll, videos_detail
+from upmovies.link.arrangement import IDENTITY_CLUSTER_NEWS, validate_arrangement_configuration
+from upmovies.link.ml_client import MLServiceClient
 from upmovies.link.pipeline import run_link_ingest
 from upmovies.link.resolve.scoring import Thresholds
 from upmovies.llm import Gateway, validate_stage_configuration
@@ -204,6 +206,18 @@ async def _resolve_client(settings: Settings) -> AsyncIterator[TMDBClient | None
         yield client
 
 
+@asynccontextmanager
+async def _ml_client(settings: Settings) -> AsyncIterator[MLServiceClient | None]:
+    """The inference service's client under `LINK_ARRANGEMENT=identity>cluster-news`, or None
+    under `today`, which asks the service nothing (NEU-3047). Opened per run, like the TMDB
+    client above it."""
+    if settings.link_arrangement != IDENTITY_CLUSTER_NEWS or not settings.ml_service_url:
+        yield None
+        return
+    async with MLServiceClient(settings.ml_service_url) as client:
+        yield client
+
+
 async def run_link_stage(run_id: UUID, settings: Settings) -> None:
     try:
         # One gateway, three stages: `link`, `cluster` and `resolve` all run inside
@@ -218,7 +232,11 @@ async def run_link_stage(run_id: UUID, settings: Settings) -> None:
         # above rather than a second client opened beside the TMDB one.
         # `RESOLVE_ENABLED=false` hands `run_link_ingest` no client at all, which is what
         # makes the switch a genuine skip rather than a pass that runs and discards its work.
-        async with Gateway(settings) as gateway, _resolve_client(settings) as tmdb_client:
+        async with (
+            Gateway(settings) as gateway,
+            _resolve_client(settings) as tmdb_client,
+            _ml_client(settings) as ml_client,
+        ):
             await run_link_ingest(
                 session_factory=_session_factory,
                 gateway=gateway,
@@ -251,6 +269,12 @@ async def run_link_stage(run_id: UUID, settings: Settings) -> None:
                 ),
                 resolve_mentions_per_run=settings.resolve_mentions_per_run,
                 resolve_model=settings.resolve_model,
+                arrangement=settings.link_arrangement,
+                ml_client=ml_client,
+                classifier_warn_low=settings.link_classifier_reject_warn_low,
+                classifier_warn_high=settings.link_classifier_reject_warn_high,
+                classifier_reject_max=settings.link_classifier_reject_max,
+                classifier_health_min_stories=settings.link_classifier_health_min_stories,
             )
     except Exception as e:
         log.exception("link ingest crashed")
@@ -1061,6 +1085,7 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
     if mode not in _NO_MODEL_CALL_MODES:
         validate_stage_configuration(settings)
         validate_mail_configuration(settings)
+        validate_arrangement_configuration(settings)
     # Unconditional, and so deliberately outside the exemption above: this one is the sweep's
     # *own* configuration (NEU-1368). The exemption exists so an unrelated LLM or mail typo
     # cannot fail the one mode that is kept out of the daily chain's shared failure modes —

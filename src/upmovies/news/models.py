@@ -74,8 +74,12 @@ class Story(Base):
             name="ck_story_link_status",
         ),
         CheckConstraint(
-            "link_decided_by IN ('rule', 'model')",
+            "link_decided_by IN ('rule', 'model', 'classifier')",
             name="ck_story_link_decided_by",
+        ),
+        CheckConstraint(
+            "link_basis IN ('identity', 'identity+news')",
+            name="ck_story_link_basis",
         ),
         {"schema": "news"},
     )
@@ -103,7 +107,8 @@ class Story(Base):
     link_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     link_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Who reached the link verdict, `rule` or `model` (rule-verdicts spec §4.8). NULL on a
+    # Who reached the link verdict, `rule`, `model` or, for a classifier rejection (NEU-3047,
+    # D-3047.8), `classifier` (rule-verdicts spec §4.8). NULL on a
     # story the link stage has not decided, and on every story decided before NEU-2951: there
     # is no backfill. The cluster stage and a manual unlink can reject a linked story later
     # without touching it, because they do not change who decided the link.
@@ -113,6 +118,17 @@ class Story(Base):
     # also writes `{outcome, film_id, rule, evidence}` as `decide` returned it, beside a model
     # verdict, or, for a rule rejection in `on` mode (NEU-2956), as the verdict that stood.
     link_rule: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # The news-value classifier's score (NEU-3047, D-3047.8): written on every story the
+    # inference service scored under `LINK_ARRANGEMENT=identity>cluster-news`, kept or
+    # rejected. A story scoring under the manifest's cut-off is a classifier rejection,
+    # `link_decided_by = 'classifier'`. NULL on every story the service never scored.
+    news_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # What the link call judged when it linked the story (NEU-3047, D-3047.9): `identity`, an
+    # identity link whose news value the cluster call still judges, or `identity+news`, the
+    # fused verdict of `today`. NULL on a rejection and on every story linked before NEU-3047,
+    # which reads as `identity+news`: there is no backfill. The cluster stage picks its prompt
+    # from it, so it reads no setting.
+    link_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
     raw: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")

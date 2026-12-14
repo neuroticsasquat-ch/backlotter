@@ -22,6 +22,12 @@ projects $15.43 a month against $18.37. This ADR stays in force: superseding its
 decision belongs to the ticket that ships it, NEU-3047. Numbers:
 [`2026-12-14-neu-3038-end-to-end.md`](../measurements/2026-12-14-neu-3038-end-to-end.md).
 
+**Superseded in part, 2026-12-14 (NEU-3047):** with `LINK_ARRANGEMENT=identity>cluster-news`
+the link-side decision is replaced by
+[ADR-0035](0035-a-classifier-rejects-the-model-judges-identity-the-cluster-call-judges-news.md):
+a news-value classifier rejects before the model, and the link call judges identity alone.
+The reject side stands, and `on` is refused with that arrangement.
+
 ## Context
 
 The link stage sends every story with a candidate set to the model. The project asked how

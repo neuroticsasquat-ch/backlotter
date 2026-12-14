@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.config import RuleMode
+from upmovies.config import LinkArrangement, RuleMode
 from upmovies.ingest.models import RunRuleVerdictHealth
 from upmovies.ingest.runs import (
     StageCounts,
@@ -25,15 +25,21 @@ from upmovies.ingest.runs import (
     total_failure_error,
 )
 from upmovies.ingest.tmdb.client import TMDBClient
+from upmovies.link import classifier_health
+from upmovies.link.arrangement import IDENTITY_CLUSTER_NEWS
+from upmovies.link.classifier_health import ClassifierTally
 from upmovies.link.cluster import cluster_film_events
 from upmovies.link.linker import (
     NO_DECISION_NOTE,
     StoryCandidates,
+    apply_classifier_rejections,
     apply_rule_rejections,
     link_retrieval_story_batch,
     reject_zero_candidate_stories,
     story_dek,
 )
+from upmovies.link.ml_client import MLServiceClient, MLServiceError
+from upmovies.link.premodel import load_seed_credits, load_tmdb_ids, story_row
 from upmovies.link.resolve.org_pipeline import run_org_resolution
 from upmovies.link.resolve.pipeline import (
     DEFAULT_MENTIONS_PER_RUN,
@@ -111,6 +117,8 @@ async def _link_stage_retrieval(
     rule_reject_mode: RuleMode,
     rule_tally: RuleVerdictTally,
     rule_audit_rate: float,
+    ml_client: MLServiceClient | None = None,
+    classifier_tally: ClassifierTally | None = None,
 ) -> tuple[int, int, Usage, StageCounts]:
     """The link stage: retrieve per story, reject the ones with no candidates without a
     model call, and classify the rest against their own lists.
@@ -133,13 +141,22 @@ async def _link_stage_retrieval(
     In `on`, a random `rule_audit_rate` share of the rule rejections joins the model's batch
     anyway, as the audit sample (NEU-2957). Their verdict stands, already committed; the model's
     answer goes to `link_rule.audit` and is folded into `rule_tally` once the batch commits. An
-    audit is not `processed` either, and none is at risk: a failed call loses only the answer."""
+    audit is not `processed` either, and none is at risk: a failed call loses only the answer.
+
+    With an `ml_client`, the arrangement is `identity>cluster-news` (NEU-3047, D-3047.7): the
+    inference service scores the stories retrieval found candidates for, the classifier
+    rejections commit before the link call and stay out of `StageCounts` like the
+    zero-candidate ones, the shadow verdicts are stored on the stories the classifier kept
+    (read off the candidates as retrieved), and the identity link call is offered each kept
+    story's ranker top k in the ranker's order. A service failure fails the batch, as a
+    link-model failure does: its stories stay `pending` for the next run (D-3047.6)."""
     # One resolution for the whole stage: the provider is a property of the stage, not of a
     # batch, and resolving per batch would let a mid-run config change split one stage's rows
     # across two providers.
     client = gateway.for_stage("link")
     provider = gateway.provider_for("link")
     linked = classified_rejected = zero_candidate_rejected = rule_rejected_count = 0
+    classifier_rejected_count = 0
     failed_stories = 0
     total_usage = Usage()
     for batch_ids in _chunks(pending_ids, batch_size):
@@ -198,6 +215,31 @@ async def _link_stage_retrieval(
                         to_classify = [e for e in to_classify if e.story.id not in skipped]
                         verdicts = [(st, v) for st, v in verdicts if st.id not in skipped]
 
+                if ml_client is not None and to_classify:
+                    kept, classifier_rejected = await _pre_model_steps(
+                        s, ml_client, to_classify, run_date=run_date
+                    )
+                    rejected_here = apply_classifier_rejections(classifier_rejected)
+                    # Committed with every kept story's `news_score`, before the call, so no
+                    # link-call failure takes a classifier rejection back.
+                    await record_progress(s, run_id, processed_delta=rejected_here)
+                    await s.commit()
+                    classifier_rejected_count += rejected_here
+                    at_risk -= rejected_here
+                    if classifier_tally is not None:
+                        retrieved = {e.story.id: e.candidates for e in to_classify}
+                        classifier_tally.stories_scored += len(to_classify)
+                        classifier_tally.classifier_rejections += rejected_here
+                        classifier_tally.candidates_retrieved += sum(
+                            len(retrieved[e.story.id].candidates) for e in kept
+                        )
+                        classifier_tally.candidates_offered += sum(
+                            len(e.candidates.candidates) for e in kept
+                        )
+                    kept_ids = {e.story.id for e in kept}
+                    verdicts = [(st, v) for st, v in verdicts if st.id in kept_ids]
+                    to_classify = kept
+
                 # Stored only now, after every commit above, so a model failure below rolls
                 # the shadow verdicts back with the batch and the story is retried whole.
                 shadowed = _store_shadow_verdicts(verdicts)
@@ -210,6 +252,7 @@ async def _link_stage_retrieval(
                     run_date=run_date,
                     calls=calls,
                     audited=audited,
+                    identity=ml_client is not None,
                 )
                 # Read before the commit and counted after it: a batch that fails to commit is
                 # retried whole next run, so its verdicts must not reach this run's row.
@@ -253,7 +296,10 @@ async def _link_stage_retrieval(
                     await s.commit()
     return (
         linked,
-        classified_rejected + zero_candidate_rejected + rule_rejected_count,
+        classified_rejected
+        + zero_candidate_rejected
+        + rule_rejected_count
+        + classifier_rejected_count,
         total_usage,
         # **`processed` is classifier output only.** `total_failure` returns False the
         # instant `processed > 0`, so folding the zero-candidate rejects in here would let a
@@ -261,9 +307,60 @@ async def _link_stage_retrieval(
         # the fail-fast daily chain proceed — while the stories the outage cost aged out of
         # the recency window unrecoverably, `link` being the repo's one lossy stage. The
         # rejects feed retrieval health instead, via `tally` (ADR-0009, NEU-999). The same holds
-        # for rule rejections in `on` mode (rule-verdicts spec §4.9).
+        # for rule rejections in `on` mode (rule-verdicts spec §4.9), and for classifier
+        # rejections (NEU-3047): a service rejecting everything is not link-call output.
         StageCounts(processed=linked + classified_rejected, failed=failed_stories),
     )
+
+
+async def _pre_model_steps(
+    s: AsyncSession,
+    client: MLServiceClient,
+    batch: Sequence[StoryCandidates],
+    *,
+    run_date: date,
+) -> tuple[list[StoryCandidates], list[Story]]:
+    """Ask the inference service about a batch (NEU-3047, D-3047.2, D-3047.7): write every
+    story's `news_score`, and return the stories the classifier keeps, each with its candidates
+    cut to the ranker's top k in the ranker's order, and the stories it rejects.
+
+    The candidates' credits are read as they stand now, the tmdb ids beside them, and the rows
+    are built by `premodel.story_row`, which the spike's export calls too. Raises
+    `MLServiceError` when the service fails or ranks none of a kept story's candidates: the
+    batch fails, loudly, and no story is decided."""
+    film_ids = {c.film.film_id for e in batch for c in e.candidates.candidates}
+    credits = await load_seed_credits(s, film_ids)
+    tmdb = await load_tmdb_ids(s, film_ids)
+    rows = [
+        story_row(
+            story_id=str(e.story.id),
+            title=e.story.title,
+            dek=story_dek(e.story),
+            candidates=e.candidates,
+            tmdb_by_film=tmdb,
+            credits_by_film=credits,
+        )
+        for e in batch
+    ]
+    reply = await client.score(run_date, rows)
+    kept: list[StoryCandidates] = []
+    rejected: list[Story] = []
+    for e in batch:
+        answer = reply.stories[str(e.story.id)]
+        e.story.news_score = answer.news_score
+        if answer.rejected:
+            rejected.append(e.story)
+            continue
+        by_id = {c.film.film_id: c for c in e.candidates.candidates}
+        top = [by_id[f] for f in (UUID(f) for f in answer.film_ids) if f in by_id]
+        if not top:
+            raise MLServiceError(f"the ranker kept none of story {e.story.id}'s candidates")
+        kept.append(
+            StoryCandidates(
+                story=e.story, candidates=CandidateSet(scored=tuple(top), limit=len(top))
+            )
+        )
+    return kept, rejected
 
 
 def _rule_verdicts(batch: Sequence[StoryCandidates]) -> list[tuple[Story, RuleVerdict]]:
@@ -523,7 +620,16 @@ async def run_link_ingest(
     rule_audit_soft: float = AUDIT_SOFT,
     rule_audit_hard: float = AUDIT_HARD,
     rule_audit_min: int = AUDIT_MIN_AUDITED,
+    arrangement: LinkArrangement = "today",
+    ml_client: MLServiceClient | None = None,
+    classifier_warn_low: float = classifier_health.WARN_LOW,
+    classifier_warn_high: float = classifier_health.WARN_HIGH,
+    classifier_reject_max: float = classifier_health.REJECT_MAX,
+    classifier_health_min_stories: int = classifier_health.MIN_STORIES,
 ) -> LinkIngestResult:
+    identity = arrangement == IDENTITY_CLUSTER_NEWS
+    if identity and ml_client is None:
+        raise ValueError("LINK_ARRANGEMENT=identity>cluster-news needs the inference service")
     run_date = datetime.now(UTC).date()
     cutoff = datetime.now(UTC) - timedelta(days=recency_days)
     async with _owned_session(session_factory) as s:
@@ -544,6 +650,15 @@ async def run_link_ingest(
         index = await build_candidate_index(s)
     tally = RetrievalTally()
     rule_tally = RuleVerdictTally()
+    classifier_tally = ClassifierTally()
+    # Which models judge this run's stories, as the service reports them now. A failed read
+    # is logged and leaves them unknown: the batches fail on their own if the service is down.
+    checksums: dict[str, str | None] = {}
+    if identity and ml_client is not None:
+        try:
+            checksums = classifier_health.model_checksums(await ml_client.health())
+        except MLServiceError:
+            log.exception("reading the inference service's /health failed")
     linked, rejected, link_usage, link_counts = await _link_stage_retrieval(
         session_factory=session_factory,
         gateway=gateway,
@@ -560,6 +675,8 @@ async def run_link_ingest(
         rule_reject_mode=rule_reject_mode,
         rule_tally=rule_tally,
         rule_audit_rate=rule_audit_rate,
+        ml_client=ml_client if identity else None,
+        classifier_tally=classifier_tally,
     )
     # Both tiers are read off the tally rather than off the row: that write is best-effort by
     # contract, and an outage that swallowed it must not also disarm the guards.
@@ -577,6 +694,32 @@ async def run_link_ingest(
     )
     if rule_reject_mode != "off":
         await _record_rule_verdict_health(session_factory, run_id=run_id, tally=rule_tally)
+    # Classifier health (NEU-3047, D-3047.12), only under the arrangement that has a
+    # classifier: like the other two, both tiers are read off the tally, not the row.
+    classifier_note = classifier_error = None
+    if identity:
+        classifier_note = classifier_health.soft_breach_note(
+            classifier_tally,
+            low=classifier_warn_low,
+            high=classifier_warn_high,
+            min_stories=classifier_health_min_stories,
+        )
+        await classifier_health.record_classifier_health(
+            session_factory,
+            run_id=run_id,
+            tally=classifier_tally,
+            soft_breach=classifier_note is not None,
+            checksums=checksums,
+        )
+        classifier_error = classifier_health.hard_breach_error(
+            classifier_tally,
+            maximum=classifier_reject_max,
+            min_stories=classifier_health_min_stories,
+        )
+        if classifier_error:
+            log.error("%s", classifier_error)
+        elif classifier_note:
+            log.warning("%s", classifier_note)
     # Judged only while the reject side is `on`: that is when rule rejections are acted on,
     # and flipping the mode back to `shadow` is how a hard breach is answered.
     audit = None
@@ -720,6 +863,7 @@ async def run_link_ingest(
                     total_failure_error(link=link_counts, cluster=cluster_counts),
                     retrieval_breach,
                     audit_error,
+                    classifier_error,
                 ),
             )
         )
@@ -743,6 +887,7 @@ async def run_link_ingest(
                         resolution.detail(),
                         org_resolution.detail("organisations"),
                         saturation_note,
+                        classifier_note,
                     ),
                 )
             ),

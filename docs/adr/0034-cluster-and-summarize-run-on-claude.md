@@ -6,6 +6,11 @@
 numbers are in
 [`2026-12-12-neu-3012-claude-benchmark.md`](../measurements/2026-12-12-neu-3012-claude-benchmark.md).
 
+**Note, 2026-12-14 (NEU-3047):** with `LINK_ARRANGEMENT=identity>cluster-news`
+([ADR-0035](0035-a-classifier-rejects-the-model-judges-identity-the-cluster-call-judges-news.md))
+the routing here is unchanged, but the prompts are not: the `link` call on DeepInfra asks about
+identity alone, and the `cluster` call on Claude judges news value with the cluster-news prompt.
+
 ## Context
 
 ADR-0012 moved all four model stages to DeepInfra: there were no users, DeepInfra was cheaper,

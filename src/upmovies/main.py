@@ -15,6 +15,7 @@ from upmovies.app.rate_limit import (
 from upmovies.config import get_settings
 from upmovies.db import SessionLocal
 from upmovies.ingest.runs import mark_stale_runs_cancelled
+from upmovies.link.arrangement import validate_arrangement_configuration
 from upmovies.llm import validate_stage_configuration
 from upmovies.logging_config import configure_logging
 from upmovies.mail import MailGateway, validate_mail_configuration
@@ -73,6 +74,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # reaches nothing — but the same argument: a malformed limit is either no limit at all or
     # a route that refuses everybody, and neither is a thing to discover from traffic.
     validate_rate_limit_configuration(settings)
+    # And the link arrangement (NEU-3047): `/admin/ingest/link` runs the link stage in this
+    # process, so a `LINK_ARRANGEMENT` that cannot run is refused here too. No network call:
+    # the API's deploy never waits on the inference service.
+    validate_arrangement_configuration(settings)
     async with SessionLocal() as session:
         await run_startup_cleanup(session, stale_after_minutes=settings.ingest_stale_run_minutes)
         await session.commit()

@@ -75,20 +75,34 @@ def load_tagger(tagger: str, model: str | None = None, device: str = "cpu") -> S
 
 
 def _gliner(name: str, *, merge: bool, device: str, batch: int = 16) -> Spanner:
+    return gliner_spanner(name, merge=merge, device=device, batch=batch)
+
+
+def gliner_spanner(
+    name: str,
+    *,
+    merge: bool = False,
+    device: str = "cpu",
+    batch: int = 16,
+    labels: Sequence[str] = tuple(GLINER_LABELS),
+    threshold: float = GLINER_THRESHOLD,
+) -> Spanner:
+    """A GLiNER-family tagger asked for `labels` at `threshold`. The inference service
+    (`ml_serve`, NEU-3047) loads its tagger through this, with the manifest's label and
+    threshold, so what is served tags as the spike's runs did."""
     from gliner import GLiNER
 
     model = GLiNER.from_pretrained(name).to(device)
     model.eval()
+    asked = list(labels)
 
     def spans(texts: Sequence[str]) -> Iterator[list[str]]:
         for i in range(0, len(texts), batch):
             chunk = list(texts[i : i + batch])
             if hasattr(model, "inference"):
-                found = model.inference(chunk, GLINER_LABELS, threshold=GLINER_THRESHOLD)
+                found = model.inference(chunk, asked, threshold=threshold)
             else:
-                found = model.batch_predict_entities(
-                    chunk, GLINER_LABELS, threshold=GLINER_THRESHOLD
-                )
+                found = model.batch_predict_entities(chunk, asked, threshold=threshold)
             for text, entities in zip(chunk, found, strict=True):
                 if merge:
                     entities = merge_adjacent(text, entities)

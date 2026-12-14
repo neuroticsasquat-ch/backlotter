@@ -81,19 +81,26 @@ services:
     networks:
       - proxy
 
-  # The NEU-3031 spike's ML project (ml/, NEU-3037, spec D-3031.15). Behind a profile, so
-  # `task up` never starts it and `docker compose config --services` does not list it: run it
-  # with the `ml:*` tasks. It reads and writes spike-data/ and never reaches the database.
+  # The pre-model ML project (ml/): the NEU-3031 spike's offline commands (NEU-3037, spec
+  # D-3031.15) and the inference service (NEU-3047). Behind a profile, so `task up` never
+  # starts it and `docker compose config --services` does not list it: run it with the `ml:*`
+  # tasks. It reads and writes spike-data/ and never reaches the database. `task ml:serve`
+  # starts the service on the proxy network as http://upmovies-ml-serve:8000, serving the
+  # models `task ml:stage` laid out under spike-data/models/.
   upmovies-ml:
     profiles: ["ml"]
     build:
       context: ml
+      target: dev
     volumes:
       - ./ml:/ml
       - ./spike-data:/work/spike-data
     environment:
       # Hugging Face downloads (GLiNER's weights) land beside the data, so a rerun reuses them.
       HF_HOME: /work/spike-data/hf-cache
+      ML_MODELS_DIR: /work/spike-data/models
+    networks:
+      - proxy
 
 volumes:
   upmovies_frontend_node_modules:
