@@ -135,13 +135,17 @@ copies nothing from either), so an `ml/` merge deploys only this resource.
   per manifest entry (`news-d8a28954/`, `ranker-people-be61ce9f/`,
   `tagger-gliner-news-archive-18d4fcc5/`). `ml/models.toml` names every file each model loads
   and its SHA-256. **The service refuses to start** when a file is missing or differs, and says
-  which on stderr; Coolify keeps the old container. The durable copy is the GitHub release
-  `models-neu-3047` on this repo. `task ml:stage -- --tagger … --news … --ranker …` lays a
+  which on stderr; Coolify keeps the old container. The durable copy is the release
+  `models-neu-3047` on the **private** repository `neuroticsasquat-ch/backlotter-models`, not on
+  this public one (the classifier's pickled vocabulary holds words from headlines).
+  `gh release download models-neu-3047 --repo neuroticsasquat-ch/backlotter-models` fetches the
+  nine files; lay them out per the manifest's `dir` fields. `task ml:stage -- --tagger … --news … --ranker …` lays a
   local copy out the same way, under `spike-data/models/`, and verifies it.
 - **`GET /health`** answers each model's name, SHA-256 and directory, the cut-off, k, the load
   time and the current and peak memory. From the worker:
   `python -c "import urllib.request; print(urllib.request.urlopen('http://backlotter-ml:8000/health').read().decode())"`.
-- **Replacing a model** is a file copy and a manifest change: upload the new files to a release,
+- **Replacing a model** is a file copy and a manifest change: upload the new files to a new
+  release on `backlotter-models`,
   copy them to a new directory beside the old one, change that entry in `ml/models.toml`
   (directory, files, checksums, parameters) in a PR, and merge it. The service deploys from the
   merge and verifies the new files. Rolling back is reverting the PR; the old directory is
@@ -177,9 +181,11 @@ deploy gate does not run the check.
 
 A merge that changes nothing the image holds must not deploy: with the gate on, every needless
 deploy during a run is a refusal in `#alerts` and a redeploy by hand. **Every backlotter Coolify
-resource** (the API, and the worker when it exists) carries the same *Watch paths*, under
-*General → Build & deploy*, one pattern to a line (NEU-2650,
-`docs/specs/bl-prefect-adoption-project-spec.md` §4.5):
+resource** that runs the app image (the API and the worker) carries the same *Watch paths*,
+under *General → Build & deploy*, one pattern to a line (NEU-2650,
+`docs/specs/bl-prefect-adoption-project-spec.md` §4.5; the last two since NEU-3047). The
+inference service is the exception: its paths are the opposite ([The inference
+service](#the-inference-service)).
 
 ```
 !frontend/**
@@ -187,11 +193,13 @@ resource** (the API, and the worker when it exists) carries the same *Watch path
 !tests/**
 !.github/**
 !**/*.md
+!ml/**
+!docker-compose.ml.yml
 ```
 
 - **Coolify's rule** (`Application::matchPaths`): the last matching pattern wins, and a list of
   only negations matches every file none of them matches. A merge deploys when **any** changed
-  file is outside all five, so `Dockerfile`, `docker-compose.prod.yml`, `pyproject.toml` and
+  file is outside all seven, so `Dockerfile`, `docker-compose.prod.yml`, `pyproject.toml` and
   `uv.lock` still deploy.
 - **`!**/*.md` covers the repository root too.** `**` compiles to `.*` and swallows the `/` after
   it, so the pattern is `^.*[^/]*\.md$` and matches `README.md` as well as `docs/x.md`; a separate

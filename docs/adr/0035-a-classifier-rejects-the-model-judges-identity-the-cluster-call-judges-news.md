@@ -8,7 +8,8 @@
 changes, and its routing does not. The evidence is the hold-out reading,
 [`2026-12-14-neu-3038-end-to-end.md`](../measurements/2026-12-14-neu-3038-end-to-end.md).
 **Built, not switched on:** the code default and both compose seeds are `today`. The one
-replay passed (D-3047.13, below); the switch waits for the host measurement.
+replay (D-3047.13) and the host measurement (D-3047.14) both passed, below; the switch is an
+environment change in both resources' UIs.
 
 ## Context
 
@@ -61,7 +62,9 @@ manifest, so a threshold travels with its model file.
 names every file each model loads, with its SHA-256, and the model's parameters. The service
 refuses to start when a file is missing or differs, so Coolify keeps the old container. The
 files sit read-only under `/data/backlotter-ml/models/`, one directory per manifest entry, so
-an old and a new model can sit side by side; the durable copy is a GitHub release. Replacing
+an old and a new model can sit side by side; the durable copy is a release on the private
+repository `neuroticsasquat-ch/backlotter-models`, not on this public one, by Tom's decision of
+2026-12-14 (the classifier's pickled vocabulary holds words from headlines). Replacing
 a model is a file copy and a manifest change.
 
 | Model | Manifest entry | SHA-256 |
@@ -95,14 +98,19 @@ day).
 
 ## The host's figures
 
-_Pending (D-3047.14)._ Measured by `scripts/measure_ml_service.py` in the worker container,
-the last 7 days of production's stories with a candidate set, in batches of 10. The bars, set
-before measuring: at least 0.7 stories a second and peak memory at or under 3,500 MB. Under a
-bar the setting is not switched.
+Measured on 2026-12-14 (D-3047.14) by `scripts/measure_ml_service.py` in the worker container
+on `hetzner-01`, against the `backlotter-ml` resource: the last 7 days of production's stories
+with a candidate set, in batches of 10, writing nothing. The bars, set before measuring: at
+least 0.7 stories a second and peak memory at or under 3,500 MB. **Both are met.**
 
 | Stories | Wall seconds | Stories a second | Service CPU seconds | Load seconds | Peak memory |
 |---|---|---|---|---|---|
-| | | | | | |
+| 1,742 | 188.9 | 9.22 | 681.4 | 10.6 | 2,069 MB |
+
+- A 400-story day takes about 45 s, and an hour's 15 stories under 2 s.
+- The classifier rejected 895 of the 1,742 (0.514), against the hold-out's 0.518: inside
+  classifier health's 0.30 to 0.80 band.
+- Peak memory is the tagger's. It leaves about 1.9 GB of the 4 GB limit.
 
 ## Alternatives rejected
 
