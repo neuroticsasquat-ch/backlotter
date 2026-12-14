@@ -227,9 +227,20 @@ model and carries `link_note = rule-reject:<rule name>` (NEU-2956).
 _Avoid_: auto-reject, unmatched, filtered.
 
 **Link verdict**:
-The **link** stage's answer for one story: a link to exactly one film, or a rejection. It rests
-on two judgements, **identity** and **news value**, and a link needs both.
+The **link** stage's answer for one story: a link to exactly one film, or a rejection. Two
+judgements stand between a story and an event, **identity** and **news value**, and which of
+them the link verdict rests on depends on the **arrangement**. In `today` it rests on both. In
+`identity>cluster-news` the link call judges identity alone, its link is an **identity link**,
+and news value is judged by the cluster call.
 _Avoid_: link decision (that reads as the model's reply), match, classification.
+
+**Identity link**:
+A link the link call made on **identity** alone. Its **news value** has not been judged: the
+cluster call judges it, and drops the story if it has none. A story records which kind of link
+it carries, so the cluster call knows what is still owed whatever the setting says by then
+(NEU-3047).
+_Avoid_: provisional link (every link can still be dropped at cluster), unjudged link
+(identity was judged), partial link.
 
 **Identity** (of a link verdict):
 Which film a story is about. Settled when the story names one tracked film and no other.
@@ -241,8 +252,10 @@ about a film and still carry none: an interview quote, a roundup, a re-report of
 _Avoid_: newsworthiness, relevance, significance (that is an event's type and confidence).
 
 **Should publish** (of a story):
-A story whose correct **link verdict** is a link: it is about one tracked film and it carries
-**news value**. It is a property of the story, whatever any decider answered.
+A story that is about one tracked film and carries **news value**: one that belongs in an
+event. It is a property of the story, whatever any decider answered and whichever call judged
+which half. An **identity link** on a story with no news value is a correct link verdict on a
+story that should not publish.
 _Avoid_: positive, relevant, linkable (a story about a film with no news value is linkable
 on identity alone), publishable.
 
@@ -253,8 +266,30 @@ it carries the evidence it was reached on.
 _Avoid_: auto-link, auto-reject, deterministic verdict, tier (tiers belong to sources).
 
 **Model verdict**:
-A **link verdict** the model reached. Every verdict that is not a **rule verdict**.
+A **link verdict** the model reached, in the link call. Not a **rule verdict** and not a
+**classifier rejection**.
 _Avoid_: LLM decision, classifier verdict.
+
+**Pre-model step**:
+Anything that runs before a model call and changes what the model sees or whether it is called:
+the reject rule, the title tagger, the news-value classifier, the candidate ranker. The trained
+ones run in the inference service, never in the app (NEU-3047).
+_Avoid_: filter, pre-filter, preprocessing, ML step (the rule is one too).
+
+**Classifier rejection**:
+A rejection of a story by the news-value classifier, a trained **pre-model step**, with no model
+call. The third decider beside the rule and the model. It is not a **rule verdict**: it is
+learned, not written, and it carries a score, not evidence.
+_Avoid_: rule rejection (that is `link/rule.py`'s), model verdict, news gate (a gate was a
+model call the spike tried and did not adopt), auto-reject.
+
+**Classifier health**:
+The per-run share of scored stories that ended as a **classifier rejection**, stored beside
+**retrieval health**. A classifier rejection is silent and final, so a share far from the
+hold-out's is the only sign that the feeds or the model file have drifted. It has a soft tier
+that flags the run and a hard tier that fails it, each its own setting.
+_Avoid_: classifier accuracy (nothing here knows the right answer), drift alert (nothing is
+sent).
 
 **Undecided** (of a story, by the rule):
 A story the rule reaches no verdict on, so the model decides it. Not a failure and not a
