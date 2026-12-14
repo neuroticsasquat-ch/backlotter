@@ -1,0 +1,40 @@
+# The NEU-3031 spike's pre-model ML steps (NEU-3037, spec D-3031.15): a uv project of its own,
+# never imported by the app and never importing it. It reads and writes the JSONL files
+# `scripts/spike_export.py` and `scripts/spike_label.py` write under `spike-data/`. CPU only.
+# Its tests run in its own container (`task ml:test`); `task test` never collects them.
+[project]
+name = "spike-ml"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "gliner>=0.2.16",
+    # GLiNER's DeBERTa tokenizer reads its SentencePiece model through these two.
+    "sentencepiece>=0.2",
+    "protobuf>=5",
+    # The Hugging Face Trainer, which fine-tuning GLiNER runs on, needs it.
+    "accelerate>=1.1",
+    "spacy>=3.8.2,<3.9",
+    "en-core-web-trf",
+    "scikit-learn>=1.5",
+    "numpy>=1.26",
+    "torch>=2.5",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+en-core-web-trf = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_trf-3.8.0/en_core_web_trf-3.8.0-py3-none-any.whl" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

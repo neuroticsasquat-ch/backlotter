@@ -200,3 +200,6 @@ bench-out/
 
 # Replay output (scripts/replay_arrangement.py, NEU-3036): raw model replies, regenerable.
 /replays/
+
+# NEU-3037 spike data (scripts/spike_export.py and what reads it): story text and model labels, regenerable.
+/spike-data/

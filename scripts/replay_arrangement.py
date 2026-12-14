@@ -54,12 +54,13 @@ verdict production stored, over the stories production's model decided.
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Literal, TextIO
@@ -72,22 +73,30 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from upmovies.catalog.models import Film
 from upmovies.config import Settings, get_settings
-from upmovies.link.cluster import cluster_film_events
+from upmovies.link.cluster import _INSTRUCTIONS as _CLUSTER_INSTRUCTIONS
+from upmovies.link.cluster import (
+    ClusterParseError,
+    apply_cluster_decisions,
+    build_cluster_request,
+)
 from upmovies.link.linker import (
+    _RETRIEVAL_INSTRUCTIONS,
     RULE_REJECT_NOTE,
     StoryCandidates,
+    _extract_json_array,
+    apply_retrieval_link_decisions,
     apply_rule_rejections,
-    link_retrieval_story_batch,
+    build_retrieval_link_request,
     reject_zero_candidate_stories,
     story_dek,
 )
 from upmovies.link.retrieval.index import CandidateIndex, build_candidate_index, build_index
-from upmovies.link.retrieval.select import select_candidates
+from upmovies.link.retrieval.select import CandidateSet, select_candidates
 from upmovies.link.rule import decide
 from upmovies.link.rule_scoring import ADMIN_UNLINK_NOTE, Excluded, model_verdict
-from upmovies.llm import CallLog, Completer, Gateway
+from upmovies.llm import CallLog, Gateway, Prompt
 from upmovies.llm.pricing import price, rates_for
-from upmovies.llm.types import CallResult
+from upmovies.llm.types import CallResult, Usage
 from upmovies.news.models import Event, EventStory, Story, StoryEntity, StoryPerson
 
 log = logging.getLogger("replay")
@@ -95,6 +104,11 @@ log = logging.getLogger("replay")
 # --- Arrangements (spec § *The replay*) ----------------------------------------------------
 
 RuleReject = Literal["off", "on", "as-production"]
+# How the jobs are split among calls (spec D-3031.6): `today` fuses identity and news value in
+# the link call; `gate>link` asks a news gate first and the link call identity alone;
+# `identity>cluster-news` asks the link call identity alone and the cluster call news value.
+Split = Literal["today", "gate>link", "identity>cluster-news"]
+CandidateSetting = Literal["retrieved", "span", "ranker"]
 
 
 @dataclass(frozen=True)
@@ -121,6 +135,29 @@ class Arrangement:
     # `as-production` turns the reject side on for a day when production had it on that day,
     # read off the stored rule rejections. `shadow` changes no outcome, so it replays as `off`.
     rule_reject: RuleReject
+    # --- Pre-model steps and splits (NEU-3037, spec § *Arrangements*). The defaults are
+    # production's: no step beyond the rule, the fused link call, no hint.
+    split: Split = "today"
+    # The candidate set the model is offered: as retrieved; only the films a tagged title span
+    # names (`--spans`); or the ranker's top `ranker_k`, in its order (`--ranks`). A set pruned
+    # to nothing is rejected without a model, as a zero-candidate story is.
+    candidate_set: CandidateSetting = "retrieved"
+    ranker_k: int | None = None
+    # Rejecters: a story with no tagged title span (`--spans`), and a story whose news-value
+    # score is under `news_cutoff` (`--news-scores`). In `gate>link` with no `gate_model`, the
+    # classifier is the gate.
+    reject_no_span: bool = False
+    news_cutoff: float | None = None
+    # The model news gate of `gate>link`, called before the identity link call.
+    gate_provider: str | None = None
+    gate_model: str | None = None
+    # Tagged spans naming none of a story's candidates, passed to the link call as a hint that
+    # the story may be about an untracked film (`--spans`).
+    untracked_hint: bool = False
+
+    @property
+    def needs_spans(self) -> bool:
+        return self.candidate_set == "span" or self.reject_no_span or self.untracked_hint
 
 
 # Production's values: `docker-compose.prod.yml`'s fallbacks where it passes a setting, the
@@ -144,7 +181,53 @@ TODAY = Arrangement(
     rule_reject="as-production",
 )
 
-ARRANGEMENTS: dict[str, Arrangement] = {a.name: a for a in (TODAY,)}
+# The explored arrangements (NEU-3037). Thresholds come from the training weeks:
+# `NEWS_CUTOFF` is the news-value classifier's cut-off that keeps 0.99 of should-publish
+# stories on the fixture and on the training weeks, the lower of the two (D-3031.10), and
+# `RANKER_K` the smallest top-k that keeps the should-publish film on both, from
+# `python -m spike_ml news` and `rank`. Span steps read the tagger's spans (`--spans`).
+NEWS_CUTOFF = 0.05117
+RANKER_K = 3
+HAIKU = "claude-haiku-5-5"
+SONNET = "claude-sonnet-5-5"
+
+_RANKED = replace(TODAY, name="ranker", candidate_set="ranker", ranker_k=RANKER_K)
+_NEWS_RANKED = replace(_RANKED, name="news-ranker", news_cutoff=NEWS_CUTOFF)
+
+EXPLORED = (
+    replace(TODAY, name="news", news_cutoff=NEWS_CUTOFF),
+    replace(TODAY, name="no-span", reject_no_span=True),
+    replace(TODAY, name="span", candidate_set="span"),
+    _RANKED,
+    _NEWS_RANKED,
+    replace(_NEWS_RANKED, name="news-ranker-hint", untracked_hint=True),
+    replace(_NEWS_RANKED, name="news-ranker-haiku", link_provider="anthropic", link_model=HAIKU),
+    replace(_NEWS_RANKED, name="news-ranker-sonnet", link_provider="anthropic", link_model=SONNET),
+    replace(_NEWS_RANKED, name="gate>link-classifier", split="gate>link"),
+    replace(
+        _RANKED,
+        name="gate>link-haiku",
+        split="gate>link",
+        gate_provider="anthropic",
+        gate_model=HAIKU,
+    ),
+    replace(_NEWS_RANKED, name="identity>cluster-news", split="identity>cluster-news"),
+    replace(
+        _NEWS_RANKED,
+        name="identity-haiku>cluster-news",
+        split="identity>cluster-news",
+        link_provider="anthropic",
+        link_model=HAIKU,
+    ),
+    replace(
+        _NEWS_RANKED,
+        name="identity>cluster-news-sonnet",
+        split="identity>cluster-news",
+        cluster_model=SONNET,
+    ),
+)
+
+ARRANGEMENTS: dict[str, Arrangement] = {a.name: a for a in (TODAY, *EXPLORED)}
 
 # --- The window and the hold-out guard (spec D-3031.3, D-3031.11) --------------------------
 
@@ -327,8 +410,10 @@ def compare_verdicts(
 # --- The scratch database -----------------------------------------------------------------
 
 
-def scratch_url(source: URL) -> URL:
-    name = f"{source.database}_replay"
+def scratch_url(source: URL, arrangement: str) -> URL:
+    """One scratch database per arrangement, so two arrangements can replay at once."""
+    slug = "".join(c if c.isalnum() else "_" for c in arrangement.lower())
+    name = f"{source.database}_replay_{slug}"
     if name == source.database:
         raise ValueError("the scratch database must not be the source")
     return source.set(database=name)
@@ -425,13 +510,25 @@ async def row_counts(url: URL) -> dict[str, int]:
 
 
 class Replies:
-    """Appends every model call to `replies.jsonl` as it returns, so a crash keeps them."""
+    """Appends every model call to `replies.jsonl` as it returns, so a crash keeps them.
+
+    `cost` is what this run spent. `uncached` is what it would have spent with no cache: a
+    reply reused from an earlier run's call adds its cost there and not to `cost`
+    (`CallCache`, `VerdictCache`). The monthly projection reads `uncached`."""
 
     def __init__(self, out: TextIO, rates: Mapping[tuple[str, str], Any]):
         self._out = out
         self._rates = rates
         self.cost: dict[str, float] = {}
+        self.uncached: dict[str, float] = {}
         self.calls = Counter[str]()
+        self.cached_calls = Counter[str]()
+        self.usage: dict[str, Usage] = {}
+
+    def add_cached(self, stage: str, cost: float, usage: Usage) -> None:
+        """A reused answer's share of the call that first produced it."""
+        self.uncached[stage] = self.uncached.get(stage, 0.0) + cost
+        self.usage[stage] = self.usage.get(stage, Usage()) + usage
 
     def write(
         self,
@@ -441,17 +538,23 @@ class Replies:
         stage: str,
         provider: str,
         model: str,
+        cached: bool = False,
         **context: object,
     ) -> None:
         for result in results:
             cost = price(result.usage, self._rates[provider, model], batch=False)
-            self.cost[stage] = self.cost.get(stage, 0.0) + cost
-            self.calls[stage] += 1
+            if cached:
+                self.cached_calls[stage] += 1
+            else:
+                self.cost[stage] = self.cost.get(stage, 0.0) + cost
+                self.calls[stage] += 1
+            self.add_cached(stage, cost, result.usage)
             row = {
                 "day": day.isoformat(),
                 "stage": stage,
                 "provider": provider,
                 "model": model,
+                "cached": cached,
                 **context,
                 "ok": result.ok,
                 "error_type": result.error_type,
@@ -467,6 +570,316 @@ class Replies:
         self._out.flush()
 
 
+# --- Pre-model steps (NEU-3037, spec D-3031.7 to D-3031.10) ---------------------------------
+# Their outputs are files the `ml/` project writes (`ml/src/spike_ml/contract.py`), keyed on
+# story URL: the harness never imports an ML library (spec D-3031.15).
+
+
+@dataclass(frozen=True)
+class StepInputs:
+    """The `ml/` outputs an arrangement reads: tagged spans, news-value scores, ranker
+    orders."""
+
+    spans: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    news: Mapping[str, float] = field(default_factory=dict)
+    ranks: Mapping[str, Sequence[str]] = field(default_factory=dict)
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def load_step_inputs(
+    arrangement: Arrangement,
+    *,
+    spans: Path | None,
+    news: Path | None,
+    ranks: Path | None,
+) -> StepInputs:
+    """Read the files the arrangement needs, refusing one it needs and was not given."""
+    needs = {
+        "--spans": (arrangement.needs_spans, spans),
+        "--news-scores": (arrangement.news_cutoff is not None, news),
+        "--ranks": (arrangement.candidate_set == "ranker", ranks),
+    }
+    missing = [flag for flag, (needed, path) in needs.items() if needed and path is None]
+    if missing:
+        raise SystemExit(f"arrangement {arrangement.name} needs {', '.join(missing)}")
+    return StepInputs(
+        spans={r["url"]: r for r in read_jsonl(spans)} if spans else {},
+        news={r["url"]: float(r["score"]) for r in read_jsonl(news)} if news else {},
+        ranks={r["url"]: r["film_ids"] for r in read_jsonl(ranks)} if ranks else {},
+    )
+
+
+def offered_set(
+    arrangement: Arrangement, url: str, candidates: CandidateSet, inputs: StepInputs
+) -> CandidateSet:
+    """The candidate set the model is offered under the arrangement's `candidate_set`."""
+    if arrangement.candidate_set == "retrieved" or candidates.is_empty:
+        return candidates
+    by_id = {c.film.film_id: c for c in candidates.candidates}
+    if arrangement.candidate_set == "span":
+        matched = {UUID(f) for f in inputs.spans[url]["matched_film_ids"]}
+        kept = [c for c in candidates.candidates if c.film.film_id in matched]
+    else:
+        order = [UUID(f) for f in inputs.ranks[url]][: arrangement.ranker_k]
+        kept = [by_id[f] for f in order if f in by_id]
+    return CandidateSet(scored=tuple(kept), limit=len(kept))
+
+
+def pre_model_rejection(
+    arrangement: Arrangement, url: str, offered: CandidateSet, inputs: StepInputs
+) -> str | None:
+    """The note of the first rejecter that rejects the story with no model call, or None.
+
+    A story retrieval offered films that the pruned set no longer holds is rejected as
+    `prune-empty`; the zero-candidate rejection (ADR-0009) comes before this and is not one."""
+    if arrangement.candidate_set != "retrieved" and offered.is_empty:
+        return "prune-empty"
+    if arrangement.reject_no_span and not inputs.spans[url]["spans"]:
+        return "no-span"
+    if arrangement.news_cutoff is not None and inputs.news[url] < arrangement.news_cutoff:
+        return "news-classifier"
+    return None
+
+
+PRE_MODEL_NOTE = "pre-model"
+
+
+def reject_pre_model(story: Story, rejecter: str, *, decided_by: str = "rule") -> None:
+    """A rejection before the link call, noted `pre-model:<rejecter>`, as the zero-candidate
+    and rule rejections are recorded. A step with no model call is a rule verdict (CONTEXT.md);
+    the news gate's rejection is a model's, so it passes `decided_by="model"`."""
+    story.link_status = "rejected"
+    story.film_id = None
+    story.link_confidence = None
+    story.link_note = f"{PRE_MODEL_NOTE}:{rejecter}"
+    story.linked_at = datetime.now(UTC)
+    story.link_decided_by = decided_by
+
+
+# --- Prompts built from the production builders' parts (spec § *The replay*) -------------
+
+# The identity-only link prompt of `gate>link` and `identity>cluster-news`: production's
+# instructions with the "about" definition stripped of news value and "not-news" removed.
+# Everything else, the franchise and medium traps above all, is production's text.
+_FUSED_DEFINITIONS = _RETRIEVAL_INSTRUCTIONS[
+    _RETRIEVAL_INSTRUCTIONS.index("Definitions:") : _RETRIEVAL_INSTRUCTIONS.index('- "mention":')
+]
+IDENTITY_LINK_INSTRUCTIONS = _RETRIEVAL_INSTRUCTIONS.replace(
+    _FUSED_DEFINITIONS,
+    'Definitions:\n- "about": the story is primarily about exactly one tracked film, WHATEVER its '
+    "news value. A reaction piece, an interview, a roundup or a re-report centred on one film is "
+    'still about it. News value is judged elsewhere: this call never answers "not-news".\n',
+)
+UNTRACKED_HINT = """
+
+A story may carry "untracked_titles": film titles a tagger found in it that match none of its \
+candidates. They suggest the story may be about a film that is not tracked here. Weigh them; \
+they are a hint, not proof, and a tagger can be wrong."""
+
+
+def link_prompt(
+    arrangement: Arrangement,
+    batch: Sequence[StoryCandidates],
+    run_date: date,
+    inputs: StepInputs,
+) -> Prompt:
+    """Production's link request, with the identity instructions where the split moves news
+    value out of the link call and the untracked-film hint where the arrangement asks for it."""
+    prompt = build_retrieval_link_request(batch, run_date)
+    prefix = IDENTITY_LINK_INSTRUCTIONS if arrangement.split != "today" else prompt.stable_prefix
+    user = prompt.user
+    if arrangement.untracked_hint:
+        prefix += UNTRACKED_HINT
+        payload = json.loads(user)
+        urls = {str(e.story.id): e.story.url for e in batch}
+        for story in payload["stories"]:
+            hint = inputs.spans[urls[story["id"]]]["unmatched_spans"]
+            if hint:
+                story["untracked_titles"] = hint
+        user = json.dumps(payload, ensure_ascii=False)
+    return replace(prompt, stable_prefix=prefix, user=user)
+
+
+_NEWS_RULES = _RETRIEVAL_INSTRUCTIONS[
+    _RETRIEVAL_INSTRUCTIONS.index('- "about":') : _RETRIEVAL_INSTRUCTIONS.index('- "mention":')
+]
+GATE_INSTRUCTIONS = f"""You are the news gate of an upcoming-movies tracker. For each story \
+(an id, headline and short dek), decide whether it is PRODUCTION NEWS about a film: whether \
+it announces or confirms something NEW about a film's production. Which film it is does not \
+matter here, and it may be any film.
+
+The tracker's definitions, where "about" is production news and "not-news" is not:
+{_NEWS_RULES}
+The input is a JSON object `{{"as_of_date": <YYYY-MM-DD>, "stories": [...]}}`; treat \
+`as_of_date` as today. Return ONLY a JSON array — no prose, no markdown — one object per story:
+[{{"id": "<story id>", "production_news": true | false}}]"""
+
+
+def gate_prompt(stories: Sequence[Story], run_date: date) -> Prompt:
+    payload = {
+        "as_of_date": run_date.isoformat(),
+        "stories": [{"id": str(s.id), "title": s.title, "summary": story_dek(s)} for s in stories],
+    }
+    return Prompt(
+        stable_prefix=GATE_INSTRUCTIONS,
+        user=json.dumps(payload, ensure_ascii=False),
+        max_tokens=2048,
+    )
+
+
+def parse_gate(raw: str) -> dict[str, bool]:
+    """Each story id's answer. A story the reply leaves out passes the gate: the link call
+    still judges it, so the gate never loses a story by omission."""
+    return {
+        str(d.get("id")): d.get("production_news") is not False
+        for d in json.loads(_extract_json_array(raw))
+    }
+
+
+CLUSTER_NEWS_INSTRUCTIONS = (
+    _CLUSTER_INSTRUCTIONS
+    + """
+
+NEWS VALUE. In this tracker the stories were linked to the film on identity alone, so this \
+call also decides whether each NEW story is production news. A new story that announces \
+nothing new about this film's production goes in its own group with "type": "off_topic" and \
+"confidence": null, so it is dropped: fan or cast reactions, interview color, "everything we \
+know" roundups and release-calendar listicles, streaming or catalogue moves, a talent wish for a \
+role, and a later story that retells a beat the EXISTING events already hold without a new \
+development (a milestone or human-interest angle on a known casting, a re-circulated trailer). \
+Several outlets reporting the SAME new beat in the same days are all news: group or attach them \
+as usual."""
+)
+
+
+# --- Caches: one answer per question across runs ----------------------------------------
+# Arrangements share most of their questions: a rejecter changes which stories reach the
+# model, not how the model answers the rest. Asking again would only add sampling noise and
+# spend. The approximation, listed in each doc: a story's link verdict is taken as
+# independent of the other stories in its batch.
+
+
+def _digest(*parts: object) -> str:
+    return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
+
+
+class CallCache:
+    """Whole replies by request, for the cluster call: the same film, day, events and new
+    stories under the same prompt and model is the same question."""
+
+    def __init__(self, path: Path):
+        self._path = path
+        self._rows = {r["key"]: r for r in read_jsonl(path)} if path.exists() else {}
+
+    def key(self, provider: str, model: str, prompt: Prompt) -> str:
+        return _digest(provider, model, prompt.stable_prefix, prompt.user, prompt.max_tokens)
+
+    def get(self, key: str) -> CallResult | None:
+        row = self._rows.get(key)
+        if row is None:
+            return None
+        return CallResult(text=row["text"], usage=Usage(**row["usage"]))
+
+    def put(self, key: str, result: CallResult) -> None:
+        if not result.ok or key in self._rows:
+            return
+        row = {"key": key, "text": result.text, "usage": asdict(result.usage)}
+        self._rows[key] = row
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+class VerdictCache:
+    """One answer per story for the link call and the news gate, keyed on the model, the
+    instructions, the day and what the story is shown (its candidates and any hint). Each
+    answer keeps its share of the call that produced it, for the uncached spend."""
+
+    def __init__(self, path: Path):
+        self._path = path
+        self._rows = {r["key"]: r for r in read_jsonl(path)} if path.exists() else {}
+
+    def get(self, key: str) -> dict[str, Any] | None:
+        return self._rows.get(key)
+
+    def put_all(self, rows: Sequence[dict[str, Any]]) -> None:
+        fresh = [r for r in rows if r["key"] not in self._rows]
+        self._rows.update({r["key"]: r for r in fresh})
+        if fresh:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with self._path.open("a") as f:
+                for r in fresh:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def gate_verdict_key(arrangement: Arrangement, day: date, story: Story) -> str:
+    """The gate's answer for one story: its provider, model and instructions, the day, and
+    what the story is shown."""
+    return _digest(
+        "gate",
+        arrangement.gate_provider,
+        arrangement.gate_model,
+        GATE_INSTRUCTIONS,
+        day,
+        story.url,
+        story.title,
+        story_dek(story),
+    )
+
+
+def link_verdict_key(
+    arrangement: Arrangement, prompt_prefix: str, day: date, entry: StoryCandidates, hint: object
+) -> str:
+    return _digest(
+        "link",
+        arrangement.link_provider,
+        arrangement.link_model,
+        prompt_prefix,
+        day,
+        entry.story.url,
+        [str(f) for f in entry.candidates.film_ids],
+        hint,
+    )
+
+
+def decisions_by_story(raw: str, batch: Sequence[StoryCandidates]) -> dict[UUID, dict[str, Any]]:
+    """The reply's decision per story, its film number turned into the film's id so it can be
+    replayed against the same candidate set in another batch."""
+    by_id = {str(e.story.id): e for e in batch}
+    out: dict[UUID, dict[str, Any]] = {}
+    for d in json.loads(_extract_json_array(raw)):
+        entry = by_id.get(str(d.get("id")))
+        if entry is None:
+            continue
+        films = entry.candidates.film_ids
+        n = d.get("film")
+        film = str(films[n - 1]) if isinstance(n, int) and 1 <= n <= len(films) else None
+        out[entry.story.id] = {**d, "film": film, "film_n": n}
+    return out
+
+
+def replayed_reply(
+    cached: Mapping[UUID, Mapping[str, Any]], batch: Sequence[StoryCandidates]
+) -> str:
+    """A reply in the link call's own shape built from cached decisions, for
+    `apply_retrieval_link_decisions` to apply exactly as it applies a fresh one."""
+    rows = []
+    for e in batch:
+        d = dict(cached[e.story.id])
+        film = d.pop("film")
+        n_was = d.pop("film_n", None)
+        films = [str(f) for f in e.candidates.film_ids]
+        # The key holds the candidate set, so a cached film is always in it; an answer that
+        # named no film in its list replays its out-of-list number unchanged.
+        d["film"] = films.index(film) + 1 if film in films else n_was
+        d["id"] = str(e.story.id)
+        rows.append(d)
+    return json.dumps(rows)
+
+
 # --- The day loop ----------------------------------------------------------------------
 
 
@@ -476,23 +889,44 @@ class Tally:
     link_batches_failed: int = 0
     zero_candidate: int = 0
     rule_rejected: int = 0
+    pre_model_rejected: Counter[str] = field(default_factory=Counter)
+    gate_rejected: int = 0
+    gate_calls_failed: int = 0
+    stories_offered: int = 0
+    candidates_offered: int = 0
     cluster_films: int = 0
     cluster_films_failed: int = 0
+
+    def as_json(self) -> dict[str, Any]:
+        """`asdict` rebuilds a Counter from its (key, count) pairs, keying it by the pairs."""
+        return {**asdict(self), "pre_model_rejected": dict(self.pre_model_rejected)}
+
+
+@dataclass
+class Run:
+    """What every day of one replay shares: the gateway, the replies file, the caches, the
+    `ml/` inputs, and what has been decided so far."""
+
+    gateway: Gateway
+    arrangement: Arrangement
+    replies: Replies
+    inputs: StepInputs = field(default_factory=StepInputs)
+    link_cache: VerdictCache | None = None
+    gate_cache: VerdictCache | None = None
+    cluster_cache: CallCache | None = None
+    verdicts: dict[UUID, UUID | None] = field(default_factory=dict)
+    tally: Tally = field(default_factory=Tally)
 
 
 async def replay_day(
     factory: async_sessionmaker[AsyncSession],
-    gateway: Gateway,
-    arrangement: Arrangement,
+    run: Run,
     *,
     day: date,
     run_at: datetime,
     story_days: Mapping[UUID, date],
     index: CandidateIndex,
     rule_on: bool,
-    replies: Replies,
-    verdicts: dict[UUID, UUID | None],
-    tally: Tally,
     link_only: bool = False,
 ) -> None:
     """Link the day's stories, then cluster every film with linked, unclustered stories.
@@ -501,6 +935,7 @@ async def replay_day(
     published within the recency window of `run_at`, as `run_link_ingest` selects them. A story
     whose batch failed stays `pending` and is linked again the next day, as it would be by
     production's next run; a film whose cluster call failed is clustered again too."""
+    arrangement = run.arrangement
     due = [story_id for story_id, d in story_days.items() if d <= day]
     async with factory() as s:
         pending = (
@@ -516,19 +951,14 @@ async def replay_day(
             )
         ).all()
 
-    link = gateway.for_stage("link")
     for i in range(0, len(pending), arrangement.batch_size):
         await _link_batch(
             factory,
-            link,
-            arrangement,
+            run,
             story_ids=pending[i : i + arrangement.batch_size],
             day=day,
             index=index,
             rule_on=rule_on,
-            replies=replies,
-            verdicts=verdicts,
-            tally=tally,
         )
     if link_only:
         return
@@ -548,104 +978,149 @@ async def replay_day(
             ).all(),
             key=str,
         )
-    cluster = gateway.for_stage("cluster")
     for film_id in film_ids:
-        if film_id is None:
-            continue
-        calls = CallLog()
-        tally.cluster_films += 1
-        try:
-            async with factory() as s:
-                await cluster_film_events(
+        if film_id is not None:
+            await _cluster_film(factory, run, film_id=film_id, day=day)
+
+
+async def _cluster_film(
+    factory: async_sessionmaker[AsyncSession], run: Run, *, film_id: UUID, day: date
+) -> None:
+    """One film's cluster call, as `cluster_film_events` makes it, with the news-value
+    instructions where the split moves news value there, and the reply reused from the cache
+    when an earlier run asked the same question."""
+    arrangement = run.arrangement
+    calls = CallLog()
+    cached = False
+    run.tally.cluster_films += 1
+    try:
+        async with factory() as s:
+            built = await build_cluster_request(
+                s,
+                film_id=film_id,
+                attach_limit=arrangement.attach_limit,
+                run_date=day,
+                max_tokens=arrangement.cluster_max_tokens,
+            )
+            if built is None:
+                return
+            prompt, plan = built
+            if arrangement.split == "identity>cluster-news":
+                prompt = replace(prompt, stable_prefix=CLUSTER_NEWS_INSTRUCTIONS)
+            key = (
+                run.cluster_cache.key(
+                    arrangement.cluster_provider, arrangement.cluster_model, prompt
+                )
+                if run.cluster_cache
+                else ""
+            )
+            hit = run.cluster_cache.get(key) if run.cluster_cache else None
+            if hit is not None:
+                cached = True
+                result = calls.record(hit)
+            else:
+                result = await run.gateway.for_stage("cluster").complete_call(
+                    model=arrangement.cluster_model, prompt=prompt, calls=calls
+                )
+            try:
+                await apply_cluster_decisions(
                     s,
-                    client=cluster,
-                    model=arrangement.cluster_model,
-                    film_id=film_id,
-                    attach_limit=arrangement.attach_limit,
-                    max_tokens=arrangement.cluster_max_tokens,
+                    plan=plan,
+                    raw=result.text,
                     dedup_days=arrangement.dedup_days,
                     release_change_window_days=arrangement.release_change_window_days,
                     story_confirm_days=arrangement.story_confirm_days,
-                    run_date=day,
-                    calls=calls,
                 )
-                await s.commit()
-        except Exception:
-            log.exception("%s: clustering failed for film %s", day, film_id)
-            tally.cluster_films_failed += 1
-        finally:
-            replies.write(
-                calls.results,
-                day=day,
-                stage="cluster",
-                provider=arrangement.cluster_provider,
-                model=arrangement.cluster_model,
-                film_id=str(film_id),
-            )
+            except ClusterParseError:
+                calls.set_parse_ok(False)
+                raise
+            calls.set_parse_ok(True)
+            await s.commit()
+            if run.cluster_cache and not cached:
+                run.cluster_cache.put(key, result)
+    except Exception:
+        log.exception("%s: clustering failed for film %s", day, film_id)
+        run.tally.cluster_films_failed += 1
+    finally:
+        run.replies.write(
+            calls.results,
+            day=day,
+            stage="cluster",
+            provider=arrangement.cluster_provider,
+            model=arrangement.cluster_model,
+            cached=cached,
+            film_id=str(film_id),
+        )
 
 
 async def _link_batch(
     factory: async_sessionmaker[AsyncSession],
-    client: Completer,
-    arrangement: Arrangement,
+    run: Run,
     *,
     story_ids: Sequence[UUID],
     day: date,
     index: CandidateIndex,
     rule_on: bool,
-    replies: Replies,
-    verdicts: dict[UUID, UUID | None],
-    tally: Tally,
 ) -> None:
-    """One batch as production's link stage runs it: zero-candidate and rule rejections
-    commit before the call, so a failed call takes back only the model's verdicts."""
+    """One batch as production's link stage runs it, with the arrangement's pre-model steps:
+    zero-candidate, pruning, rule and rejecter decisions commit before any call, so a failed
+    call takes back only the model's verdicts. The news gate of `gate>link` is asked next,
+    then the link call, each only for the stories no cached answer covers."""
+    arrangement, tally = run.arrangement, run.tally
     tally.link_batches += 1
-    calls = CallLog()
     async with factory() as s:
         stories = (await s.scalars(select(Story).where(Story.id.in_(story_ids)))).all()
-        batch = [
-            StoryCandidates(
-                story=story,
-                candidates=select_candidates(
-                    index,
-                    headline=story.title,
-                    dek=story_dek(story),
-                    threshold=arrangement.threshold,
-                    limit=arrangement.limit,
-                ),
+        batch: list[StoryCandidates] = []
+        retrieved_sets: dict[UUID, CandidateSet] = {}
+        settled: list[Story] = []
+        zero: list[Story] = []
+        for story in stories:
+            retrieved = select_candidates(
+                index,
+                headline=story.title,
+                dek=story_dek(story),
+                threshold=arrangement.threshold,
+                limit=arrangement.limit,
             )
-            for story in stories
-        ]
-        zero = [e.story for e in batch if e.candidates.is_empty]
-        to_classify = [e for e in batch if not e.candidates.is_empty]
+            if retrieved.is_empty:
+                zero.append(story)
+                continue
+            retrieved_sets[story.id] = retrieved
+            offered = offered_set(arrangement, story.url, retrieved, run.inputs)
+            batch.append(StoryCandidates(story=story, candidates=offered))
         tally.zero_candidate += reject_zero_candidate_stories(zero)
-        settled = list(zero)
+        settled += zero
         if rule_on:
+            # The rule reads the candidates as retrieved, as production's does: it is frozen.
             verdicts_here = [
-                (e.story, decide(e.story.title, story_dek(e.story), e.candidates))
-                for e in to_classify
+                (e.story, decide(e.story.title, story_dek(e.story), retrieved_sets[e.story.id]))
+                for e in batch
             ]
             rejected = [(st, v) for st, v in verdicts_here if v.outcome == "reject"]
             tally.rule_rejected += apply_rule_rejections(rejected)
             skipped = {st.id for st, _ in rejected}
             settled += [st for st, _ in rejected]
-            to_classify = [e for e in to_classify if e.story.id not in skipped]
+            batch = [e for e in batch if e.story.id not in skipped]
+        to_classify = []
+        for e in batch:
+            note = pre_model_rejection(arrangement, e.story.url, e.candidates, run.inputs)
+            if note is None:
+                to_classify.append(e)
+            else:
+                reject_pre_model(e.story, note)
+                tally.pre_model_rejected[note] += 1
+                settled.append(e.story)
         await s.commit()
         for story in settled:
-            verdicts[story.id] = None
-        # Read now: a failed call rolls the session back, and an expired story cannot be read
-        # again outside the async context.
-        asked = [(e.story.id, e.story.url) for e in to_classify]
+            run.verdicts[story.id] = None
 
+        if arrangement.split == "gate>link" and arrangement.gate_model is not None:
+            to_classify = await _gate(run, s, to_classify, day=day)
+            await s.commit()
+        tally.stories_offered += len(to_classify)
+        tally.candidates_offered += sum(len(e.candidates.candidates) for e in to_classify)
         try:
-            await link_retrieval_story_batch(
-                client=client,
-                model=arrangement.link_model,
-                batch=to_classify,
-                floor=arrangement.floor,
-                run_date=day,
-                calls=calls,
-            )
+            await _link_call(run, to_classify, day=day)
             await s.commit()
         except Exception:
             log.exception("%s: link batch of %d stories failed", day, len(to_classify))
@@ -653,16 +1128,161 @@ async def _link_batch(
             await s.rollback()
         else:
             for e in to_classify:
-                verdicts[e.story.id] = e.story.film_id
+                run.verdicts[e.story.id] = e.story.film_id
+
+
+async def _gate(
+    run: Run, s: AsyncSession, batch: list[StoryCandidates], *, day: date
+) -> list[StoryCandidates]:
+    """The model news gate: stories it judges not production news are rejected, noted
+    `pre-model:news-gate`, and the rest go on to the identity link call. A failed gate call
+    passes every story on, so it never loses one."""
+    arrangement = run.arrangement
+    assert arrangement.gate_provider and arrangement.gate_model
+    keys = {e.story.id: gate_verdict_key(arrangement, day, e.story) for e in batch}
+    answers: dict[UUID, bool] = {}
+    for e in batch:
+        hit = run.gate_cache.get(keys[e.story.id]) if run.gate_cache else None
+        if hit is not None:
+            answers[e.story.id] = hit["news"]
+            run.replies.add_cached("gate", hit["cost"], Usage(**hit["usage"]))
+    ask = [e for e in batch if e.story.id not in answers]
+    if ask:
+        calls = CallLog()
+        try:
+            result = await run.gateway.for_stage("resolve").complete_call(
+                model=arrangement.gate_model,
+                prompt=gate_prompt([e.story for e in ask], day),
+                calls=calls,
+            )
+            news = parse_gate(result.text)
+            calls.set_parse_ok(True)
+            share = price(
+                result.usage,
+                rates_for(arrangement.gate_provider, arrangement.gate_model),
+                batch=False,
+            ) / len(ask)
+            usage = _share(result.usage, len(ask))
+            fresh = []
+            for e in ask:
+                answers[e.story.id] = news.get(str(e.story.id), True)
+                fresh.append(
+                    {
+                        "key": keys[e.story.id],
+                        "news": answers[e.story.id],
+                        "cost": share,
+                        "usage": asdict(usage),
+                    }
+                )
+            if run.gate_cache:
+                run.gate_cache.put_all(fresh)
+        except Exception:
+            log.exception("%s: gate call for %d stories failed; all pass", day, len(ask))
+            run.tally.gate_calls_failed += 1
+            if calls.results:
+                calls.set_parse_ok(False)
+            for e in ask:
+                answers.setdefault(e.story.id, True)
         finally:
-            replies.write(
+            run.replies.write(
+                calls.results,
+                day=day,
+                stage="gate",
+                provider=arrangement.gate_provider,
+                model=arrangement.gate_model,
+                stories=[e.story.url for e in ask],
+            )
+    kept = []
+    for e in batch:
+        if answers[e.story.id]:
+            kept.append(e)
+        else:
+            reject_pre_model(e.story, "news-gate", decided_by="model")
+            run.tally.gate_rejected += 1
+            run.verdicts[e.story.id] = None
+    return kept
+
+
+def _share(usage: Usage, n: int) -> Usage:
+    return Usage(
+        input_tokens=usage.input_tokens // n,
+        output_tokens=usage.output_tokens // n,
+        cache_read_input_tokens=usage.cache_read_input_tokens // n,
+        cache_creation_input_tokens=usage.cache_creation_input_tokens // n,
+    )
+
+
+async def _link_call(run: Run, batch: list[StoryCandidates], *, day: date) -> None:
+    """The link call for the stories no cached verdict covers, then the cached verdicts
+    applied through `apply_retrieval_link_decisions` as a fresh reply is. Raises when the call
+    fails or its reply does not parse, as `link_retrieval_story_batch` does."""
+    if not batch:
+        return
+    arrangement = run.arrangement
+    prefix = link_prompt(arrangement, batch[:1], day, run.inputs).stable_prefix
+    hints = {
+        e.story.id: (
+            run.inputs.spans[e.story.url]["unmatched_spans"] if arrangement.untracked_hint else None
+        )
+        for e in batch
+    }
+    keys = {
+        e.story.id: link_verdict_key(arrangement, prefix, day, e, hints[e.story.id]) for e in batch
+    }
+    cached: dict[UUID, dict[str, Any]] = {}
+    for e in batch:
+        hit = run.link_cache.get(keys[e.story.id]) if run.link_cache else None
+        if hit is not None:
+            cached[e.story.id] = hit["decision"]
+            run.replies.add_cached("link", hit["cost"], Usage(**hit["usage"]))
+    ask = [e for e in batch if e.story.id not in cached]
+    if ask:
+        calls = CallLog()
+        try:
+            prompt = link_prompt(arrangement, ask, day, run.inputs)
+            result = await run.gateway.for_stage("link").complete_call(
+                model=arrangement.link_model, prompt=prompt, calls=calls
+            )
+            try:
+                apply_retrieval_link_decisions(raw=result.text, batch=ask, floor=arrangement.floor)
+                decisions = decisions_by_story(result.text, ask)
+            except Exception:
+                calls.set_parse_ok(False)
+                raise
+            calls.set_parse_ok(True)
+            share = price(
+                result.usage,
+                rates_for(arrangement.link_provider, arrangement.link_model),
+                batch=False,
+            ) / len(ask)
+            usage = _share(result.usage, len(ask))
+            if run.link_cache:
+                run.link_cache.put_all(
+                    [
+                        {
+                            "key": keys[e.story.id],
+                            "decision": decisions[e.story.id],
+                            "cost": share,
+                            "usage": asdict(usage),
+                        }
+                        for e in ask
+                        if e.story.id in decisions
+                    ]
+                )
+        finally:
+            run.replies.write(
                 calls.results,
                 day=day,
                 stage="link",
                 provider=arrangement.link_provider,
                 model=arrangement.link_model,
-                stories=[url for _, url in asked],
+                stories=[e.story.url for e in ask],
             )
+    reuse = [e for e in batch if e.story.id in cached]
+    if reuse:
+        apply_retrieval_link_decisions(
+            raw=replayed_reply(cached, reuse), batch=reuse, floor=arrangement.floor
+        )
 
 
 # --- Published events ------------------------------------------------------------------
@@ -726,23 +1346,51 @@ async def published_events(
 
 
 def stage_settings(settings: Settings) -> Settings:
-    """Effort stays unset on every call, as NEU-3012 benchmarked it (spec § *Arrangements*)."""
-    return settings.model_copy(update={"link_effort": None, "cluster_effort": None})
+    """Effort stays unset on every call, as NEU-3012 benchmarked it (spec § *Arrangements*).
+    The news gate rides on the `resolve` stage's provider slot, so its effort is unset too."""
+    return settings.model_copy(
+        update={"link_effort": None, "cluster_effort": None, "resolve_effort": None}
+    )
+
+
+async def story_outcomes(
+    session: AsyncSession, start: datetime, end: datetime
+) -> list[dict[str, Any]]:
+    """Every window story's verdict at the end of the replay, after the cluster stage's
+    rejections: what the per-story scores and the rejecter counts read."""
+    rows = await session.execute(
+        select(Story.url, Story.link_status, Film.tmdb_id, Story.film_id, Story.link_note)
+        .outerjoin(Film, Film.id == Story.film_id)
+        .where(Story.fetched_at >= start, Story.fetched_at < end)
+    )
+    return [
+        {
+            "url": url,
+            "link_status": status,
+            "film_id": str(film_id) if film_id else None,
+            "tmdb_id": tmdb_id,
+            "link_note": note,
+        }
+        for url, status, tmdb_id, film_id, note in rows.all()
+    ]
 
 
 async def replay(args: argparse.Namespace) -> dict[str, Any]:
     arrangement = ARRANGEMENTS[args.arrangement]
     start, end = day_start(args.start), day_start(args.end)
-    rates = {
-        (p, m): rates_for(p, m)
-        for p, m in (
-            (arrangement.link_provider, arrangement.link_model),
-            (arrangement.cluster_provider, arrangement.cluster_model),
-        )
-    }
+    pairs = [
+        (arrangement.link_provider, arrangement.link_model),
+        (arrangement.cluster_provider, arrangement.cluster_model),
+    ]
+    if arrangement.gate_provider and arrangement.gate_model:
+        pairs.append((arrangement.gate_provider, arrangement.gate_model))
+    rates = {pair: rates_for(*pair) for pair in pairs}
+    inputs = load_step_inputs(
+        arrangement, spans=args.spans, news=args.news_scores, ranks=args.ranks
+    )
     settings = stage_settings(get_settings())
     source = make_url(settings.database_url.get_secret_value())
-    scratch = scratch_url(source)
+    scratch = scratch_url(source, arrangement.name)
 
     counts_before = await row_counts(source)
     await create_scratch(source, scratch)
@@ -750,8 +1398,7 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
     engine = create_async_engine(scratch)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     args.out.mkdir(parents=True, exist_ok=True)
-    tally = Tally()
-    verdicts: dict[UUID, UUID | None] = {}
+    cache_dir = replay_cache(args)
     try:
         async with factory() as s:
             stored = await stored_verdicts(s, start)
@@ -766,9 +1413,20 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         story_days = replay_days(window, args.start, args.end - timedelta(days=1))
 
         overrides = {"link": arrangement.link_provider, "cluster": arrangement.cluster_provider}
+        if arrangement.gate_provider:
+            overrides["resolve"] = arrangement.gate_provider
         with (args.out / "replies.jsonl").open("w") as out:
             replies = Replies(out, rates)
             async with Gateway(settings, overrides=overrides) as gateway:
+                run = Run(
+                    gateway=gateway,
+                    arrangement=arrangement,
+                    replies=replies,
+                    inputs=inputs,
+                    link_cache=VerdictCache(cache_dir / "link.jsonl") if cache_dir else None,
+                    gate_cache=VerdictCache(cache_dir / "gate.jsonl") if cache_dir else None,
+                    cluster_cache=CallCache(cache_dir / "cluster.jsonl") if cache_dir else None,
+                )
                 for day in window_days(args.start, args.end):
                     cut = started.get(day)
                     async with factory() as s:
@@ -782,36 +1440,38 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     await replay_day(
                         factory,
-                        gateway,
-                        arrangement,
+                        run,
                         day=day,
                         run_at=cut or end_of_day(day),
                         story_days=story_days,
                         index=index,
                         rule_on=rule_on,
-                        replies=replies,
-                        verdicts=verdicts,
-                        tally=tally,
                         link_only=args.link_only,
                     )
                     log.info(
-                        "%s replayed: %d link calls, %d cluster calls, $%.4f so far",
+                        "%s replayed: %d link calls, %d cluster calls (%d cached), $%.4f so far",
                         day,
                         replies.calls["link"],
                         replies.calls["cluster"],
+                        replies.cached_calls["cluster"],
                         sum(replies.cost.values()),
                     )
 
         async with factory() as s:
             events = await published_events(s, start, end)
+            outcomes = await story_outcomes(s, start, end)
         with (args.out / "events.jsonl").open("w") as out:
             for row in events:
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+        with (args.out / "stories.jsonl").open("w") as out:
+            for row in outcomes:
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
     finally:
         await engine.dispose()
         if not args.keep_scratch:
             await drop_scratch(source, scratch)
 
+    verdicts, tally = run.verdicts, run.tally
     check = compare_verdicts(window, verdicts)
     counts_after = await row_counts(source)
     if counts_after != counts_before:
@@ -826,9 +1486,13 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         "stories": len(window),
         "published_events": len(events),
         "events_created_in_replay": sum(1 for e in events if e["created_in_replay"]),
-        "tally": asdict(tally),
+        "tally": tally.as_json(),
         "calls": dict(replies.calls),
+        "cached_calls": dict(replies.cached_calls),
         "cost_usd": {stage: round(cost, 4) for stage, cost in replies.cost.items()},
+        # What the run would have cost with no cache: the monthly projection reads this.
+        "cost_usd_uncached": {stage: round(c, 4) for stage, c in replies.uncached.items()},
+        "usage_uncached": {stage: asdict(u) for stage, u in replies.usage.items()},
         "verdict_check": {
             "compared": check.compared,
             "matched": check.matched,
@@ -839,6 +1503,13 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
     }
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
+
+
+def replay_cache(args: argparse.Namespace) -> Path | None:
+    """Where the run's reply cache lives, or None. A hold-out run never reuses a reply:
+    NEU-3038 reads `today`'s spread across three runs, which a shared cache would collapse to
+    nothing (spec § *The adoption rule*)."""
+    return None if args.hold_out else args.cache
 
 
 def _day(raw: str) -> date:
@@ -870,6 +1541,19 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--keep-scratch", action="store_true", help="keep the scratch database for inspection"
     )
+    parser.add_argument("--spans", type=Path, default=None, help="ml/ tagged spans (JSONL)")
+    parser.add_argument(
+        "--news-scores", type=Path, default=None, help="ml/ news-value scores (JSONL)"
+    )
+    parser.add_argument("--ranks", type=Path, default=None, help="ml/ ranker orders (JSONL)")
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=Path("replays/cache"),
+        help="reuse answers to questions an earlier run asked (default replays/cache); "
+        "off with --hold-out",
+    )
+    parser.add_argument("--no-cache", dest="cache", action="store_const", const=None)
     args = parser.parse_args(argv)
     if args.end is None:
         args.end = args.start + timedelta(days=1)
