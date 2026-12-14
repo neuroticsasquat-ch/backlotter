@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 from scripts.spike_label import check, json_array, parse_labels
-from scripts.spike_score import projection, story_scores, true_events
+from scripts.spike_score import joint_cutoff, projection, story_scores, true_events
 from upmovies.link.metrics import PublishedEvent
 
 
@@ -132,3 +132,13 @@ def test_the_projection_scales_production_cost_by_the_replay_s_ratio():
     )
     assert month["anthropic"] == pytest.approx(4.86 + 7.935 + 1.215 + 0.07, abs=0.01)
     assert month["affordable"]
+
+
+def test_the_identity_cut_off_passes_on_both_curves_at_scores_neither_shares():
+    # (cut-off, precision, coverage), highest first, as `decider_curve` gives them. No score
+    # is on both curves: the cut-off is read off each curve at the lowest score both pass.
+    fixture = [(0.99, 1.0, 0.1), (0.95, 0.99, 0.3), (0.90, 0.97, 0.5)]
+    training = [(0.98, 1.0, 0.1), (0.93, 0.985, 0.2), (0.80, 0.90, 0.6)]
+    assert joint_cutoff([fixture, training], 0.98) == 0.93
+    assert joint_cutoff([fixture, training], 0.995) == 0.98
+    assert joint_cutoff([fixture, [(0.5, 0.9, 1.0)]], 0.98) is None

@@ -252,9 +252,10 @@ def json_array(raw: str) -> list[Any]:
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """Split on newlines only: `splitlines` also breaks on U+2028, which story text holds."""
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text().split("\n") if line.strip()]
 
 
 def append_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
@@ -511,18 +512,29 @@ def _event_row(film_id: str, beat: str, stories: Sequence[Mapping[str, Any]]) ->
 
 
 async def titles(
-    rows: list[dict[str, Any]], labels: list[dict[str, Any]], out: Path, *, cap: float
+    rows: list[dict[str, Any]],
+    labels: list[dict[str, Any]],
+    out: Path,
+    *,
+    cap: float,
+    every: bool = False,
+    first: int | None = None,
 ) -> None:
-    # Title recall's population (spec D-3031.8): the fixture's hand-labelled `about` rows, and
-    # the training weeks' should-publish stories.
+    """Title recall's population (spec D-3031.8): the fixture's hand-labelled `about` rows,
+    and the training weeks' should-publish stories. `every` asks about every row, for the
+    archive the taggers are fine-tuned on (NEU-3039, D-3039.16); `first` stops after that
+    many stories and projects what the rest would cost."""
     sp = {lab["url"] for lab in labels if lab["should_publish"]}
     about = {
         r["url"]
         for r in rows
-        if (r["labels"]["relation"] == "about" if "labels" in r else r["url"] in sp)
+        if every or (r["labels"]["relation"] == "about" if "labels" in r else r["url"] in sp)
     }
     done = {r["url"] for r in read_jsonl(out)}
     todo = [r for r in rows if r["url"] in about and r["url"] not in done]
+    remaining = len(todo)
+    if first is not None:
+        todo = todo[:first]
     batches = [todo[i : i + 20] for i in range(0, len(todo), 20)]
     print(f"{len(todo)} stories in {len(batches)} calls", file=sys.stderr)
     spend = Spend(calls_path(out), "anthropic", TITLE_MODEL)
@@ -563,6 +575,13 @@ async def titles(
 
         await asyncio.gather(*(one(b) for b in batches))
     print(f"spent ${spend.cost:.4f} this run, ${prior + spend.cost:.4f} in all", file=sys.stderr)
+    if first is not None and todo:
+        projected = spend.cost / len(todo) * remaining
+        print(
+            f"projected ${projected:.2f} for all {remaining} stories this run had to label "
+            f"(${prior + projected:.2f} with what was spent before)",
+            file=sys.stderr,
+        )
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -586,6 +605,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 type=int,
                 default=None,
                 help="show only each story's first N candidates (the training weeks: 20)",
+            )
+        if name == "titles":
+            p.add_argument(
+                "--every", action="store_true", help="every row: the archive (D-3039.16)"
+            )
+            p.add_argument(
+                "--first", type=int, help="label only this many, then project the rest's cost"
             )
         if name != "check":
             p.add_argument("--out", type=Path, required=True)
@@ -619,7 +645,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(events(rows, read_jsonl(args.labels), args.out, cap=args.cap))
     else:
         labels = read_jsonl(args.labels) if args.labels else []
-        asyncio.run(titles(rows, labels, args.out, cap=args.cap))
+        asyncio.run(
+            titles(rows, labels, args.out, cap=args.cap, every=args.every, first=args.first)
+        )
     return 0
 
 

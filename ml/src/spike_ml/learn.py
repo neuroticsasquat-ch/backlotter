@@ -25,12 +25,14 @@ from datetime import date
 from typing import Any
 
 import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.pipeline import FeatureUnion, Pipeline
 
 from spike_ml.contract import Row, film_titles, labelled_film, normalize, should_publish, story_text
+from spike_ml.people import CreditBook, FilmState, credit_features, story_tokens, unique_surnames
 
 KEEP = 0.99
 FIXTURE_FOLDS = 5
@@ -114,16 +116,39 @@ def _contains(text: str, phrase: str) -> bool:
     return bool(phrase) and f" {phrase} " in f" {text} "
 
 
+RANK_FEATURES = (
+    "retrieval_score",
+    "inverse_rank",
+    "top_3",
+    "log_candidates",
+    "span_names_it",
+    "title_in_headline",
+    "title_in_dek",
+    "title_words_named",
+    "person_named",
+    "collection_named",
+    "year_named",
+    "placeholder",
+)
+
+
 def candidate_features(
-    row: Mapping[str, Any], candidate: Mapping[str, Any], matched: frozenset[str]
+    row: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    matched: frozenset[str],
+    state: FilmState | None = None,
 ) -> list[float]:
+    """NEU-3037's 12 features. With `state`, the film's credits rewound to the story's day
+    (NEU-3039, D-3039.1) stand in for the cast and director the export carried."""
     head = normalize(row["title"])
     dek = normalize(row.get("dek") or "")
     text = f"{head} {dek}"
     titles = film_titles(candidate)
-    people = [normalize(p) for p in (candidate.get("cast") or [])[:5]]
-    if candidate.get("director"):
-        people += [normalize(d) for d in str(candidate["director"]).split(",")]
+    cast = state.shown_cast if state is not None else (candidate.get("cast") or [])
+    director = state.director if state is not None else candidate.get("director")
+    people = [normalize(p) for p in cast[:5]]
+    if director:
+        people += [normalize(d) for d in str(director).split(",")]
     collection = normalize(candidate.get("collection") or "")
     if collection.endswith(" collection"):
         collection = collection.removesuffix(" collection")
@@ -145,31 +170,57 @@ def candidate_features(
 
 
 def rank_matrix(
-    rows: Sequence[Row], labels: Mapping[str, Row], spans: Mapping[str, Row]
+    rows: Sequence[Row],
+    labels: Mapping[str, Row],
+    spans: Mapping[str, Row],
+    book: CreditBook | None = None,
+    *,
+    people: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One line per (story, candidate): features, whether it is the labelled film, and the
-    story's index."""
+    story's index. With `book`, credits are read rewound to each story's day; with `people`
+    too, the TMDB people, company and franchise features follow NEU-3037's (D-3039.6)."""
+    if people and book is None:
+        raise ValueError("the people features read credits: pass `book`")
     x: list[list[float]] = []
     y: list[int] = []
     owner: list[int] = []
     for i, row in enumerate(rows):
         film = labelled_film(row, labels)
         matched = frozenset(spans.get(row["url"], {}).get("matched_film_ids", ()))
-        for c in row["candidates"]:
-            x.append(candidate_features(row, c, matched))
+        states = [
+            book.state(c["film_id"], row["day"]) if book is not None else None
+            for c in row["candidates"]
+        ]
+        if people:
+            text, tokens = story_tokens(row)
+            surnames = unique_surnames(s for s in states if s is not None)
+        for c, state in zip(row["candidates"], states, strict=True):
+            features = candidate_features(row, c, matched, state)
+            if people:
+                features += credit_features(text, tokens, state, surnames, film_titles(c))
+            x.append(features)
             y.append(int(c["film_id"] == film))
             owner.append(i)
     return np.array(x), np.array(y), np.array(owner)
 
 
+def rank_model(kind: str = "lr") -> Any:
+    """The ranker: NEU-3037's logistic regression, or, only where it does not lift recall at
+    1 with the new features, gradient-boosted trees (D-3039.6)."""
+    if kind == "gbm":
+        return HistGradientBoostingClassifier(class_weight="balanced", random_state=0)
+    return LogisticRegression(class_weight="balanced", max_iter=4000)
+
+
 def rank_out_of_fold(
-    rows: Sequence[Row], x: np.ndarray, y: np.ndarray, owner: np.ndarray
+    rows: Sequence[Row], x: np.ndarray, y: np.ndarray, owner: np.ndarray, kind: str = "lr"
 ) -> np.ndarray:
     folds = np.array([fold_of(rows[i]) for i in owner])
     scores = np.zeros(len(y))
     for fold in sorted(set(folds)):
         test = folds == fold
-        model = LogisticRegression(class_weight="balanced", max_iter=4000).fit(x[~test], y[~test])
+        model = rank_model(kind).fit(x[~test], y[~test])
         scores[test] = model.predict_proba(x[test])[:, 1]
     return scores
 

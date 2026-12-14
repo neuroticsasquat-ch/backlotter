@@ -25,14 +25,21 @@ from scripts.replay_arrangement import (
     TODAY,
     Arrangement,
     CallCache,
+    Credit,
+    CreditChange,
+    CreditHistory,
     HoldOutRefused,
     StepInputs,
     StoredVerdict,
     Tally,
     check_window,
     compare_verdicts,
+    credits_at,
     decisions_by_story,
     gate_verdict_key,
+    identity_decision,
+    link_by_ranker,
+    link_verdict_key,
     load_step_inputs,
     offered_set,
     parse_args,
@@ -45,10 +52,12 @@ from scripts.replay_arrangement import (
     run_starts,
     scratch_url,
     window_days,
+    with_credits_rewound,
+    with_people_films,
 )
 from upmovies.config import Settings
 from upmovies.link.linker import StoryCandidates
-from upmovies.link.retrieval.index import IndexedFilm
+from upmovies.link.retrieval.index import IndexedFilm, build_index, indexed_film
 from upmovies.link.retrieval.select import CandidateSet, ScoredCandidate
 from upmovies.link.rule_scoring import ADMIN_UNLINK_NOTE
 from upmovies.llm import Prompt
@@ -399,3 +408,128 @@ def test_a_tally_with_pre_model_rejections_writes_as_json():
     tally = Tally()
     tally.pre_model_rejected["news-classifier"] += 2
     assert json.loads(json.dumps(tally.as_json()))["pre_model_rejected"] == {"news-classifier": 2}
+
+
+# --- Credits rewound to the day's cut (NEU-3039, spec D-3039.1) -----------------------------
+
+_FILM = uuid4()
+_CUT = datetime(2026, 11, 20, 6, tzinfo=UTC)
+
+
+def _cast(person: int, name: str, order: int, character: str | None = "Role") -> Credit:
+    return Credit(_FILM, person, name, "cast", None, character, order)
+
+
+def _change(person: int, name: str, change: str, at: datetime, kind="cast", job=None):
+    return CreditChange(_FILM, person, name, kind, job, change, at)
+
+
+def test_a_credit_added_after_the_cut_is_absent_at_it():
+    """A casting story names an actor TMDB adds days later: the replay must not show it."""
+    today = [_cast(1, "Lead", 0), _cast(2, "Newcomer", 1)]
+    changes = [_change(2, "Newcomer", "added", datetime(2026, 11, 22, tzinfo=UTC))]
+    assert [c.name for c in credits_at(today, changes, _CUT)] == ["Lead"]
+
+
+def test_a_credit_removed_after_the_cut_returns_with_no_character_and_no_billing():
+    today = [_cast(1, "Lead", 0)]
+    changes = [_change(3, "Dropped", "removed", datetime(2026, 11, 25, tzinfo=UTC))]
+    then = credits_at(today, changes, _CUT)
+    assert [(c.name, c.character, c.order) for c in then] == [
+        ("Lead", "Role", 0),
+        ("Dropped", None, None),
+    ]
+
+
+def test_the_state_at_the_cut_is_the_one_before_the_first_later_change():
+    """Added before the cut, removed after it, added again: present at the cut."""
+    today = [_cast(2, "Back", 4)]
+    changes = [
+        _change(2, "Back", "added", datetime(2026, 11, 1, tzinfo=UTC)),
+        _change(2, "Back", "removed", datetime(2026, 11, 21, tzinfo=UTC)),
+        _change(2, "Back", "added", datetime(2026, 11, 23, tzinfo=UTC)),
+    ]
+    assert [c.name for c in credits_at(today, changes, _CUT)] == ["Back"]
+    gone = [_change(5, "Gone", "added", datetime(2026, 11, 21, tzinfo=UTC))]
+    gone.append(_change(5, "Gone", "removed", datetime(2026, 11, 24, tzinfo=UTC)))
+    assert credits_at([], gone, _CUT) == []
+
+
+def test_a_change_before_the_cut_leaves_todays_credit_as_it_is():
+    today = [_cast(1, "Lead", 0)]
+    changes = [_change(1, "Lead", "added", datetime(2026, 11, 2, tzinfo=UTC))]
+    assert credits_at(today, changes, _CUT) == today
+
+
+def test_a_crew_credit_is_keyed_on_its_job():
+    director = Credit(_FILM, 7, "Auteur", "crew", "Director", None, None)
+    changes = [_change(7, "Auteur", "added", datetime(2026, 11, 22, tzinfo=UTC), "crew", "Writer")]
+    assert credits_at([director], changes, _CUT) == [director]
+
+
+def test_the_rewound_index_shows_the_credits_of_the_cut_and_names_the_films_it_changed():
+    other = indexed_film(film_id=uuid4(), title="Other", cast=["X"])
+    film = indexed_film(
+        film_id=_FILM, title="Casting Story", director="Auteur", cast=["Lead", "Newcomer"]
+    )
+    history = CreditHistory(
+        credits={
+            _FILM: [
+                Credit(_FILM, 7, "Auteur", "crew", "Director", None, None),
+                _cast(1, "Lead", 0),
+                _cast(2, "Newcomer", 1),
+            ]
+        },
+        changes={_FILM: [_change(2, "Newcomer", "added", datetime(2026, 11, 22, tzinfo=UTC))]},
+    )
+    index = build_index([other, film])
+    rewound, changed = with_credits_rewound(index, history, _CUT)
+    assert changed == {_FILM}
+    then = rewound.film(_FILM)
+    assert then is not None and then.cast == ("Lead",) and then.director == "Auteur"
+    assert rewound.film(other.film_id) == other
+    later, none = with_credits_rewound(index, history, datetime(2026, 11, 23, tzinfo=UTC))
+    assert later is index and none == frozenset()
+
+
+def test_the_link_cache_key_changes_only_for_a_story_shown_a_rewound_candidate():
+    cands = _set("A", "B")
+    entry = StoryCandidates(story=Story(id=uuid4(), url="u", title="t"), candidates=cands)
+    day = date(2026, 11, 20)
+    plain = link_verdict_key(TODAY, "p", day, entry, None)
+    assert link_verdict_key(TODAY, "p", day, entry, None, frozenset({uuid4()})) == plain
+    assert link_verdict_key(TODAY, "p", day, entry, None, frozenset({cands.film_ids[0]})) != plain
+
+
+def test_the_identity_decider_links_the_top_film_only_at_or_over_its_cut_off():
+    cands = _set("A", "B")
+    a, b = cands.film_ids
+    arrangement = _arrangement(candidate_set="ranker", ranker_k=2, identity_cutoff=0.9)
+    inputs = StepInputs(
+        ranks={"u": [str(b), str(a)], "v": [str(a), str(b)]},
+        rank_scores={"u": [0.95, 0.1], "v": [0.5, 0.4]},
+    )
+    assert identity_decision(arrangement, "u", cands, inputs) == (b, 0.95)
+    assert identity_decision(arrangement, "v", cands, inputs) is None
+    assert identity_decision(TODAY, "u", cands, inputs) is None
+
+
+def test_the_decider_s_link_is_noted_and_recorded_as_no_model_s():
+    story = Story(id=uuid4(), url="u", title="t")
+    film = uuid4()
+    link_by_ranker(story, film, 0.97123)
+    assert (story.link_status, story.film_id, story.link_confidence) == ("linked", film, 0.9712)
+    assert story.link_note == "pre-model:identity-decider" and story.link_decided_by == "rule"
+
+
+def test_the_people_source_adds_its_films_after_the_retrieved_ones():
+    cands = _set("A", "B")
+    extra = indexed_film(film_id=uuid4(), title="Untitled Project")
+    index = build_index([*(c.film for c in cands.candidates), extra])
+    inputs = StepInputs(people={"u": [str(extra.film_id), str(cands.film_ids[0])]})
+    arrangement = _arrangement(people_source=True)
+    widened = with_people_films(arrangement, "u", cands, index, inputs)
+    assert widened.film_ids == (*cands.film_ids, extra.film_id)
+    assert with_people_films(TODAY, "u", cands, index, inputs) is cands
+    empty = CandidateSet(scored=(), limit=0)
+    assert with_people_films(arrangement, "u", empty, index, inputs) is empty

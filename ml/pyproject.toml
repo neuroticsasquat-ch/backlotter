@@ -18,6 +18,7 @@ dependencies = [
     "scikit-learn>=1.5",
     "numpy>=1.26",
     "torch>=2.5",
+    "flair>=0.15",
 ]
 
 [dependency-groups]
