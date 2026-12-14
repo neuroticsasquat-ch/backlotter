@@ -43,7 +43,8 @@ ANTHROPIC_HEADROOM = 139.0
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    """Split on newlines only: `splitlines` also breaks on U+2028, which story text holds."""
+    return [json.loads(line) for line in path.read_text().split("\n") if line.strip()]
 
 
 def in_window(row: Mapping[str, Any], start: date, end: date) -> bool:
@@ -217,6 +218,175 @@ def steps(args: argparse.Namespace) -> dict[str, Any]:
     return out
 
 
+# --- The identity decider and the people source (NEU-3039, D-3039.7, D-3039.9) ------------
+
+IDENTITY_PRECISION = 0.98
+IDENTITY_COVERAGE = 0.25
+
+
+def labelled_film(row: Mapping[str, Any], labels: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """The film a story is about: the fixture's hand label, resolved to the candidate with its
+    TMDB id, else the model label's. None when it is about no candidate."""
+    if "labels" in row:
+        hand = row["labels"]
+        if hand.get("relation") != "about":
+            return None
+        return next(
+            (c["film_id"] for c in row["candidates"] if c.get("tmdb_id") == hand["film_tmdb_id"]),
+            None,
+        )
+    label = labels.get(row["url"])
+    return label.get("film_id") if label else None
+
+
+def identity_queue(
+    rows: Sequence[Mapping[str, Any]], news: Mapping[str, float], news_cutoff: float
+) -> list[Mapping[str, Any]]:
+    """The stories the identity call sees in `identity>cluster-news`: candidates offered, not
+    rejected by the rule, and past the news classifier."""
+    return [
+        r
+        for r in rows
+        if r["candidates"]
+        and r["rule"]["outcome"] != "reject"
+        and news.get(r["url"], 1.0) >= news_cutoff
+    ]
+
+
+def decider_curve(
+    queue: Sequence[Mapping[str, Any]],
+    labels: Mapping[str, Mapping[str, Any]],
+    top: Mapping[str, tuple[str, float]],
+) -> list[tuple[float, float, float]]:
+    """(cut-off, precision, coverage) at every distinct top score, highest first. A story is
+    decided when its top film scores at or over the cut-off, and right when that film is the
+    one it is labelled about; a story about no film is wrong."""
+    scored = sorted(
+        ((top[r["url"]][1], top[r["url"]][0] == labelled_film(r, labels)) for r in queue),
+        key=lambda t: -t[0],
+    )
+    out = []
+    right = 0
+    for i, (score, ok) in enumerate(scored, start=1):
+        right += ok
+        if i == len(scored) or scored[i][0] != score:
+            out.append((score, right / i, i / len(queue)))
+    return out
+
+
+def joint_cutoff(
+    curves: Sequence[Sequence[tuple[float, float, float]]], bar: float
+) -> float | None:
+    """The lowest cut-off at which every curve's precision is at least `bar`, or None.
+
+    A curve holds a point at each of its own top scores, so the curves rarely share one. A
+    cut-off between two points decides the stories at or over it, which is the precision of
+    the lowest point at or over it; every score on any curve is tried."""
+
+    def precision_at(curve: Sequence[tuple[float, float, float]], cut: float) -> float | None:
+        at = [p for t, p, _ in curve if t >= cut]
+        return at[-1] if at else None
+
+    for cut in sorted({t for curve in curves for t, _, _ in curve}):
+        precisions = [precision_at(curve, cut) for curve in curves]
+        if all(p is not None and p >= bar for p in precisions):
+            return cut
+    return None
+
+
+def identity(args: argparse.Namespace) -> dict[str, Any]:
+    """The no-model identity decider (D-3039.9): the lowest cut-off at which the ranker's top
+    film is the labelled film for at least 0.98 of the stories decided, on the fixture and on
+    the training weeks separately, scored out of fold; and whether it decides enough of the
+    training weeks' queue to be replayed."""
+    labels = {r["url"]: r for r in read_jsonl(args.labels)}
+    news = {r["url"]: float(r["score"]) for r in read_jsonl(args.news_scores)}
+    top = {
+        r["url"]: (r["film_ids"][0], r["scores"][0])
+        for r in read_jsonl(args.ranks)
+        if r["film_ids"]
+    }
+    populations = {
+        "fixture": identity_queue(read_jsonl(args.fixture), news, args.news_cutoff),
+        "training": identity_queue(read_jsonl(args.rows), news, args.news_cutoff),
+    }
+    curves = {name: decider_curve(q, labels, top) for name, q in populations.items()}
+    cut = joint_cutoff(list(curves.values()), IDENTITY_PRECISION)
+    out: dict[str, Any] = {"cutoff": round(cut, 5) if cut is not None else None}
+    for name, queue in populations.items():
+        decided = [r for r in queue if cut is not None and top[r["url"]][1] >= cut]
+        right = sum(top[r["url"]][0] == labelled_film(r, labels) for r in decided)
+        out[name] = {
+            "queue": len(queue),
+            "decided": len(decided),
+            "coverage": round(len(decided) / len(queue), 4) if queue else None,
+            "precision": round(right / len(decided), 4) if decided else None,
+            "curve": [
+                {"cutoff": round(t, 4), "precision": round(p, 4), "coverage": round(c, 4)}
+                for t, p, c in curves[name][:: max(1, len(curves[name]) // 40)]
+            ],
+        }
+    out["replayed"] = bool(cut is not None and out["training"]["coverage"] >= IDENTITY_COVERAGE)
+    return out
+
+
+def pools(args: argparse.Namespace) -> dict[str, Any]:
+    """The people source on its three pools (D-3039.7): the fixture's hand-labelled retrieval
+    misses, the training weeks' should-publish stories whose title is not in their text, and
+    the training stories labelled production news about no film, re-labelled with the
+    source's films added. A **find** is a pool-3 story the re-label calls should-publish on a
+    film the people source added; any other film is the labeller changing its mind."""
+    fixture = read_jsonl(args.fixture)
+    training = read_jsonl(args.rows)
+    labels = {r["url"]: r for r in read_jsonl(args.labels)}
+    offered = {r["url"]: r for p in args.people for r in read_jsonl(p)}
+    no_title = {r["url"] for r in read_jsonl(args.no_title)}
+
+    misses = [
+        r
+        for r in fixture
+        if r["labels"]["relation"] == "about"
+        and not any(c.get("tmdb_id") == r["labels"]["film_tmdb_id"] for c in r["candidates"])
+    ]
+    pool1 = sum(r["labels"]["film_tmdb_id"] in offered[r["url"]]["tmdb_ids"] for r in misses)
+    sp_no_title = [r for r in training if r["url"] in no_title]
+    pool2 = sum(labels[r["url"]]["film_id"] in offered[r["url"]]["film_ids"] for r in sp_no_title)
+    news_no_film = [
+        r
+        for r in training
+        if labels.get(r["url"], {}).get("production_news") is True
+        and labels[r["url"]].get("film_id") is None
+    ]
+    asked = [r for r in news_no_film if offered[r["url"]]["added"]]
+    relabels = {r["url"]: r for r in read_jsonl(args.relabels)} if args.relabels else {}
+    finds = [
+        u
+        for u, lab in relabels.items()
+        if lab["should_publish"] and lab["film_id"] in offered[u]["added"]
+    ]
+    other_film = [u for u, lab in relabels.items() if lab["should_publish"] and u not in set(finds)]
+    queue = [r for r in training if r["candidates"] and r["rule"]["outcome"] != "reject"]
+    return {
+        "pool1_fixture_misses": {"stories": len(misses), "offered": pool1},
+        "pool2_no_title_should_publish": {"stories": len(sp_no_title), "offered": pool2},
+        "pool3_news_no_film": {
+            "stories": len(news_no_film),
+            "with_a_film_added": len(asked),
+            "relabelled": len(relabels),
+            "finds": len(finds),
+            "find_urls": finds,
+            "should_publish_on_a_retrieved_film": len(other_film),
+        },
+        "films_added_per_story": round(
+            sum(len(offered[r["url"]]["added"]) for r in queue) / len(queue), 3
+        ),
+        "films_offered_per_story": round(
+            sum(len(offered[r["url"]]["film_ids"]) for r in queue) / len(queue), 3
+        ),
+        "qualifies": len(finds) >= 4,
+    }
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -236,12 +406,27 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     st.add_argument("--news-cutoff", type=float, required=True)
     st.add_argument("--ranks", type=Path, required=True)
     st.add_argument("--ranker-k", type=int, required=True)
+    ident = sub.add_parser("identity")
+    ident.add_argument("--fixture", type=Path, required=True)
+    ident.add_argument("--rows", type=Path, required=True)
+    ident.add_argument("--labels", type=Path, required=True)
+    ident.add_argument("--ranks", type=Path, required=True, help="out-of-fold ranker orders")
+    ident.add_argument("--news-scores", type=Path, required=True)
+    ident.add_argument("--news-cutoff", type=float, required=True)
+    pl = sub.add_parser("pools")
+    pl.add_argument("--fixture", type=Path, required=True)
+    pl.add_argument("--rows", type=Path, required=True)
+    pl.add_argument("--labels", type=Path, required=True)
+    pl.add_argument("--people", type=Path, nargs="+", required=True, help="spike_ml people output")
+    pl.add_argument("--no-title", type=Path, required=True, help="spike_ml recall --misses-out")
+    pl.add_argument("--relabels", type=Path, help="pool 3's labels with the source's films")
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    report = score_replay(args) if args.command == "replay" else steps(args)
+    commands = {"replay": score_replay, "steps": steps, "identity": identity, "pools": pools}
+    report = commands[args.command](args)
     print(json.dumps(report, indent=2))
     return 0
 

@@ -1,21 +1,29 @@
-"""`python -m spike_ml <command>`, run through `task ml:run -- <command> …` (NEU-3037).
+"""`python -m spike_ml <command>`, run through `task ml:run -- <command> …` (NEU-3037,
+NEU-3039).
 
-    tag     --tagger gliner|spacy --rows R --out O    tag every story, match spans to candidates
+    tag     --tagger T [--model M] --rows R --out O [--device D]
+                                                      tag every story, match spans to candidates,
+                                                      and report CPU time and peak memory
     match   --spans S --rows R --out O                match another tagger's spans (Haiku's)
-    recall  --rows R [--labels L] --tagged T…         title recall of each tagged file
+    recall  --rows R [--labels L] [--ceiling] --tagged T…
+                                                      title recall of each tagged file
     news    --fixture F --training T --labels L --out-dir D
                                                       fit, score out of fold, pick the cut-off
     rank    --fixture F --training T --labels L --spans-fixture S --spans-training S
-            --out-dir D                               the same for the candidate ranker
-    apply   --model M --rows R [--spans S] --out O    a saved model on new rows (the hold-out)
-    finetune --rows R --labels L --haiku H [--history Y] --out-dir D
-                                                      fine-tune GLiNER on the training weeks
+            [--credits C] --out-dir D                 the same for the candidate ranker
+    apply   --model M --rows R [--spans S] [--credits C] --out O
+                                                      a saved model on new rows (the hold-out)
+    finetune --tagger T --history Y [--swap --catalog C --fixture F --labels L]
+             [--archive A --archive-spans S] --out-dir D [--name N] [--device D]
+                                                      fine-tune a tagger from its shipped checkpoint
+    people  --rows R --credits C --out O              the candidate source keyed on people
 
 Reports go to stdout as JSON, and beside the outputs as `<name>.report.json`.
 """
 
 import argparse
 import json
+import random
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,22 +31,37 @@ from typing import Any
 
 import joblib
 import numpy as np
-from sklearn.linear_model import LogisticRegression
 
 from spike_ml.contract import read_jsonl, should_publish, story_text, write_jsonl
-from spike_ml.finetune import examples, history_examples
+from spike_ml.finetune import (
+    archive_examples,
+    examples,
+    history_examples,
+    swap_titles,
+    swapped,
+    train_gliner,
+    train_token,
+)
 from spike_ml.learn import (
+    RANK_FEATURES,
     news_out_of_fold,
     news_pipeline,
     news_report,
     rank_matrix,
+    rank_model,
     rank_out_of_fold,
     rank_report,
     ranked,
 )
-from spike_ml.tag import GLINER_MODEL, match_rows, tag_rows, title_recall
-
-BATCH = 8
+from spike_ml.people import PEOPLE_FEATURES, CreditBook, candidate_row, people_source
+from spike_ml.tag import (
+    TAGGERS,
+    ceiling_spans,
+    match_rows,
+    tag_rows,
+    title_misses,
+    title_recall,
+)
 
 
 def _report(out: Path, report: dict[str, Any]) -> None:
@@ -82,57 +105,134 @@ def cmd_news(args: argparse.Namespace) -> None:
 
 
 def cmd_rank(args: argparse.Namespace) -> None:
+    """The candidate ranker, out of fold. `--credits` reads each candidate's credits rewound
+    to the story's day (D-3039.1); `--people` adds the TMDB people, company and franchise
+    features (D-3039.6); `--people-source` adds the people source's films to each story's
+    candidates first (D-3039.8). Saved as `<out-dir>/<name>.joblib`."""
     rows = read_jsonl(args.fixture) + read_jsonl(args.training)
+    if args.people_source:
+        rows = with_people_candidates(rows, read_jsonl(args.people_source), args.credits)
     labels = _labels(args.labels)
     spans = {r["url"]: r for p in (args.spans_fixture, args.spans_training) for r in read_jsonl(p)}
-    x, y, owner = rank_matrix(rows, labels, spans)
-    scores = rank_out_of_fold(rows, x, y, owner)
+    book = CreditBook.load(args.credits) if args.credits else None
+    x, y, owner = rank_matrix(rows, labels, spans, book, people=args.people)
+    scores = rank_out_of_fold(rows, x, y, owner, args.model)
     ranks = ranked(rows, scores, owner)
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    write_jsonl(args.out_dir / "rank.ranks.jsonl", ranks)
-    final = LogisticRegression(class_weight="balanced", max_iter=4000).fit(x, y)
-    joblib.dump({"kind": "rank", "model": final}, args.out_dir / "rank.joblib")
+    write_jsonl(args.out_dir / f"{args.name}.ranks.jsonl", ranks)
+    final = rank_model(args.model).fit(x, y)
+    joblib.dump(
+        {"kind": "rank", "model": final, "people": args.people, "credits": bool(book)},
+        args.out_dir / f"{args.name}.joblib",
+    )
     report = rank_report(rows, labels, ranks)
-    report["coefficients"] = [round(float(c), 4) for c in final.coef_[0]]
-    _report(args.out_dir / "rank.report.json", report)
+    report["features"] = len(x[0])
+    report["model"] = args.model
+    if hasattr(final, "coef_"):
+        names = list(RANK_FEATURES) + (list(PEOPLE_FEATURES) if args.people else [])
+        report["coefficients"] = {
+            n: round(float(c), 4) for n, c in zip(names, final.coef_[0], strict=True)
+        }
+    _report(args.out_dir / f"{args.name}.report.json", report)
+
+
+def with_people_candidates(
+    rows: Sequence[dict[str, Any]], offered: Sequence[dict[str, Any]], credits: Path | None
+) -> list[dict[str, Any]]:
+    """Each story's candidates with the people source's added films after them (D-3039.8)."""
+    if credits is None:
+        raise SystemExit("--people-source needs --credits for the added films' fields")
+    book = CreditBook.load(credits)
+    added = {r["url"]: r["added"] for r in offered}
+    out = []
+    for row in rows:
+        extra = []
+        for film_id in added.get(row["url"], ()):
+            state = book.state(film_id, row["day"])
+            if state is not None:
+                extra.append(candidate_row(state, len(row["candidates"]) + len(extra) + 1))
+        out.append({**row, "candidates": row["candidates"] + extra} if extra else row)
+    return out
+
+
+def cmd_augment(args: argparse.Namespace) -> None:
+    """Pool 3's rows for the re-label (D-3039.7): the training stories labelled production
+    news about no film that the people source adds a film to, each with its first
+    `--max-candidates` candidates, as the training labels were asked, and the added films
+    after them."""
+    labels = _labels(args.labels)
+    added = {r["url"]: r["added"] for r in read_jsonl(args.people)}
+    book = CreditBook.load(args.credits)
+    out = []
+    for row in read_jsonl(args.rows):
+        label = labels.get(row["url"])
+        if not (label and label.get("production_news") is True and label.get("film_id") is None):
+            continue
+        if not added.get(row["url"]):
+            continue
+        kept = row["candidates"][: args.max_candidates]
+        extra = [book.state(f, row["day"]) for f in added[row["url"]]]
+        kept += [
+            candidate_row(state, len(kept) + i)
+            for i, state in enumerate((s for s in extra if s is not None), start=1)
+        ]
+        out.append({**row, "candidates": kept})
+    n = write_jsonl(args.out, out)
+    print(f"wrote {n} rows to {args.out}")
+
+
+def cmd_people(args: argparse.Namespace) -> None:
+    """The people source's films for every row (D-3039.7)."""
+    book = CreditBook.load(args.credits)
+    offered = people_source(read_jsonl(args.rows), book, min_score=args.min_score, top=args.top)
+    n = write_jsonl(args.out, offered)
+    print(f"wrote {n} rows to {args.out}")
 
 
 def cmd_finetune(args: argparse.Namespace) -> None:
-    """GLiNER, fine-tuned on the training weeks' derived span labels, with the learning rates
-    GLiNER's own fine-tuning example uses. Saved to `<out-dir>/gliner-ft` for `tag --model`."""
-    from gliner import GLiNER
-
-    haiku = {r["url"]: r["spans"] for r in read_jsonl(args.haiku)}
-    training = examples(read_jsonl(args.rows), _labels(args.labels), haiku)
-    history = history_examples(read_jsonl(args.history)) if args.history else []
-    data = training + history
-    model = GLiNER.from_pretrained(GLINER_MODEL)
-    out = args.out_dir / "gliner-ft"
-    steps = args.epochs * -(-len(data) // BATCH)
-    model.train_model(
-        train_dataset=data,
-        eval_dataset=None,
-        output_dir=str(args.out_dir / "gliner-ft-checkpoints"),
-        learning_rate=5e-6,
-        others_lr=1e-5,
-        weight_decay=0.01,
-        per_device_train_batch_size=BATCH,
-        max_steps=steps,
-        save_steps=steps,
-        save_total_limit=1,
-        focal_loss_alpha=0.75,
-        focal_loss_gamma=2,
-        use_cpu=True,
-        dataloader_num_workers=0,
-    )
-    model.save_pretrained(str(out))
+    """One fine-tune of a tagger from its shipped checkpoint (D-3039.3): on the history, the
+    history plus its title-swapped copies (`--swap`, D-3039.14), or the Haiku-labelled
+    archive (`--archive`, D-3039.16). Saved to `<out-dir>/<name>` for `tag --model`."""
+    family, base = TAGGERS[args.tagger]
+    parts: dict[str, int] = {}
+    data: list[dict[str, Any]] = []
+    archive_counts: dict[str, int] = {}
+    if args.archive:
+        spans = {r["url"]: r["spans"] for r in read_jsonl(args.archive_spans)}
+        data, archive_counts = archive_examples(read_jsonl(args.archive), spans)
+        parts["archive"] = len(data)
+    else:
+        history = history_examples(read_jsonl(args.history))
+        data += history
+        parts["history"] = len(history)
+        if args.swap:
+            fixture = read_jsonl(args.fixture)
+            excluded = [r["labels"]["film_tmdb_id"] for r in fixture]
+            excluded += [lab.get("film_tmdb_id") for lab in read_jsonl(args.labels)]
+            titles = swap_titles(read_jsonl(args.catalog), excluded)
+            copies = swapped(history, titles)
+            data += copies
+            parts["title_swapped"] = len(copies)
+            parts["swap_titles"] = len(titles)
+    if args.rows:
+        haiku = {r["url"]: r["spans"] for r in read_jsonl(args.haiku)}
+        weeks = examples(read_jsonl(args.rows), _labels(args.training_labels), haiku)
+        data += weeks
+        parts["training_weeks"] = len(weeks)
+    name = args.name or f"{args.tagger}-ft"
+    out = args.out_dir / name
+    train = train_token if family == "token" else train_gliner
+    done = train(base, data, out, epochs=args.epochs, device=args.device)
     _report(
-        args.out_dir / "gliner-ft.report.json",
+        args.out_dir / f"{name}.report.json",
         {
-            "base": GLINER_MODEL,
-            "examples": {"training_weeks": len(training), "history": len(history)},
+            "tagger": args.tagger,
+            "base": base,
+            "examples": parts,
+            "archive": archive_counts or None,
             "epochs": args.epochs,
-            "steps": steps,
+            "device": args.device,
+            **done,
         },
     )
 
@@ -151,8 +251,27 @@ def cmd_apply(args: argparse.Namespace) -> None:
         )
     else:
         spans = {r["url"]: r for r in read_jsonl(args.spans)} if args.spans else {}
-        x, _, owner = rank_matrix(rows, {}, spans)
+        book = CreditBook.load(args.credits) if args.credits else None
+        if saved.get("credits") and book is None:
+            raise SystemExit("this ranker was fitted on rewound credits: pass --credits")
+        x, _, owner = rank_matrix(rows, {}, spans, book, people=saved.get("people", False))
         n = write_jsonl(args.out, ranked(rows, saved["model"].predict_proba(x)[:, 1], owner))
+    print(f"wrote {n} rows to {args.out}")
+
+
+def cmd_tagset(args: argparse.Namespace) -> None:
+    """The rows every tagger is run on (D-3039.2): the fixture's `about` stories, or the
+    training weeks' should-publish stories topped up with others drawn with a fixed seed to
+    `--size`, the same stories for every tagger's CPU time and memory."""
+    rows = read_jsonl(args.rows)
+    labels = _labels(args.labels)
+    if args.labels is None:
+        kept = [r for r in rows if r["labels"]["relation"] == "about"]
+    else:
+        sp = [r for r in rows if should_publish(r, labels)]
+        rest = [r for r in rows if not should_publish(r, labels) and r["candidates"]]
+        kept = sp + random.Random(args.seed).sample(rest, max(0, args.size - len(sp)))
+    n = write_jsonl(args.out, kept)
     print(f"wrote {n} rows to {args.out}")
 
 
@@ -162,18 +281,34 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     tag = sub.add_parser("tag")
-    tag.add_argument("--tagger", choices=("gliner", "spacy"), required=True)
+    tag.add_argument("--tagger", choices=sorted(TAGGERS), required=True)
     tag.add_argument("--rows", type=Path, required=True)
     tag.add_argument("--out", type=Path, required=True)
-    tag.add_argument("--model", help="a fine-tuned GLiNER's directory")
+    tag.add_argument("--model", help="a fine-tuned tagger's directory")
+    tag.add_argument("--device", default="cpu", help="cpu (the timed runs), or mps on the host")
     match = sub.add_parser("match")
     match.add_argument("--spans", type=Path, required=True)
     match.add_argument("--rows", type=Path, required=True)
     match.add_argument("--out", type=Path, required=True)
+    tagset = sub.add_parser("tagset")
+    tagset.add_argument("--rows", type=Path, required=True)
+    tagset.add_argument("--labels", type=Path, help="the training labels; none for the fixture")
+    tagset.add_argument("--size", type=int, default=1000)
+    tagset.add_argument("--seed", type=int, default=3039)
+    tagset.add_argument("--out", type=Path, required=True)
     recall = sub.add_parser("recall")
     recall.add_argument("--rows", type=Path, required=True)
     recall.add_argument("--labels", type=Path)
-    recall.add_argument("--tagged", type=Path, nargs="+", required=True)
+    recall.add_argument("--tagged", type=Path, nargs="*", default=[])
+    recall.add_argument("--ceiling", action="store_true", help="add the every-run-of-words row")
+    recall.add_argument("--misses-out", type=Path, help="with --ceiling: the stories it misses")
+    aug = sub.add_parser("augment")
+    aug.add_argument("--rows", type=Path, required=True)
+    aug.add_argument("--labels", type=Path, required=True)
+    aug.add_argument("--people", type=Path, required=True)
+    aug.add_argument("--credits", type=Path, required=True)
+    aug.add_argument("--max-candidates", type=int, default=20)
+    aug.add_argument("--out", type=Path, required=True)
     for name in ("news", "rank"):
         p = sub.add_parser(name)
         p.add_argument("--fixture", type=Path, required=True)
@@ -183,17 +318,38 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         if name == "rank":
             p.add_argument("--spans-fixture", type=Path, required=True)
             p.add_argument("--spans-training", type=Path, required=True)
+            p.add_argument("--credits", type=Path, help="credits rewound to each day (D-3039.1)")
+            p.add_argument("--people", action="store_true", help="the new features (D-3039.6)")
+            p.add_argument("--people-source", type=Path, help="add its films first (D-3039.8)")
+            p.add_argument("--model", choices=("lr", "gbm"), default="lr")
+            p.add_argument("--name", default="rank")
+    people = sub.add_parser("people")
+    people.add_argument("--rows", type=Path, required=True)
+    people.add_argument("--credits", type=Path, required=True)
+    people.add_argument("--min-score", type=float, default=1.0)
+    people.add_argument("--top", type=int, default=5)
+    people.add_argument("--out", type=Path, required=True)
     ft = sub.add_parser("finetune")
-    ft.add_argument("--rows", type=Path, required=True)
-    ft.add_argument("--labels", type=Path, required=True)
-    ft.add_argument("--haiku", type=Path, required=True, help="Haiku 5.5's title spans")
+    ft.add_argument("--tagger", choices=sorted(t for t in TAGGERS if t not in ("spacy", "flair")))
     ft.add_argument("--history", type=Path, help="production's linked stories before them")
+    ft.add_argument("--swap", action="store_true", help="add title-swapped copies (D-3039.14)")
+    ft.add_argument("--catalog", type=Path, help="the swap's titles: spike-data/credits.jsonl")
+    ft.add_argument("--fixture", type=Path, help="the swap never draws the fixture's films")
+    ft.add_argument("--labels", type=Path, help="nor the training weeks' labelled films")
+    ft.add_argument("--archive", type=Path, help="train on the archive instead (D-3039.16)")
+    ft.add_argument("--archive-spans", type=Path, help="Haiku 5.5's titles for the archive")
+    ft.add_argument("--rows", type=Path, help="NEU-3037's training-week examples: its rows")
+    ft.add_argument("--training-labels", type=Path, help="… their labels")
+    ft.add_argument("--haiku", type=Path, help="… and Haiku 5.5's title spans")
     ft.add_argument("--out-dir", type=Path, required=True)
+    ft.add_argument("--name", help="the saved directory's name; default <tagger>-ft")
     ft.add_argument("--epochs", type=int, default=3)
+    ft.add_argument("--device", default="cpu", help="cpu, or mps on the host (D-3031.15)")
     apply = sub.add_parser("apply")
     apply.add_argument("--model", type=Path, required=True)
     apply.add_argument("--rows", type=Path, required=True)
     apply.add_argument("--spans", type=Path)
+    apply.add_argument("--credits", type=Path, help="credits rewound to each day (D-3039.1)")
     apply.add_argument("--out", type=Path, required=True)
     return parser.parse_args(argv)
 
@@ -201,7 +357,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "tag":
-        n = write_jsonl(args.out, tag_rows(read_jsonl(args.rows), args.tagger, args.model))
+        tagged, cost = tag_rows(read_jsonl(args.rows), args.tagger, args.model, args.device)
+        n = write_jsonl(args.out, tagged)
+        _report(args.out.with_name(args.out.name.removesuffix(".jsonl") + ".report.json"), cost)
         print(f"wrote {n} rows to {args.out}")
     elif args.command == "match":
         spans = {r["url"]: r["spans"] for r in read_jsonl(args.spans)}
@@ -213,13 +371,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             str(path): title_recall(rows, labels, {r["url"]: r for r in read_jsonl(path)})
             for path in args.tagged
         }
+        if args.ceiling:
+            every = ceiling_spans(rows)
+            ceiling = title_recall(rows, labels, every)
+            report["ceiling"] = {**ceiling, "spans_per_story": None}
+            if args.misses_out:
+                n = write_jsonl(
+                    args.misses_out, ({"url": u} for u in title_misses(rows, labels, every))
+                )
+                print(f"wrote {n} stories whose title is not in their text to {args.misses_out}")
         print(json.dumps(report, indent=2))
+    elif args.command == "tagset":
+        cmd_tagset(args)
     elif args.command == "news":
         cmd_news(args)
     elif args.command == "rank":
         cmd_rank(args)
     elif args.command == "finetune":
         cmd_finetune(args)
+    elif args.command == "people":
+        cmd_people(args)
+    elif args.command == "augment":
+        cmd_augment(args)
     else:
         cmd_apply(args)
     return 0

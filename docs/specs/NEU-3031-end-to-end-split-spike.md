@@ -13,6 +13,12 @@ NEU-2958 (reject-side cutover) ·
 Written by `/personal:planit NEU-3031` on 2026-12-13, from an interview with Tom. This file is
 written before any arm runs. Where it and a ticket's description differ, this file governs.
 
+> **2026-12-13, NEU-3039.** A fourth child, NEU-3039, sits between NEU-3037 and NEU-3038. Its
+> spec, `NEU-3039-more-taggers-and-tmdb-people-signals.md`, amends D-3031.8 (the taggers
+> compared), D-3031.9 (the ranker's inputs), D-3031.17 (the children) and *Out of scope* (a
+> candidate source keyed on people is in scope). It also rewinds TMDB credits to each story's
+> day in the replay, which NEU-3038 reads the hold-out with. Everything else here stands.
+
 ## Problem
 
 The pipeline does four jobs: name the film a story is about, decide whether the story is

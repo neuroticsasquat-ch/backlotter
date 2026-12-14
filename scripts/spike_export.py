@@ -11,6 +11,9 @@ nothing to the database. Run it in the container:
     python scripts/spike_export.py window --from 2026-11-09 --to 2026-12-07 \
         --out spike-data/training.jsonl
     python scripts/spike_export.py history --before 2026-11-09 --out spike-data/history.jsonl
+    python scripts/spike_export.py archive --before 2026-11-09 --out spike-data/archive.jsonl
+    python scripts/spike_export.py credits --from 2026-11-09 --to 2026-12-07 \
+        --out spike-data/credits.jsonl
 
 **`fixture`** reads `tests/fixtures/link/validation_set.json`, retrieves each story's
 candidates from the catalog as of the fixture's `as_of_date` with status history (as
@@ -22,6 +25,18 @@ the fixture's: span labels for fine-tuning the tagger, the linked film's titles 
 story's text (spec D-3031.8). Production's link is the label, so these are noisier than the
 training weeks'. Each row is the story's `url`, `fetched_at`, `title` and `dek`, and the
 film's `film_id`, `tmdb_id` and `titles` (title, original title, every alternative title).
+
+**`archive`** (NEU-3039, D-3039.16) reads every production story fetched before `--before`,
+linked or not, less the fixture's: `url`, `fetched_at`, `day`, `title`, `dek`, and `film_id`
+and `titles` when production linked it. `spike_label.py titles --every` labels its titles.
+
+**`credits`** (NEU-3039, D-3039.1) writes each film's credits as they stood at each day's cut
+of `[--from, --to)` and the fixture's day, rewound through
+`catalog.film_credit_change` as `replay_arrangement.py` rewinds them: one row per film and
+distinct state, with the `days` it holds for, its `cast` (name, character, billing), its `crew`
+(director and writers), its production `companies`, `collection` and titles. Only seed-grade
+credits (director, writer, top-5 billed cast) have a change history, so only they are exported:
+any other credit would read as TMDB holds it today.
 
 **`window`** reads the production stories fetched in `[--from, --to)` and gives each the
 candidate set `replay_arrangement.py` would offer it: the index of the day production's link
@@ -50,6 +65,7 @@ import argparse
 import asyncio
 import json
 import sys
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -59,17 +75,34 @@ from uuid import UUID
 from replay_arrangement import (
     HOLD_OUT_START,
     TODAY,
+    Credit,
+    CreditChange,
+    billed,
     check_window,
+    credits_at,
     day_start,
     end_of_day,
     replay_days,
     run_starts,
     stored_verdicts,
+    window_days,
     without_films_ingested_after,
 )
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.catalog.models import Film, FilmAlternativeTitle
+from upmovies.catalog.models import (
+    Collection,
+    Film,
+    FilmAlternativeTitle,
+    FilmCompanyChange,
+    FilmCredit,
+    FilmCreditChange,
+    FilmProductionCompany,
+    Person,
+    ProductionCompany,
+)
+from upmovies.catalog.queries import seed_grade_credit_clause
 from upmovies.db import SessionLocal
 from upmovies.link.linker import story_dek
 from upmovies.link.retrieval.index import CandidateIndex, build_candidate_index
@@ -273,6 +306,184 @@ async def export_history(before: date, fixture: Path) -> list[dict[str, Any]]:
     ]
 
 
+# --- Credits rewound to each day (NEU-3039, spec D-3039.1, D-3039.6, D-3039.7) --------------
+
+async def _catalog_credits(
+    session: AsyncSession,
+) -> tuple[dict[UUID, list[Credit]], dict[UUID, list[CreditChange]]]:
+    """Every film's seed-grade credits today (director, writer, top-5 billed cast), the
+    production companies as `kind="company"`, and every credit and company change.
+
+    Only seed-grade credits have a change history (`FilmCreditChange`), so only they can be
+    rewound. A producer, a composer or the 6th-billed cast member would read as TMDB holds
+    them today, which is the leak D-3039.1 removes, so they are not exported."""
+    credits: dict[UUID, list[Credit]] = defaultdict(list)
+    for film_id, pid, name, kind, job, character, order in await session.execute(
+        select(
+            FilmCredit.film_id,
+            FilmCredit.person_id,
+            Person.name,
+            FilmCredit.credit_type,
+            FilmCredit.job,
+            FilmCredit.character,
+            FilmCredit.credit_order,
+        )
+        .join(Person, Person.id == FilmCredit.person_id)
+        .where(seed_grade_credit_clause())
+    ):
+        credits[film_id].append(Credit(film_id, pid, name, kind, job, character, order))
+    for film_id, cid, name in await session.execute(
+        select(FilmProductionCompany.film_id, ProductionCompany.id, ProductionCompany.name).join(
+            ProductionCompany, ProductionCompany.id == FilmProductionCompany.company_id
+        )
+    ):
+        credits[film_id].append(Credit(film_id, cid, name, "company"))
+    changes: dict[UUID, list[CreditChange]] = defaultdict(list)
+    for film_id, pid, name, kind, job, change, at in await session.execute(
+        select(
+            FilmCreditChange.film_id,
+            FilmCreditChange.person_id,
+            Person.name,
+            FilmCreditChange.credit_type,
+            FilmCreditChange.job,
+            FilmCreditChange.change,
+            FilmCreditChange.changed_at,
+        ).join(Person, Person.id == FilmCreditChange.person_id)
+    ):
+        changes[film_id].append(CreditChange(film_id, pid, name, kind, job, change, at))
+    for film_id, cid, name, change, at in await session.execute(
+        select(
+            FilmCompanyChange.film_id,
+            ProductionCompany.id,
+            ProductionCompany.name,
+            FilmCompanyChange.change,
+            FilmCompanyChange.changed_at,
+        ).join(ProductionCompany, ProductionCompany.id == FilmCompanyChange.company_id)
+    ):
+        changes[film_id].append(CreditChange(film_id, cid, name, "company", None, change, at))
+    return credits, changes
+
+
+def credit_state(credits: Sequence[Credit]) -> dict[str, Any]:
+    """A film's credits as the side file writes them: cast in billing order with character,
+    the crew by job, the companies by name."""
+    crew = sorted(
+        (c for c in credits if c.kind == "crew"), key=lambda c: (c.job or "", c.order or 0, c.name)
+    )
+    return {
+        "cast": [
+            {"name": c.name, "character": c.character, "order": c.order} for c in billed(credits)
+        ],
+        "crew": [{"name": c.name, "job": c.job} for c in crew],
+        "companies": sorted({c.name for c in credits if c.kind == "company"}),
+    }
+
+
+async def export_credits(start: date, end: date, fixture: Path) -> list[dict[str, Any]]:
+    """One row per film and credit state: the film's display fields, its credits as they stood
+    at a day's cut, and the `days` that state holds for. A film is listed for a day only when
+    that day's index holds it, so the rows are also each day's catalog. The days are the
+    window's and the fixture's `as_of_date`, each cut as its stories' candidates were."""
+    lo = day_start(start)
+    as_of = date.fromisoformat(json.loads(fixture.read_text())["as_of_date"])
+    async with SessionLocal() as s:
+        films = (await s.execute(select(Film.id, Film.tmdb_id, Film.created_at))).all()
+        stored = await stored_verdicts(s, lo)
+        credits, changes = await _catalog_credits(s)
+        collections = dict(
+            (
+                await s.execute(
+                    select(Film.id, Collection.name).join(
+                        Collection, Collection.id == Film.collection_id
+                    )
+                )
+            ).all()
+        )
+    tmdb_by_film = {f.id: f.tmdb_id for f in films}
+    ingested = {f.id: f.created_at for f in films}
+    started = run_starts(stored)
+    cuts = {as_of: end_of_day(as_of)} | {
+        d: started.get(d) or end_of_day(d) for d in window_days(start, end)
+    }
+    states: dict[tuple[UUID, str], dict[str, Any]] = {}
+    for day, cut in sorted(cuts.items()):
+        async with SessionLocal() as s:
+            index = without_films_ingested_after(
+                await build_candidate_index(
+                    s,
+                    as_of=day,
+                    history_at=cut
+                    if day != as_of
+                    else datetime.combine(as_of, time.max, tzinfo=UTC),
+                ),
+                cut,
+                ingested,
+            )
+        for film in index.films:
+            state = credit_state(
+                credits_at(credits.get(film.film_id, ()), changes.get(film.film_id, ()), cut)
+            )
+            key = (film.film_id, json.dumps(state, sort_keys=True))
+            row = states.get(key)
+            if row is None:
+                row = states[key] = {
+                    "film_id": str(film.film_id),
+                    "tmdb_id": tmdb_by_film.get(film.film_id),
+                    "title": film.title,
+                    "original_title": film.original_title,
+                    "titles": [t.text for t in film.titles],
+                    "year": film.year,
+                    "overview": (film.overview or "")[:300],
+                    "collection": collections.get(film.film_id),
+                    "days": [],
+                    **state,
+                }
+            row["days"].append(day.isoformat())
+        print(f"{day}: {index.size} films, cut {cut.isoformat()}", file=sys.stderr)
+    return list(states.values())
+
+
+async def export_archive(before: date, fixture: Path) -> list[dict[str, Any]]:
+    """Every story fetched before `before`, less the fixture's: the archive the Haiku title
+    labels run over (D-3039.16). A story production linked carries its film's titles."""
+    held_out = {item["url"] for item in json.loads(fixture.read_text())["items"]}
+    async with SessionLocal() as session:
+        stories = (
+            await session.execute(
+                select(Story, Film)
+                .outerjoin(Film, (Film.id == Story.film_id) & (Story.link_status == "linked"))
+                .where(Story.fetched_at < day_start(before))
+                .order_by(Story.fetched_at, Story.id)
+            )
+        ).all()
+        alternatives: dict[UUID, list[str]] = {}
+        for film_id, title in await session.execute(
+            select(FilmAlternativeTitle.film_id, FilmAlternativeTitle.title)
+        ):
+            alternatives.setdefault(film_id, []).append(title)
+    return [
+        {
+            "url": story.url,
+            "fetched_at": story.fetched_at.isoformat(),
+            "day": story.fetched_at.astimezone(UTC).date().isoformat(),
+            "title": story.title,
+            "dek": story_dek(story),
+            "film_id": str(film.id) if film else None,
+            "titles": list(
+                dict.fromkeys(
+                    t
+                    for t in (film.title, film.original_title, *alternatives.get(film.id, ()))
+                    if t
+                )
+            )
+            if film
+            else [],
+        }
+        for story, film in stories
+        if story.url not in held_out
+    ]
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -285,6 +496,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     history.add_argument("--before", type=date.fromisoformat, required=True)
     history.add_argument("--fixture", type=Path, default=FIXTURE)
     history.add_argument("--out", type=Path, required=True)
+    archive = sub.add_parser("archive", help="every story fetched before --before (D-3039.16)")
+    archive.add_argument("--before", type=date.fromisoformat, required=True)
+    archive.add_argument("--fixture", type=Path, default=FIXTURE)
+    archive.add_argument("--out", type=Path, required=True)
+    creds = sub.add_parser("credits", help="credits rewound to each day's cut (D-3039.1)")
+    creds.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
+    creds.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
+    creds.add_argument("--fixture", type=Path, default=FIXTURE)
+    creds.add_argument("--out", type=Path, required=True)
     window = sub.add_parser("window", help="production stories fetched in [--from, --to)")
     window.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
     window.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
@@ -296,11 +516,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.what == "fixture":
         rows = asyncio.run(export_fixture(args.fixture))
-    elif args.what == "history":
+    elif args.what in ("history", "archive"):
         if day_start(args.before) > HOLD_OUT_START:
             print(f"refused: --before reaches the hold-out ({HOLD_OUT_START:%Y-%m-%d})")
             return 2
-        rows = asyncio.run(export_history(args.before, args.fixture))
+        export = export_history if args.what == "history" else export_archive
+        rows = asyncio.run(export(args.before, args.fixture))
+    elif args.what == "credits":
+        try:
+            check_window(args.start, args.end, hold_out=False)
+        except ValueError as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 2
+        rows = asyncio.run(export_credits(args.start, args.end, args.fixture))
+        write_jsonl(rows, args.out)
+        print(f"wrote {len(rows)} film credit states to {args.out}")
+        return 0
     else:
         try:
             check_window(args.start, args.end, hold_out=False)

@@ -48,6 +48,19 @@ production never judged goes on its fetch day. Each day links the stories due by
 still pending and were published within `recency_days` of that day's run, as production
 selects them.
 
+**Credits rewound** (NEU-3039, D-3039.1). Each day's index shows a candidate's director and
+top-billed cast as TMDB held them at that day's cut, rebuilt from `catalog.film_credit_change`:
+a credit added after the cut is dropped and one removed after it returns. Only a film with a
+change after the cut is rebuilt, and only such a film's credits join the link cache key, so a
+verdict cached before the rewind still answers a story whose candidates did not change.
+`summary.json` says how many films were rewound.
+
+**Steps from NEU-3039:** `--people` adds the people source's films after a story's retrieved
+candidates, before the ranker, for an arrangement with `people_source`; an arrangement with an
+`identity_cutoff` links a story with no model call when the ranker scores its top film at or
+over the cut-off (`--ranks`), recorded as a rule decision with the note
+`pre-model:identity-decider`.
+
 **Sanity check, reported and not gated:** how many of the replay's link verdicts match the
 verdict production stored, over the stories production's model decided.
 """
@@ -71,7 +84,7 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from upmovies.catalog.models import Film
+from upmovies.catalog.models import Film, FilmCredit, FilmCreditChange, Person
 from upmovies.config import Settings, get_settings
 from upmovies.link.cluster import _INSTRUCTIONS as _CLUSTER_INSTRUCTIONS
 from upmovies.link.cluster import (
@@ -90,8 +103,13 @@ from upmovies.link.linker import (
     reject_zero_candidate_stories,
     story_dek,
 )
-from upmovies.link.retrieval.index import CandidateIndex, build_candidate_index, build_index
-from upmovies.link.retrieval.select import CandidateSet, select_candidates
+from upmovies.link.retrieval.index import (
+    CandidateIndex,
+    IndexedFilm,
+    build_candidate_index,
+    build_index,
+)
+from upmovies.link.retrieval.select import CandidateSet, ScoredCandidate, select_candidates
 from upmovies.link.rule import decide
 from upmovies.link.rule_scoring import ADMIN_UNLINK_NOTE, Excluded, model_verdict
 from upmovies.llm import CallLog, Gateway, Prompt
@@ -154,6 +172,12 @@ class Arrangement:
     # Tagged spans naming none of a story's candidates, passed to the link call as a hint that
     # the story may be about an untracked film (`--spans`).
     untracked_hint: bool = False
+    # The no-model identity decider (NEU-3039, D-3039.9): a story whose ranker top film scores
+    # at or over this is linked to it with no link call (`--ranks`, with scores).
+    identity_cutoff: float | None = None
+    # The candidate source keyed on people (NEU-3039, D-3039.7, D-3039.8): its films are added
+    # after a story's retrieved candidates, before the ranker (`--people`).
+    people_source: bool = False
 
     @property
     def needs_spans(self) -> bool:
@@ -186,8 +210,10 @@ TODAY = Arrangement(
 # stories on the fixture and on the training weeks, the lower of the two (D-3031.10), and
 # `RANKER_K` the smallest top-k that keeps the should-publish film on both, from
 # `python -m spike_ml news` and `rank`. Span steps read the tagger's spans (`--spans`).
+# NEU-3039 refitted the ranker with the people features (D-3039.6) on rewound credits, which
+# moved `RANKER_K` from NEU-3037's 3 to 2.
 NEWS_CUTOFF = 0.05117
-RANKER_K = 3
+RANKER_K = 2
 HAIKU = "claude-haiku-5-5"
 SONNET = "claude-sonnet-5-5"
 
@@ -227,7 +253,23 @@ EXPLORED = (
     ),
 )
 
-ARRANGEMENTS: dict[str, Arrangement] = {a.name: a for a in (TODAY, *EXPLORED)}
+# NEU-3039's arrangements (spec D-3039.9 to D-3039.11). The identity decider (`identity_cutoff`)
+# reached no cut-off with 0.98 precision on both populations, and neither span step kept 0.99 of
+# should-publish stories, so neither is an arrangement. The people source qualified (D-3039.8):
+# its variant is the shortlist's best by event F1 on the exploration week, its films added
+# before the ranker refitted on them, whose `k` is `PEOPLE_RANKER_K`.
+PEOPLE_RANKER_K = 3
+EXPLORED_3039 = (
+    replace(
+        _NEWS_RANKED,
+        name="identity>cluster-news-people",
+        split="identity>cluster-news",
+        ranker_k=PEOPLE_RANKER_K,
+        people_source=True,
+    ),
+)
+
+ARRANGEMENTS: dict[str, Arrangement] = {a.name: a for a in (TODAY, *EXPLORED, *EXPLORED_3039)}
 
 # --- The window and the hold-out guard (spec D-3031.3, D-3031.11) --------------------------
 
@@ -286,6 +328,168 @@ def without_films_ingested_after(
     if not any(f.film_id in later for f in index.films):
         return index
     return build_index(f for f in index.films if f.film_id not in later)
+
+
+# --- Credits rewound to the cut (NEU-3039, spec D-3039.1) ----------------------------------
+# `catalog.film_credit` is rebuilt on every ingest, so it holds today's credits: a casting
+# story replayed with it shows the link model the actor the story announces, added to TMDB
+# days later. `catalog.film_credit_change` records each seed-grade credit (director, writer,
+# top-5 billed cast) attaching and detaching since 2026-08-12, which is enough to read the
+# credits back to the instant a day's run started.
+
+
+@dataclass(frozen=True)
+class Credit:
+    """One credit of a film. `job` is None for a cast credit; `order` is its billing."""
+
+    film_id: UUID
+    person_id: int
+    name: str
+    kind: str
+    job: str | None = None
+    character: str | None = None
+    order: int | None = None
+
+    @property
+    def key(self) -> tuple[UUID, int, str, str | None]:
+        return (self.film_id, self.person_id, self.kind, None if self.kind == "cast" else self.job)
+
+
+@dataclass(frozen=True)
+class CreditChange:
+    """A `film_credit_change` (or `film_company_change`) row: `change` is `added` or
+    `removed`. A company change carries the company as `person_id` and `kind="company"`."""
+
+    film_id: UUID
+    person_id: int
+    name: str
+    kind: str
+    job: str | None
+    change: str
+    changed_at: datetime
+
+    @property
+    def key(self) -> tuple[UUID, int, str, str | None]:
+        return (self.film_id, self.person_id, self.kind, None if self.kind == "cast" else self.job)
+
+
+def credits_at(
+    credits: Iterable[Credit], changes: Iterable[CreditChange], cut: datetime
+) -> list[Credit]:
+    """The credits as they stood at `cut`, read back from today's through the change history.
+
+    A credit's state at the cut is the one before its first change at or after it: a first
+    change `added` means it was absent then, `removed` that it was present. A credit with no
+    change since stands as it is today. A credit restored this way comes back with no
+    character and at the end of the billing order, since a removal row records neither."""
+    first: dict[tuple[UUID, int, str, str | None], CreditChange] = {}
+    for ch in sorted(changes, key=lambda c: c.changed_at):
+        if ch.changed_at >= cut:
+            first.setdefault(ch.key, ch)
+    now = list(credits)
+    current = {c.key for c in now}
+    kept = [c for c in now if not (c.key in first and first[c.key].change == "added")]
+    restored = [
+        Credit(film_id=ch.film_id, person_id=ch.person_id, name=ch.name, kind=ch.kind, job=ch.job)
+        for k, ch in first.items()
+        if ch.change == "removed" and k not in current
+    ]
+    return kept + sorted(restored, key=lambda c: (str(c.film_id), c.name))
+
+
+def billed(credits: Iterable[Credit]) -> list[Credit]:
+    """Cast in billing order, as the index orders it: by order with no order last, then name."""
+    cast = [c for c in credits if c.kind == "cast"]
+    return sorted(cast, key=lambda c: (c.order is None, c.order or 0, c.name))
+
+
+def directors(credits: Iterable[Credit]) -> list[str]:
+    crew = [c for c in credits if c.kind == "crew" and c.job == "Director"]
+    return [c.name for c in sorted(crew, key=lambda c: (c.order is None, c.order or 0, c.name))]
+
+
+@dataclass(frozen=True)
+class CreditHistory:
+    """Today's director and cast credits of every film with a credit change, and the changes.
+    A film with no change has no history to rewind, so it is not read."""
+
+    credits: Mapping[UUID, Sequence[Credit]]
+    changes: Mapping[UUID, Sequence[CreditChange]]
+
+
+def with_credits_rewound(
+    index: CandidateIndex, history: CreditHistory, cut: datetime
+) -> tuple[CandidateIndex, frozenset[UUID]]:
+    """`index` with each film's director and top-billed cast as they stood at `cut`, and the
+    films whose shown credits changed. Only those films are rebuilt."""
+    changed: list[IndexedFilm] = []
+    rewound: set[UUID] = set()
+    for film in index.films:
+        if not any(ch.changed_at >= cut for ch in history.changes.get(film.film_id, ())):
+            changed.append(film)
+            continue
+        then = credits_at(history.credits.get(film.film_id, ()), history.changes[film.film_id], cut)
+        names = directors(then)
+        director = ", ".join(names) if names else None
+        cast = tuple(c.name for c in billed(then)[:_CAST_SHOWN])
+        if director == film.director and cast == film.cast:
+            changed.append(film)
+            continue
+        rewound.add(film.film_id)
+        changed.append(replace(film, director=director, cast=cast))
+    if not rewound:
+        return index, frozenset()
+    return build_index(changed), frozenset(rewound)
+
+
+# The index's `_CAST_LIMIT`: the cast the link model is shown.
+_CAST_SHOWN = 3
+
+
+async def load_credit_history(session: AsyncSession) -> CreditHistory:
+    """The credit changes, and today's cast and director credits of the films they touch."""
+    rows = (
+        await session.execute(
+            select(
+                FilmCreditChange.film_id,
+                FilmCreditChange.person_id,
+                Person.name,
+                FilmCreditChange.credit_type,
+                FilmCreditChange.job,
+                FilmCreditChange.change,
+                FilmCreditChange.changed_at,
+            ).join(Person, Person.id == FilmCreditChange.person_id)
+        )
+    ).all()
+    changes: dict[UUID, list[CreditChange]] = {}
+    for film_id, person_id, name, kind, job, change, at in rows:
+        changes.setdefault(film_id, []).append(
+            CreditChange(film_id, person_id, name, kind, job, change, at)
+        )
+    current = (
+        await session.execute(
+            select(
+                FilmCredit.film_id,
+                FilmCredit.person_id,
+                Person.name,
+                FilmCredit.credit_type,
+                FilmCredit.job,
+                FilmCredit.character,
+                FilmCredit.credit_order,
+            )
+            .join(Person, Person.id == FilmCredit.person_id)
+            .where(
+                FilmCredit.film_id.in_(list(changes)),
+                (FilmCredit.credit_type == "cast") | (FilmCredit.job == "Director"),
+            )
+        )
+    ).all()
+    credits: dict[UUID, list[Credit]] = {}
+    for film_id, person_id, name, kind, job, character, order in current:
+        credits.setdefault(film_id, []).append(
+            Credit(film_id, person_id, name, kind, job, character, order)
+        )
+    return CreditHistory(credits=credits, changes=changes)
 
 
 # --- What production stored, read before the rewind -------------------------------------
@@ -583,6 +787,8 @@ class StepInputs:
     spans: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     news: Mapping[str, float] = field(default_factory=dict)
     ranks: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    rank_scores: Mapping[str, Sequence[float]] = field(default_factory=dict)
+    people: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -595,21 +801,53 @@ def load_step_inputs(
     spans: Path | None,
     news: Path | None,
     ranks: Path | None,
+    people: Path | None = None,
 ) -> StepInputs:
     """Read the files the arrangement needs, refusing one it needs and was not given."""
     needs = {
         "--spans": (arrangement.needs_spans, spans),
         "--news-scores": (arrangement.news_cutoff is not None, news),
-        "--ranks": (arrangement.candidate_set == "ranker", ranks),
+        "--ranks": (
+            arrangement.candidate_set == "ranker" or arrangement.identity_cutoff is not None,
+            ranks,
+        ),
+        "--people": (arrangement.people_source, people),
     }
     missing = [flag for flag, (needed, path) in needs.items() if needed and path is None]
     if missing:
         raise SystemExit(f"arrangement {arrangement.name} needs {', '.join(missing)}")
+    ranked = read_jsonl(ranks) if ranks else []
     return StepInputs(
         spans={r["url"]: r for r in read_jsonl(spans)} if spans else {},
         news={r["url"]: float(r["score"]) for r in read_jsonl(news)} if news else {},
-        ranks={r["url"]: r["film_ids"] for r in read_jsonl(ranks)} if ranks else {},
+        ranks={r["url"]: r["film_ids"] for r in ranked},
+        rank_scores={r["url"]: r["scores"] for r in ranked},
+        people={r["url"]: r["added"] for r in read_jsonl(people)} if people else {},
     )
+
+
+def with_people_films(
+    arrangement: Arrangement,
+    url: str,
+    retrieved: CandidateSet,
+    index: CandidateIndex,
+    inputs: StepInputs,
+) -> CandidateSet:
+    """The retrieved candidates with the people source's films after them (D-3039.8). Only a
+    story retrieval offered films to is given more: a story with none is rejected before any
+    step, as production rejects it (ADR-0009), and was never labelled."""
+    if not arrangement.people_source or retrieved.is_empty:
+        return retrieved
+    have = set(retrieved.film_ids)
+    added = [
+        ScoredCandidate(film=film, score=0.0)
+        for f in inputs.people.get(url, ())
+        if (film := index.film(UUID(f))) is not None and film.film_id not in have
+    ]
+    if not added:
+        return retrieved
+    shown = (*retrieved.candidates, *added)
+    return CandidateSet(scored=shown, limit=len(shown))
 
 
 def offered_set(
@@ -645,6 +883,32 @@ def pre_model_rejection(
 
 
 PRE_MODEL_NOTE = "pre-model"
+IDENTITY_DECIDER = "identity-decider"
+
+
+def identity_decision(
+    arrangement: Arrangement, url: str, offered: CandidateSet, inputs: StepInputs
+) -> tuple[UUID, float] | None:
+    """The ranker's top film and its score, when the identity decider links the story with no
+    model call (D-3039.9): the score is at or over the cut-off, and the film is offered."""
+    if arrangement.identity_cutoff is None or not inputs.ranks.get(url):
+        return None
+    film, score = UUID(inputs.ranks[url][0]), float(inputs.rank_scores[url][0])
+    if score < arrangement.identity_cutoff or film not in offered.film_ids:
+        return None
+    return film, score
+
+
+def link_by_ranker(story: Story, film_id: UUID, score: float) -> None:
+    """The decider's link: no model was asked, so it is noted `pre-model:identity-decider`
+    and recorded as a rule's, which is what `link_decided_by` calls a verdict reached with no
+    model (CONTEXT.md has no name for this one: D-3039.9)."""
+    story.link_status = "linked"
+    story.film_id = film_id
+    story.link_confidence = round(score, 4)
+    story.link_note = f"{PRE_MODEL_NOTE}:{IDENTITY_DECIDER}"
+    story.linked_at = datetime.now(UTC)
+    story.link_decided_by = "rule"
 
 
 def reject_pre_model(story: Story, rejecter: str, *, decided_by: str = "rule") -> None:
@@ -831,9 +1095,17 @@ def gate_verdict_key(arrangement: Arrangement, day: date, story: Story) -> str:
 
 
 def link_verdict_key(
-    arrangement: Arrangement, prompt_prefix: str, day: date, entry: StoryCandidates, hint: object
+    arrangement: Arrangement,
+    prompt_prefix: str,
+    day: date,
+    entry: StoryCandidates,
+    hint: object,
+    rewound: frozenset[UUID] = frozenset(),
 ) -> str:
-    return _digest(
+    """A candidate whose credits the rewind changed is shown differently, so its director
+    and cast join the key (NEU-3039). A story with none keeps the key it had before the
+    rewind, and the verdicts cached for it stand."""
+    parts: list[object] = [
         "link",
         arrangement.link_provider,
         arrangement.link_model,
@@ -842,7 +1114,15 @@ def link_verdict_key(
         entry.story.url,
         [str(f) for f in entry.candidates.film_ids],
         hint,
-    )
+    ]
+    shown = [
+        (str(c.film.film_id), c.film.director, list(c.film.cast))
+        for c in entry.candidates.candidates
+        if c.film.film_id in rewound
+    ]
+    if shown:
+        parts.append(shown)
+    return _digest(*parts)
 
 
 def decisions_by_story(raw: str, batch: Sequence[StoryCandidates]) -> dict[UUID, dict[str, Any]]:
@@ -892,6 +1172,7 @@ class Tally:
     pre_model_rejected: Counter[str] = field(default_factory=Counter)
     gate_rejected: int = 0
     gate_calls_failed: int = 0
+    identity_decided: int = 0
     stories_offered: int = 0
     candidates_offered: int = 0
     cluster_films: int = 0
@@ -916,6 +1197,8 @@ class Run:
     cluster_cache: CallCache | None = None
     verdicts: dict[UUID, UUID | None] = field(default_factory=dict)
     tally: Tally = field(default_factory=Tally)
+    # The films whose shown credits the day's rewind changed (NEU-3039), for the cache key.
+    rewound: frozenset[UUID] = frozenset()
 
 
 async def replay_day(
@@ -1086,7 +1369,8 @@ async def _link_batch(
                 zero.append(story)
                 continue
             retrieved_sets[story.id] = retrieved
-            offered = offered_set(arrangement, story.url, retrieved, run.inputs)
+            widened = with_people_films(arrangement, story.url, retrieved, index, run.inputs)
+            offered = offered_set(arrangement, story.url, widened, run.inputs)
             batch.append(StoryCandidates(story=story, candidates=offered))
         tally.zero_candidate += reject_zero_candidate_stories(zero)
         settled += zero
@@ -1116,6 +1400,18 @@ async def _link_batch(
 
         if arrangement.split == "gate>link" and arrangement.gate_model is not None:
             to_classify = await _gate(run, s, to_classify, day=day)
+            await s.commit()
+        if arrangement.identity_cutoff is not None:
+            undecided = []
+            for e in to_classify:
+                decided = identity_decision(arrangement, e.story.url, e.candidates, run.inputs)
+                if decided is None:
+                    undecided.append(e)
+                    continue
+                link_by_ranker(e.story, *decided)
+                run.verdicts[e.story.id] = decided[0]
+                tally.identity_decided += 1
+            to_classify = undecided
             await s.commit()
         tally.stories_offered += len(to_classify)
         tally.candidates_offered += sum(len(e.candidates.candidates) for e in to_classify)
@@ -1227,7 +1523,8 @@ async def _link_call(run: Run, batch: list[StoryCandidates], *, day: date) -> No
         for e in batch
     }
     keys = {
-        e.story.id: link_verdict_key(arrangement, prefix, day, e, hints[e.story.id]) for e in batch
+        e.story.id: link_verdict_key(arrangement, prefix, day, e, hints[e.story.id], run.rewound)
+        for e in batch
     }
     cached: dict[UUID, dict[str, Any]] = {}
     for e in batch:
@@ -1386,7 +1683,7 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         pairs.append((arrangement.gate_provider, arrangement.gate_model))
     rates = {pair: rates_for(*pair) for pair in pairs}
     inputs = load_step_inputs(
-        arrangement, spans=args.spans, news=args.news_scores, ranks=args.ranks
+        arrangement, spans=args.spans, news=args.news_scores, ranks=args.ranks, people=args.people
     )
     settings = stage_settings(get_settings())
     source = make_url(settings.database_url.get_secret_value())
@@ -1407,11 +1704,13 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                 for film_id, created in (await s.execute(select(Film.id, Film.created_at))).all()
             }
             await rewind(s, start)
+            history = await load_credit_history(s)
         window = [s for s in stored if s.fetched_at < end]
         started = run_starts(stored)
         rule_days = rule_reject_days(stored)
         story_days = replay_days(window, args.start, args.end - timedelta(days=1))
 
+        rewound_films: set[UUID] = set()
         overrides = {"link": arrangement.link_provider, "cluster": arrangement.cluster_provider}
         if arrangement.gate_provider:
             overrides["resolve"] = arrangement.gate_provider
@@ -1435,6 +1734,10 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                             cut or end_of_day(day),
                             film_ingested_at,
                         )
+                    index, run.rewound = with_credits_rewound(
+                        index, history, cut or end_of_day(day)
+                    )
+                    rewound_films.update(run.rewound)
                     rule_on = arrangement.rule_reject == "on" or (
                         arrangement.rule_reject == "as-production" and day in rule_days
                     )
@@ -1487,6 +1790,8 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         "published_events": len(events),
         "events_created_in_replay": sum(1 for e in events if e["created_in_replay"]),
         "tally": tally.as_json(),
+        # Films shown with credits rewound to the day's cut on at least one day (NEU-3039).
+        "credits_rewound_films": len(rewound_films),
         "calls": dict(replies.calls),
         "cached_calls": dict(replies.cached_calls),
         "cost_usd": {stage: round(cost, 4) for stage, cost in replies.cost.items()},
@@ -1546,6 +1851,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--news-scores", type=Path, default=None, help="ml/ news-value scores (JSONL)"
     )
     parser.add_argument("--ranks", type=Path, default=None, help="ml/ ranker orders (JSONL)")
+    parser.add_argument(
+        "--people", type=Path, default=None, help="ml/ people source's films (JSONL, NEU-3039)"
+    )
     parser.add_argument(
         "--cache",
         type=Path,
