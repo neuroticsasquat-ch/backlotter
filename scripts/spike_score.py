@@ -21,11 +21,25 @@ Anthropic figure, cluster and summarize included, must be under $139 for the sho
 
 **`steps`** reads the pre-model steps on all four weeks with no model call: for each step, the
 share of should-publish stories it keeps and of the rest it takes from the model's queue.
+
+**`hold-out`** (NEU-3038, D-3038.11) scores every hold-out run against Tom's rulings and
+applies the adoption rule (NEU-3031 spec § *The adoption rule*), writing `result.json`:
+
+    python scripts/spike_score.py hold-out --rulings tests/fixtures/link/holdout_rulings.json \
+        --runs docs/measurements/<date>-neu-3038-runs --out <dir>/result.json \
+        [--reference replays/3039]
+
+True events come from the rulings alone. A window story in any run's published events with no
+ruling stops it with exit 1: an unruled story never counts silently as wrong. `--reference`
+checks each run's arrangement block against the exploration run of the same name, on stderr;
+it never changes `result.json`.
 """
 
 import argparse
+import gzip
 import json
 import sys
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -387,6 +401,261 @@ def pools(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+# --- The hold-out (NEU-3038, D-3038.11) ----------------------------------------------------
+
+RECALL_SLACK = 0.03
+BASELINE = "today"
+
+
+class UnruledStories(SystemExit):
+    """A published story has no ruling: the score would count it wrong without anyone saying
+    so (D-3038.11)."""
+
+
+def ruled_true_events(stories: Sequence[Mapping[str, Any]]) -> list[TrueEvent]:
+    """The true events, from the rulings alone: each film's should-publish stories, grouped by
+    the event Tom ruled. A story from the random draw counts like any other."""
+    events: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for s in stories:
+        ruling = s["ruling"]
+        if ruling["should_publish"]:
+            events[(ruling["film_id"], ruling["event"])].add(s["url"])
+    return [
+        TrueEvent(key=f"{film}:{event}", film_id=UUID(film), story_urls=frozenset(urls))
+        for (film, event), urls in sorted(events.items())
+    ]
+
+
+def unruled(runs: Mapping[str, Sequence[PublishedEvent]], ruled: set[str]) -> dict[str, int]:
+    """By run, how many of its published stories have no ruling."""
+    out = {}
+    for name, events in runs.items():
+        missing = {u for e in events for u in e.story_urls} - ruled
+        if missing:
+            out[name] = len(missing)
+    return out
+
+
+def adoption(
+    today: Sequence[tuple[float, float]],
+    arms: Mapping[str, Sequence[tuple[float, float]]],
+    month: Mapping[str, float],
+) -> dict[str, Any]:
+    """The adoption rule (NEU-3031 spec § *The adoption rule*), on each run's (event F1, event
+    recall). Pure.
+
+    *Spread* is the highest minus the lowest F1 of `today`'s runs. An arrangement's lowest run
+    is its run with the lowest F1 (the lower recall on a tie). It qualifies when that run's F1
+    beats `today`'s mean F1 by more than the spread, and that run's recall is no more than 0.03
+    below `today`'s mean recall. Among qualifiers the highest lowest-run F1 wins; of those
+    within the spread of it, the lowest projected monthly cost (`month`), then the higher F1,
+    then the name."""
+    f1s = [f for f, _ in today]
+    spread = max(f1s) - min(f1s)
+    mean_f1 = sum(f1s) / len(f1s)
+    mean_recall = sum(r for _, r in today) / len(today)
+    report: dict[str, Any] = {}
+    for name, runs in sorted(arms.items()):
+        f1, recall = min(runs, key=lambda run: (run[0], run[1]))
+        margin = f1 - mean_f1
+        f1_test = margin > spread
+        recall_test = recall >= mean_recall - RECALL_SLACK
+        report[name] = {
+            "lowest_f1": round(f1, 4),
+            "lowest_run_recall": round(recall, 4),
+            "f1_over_today": round(margin, 4),
+            "f1_test": f1_test,
+            "recall_under_today": round(mean_recall - recall, 4),
+            "recall_test": recall_test,
+            "qualifies": f1_test and recall_test,
+            "month": month.get(name),
+        }
+    qualified = [n for n, r in report.items() if r["qualifies"]]
+    adopt = None
+    if qualified:
+        best = max(report[n]["lowest_f1"] for n in qualified)
+        close = [n for n in qualified if best - report[n]["lowest_f1"] <= spread + 1e-9]
+        adopt = min(close, key=lambda n: (month.get(n, float("inf")), -report[n]["lowest_f1"], n))
+    return {
+        "today": {
+            "mean_f1": round(mean_f1, 4),
+            "mean_recall": round(mean_recall, 4),
+            "spread": round(spread, 4),
+        },
+        "arrangements": report,
+        "adopt": adopt,
+    }
+
+
+def opus_agreement(stories: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Opus's proposals against the rulings, over the pool. A should-publish proposal is right
+    only on the ruled film. Film and news match when the films agree (both none included) and,
+    where Tom ruled a film, the production-news answers agree."""
+    proposed = [s for s in stories if s["opus"]["should_publish"]]
+    ruled = [s for s in stories if s["ruling"]["should_publish"]]
+
+    def same_film(s: Mapping[str, Any]) -> bool:
+        return s["opus"]["film_id"] == s["ruling"]["film_id"]
+
+    right = [s for s in proposed if s["ruling"]["should_publish"] and same_film(s)]
+    both = [
+        s
+        for s in stories
+        if same_film(s)
+        and (
+            s["ruling"]["film_id"] is None
+            or s["opus"]["production_news"] == s["ruling"]["production_news"]
+        )
+    ]
+    return {
+        "pooled": len(stories),
+        "proposed_should_publish": len(proposed),
+        "ruled_should_publish": len(ruled),
+        "should_publish_precision": round(len(right) / len(proposed), 4) if proposed else None,
+        "should_publish_recall": round(len(right) / len(ruled), 4) if ruled else None,
+        "film_and_news_match": round(len(both) / len(stories), 4) if stories else None,
+    }
+
+
+def read_run_events(run: Path) -> list[dict[str, Any]]:
+    """A run's published events, plain or gzipped (the committed copies are gzipped)."""
+    plain, packed = run / "events.jsonl", run / "events.jsonl.gz"
+    text = plain.read_text() if plain.exists() else gzip.decompress(packed.read_bytes()).decode()
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
+
+
+def mean_costs(summaries: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+    stages = {stage for s in summaries for stage in s["cost_usd_uncached"]}
+    return {
+        stage: sum(s["cost_usd_uncached"].get(stage, 0.0) for s in summaries) / len(summaries)
+        for stage in sorted(stages)
+    }
+
+
+def event_score(metrics: Any) -> dict[str, Any]:
+    return {
+        "published": metrics.n_published,
+        "right": metrics.n_right,
+        "true": metrics.n_true,
+        "found": metrics.n_found,
+        "precision": round(metrics.precision, 4),
+        "recall": round(metrics.recall, 4),
+        "f1": round(metrics.f1, 4),
+    }
+
+
+TODAY_RUNS = 3
+
+
+def hold_out(args: argparse.Namespace) -> dict[str, Any]:
+    rulings = json.loads(args.rulings.read_text())
+    stories = rulings["stories"]
+    window = {k: rulings["window"].get(k) for k in ("from", "to")}
+    truth = ruled_true_events(stories)
+    if not truth:
+        raise SystemExit("the rulings hold no should-publish story: the score is undefined")
+    run_dirs = sorted(p for p in args.runs.iterdir() if (p / "summary.json").exists())
+    summaries = {p.name: json.loads((p / "summary.json").read_text()) for p in run_dirs}
+    published = {p.name: published_events(read_run_events(p)) for p in run_dirs}
+    missing = unruled(published, {s["url"] for s in stories})
+    if missing:
+        raise UnruledStories(f"published stories with no ruling, by run: {missing}")
+    runs: dict[str, Any] = {}
+    exact: dict[str, tuple[float, float]] = {}
+    by_arrangement: dict[str, list[str]] = defaultdict(list)
+    for name in sorted(summaries):
+        summary = summaries[name]
+        if not summary.get("hold_out"):
+            raise SystemExit(f"{name} is not a hold-out run")
+        if summary["window"] != window:
+            raise SystemExit(f"{name} covers {summary['window']}, not the window {window}")
+        metrics = compute_event_metrics(published[name], truth)
+        assert metrics is not None  # truth is not empty
+        arrangement = summary["arrangement"]["name"]
+        by_arrangement[arrangement].append(name)
+        exact[name] = (metrics.f1, metrics.recall)
+        runs[name] = {
+            "arrangement": arrangement,
+            "event": event_score(metrics),
+            "spent": round(sum(summary["cost_usd"].values()), 4),
+            "uncached": round(sum(summary["cost_usd_uncached"].values()), 4),
+            "verdict_check": summary.get("verdict_check"),
+        }
+    if len(by_arrangement.get(BASELINE, ())) != TODAY_RUNS:
+        raise SystemExit(f"the spread needs {TODAY_RUNS} {BASELINE} runs under {args.runs}")
+    base = {
+        "arrangement": summaries[by_arrangement[BASELINE][0]]["arrangement"],
+        "cost_usd_uncached": mean_costs([summaries[n] for n in by_arrangement[BASELINE]]),
+    }
+    month: dict[str, Any] = {}
+    for arrangement, names in sorted(by_arrangement.items()):
+        mine = {
+            "arrangement": summaries[names[0]]["arrangement"],
+            "cost_usd_uncached": mean_costs([summaries[n] for n in names]),
+        }
+        projected = projection(mine, base)
+        projected["total"] = round(sum(projected["by_stage"].values()), 2)
+        month[arrangement] = projected
+
+    def pairs(names: Sequence[str]) -> list[tuple[float, float]]:
+        # Unrounded: the rule's strict tests must not be decided by rounding.
+        return [exact[n] for n in names]
+
+    rule = adoption(
+        pairs(by_arrangement[BASELINE]),
+        {a: pairs(n) for a, n in by_arrangement.items() if a != BASELINE},
+        {a: m["total"] for a, m in month.items()},
+    )
+    random_pool = [s for s in stories if s["random"]]
+    runs_spent = round(sum(r["spent"] for r in runs.values()), 4)
+    spend = rulings.get("spend", {})
+    return {
+        "window": rulings["window"],
+        "freeze_commit": rulings["freeze_commit"],
+        "true_events": len(truth),
+        "should_publish": sum(1 for s in stories if s["ruling"]["should_publish"]),
+        "runs": runs,
+        "month": month,
+        "adoption": rule,
+        "adopt": rule["adopt"],
+        "opus": opus_agreement(stories),
+        "random_draw": {
+            "stories": len(random_pool),
+            "should_publish": sum(1 for s in random_pool if s["ruling"]["should_publish"]),
+        },
+        "pool": {
+            "stories": len(stories),
+            "by_source": {
+                source: sum(1 for s in stories if source in s["pooled_by"])
+                for source in ("published", "opus", "random")
+            },
+        },
+        "spend": {
+            "runs": runs_spent,
+            "labels": spend.get("labels"),
+            "ticket": round(runs_spent + (spend.get("labels") or 0.0), 4),
+            "spike": round(runs_spent + (spend.get("labels") or 0.0) + spend["before"], 4)
+            if "before" in spend
+            else None,
+            "cap": spend.get("cap"),
+        },
+    }
+
+
+def check_reference(runs: Path, reference: Path) -> list[str]:
+    """Each run whose arrangement block differs from the exploration run of the same name
+    (`replays/3039/<name>`, `>` written `_`)."""
+    out = []
+    for p in sorted(runs.iterdir()):
+        if not (p / "summary.json").exists():
+            continue
+        arrangement = json.loads((p / "summary.json").read_text())["arrangement"]
+        ref = reference / arrangement["name"].replace(">", "_") / "summary.json"
+        if not ref.exists() or json.loads(ref.read_text())["arrangement"] != arrangement:
+            out.append(p.name)
+    return out
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -420,11 +689,34 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     pl.add_argument("--people", type=Path, nargs="+", required=True, help="spike_ml people output")
     pl.add_argument("--no-title", type=Path, required=True, help="spike_ml recall --misses-out")
     pl.add_argument("--relabels", type=Path, help="pool 3's labels with the source's films")
+    ho = sub.add_parser("hold-out")
+    ho.add_argument("--rulings", type=Path, required=True, help="holdout_rulings.json")
+    ho.add_argument("--runs", type=Path, required=True, help="a directory of hold-out runs")
+    ho.add_argument("--out", type=Path, default=None, help="where to write result.json")
+    ho.add_argument(
+        "--reference", type=Path, default=None, help="replays/3039: check arrangement blocks"
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.command == "hold-out":
+        try:
+            report = hold_out(args)
+        except UnruledStories as exc:
+            print(f"refused: {exc.code}", file=sys.stderr)
+            return 1
+        text = json.dumps(report, indent=2, sort_keys=True) + "\n"
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(text)
+        print(text, end="")
+        if args.reference:
+            differ = check_reference(args.runs, args.reference)
+            print(f"arrangement differs from {args.reference}: {differ or 'none'}", file=sys.stderr)
+            return 1 if differ else 0
+        return 0
     commands = {"replay": score_replay, "steps": steps, "identity": identity, "pools": pools}
     report = commands[args.command](args)
     print(json.dumps(report, indent=2))

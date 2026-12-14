@@ -183,7 +183,17 @@ text. It does not say which run published a story: the run outputs do.
   Tom ruled should-publish;
 - writes `result.json`.
 
-Every figure in the doc is read from `result.json`.
+Every figure in the doc is read from `result.json`, the pool's size by source and the spend
+included: the rulings file carries each story's `pooled_by` (never which run) and the label
+spend. The scorer refuses a run over another window than the rulings', and fewer than three
+`today` runs. `--reference replays/3039` checks the arrangement blocks on stderr and never
+changes `result.json`.
+
+**Reading the adoption rule, fixed at the freeze (2026-12-14).** "Its lowest run" is the
+arrangement's run with the lowest event F1 (the lower recall on a tie); both tests read that
+one run, its F1 and its recall. "The highest event F1" among qualifiers is that lowest-run F1.
+"Within *spread*" is a difference of at most the spread; a tie on cost goes to the higher F1,
+then the name. The tests are decided on unrounded scores.
 
 **D-3038.12 — What is committed.** The rulings file; `result.json`; and for each of the
 eighteen runs its `events.jsonl` (gzipped) and `summary.json`, under
@@ -230,7 +240,8 @@ changes, and no arrangement row in `scripts/replay_arrangement.py` changes.
 - **`scripts/spike_label.py`:** `--model` on `label` and `events` (default unchanged);
   `--every` on `label`, which sends rule-rejected stories too; the stop after 200 stories
   when the projection is over `--cap`.
-- **`scripts/spike_pool.py`** (new): `build` (D-3038.7) and `rulings` (D-3038.10).
+- **`scripts/spike_pool.py`** (new): `window` (D-3038.1), `build` (D-3038.7) and `rulings`
+  (D-3038.10). The random draw is from stories with a candidate set.
 - **`scripts/build_holdout_review.py`** (new): `stories` (D-3038.8) and `events` (D-3038.9).
   It reads files only, and renders story text escaped, as the rule-verdict page does.
 - **`scripts/spike_score.py`:** `hold-out` (D-3038.11), with the adoption rule and the

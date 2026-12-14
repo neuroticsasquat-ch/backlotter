@@ -1,0 +1,110 @@
+{
+  "arrangement": {
+    "name": "news-ranker-haiku",
+    "link_provider": "anthropic",
+    "link_model": "claude-haiku-5-5",
+    "cluster_provider": "anthropic",
+    "cluster_model": "claude-opus-5-5",
+    "batch_size": 10,
+    "floor": 0.7,
+    "threshold": 0.5,
+    "limit": 47,
+    "attach_limit": 25,
+    "cluster_max_tokens": 8192,
+    "dedup_days": 14,
+    "release_change_window_days": 14,
+    "story_confirm_days": 14,
+    "recency_days": 4,
+    "rule_reject": "as-production",
+    "split": "today",
+    "candidate_set": "ranker",
+    "ranker_k": 2,
+    "reject_no_span": false,
+    "news_cutoff": 0.05117,
+    "gate_provider": null,
+    "gate_model": null,
+    "untracked_hint": false,
+    "identity_cutoff": null,
+    "people_source": false
+  },
+  "window": {
+    "from": "2026-12-07",
+    "to": "2026-12-14"
+  },
+  "hold_out": true,
+  "link_only": false,
+  "stories": 1791,
+  "published_events": 58,
+  "events_created_in_replay": 50,
+  "tally": {
+    "link_batches": 183,
+    "link_batches_failed": 0,
+    "zero_candidate": 0,
+    "rule_rejected": 0,
+    "pre_model_rejected": {
+      "news-classifier": 927
+    },
+    "gate_rejected": 0,
+    "gate_calls_failed": 0,
+    "identity_decided": 0,
+    "stories_offered": 864,
+    "candidates_offered": 1728,
+    "cluster_films": 77,
+    "cluster_films_failed": 0
+  },
+  "credits_rewound_films": 112,
+  "calls": {
+    "link": 180,
+    "cluster": 77
+  },
+  "cached_calls": {},
+  "cost_usd": {
+    "link": 0.1139,
+    "cluster": 1.5024
+  },
+  "cost_usd_uncached": {
+    "link": 0.1139,
+    "cluster": 1.5024
+  },
+  "usage_uncached": {
+    "link": {
+      "input_tokens": 367360,
+      "output_tokens": 143982,
+      "cache_read_input_tokens": 515160,
+      "cache_creation_input_tokens": 0
+    },
+    "cluster": {
+      "input_tokens": 53139,
+      "output_tokens": 61694,
+      "cache_read_input_tokens": 279972,
+      "cache_creation_input_tokens": 0
+    }
+  },
+  "verdict_check": {
+    "compared": 1736,
+    "matched": 1643,
+    "outcomes": {
+      "same film": 92,
+      "production links, replay rejects": 91,
+      "both reject": 1551,
+      "production rejects, replay links": 2
+    },
+    "not_compared": {
+      "production: off-topic": 29,
+      "production: release-date-restated": 1,
+      "production: stale-stage:*": 23,
+      "production: release-date-unchanged": 1,
+      "production: casting-recorded": 1
+    }
+  },
+  "source_row_counts": {
+    "before": {
+      "news.event": 7676,
+      "news.story": 39560
+    },
+    "after": {
+      "news.event": 7676,
+      "news.story": 39560
+    }
+  }
+}

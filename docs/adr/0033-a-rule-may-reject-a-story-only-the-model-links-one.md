@@ -13,6 +13,15 @@ does so by Tom's decision, setting aside the conditions under *Re-opening a clos
 ADR stays the decision in force until that result is read (NEU-3038), which will add its
 outcome here. Spec: `../specs/NEU-3031-end-to-end-split-spike.md`.
 
+**Note, 2026-12-14 (NEU-3038):** the hold-out was read once, against Tom's rulings
+(2026-12-07 to 2026-12-14, 1,791 stories, 72 true events). By the spike's adoption rule the
+arrangement to adopt is `identity>cluster-news`: a news-value classifier and a ranker before
+an identity-only link call on DeepSeek, with news value judged by the cluster call on Opus.
+Its lowest run scored event F1 0.735 against `today`'s mean 0.546, at the same recall, and it
+projects $15.43 a month against $18.37. This ADR stays in force: superseding its link-side
+decision belongs to the ticket that ships it, NEU-3047. Numbers:
+[`2026-12-14-neu-3038-end-to-end.md`](../measurements/2026-12-14-neu-3038-end-to-end.md).
+
 ## Context
 
 The link stage sends every story with a candidate set to the model. The project asked how
