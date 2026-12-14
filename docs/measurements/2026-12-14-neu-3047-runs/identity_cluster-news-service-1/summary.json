@@ -1,0 +1,137 @@
+{
+  "arrangement": {
+    "name": "identity>cluster-news",
+    "link_provider": "deepinfra",
+    "link_model": "deepseek-ai/DeepSeek-V4-Flash",
+    "cluster_provider": "anthropic",
+    "cluster_model": "claude-opus-5-5",
+    "batch_size": 10,
+    "floor": 0.7,
+    "threshold": 0.5,
+    "limit": 47,
+    "attach_limit": 25,
+    "cluster_max_tokens": 8192,
+    "dedup_days": 14,
+    "release_change_window_days": 14,
+    "story_confirm_days": 14,
+    "recency_days": 4,
+    "rule_reject": "as-production",
+    "split": "identity>cluster-news",
+    "candidate_set": "ranker",
+    "ranker_k": 2,
+    "reject_no_span": false,
+    "news_cutoff": 0.05117,
+    "gate_provider": null,
+    "gate_model": null,
+    "untracked_hint": false,
+    "identity_cutoff": null,
+    "people_source": false
+  },
+  "window": {
+    "from": "2026-12-07",
+    "to": "2026-12-14"
+  },
+  "hold_out": true,
+  "link_only": false,
+  "service": "http://upmovies-ml-serve:8000",
+  "service_models": {
+    "news": {
+      "name": "news-words-lr",
+      "sha256": "d8a28954a52a5884bcd12bb1dcedcf36b546b345581a28d155d8dfa26d5a92ce",
+      "dir": "news-d8a28954"
+    },
+    "ranker": {
+      "name": "rank-people-lr",
+      "sha256": "be61ce9f24917c3abc160ef4895526d0e1ae3e843ee43129aea3ad2807aad43c",
+      "dir": "ranker-people-be61ce9f"
+    },
+    "tagger": {
+      "name": "gliner-news-archive",
+      "sha256": "18d4fcc5bc6587766742604482df0bbe9f9213a518002c259a98d0ad36319f82",
+      "dir": "tagger-gliner-news-archive-18d4fcc5"
+    }
+  },
+  "pre_model_only": false,
+  "stories": 1791,
+  "published_events": 67,
+  "events_created_in_replay": 64,
+  "tally": {
+    "link_batches": 183,
+    "link_batches_failed": 0,
+    "zero_candidate": 0,
+    "rule_rejected": 0,
+    "pre_model_rejected": {
+      "news-classifier": 927
+    },
+    "gate_rejected": 0,
+    "gate_calls_failed": 0,
+    "identity_decided": 0,
+    "stories_offered": 864,
+    "candidates_offered": 1728,
+    "cluster_films": 134,
+    "cluster_films_failed": 0,
+    "service_scored": 1791,
+    "service_rejected": 927,
+    "service_cpu_seconds": 512.2790000000001,
+    "service_rejection_diffs": 0,
+    "service_top_k_compared": 864,
+    "service_top_k_diffs": 0,
+    "pre_model_only_kept": 0
+  },
+  "credits_rewound_films": 112,
+  "calls": {
+    "link": 180,
+    "cluster": 134
+  },
+  "cached_calls": {},
+  "cost_usd": {
+    "link": 0.0492,
+    "cluster": 2.6593
+  },
+  "cost_usd_uncached": {
+    "link": 0.0492,
+    "cluster": 2.6593
+  },
+  "usage_uncached": {
+    "link": {
+      "input_tokens": 427276,
+      "output_tokens": 50720,
+      "cache_read_input_tokens": 87040,
+      "cache_creation_input_tokens": 0
+    },
+    "cluster": {
+      "input_tokens": 121160,
+      "output_tokens": 101759,
+      "cache_read_input_tokens": 509722,
+      "cache_creation_input_tokens": 7501
+    }
+  },
+  "verdict_check": {
+    "compared": 1736,
+    "matched": 1675,
+    "outcomes": {
+      "same film": 159,
+      "both reject": 1516,
+      "production links, replay rejects": 23,
+      "production rejects, replay links": 37,
+      "different films": 1
+    },
+    "not_compared": {
+      "production: off-topic": 29,
+      "production: release-date-restated": 1,
+      "production: stale-stage:*": 23,
+      "production: release-date-unchanged": 1,
+      "production: casting-recorded": 1
+    }
+  },
+  "source_row_counts": {
+    "before": {
+      "news.event": 7676,
+      "news.story": 39560
+    },
+    "after": {
+      "news.event": 7676,
+      "news.story": 39560
+    }
+  }
+}

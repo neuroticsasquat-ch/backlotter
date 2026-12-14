@@ -7,8 +7,8 @@
 [ADR-0034](0034-cluster-and-summarize-run-on-claude.md) in one respect: the link call's prompt
 changes, and its routing does not. The evidence is the hold-out reading,
 [`2026-12-14-neu-3038-end-to-end.md`](../measurements/2026-12-14-neu-3038-end-to-end.md).
-**Built, not switched on:** the code default and both compose seeds are `today`. The switch
-waits for the host measurement below and the one replay (D-3047.13).
+**Built, not switched on:** the code default and both compose seeds are `today`. The one
+replay passed (D-3047.13, below); the switch waits for the host measurement.
 
 ## Context
 
@@ -87,9 +87,11 @@ day).
   differences.
 - **The prompts** are the hold-out's, pinned by checksum in a unit test: identity link
   `0e61878b2b44d675`, cluster-news `6422b1ea9afed28d`.
-- **The CPU tagger and the one replay:** _pending, in the NEU-3047 measurement doc._ The bars
-  are 0 rejection differences and at most 8 top-2 differences of 864, then event F1 and recall
-  both at or over 0.720.
+- **The CPU tagger** changed nothing: 0 rejection and 0 top-2 differences of 864, through the
+  service and the app's client.
+- **The one replay** on the shipped code scored event F1 0.748 at recall 0.722 (bars 0.720 and
+  0.720), for $2.71. Numbers:
+  [`2026-12-14-neu-3047-production-path.md`](../measurements/2026-12-14-neu-3047-production-path.md).
 
 ## The host's figures
 

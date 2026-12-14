@@ -1,0 +1,229 @@
+{
+  "adopt": "identity>cluster-news",
+  "adoption": {
+    "adopt": "identity>cluster-news",
+    "arrangements": {
+      "identity>cluster-news": {
+        "f1_over_today": 0.2017,
+        "f1_test": true,
+        "lowest_f1": 0.7482,
+        "lowest_run_recall": 0.7222,
+        "month": 15.68,
+        "qualifies": true,
+        "recall_test": true,
+        "recall_under_today": 0.0278
+      }
+    },
+    "today": {
+      "mean_f1": 0.5465,
+      "mean_recall": 0.75,
+      "spread": 0.015
+    }
+  },
+  "freeze_commit": "f93fc106328ed76327461baff48a03f3375062ba",
+  "month": {
+    "identity>cluster-news": {
+      "affordable": true,
+      "anthropic": 15.4,
+      "by_stage": {
+        "cluster": 15.33,
+        "link": 0.28,
+        "summarize": 0.07
+      },
+      "providers": {
+        "cluster": "anthropic",
+        "link": "deepinfra",
+        "summarize": "anthropic"
+      },
+      "total": 15.68
+    },
+    "today": {
+      "affordable": true,
+      "anthropic": 15.94,
+      "by_stage": {
+        "cluster": 15.87,
+        "link": 2.43,
+        "summarize": 0.07
+      },
+      "providers": {
+        "cluster": "anthropic",
+        "link": "deepinfra",
+        "summarize": "anthropic"
+      },
+      "total": 18.37
+    }
+  },
+  "opus": {
+    "film_and_news_match": 0.9869,
+    "pooled": 457,
+    "proposed_should_publish": 123,
+    "ruled_should_publish": 118,
+    "should_publish_precision": 0.9593,
+    "should_publish_recall": 1.0
+  },
+  "pool": {
+    "by_source": {
+      "opus": 123,
+      "published": 235,
+      "random": 200
+    },
+    "stories": 457
+  },
+  "random_draw": {
+    "should_publish": 0,
+    "stories": 200
+  },
+  "runs": {
+    "identity_cluster-news-service-1": {
+      "arrangement": "identity>cluster-news",
+      "event": {
+        "f1": 0.7482,
+        "found": 52,
+        "precision": 0.7761,
+        "published": 67,
+        "recall": 0.7222,
+        "right": 52,
+        "true": 72
+      },
+      "spent": 2.7085,
+      "uncached": 2.7085,
+      "verdict_check": {
+        "compared": 1736,
+        "matched": 1675,
+        "not_compared": {
+          "production: casting-recorded": 1,
+          "production: off-topic": 29,
+          "production: release-date-restated": 1,
+          "production: release-date-unchanged": 1,
+          "production: stale-stage:*": 23
+        },
+        "outcomes": {
+          "both reject": 1516,
+          "different films": 1,
+          "production links, replay rejects": 23,
+          "production rejects, replay links": 37,
+          "same film": 159
+        }
+      }
+    },
+    "today-1": {
+      "arrangement": "today",
+      "event": {
+        "f1": 0.555,
+        "found": 53,
+        "precision": 0.4454,
+        "published": 119,
+        "recall": 0.7361,
+        "right": 53,
+        "true": 72
+      },
+      "spent": 3.2788,
+      "uncached": 3.2788,
+      "verdict_check": {
+        "compared": 1736,
+        "matched": 1678,
+        "not_compared": {
+          "production: casting-recorded": 1,
+          "production: off-topic": 29,
+          "production: release-date-restated": 1,
+          "production: release-date-unchanged": 1,
+          "production: stale-stage:*": 23
+        },
+        "outcomes": {
+          "both reject": 1516,
+          "production links, replay rejects": 21,
+          "production rejects, replay links": 37,
+          "same film": 162
+        }
+      }
+    },
+    "today-2": {
+      "arrangement": "today",
+      "event": {
+        "f1": 0.5446,
+        "found": 55,
+        "precision": 0.4231,
+        "published": 130,
+        "recall": 0.7639,
+        "right": 55,
+        "true": 72
+      },
+      "spent": 3.3251,
+      "uncached": 3.3251,
+      "verdict_check": {
+        "compared": 1736,
+        "matched": 1672,
+        "not_compared": {
+          "production: casting-recorded": 1,
+          "production: off-topic": 29,
+          "production: release-date-restated": 1,
+          "production: release-date-unchanged": 1,
+          "production: stale-stage:*": 23
+        },
+        "outcomes": {
+          "both reject": 1509,
+          "production links, replay rejects": 20,
+          "production rejects, replay links": 44,
+          "same film": 163
+        }
+      }
+    },
+    "today-3": {
+      "arrangement": "today",
+      "event": {
+        "f1": 0.54,
+        "found": 54,
+        "precision": 0.4219,
+        "published": 128,
+        "recall": 0.75,
+        "right": 54,
+        "true": 72
+      },
+      "spent": 2.9354,
+      "uncached": 2.9354,
+      "verdict_check": {
+        "compared": 1736,
+        "matched": 1673,
+        "not_compared": {
+          "production: casting-recorded": 1,
+          "production: off-topic": 29,
+          "production: release-date-restated": 1,
+          "production: release-date-unchanged": 1,
+          "production: stale-stage:*": 23
+        },
+        "outcomes": {
+          "both reject": 1510,
+          "different films": 2,
+          "production links, replay rejects": 18,
+          "production rejects, replay links": 43,
+          "same film": 163
+        }
+      }
+    }
+  },
+  "should_publish": 118,
+  "spend": {
+    "cap": 120.0,
+    "labels": 18.3885,
+    "runs": 12.2478,
+    "spike": 81.4463,
+    "ticket": 30.6363
+  },
+  "true_events": 72,
+  "window": {
+    "by_day": {
+      "2026-12-07": 298,
+      "2026-12-08": 247,
+      "2026-12-09": 325,
+      "2026-12-10": 296,
+      "2026-12-11": 243,
+      "2026-12-12": 201,
+      "2026-12-13": 181
+    },
+    "cap": 3000,
+    "from": "2026-12-07",
+    "stories": 1791,
+    "stories_without_candidates": 0,
+    "to": "2026-12-14"
+  }
+}
