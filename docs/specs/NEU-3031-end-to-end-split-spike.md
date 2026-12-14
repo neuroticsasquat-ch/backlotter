@@ -19,6 +19,12 @@ written before any arm runs. Where it and a ticket's description differ, this fi
 > candidate source keyed on people is in scope). It also rewinds TMDB credits to each story's
 > day in the replay, which NEU-3038 reads the hold-out with. Everything else here stands.
 
+> **2026-12-14, NEU-3038.** Its spec, `NEU-3038-hold-out-reading.md`, amends D-3031.15
+> (`ml/` stays, and its removal moves to a cleanup ticket after NEU-3045 and NEU-3046),
+> § *The hold-out* step 2 (three runs of every arrangement), § *Labels* (two review passes,
+> film and news and then events) and § *Spend* (Opus's proposals are about $10, not $60). The
+> window, the adoption rule and the $120 cap stand.
+
 ## Problem
 
 The pipeline does four jobs: name the film a story is about, decide whether the story is
