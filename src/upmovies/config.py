@@ -34,6 +34,11 @@ WEEKDAYS: tuple[Weekday, ...] = get_args(Weekday)
 # A rule-verdict side's mode (rule-verdicts spec §4.9). `off` never calls the rule; `shadow`
 # stores its verdict beside the model's and changes no outcome; `on` lets the side decide.
 RuleMode = Literal["off", "shadow", "on"]
+# How the link and cluster stages split their jobs (NEU-3047, ADR-0035). `today` asks the link
+# call identity and news value at once. `identity>cluster-news` runs the trained pre-model
+# steps first (the inference service), asks the link call identity alone, and leaves news value
+# to the cluster call.
+LinkArrangement = Literal["today", "identity>cluster-news"]
 
 # `API_BASE_URL`'s default: the dev API. Named because `mail.gateway` compares against it — a
 # transmitting provider still on the default would mail a localhost unsubscribe link (DC-10).
@@ -518,6 +523,32 @@ class Settings(BaseSettings):
     link_rule_audit_soft: float = Field(default=0.97, ge=0.0, le=1.0, alias="LINK_RULE_AUDIT_SOFT")
     link_rule_audit_hard: float = Field(default=0.90, ge=0.0, le=1.0, alias="LINK_RULE_AUDIT_HARD")
     link_rule_audit_min: int = Field(default=50, ge=0, alias="LINK_RULE_AUDIT_MIN")
+    # The link stage's arrangement (NEU-3047, ADR-0035). One setting moves the news-value
+    # classifier, the ranker and the identity link prompt together, because the hold-out
+    # judged them as one unit: there is no flag per step. It governs the link stage only; the
+    # cluster stage reads each story's `link_basis`, so switching either way is safe at any
+    # moment. `identity>cluster-news` needs `ML_SERVICE_URL`, the inference service
+    # (`backlotter-ml`), and refuses `LINK_RULE_REJECT_MODE=on`
+    # (`validate_arrangement_configuration`).
+    link_arrangement: LinkArrangement = Field(default="today", alias="LINK_ARRANGEMENT")
+    ml_service_url: str | None = Field(default=None, alias="ML_SERVICE_URL")
+    # Classifier health (NEU-3047, D-3047.12): the share of a link run's scored stories the
+    # classifier rejects. Outside [low, high] flags the health row and names itself in the
+    # run's detail; at or over `max` the run finalizes `failed`. Neither tier reads a run of
+    # fewer scored stories than the minimum. The hold-out's share was 0.518, 0.43 to 0.76 by
+    # day. The defaults repeat `link.classifier_health`'s, pinned by a test.
+    link_classifier_reject_warn_low: float = Field(
+        default=0.30, ge=0.0, le=1.0, alias="LINK_CLASSIFIER_REJECT_WARN_LOW"
+    )
+    link_classifier_reject_warn_high: float = Field(
+        default=0.80, ge=0.0, le=1.0, alias="LINK_CLASSIFIER_REJECT_WARN_HIGH"
+    )
+    link_classifier_reject_max: float = Field(
+        default=0.95, ge=0.0, le=1.0, alias="LINK_CLASSIFIER_REJECT_MAX"
+    )
+    link_classifier_health_min_stories: int = Field(
+        default=50, ge=0, alias="LINK_CLASSIFIER_HEALTH_MIN_STORIES"
+    )
     # Person resolution (D-21, M4). Thresholds rather than constants because M4 ships before
     # there is a corpus of resolved mentions to tune them against, and the first weeks of
     # `/admin/resolution` are what will say whether the band is too wide or too narrow —

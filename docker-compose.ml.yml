@@ -1,0 +1,30 @@
+# The inference service resource (NEU-3047, ADR-0035): a Coolify Docker Compose application of
+# its own, `backlotter-ml`, beside the API's and the worker's. It serves the pre-model steps of
+# `LINK_ARRANGEMENT=identity>cluster-news` (the news-value classifier, the GLiNER tagger and the
+# people ranker) at http://backlotter-ml:8000 on the `coolify` network ("Connect to Predefined
+# Network" on), which is what `ML_SERVICE_URL` names in the API's and the worker's UIs.
+#
+# No ports, no Traefik labels, no domain and no token: it scores text and holds no data. No
+# database and no secret either. Its watch paths are `ml/**` and this file, so an app merge does
+# not restart it, and its deploy is not gated on live runs: the app's client retries instead.
+#
+# The models are not in the image. They sit on the host, read-only, one directory per manifest
+# entry (`ml/models.toml`), and the service refuses to start when a file is missing or its
+# SHA-256 differs: Coolify keeps the old container. Replacing a model is a file copy and a
+# manifest change (AGENTS.md, *The inference service*).
+services:
+  backlotter-ml:
+    build:
+      context: ml
+      target: prod
+    volumes:
+      - /data/backlotter-ml/models:/models:ro
+    mem_limit: 4g
+    # The image's Python: it has no curl. The start period covers verifying ~800 MB of
+    # checksums and loading the three models before the service listens.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=2).status == 200 else 1)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 180s

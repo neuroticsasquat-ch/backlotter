@@ -1,0 +1,47 @@
+# The models the inference service serves (NEU-3047, spec D-3047.3). One table per model:
+# `dir` is its directory under the models volume (`ML_MODELS_DIR`, `/models` in production),
+# named for the entry so an old and a new model can sit side by side; `files` are every file
+# the service loads from it, each with its SHA-256, the model's own file first. The service
+# refuses to start when a file is missing or its checksum differs.
+#
+# Replacing a model is a file copy and a change here: a new `dir`, new checksums, and the
+# parameters that travel with the model. No code changes unless the new model reads a new
+# feature. The durable copy of every file is the GitHub release named in AGENTS.md.
+
+# The news-value classifier: TF-IDF and logistic regression over headline and dek
+# (NEU-3037). A story scoring under `cutoff` is a classifier rejection.
+[news]
+name = "news-words-lr"
+dir = "news-d8a28954"
+cutoff = 0.05117
+files = [
+    { path = "news.joblib", sha256 = "d8a28954a52a5884bcd12bb1dcedcf36b546b345581a28d155d8dfa26d5a92ce" },
+]
+
+# The candidate ranker with the TMDB people features (NEU-3039, D-3039.6): logistic regression
+# over 26 features, reading the tagger's spans and the candidates' seed-grade credits. The
+# identity link call is offered each story's top `k` in its order.
+[ranker]
+name = "rank-people-lr"
+dir = "ranker-people-be61ce9f"
+k = 2
+files = [
+    { path = "people.joblib", sha256 = "be61ce9f24917c3abc160ef4895526d0e1ae3e843ee43129aea3ad2807aad43c" },
+]
+
+# The film-title tagger: GLiNER news, fine-tuned on the Haiku-labelled archive (NEU-3039,
+# D-3039.16), asked for `label` at `threshold`.
+[tagger]
+name = "gliner-news-archive"
+dir = "tagger-gliner-news-archive-18d4fcc5"
+label = "film title"
+threshold = 0.5
+files = [
+    { path = "pytorch_model.bin", sha256 = "18d4fcc5bc6587766742604482df0bbe9f9213a518002c259a98d0ad36319f82" },
+    { path = "gliner_config.json", sha256 = "a5efdb5a20fce0729524082e509236a8055b89909e777211da1193388e0a5db9" },
+    { path = "added_tokens.json", sha256 = "0a4df7f7953a90443fa51b6ca723242f6cb29e7fc34b1f27fc320c8e60de45b7" },
+    { path = "special_tokens_map.json", sha256 = "9463f61e1b109a8eb4688b829260d7c6b1e6dff04c98ff7269bb89e2b92369b9" },
+    { path = "spm.model", sha256 = "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd" },
+    { path = "tokenizer.json", sha256 = "d9ac90565ef1b898107b2ec0e8eaa96944eb99ba8920de98d2c6f651bc65648a" },
+    { path = "tokenizer_config.json", sha256 = "d99230a07768c7ccc6f6c1c1ec814194ece9d85f2f26ca869f27727643a8ac6e" },
+]

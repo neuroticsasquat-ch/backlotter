@@ -113,6 +113,46 @@ deploys too, for as long as the project lives.
   variables and Coolify's own per-resource variables. Share the names that differ, never a value or
   a hash of a secret.
 
+### The inference service
+
+`backlotter-ml` is a third Coolify Docker Compose application in the API's project (NEU-3047,
+ADR-0035): compose file `/docker-compose.ml.yml`, `ml/Dockerfile` target `prod`, no domain,
+*Connect to Predefined Network* on, Auto Deploy on, **no** pre-deployment command (its deploy is
+not gated on live runs: the app's client retries a restart). It serves the pre-model steps of
+`LINK_ARRANGEMENT=identity>cluster-news` at `http://backlotter-ml:8000`, which is what
+`ML_SERVICE_URL` holds in the API's and the worker's UIs. No port, no route, no token, no database,
+no secret. Its *Watch paths*, so that only an `ml/` merge deploys it:
+
+```
+ml/**
+docker-compose.ml.yml
+```
+
+The API's and the worker's watch paths gain `!ml/**` and `!docker-compose.ml.yml` (the app image
+copies nothing from either), so an `ml/` merge deploys only this resource.
+
+- **The models are on the host**, read-only, under `/data/backlotter-ml/models/`, one directory
+  per manifest entry (`news-d8a28954/`, `ranker-people-be61ce9f/`,
+  `tagger-gliner-news-archive-18d4fcc5/`). `ml/models.toml` names every file each model loads
+  and its SHA-256. **The service refuses to start** when a file is missing or differs, and says
+  which on stderr; Coolify keeps the old container. The durable copy is the GitHub release
+  `models-neu-3047` on this repo. `task ml:stage -- --tagger … --news … --ranker …` lays a
+  local copy out the same way, under `spike-data/models/`, and verifies it.
+- **`GET /health`** answers each model's name, SHA-256 and directory, the cut-off, k, the load
+  time and the current and peak memory. From the worker:
+  `python -c "import urllib.request; print(urllib.request.urlopen('http://backlotter-ml:8000/health').read().decode())"`.
+- **Replacing a model** is a file copy and a manifest change: upload the new files to a release,
+  copy them to a new directory beside the old one, change that entry in `ml/models.toml`
+  (directory, files, checksums, parameters) in a PR, and merge it. The service deploys from the
+  merge and verifies the new files. Rolling back is reverting the PR; the old directory is
+  still there. A model that reads a new feature is an `ml/` code change too. Delete an old
+  directory only once nothing names it.
+- **Measuring it** (D-3047.14): `python scripts/measure_ml_service.py --service
+  http://backlotter-ml:8000` in the worker container sends the last 7 days of stories with a
+  candidate set to `/score` and writes nothing. It exits 1 under either bar (0.7 stories a
+  second, 3,500 MB peak).
+- **Memory** is limited to 4 GB in the compose file. The tagger is the heavy model.
+
 ### The schema check and the migration rule
 
 The API migrates at start (`alembic upgrade head` in the `prod` command); once jobs run in a worker
@@ -333,6 +373,48 @@ clearing the spec §4.4 bars, with every disagreement adjudicated).
 compose files pass `LINK_RULE_REJECT_MODE` with a fallback of `off`, which is a seed only (see the
 gotcha below). Set it in both UIs, redeploy both, and prove them equal with the hash command in
 [The worker resource](#the-worker-resource).
+
+**The link arrangement** (NEU-3047, ADR-0035). `LINK_ARRANGEMENT` is `today` (the default in code,
+and the compose seed) or `identity>cluster-news`:
+
+- **`today`**: the link call judges identity and news value at once, and links record
+  `link_basis = 'identity+news'`. Nothing calls the inference service.
+- **`identity>cluster-news`**: after retrieval, each batch goes to [the inference
+  service](#the-inference-service). A story it rejects is a **classifier rejection**:
+  `link_status = rejected`, `link_note = news-classifier`, `link_decided_by = 'classifier'`,
+  committed before the link call and kept out of `StageCounts.processed`, as a rule rejection is.
+  Every scored story keeps `news.story.news_score`. The rest go to the identity link call with
+  the ranker's top 2 films, and a link records `link_basis = 'identity'`. A film whose new
+  stories include one is clustered with the cluster-news prompt (prompt version `4+news`), which
+  judges news value; the cluster stage reads the stories, never the setting.
+- **Boot refuses** `identity>cluster-news` with `ML_SERVICE_URL` unset or with
+  `LINK_RULE_REJECT_MODE=on`. `shadow` runs beside it. Neither check calls the service.
+- **A service outage fails the batch**: three attempts, 20 s and 40 s apart (enough for a
+  restart to load its models), then its stories stay `pending` and count as failed, and every
+  later batch of that run fails at once without calling; a run with nothing processed finalizes
+  `failed`. No fallback.
+- **Classifier health.** Each link run under it writes one `ingest.run_classifier_health` row: the
+  stories scored, the classifier rejections, the candidates retrieved and offered, the soft flag
+  and the model checksums `/health` reported. A share under `LINK_CLASSIFIER_REJECT_WARN_LOW`
+  (0.30) or over `LINK_CLASSIFIER_REJECT_WARN_HIGH` (0.80) flags the row and names it in the run's
+  detail; at `LINK_CLASSIFIER_REJECT_MAX` (0.95) the run **finalizes `failed`**. Neither fires
+  under `LINK_CLASSIFIER_HEALTH_MIN_STORIES` (50) scored stories. **A hard breach is
+  recoverable**: once the cause is fixed, put that run's classifier rejections back to `pending`
+  and the next run judges them again:
+
+  ```sql
+  UPDATE news.story
+     SET link_status = 'pending', link_note = NULL, link_decided_by = NULL,
+         linked_at = NULL, news_score = NULL
+   WHERE link_decided_by = 'classifier'
+     AND linked_at BETWEEN (SELECT started_at FROM ingest.ingest_run WHERE id = '<run id>')
+                       AND (SELECT finished_at FROM ingest.ingest_run WHERE id = '<run id>');
+  ```
+
+- **The switch** is an environment change in both resources' UIs: set `LINK_ARRANGEMENT` and
+  `ML_SERVICE_URL`, redeploy both, and prove them equal with the hash command in [The worker
+  resource](#the-worker-resource). **The rollback** is `LINK_ARRANGEMENT=today` in both, the same
+  way. Either is safe with stories linked and not yet clustered.
 
 **The hourly job** waits for no other job and none waits for it, and it overlaps the daily job's
 `feeds` stage at 09:00. As the job that runs most often, it is the first to fail on a bad value in

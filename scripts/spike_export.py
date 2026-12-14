@@ -71,7 +71,6 @@ import argparse
 import asyncio
 import json
 import sys
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -81,11 +80,7 @@ from uuid import UUID
 from replay_arrangement import (
     HOLD_OUT_START,
     TODAY,
-    Credit,
-    CreditChange,
-    billed,
     check_window,
-    credits_at,
     day_start,
     end_of_day,
     replay_days,
@@ -101,45 +96,24 @@ from upmovies.catalog.models import (
     Collection,
     Film,
     FilmAlternativeTitle,
-    FilmCompanyChange,
-    FilmCredit,
-    FilmCreditChange,
-    FilmProductionCompany,
-    Person,
-    ProductionCompany,
 )
-from upmovies.catalog.queries import seed_grade_credit_clause
 from upmovies.db import SessionLocal
 from upmovies.link.linker import story_dek
+from upmovies.link.premodel import (
+    Credit,
+    CreditChange,
+    candidate_rows,
+    credit_state,
+    credits_at,
+    load_credit_changes,
+    load_seed_credits,
+)
 from upmovies.link.retrieval.index import CandidateIndex, build_candidate_index
-from upmovies.link.retrieval.select import CandidateSet, select_candidates
+from upmovies.link.retrieval.select import select_candidates
 from upmovies.link.rule import decide
 from upmovies.news.models import Story
 
 FIXTURE = Path("tests/fixtures/link/validation_set.json")
-
-
-def candidate_rows(
-    candidates: CandidateSet, tmdb_by_film: Mapping[UUID, int]
-) -> list[dict[str, Any]]:
-    return [
-        {
-            "n": n,
-            "film_id": str(c.film.film_id),
-            "tmdb_id": tmdb_by_film.get(c.film.film_id),
-            "title": c.film.title,
-            "original_title": c.film.original_title,
-            "titles": [t.text for t in c.film.titles],
-            "year": c.film.year,
-            "director": c.film.director,
-            "cast": list(c.film.cast),
-            "collection": c.film.collection,
-            "genres": list(c.film.genres),
-            "overview": (c.film.overview or "")[:300],
-            "score": round(c.score, 4),
-        }
-        for n, c in enumerate(candidates.candidates, start=1)
-    ]
 
 
 def story_row(
@@ -323,67 +297,9 @@ async def _catalog_credits(
 
     Only seed-grade credits have a change history (`FilmCreditChange`), so only they can be
     rewound. A producer, a composer or the 6th-billed cast member would read as TMDB holds
-    them today, which is the leak D-3039.1 removes, so they are not exported."""
-    credits: dict[UUID, list[Credit]] = defaultdict(list)
-    for film_id, pid, name, kind, job, character, order in await session.execute(
-        select(
-            FilmCredit.film_id,
-            FilmCredit.person_id,
-            Person.name,
-            FilmCredit.credit_type,
-            FilmCredit.job,
-            FilmCredit.character,
-            FilmCredit.credit_order,
-        )
-        .join(Person, Person.id == FilmCredit.person_id)
-        .where(seed_grade_credit_clause())
-    ):
-        credits[film_id].append(Credit(film_id, pid, name, kind, job, character, order))
-    for film_id, cid, name in await session.execute(
-        select(FilmProductionCompany.film_id, ProductionCompany.id, ProductionCompany.name).join(
-            ProductionCompany, ProductionCompany.id == FilmProductionCompany.company_id
-        )
-    ):
-        credits[film_id].append(Credit(film_id, cid, name, "company"))
-    changes: dict[UUID, list[CreditChange]] = defaultdict(list)
-    for film_id, pid, name, kind, job, change, at in await session.execute(
-        select(
-            FilmCreditChange.film_id,
-            FilmCreditChange.person_id,
-            Person.name,
-            FilmCreditChange.credit_type,
-            FilmCreditChange.job,
-            FilmCreditChange.change,
-            FilmCreditChange.changed_at,
-        ).join(Person, Person.id == FilmCreditChange.person_id)
-    ):
-        changes[film_id].append(CreditChange(film_id, pid, name, kind, job, change, at))
-    for film_id, cid, name, change, at in await session.execute(
-        select(
-            FilmCompanyChange.film_id,
-            ProductionCompany.id,
-            ProductionCompany.name,
-            FilmCompanyChange.change,
-            FilmCompanyChange.changed_at,
-        ).join(ProductionCompany, ProductionCompany.id == FilmCompanyChange.company_id)
-    ):
-        changes[film_id].append(CreditChange(film_id, cid, name, "company", None, change, at))
-    return credits, changes
-
-
-def credit_state(credits: Sequence[Credit]) -> dict[str, Any]:
-    """A film's credits as the side file writes them: cast in billing order with character,
-    the crew by job, the companies by name."""
-    crew = sorted(
-        (c for c in credits if c.kind == "crew"), key=lambda c: (c.job or "", c.order or 0, c.name)
-    )
-    return {
-        "cast": [
-            {"name": c.name, "character": c.character, "order": c.order} for c in billed(credits)
-        ],
-        "crew": [{"name": c.name, "job": c.job} for c in crew],
-        "companies": sorted({c.name for c in credits if c.kind == "company"}),
-    }
+    them today, which is the leak D-3039.1 removes, so they are not exported. The loaders are
+    the link stage's own (`upmovies.link.premodel`, NEU-3047)."""
+    return await load_seed_credits(session), await load_credit_changes(session)
 
 
 async def export_credits(start: date, end: date, fixture: Path) -> list[dict[str, Any]]:

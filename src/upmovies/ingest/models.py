@@ -417,6 +417,64 @@ class RunRuleVerdictHealth(Base):
     run: Mapped["IngestRun"] = relationship("IngestRun", back_populates="rule_verdict_health_row")
 
 
+class RunClassifierHealth(Base):
+    """Per-run classifier health (NEU-3047, D-3047.12): how many stories the inference
+    service scored, how many the news-value classifier rejected, and the candidates the
+    identity link call was offered. Written by every `link` run under
+    `LINK_ARRANGEMENT=identity>cluster-news`; a run under `today` writes none. The band and
+    its tiers are `link/classifier_health.py`.
+
+    The model checksums are what the service's `/health` reported at the run's start, so a
+    row says which models judged its stories."""
+
+    __tablename__ = "run_classifier_health"
+    __table_args__ = (
+        CheckConstraint(
+            "stories_scored >= 0 AND classifier_rejections >= 0 "
+            "AND classifier_rejections <= stories_scored",
+            name="ck_run_classifier_health_counts",
+        ),
+        CheckConstraint(
+            "candidates_retrieved >= 0 AND candidates_offered >= 0 "
+            "AND candidates_offered <= candidates_retrieved",
+            name="ck_run_classifier_health_candidates",
+        ),
+        UniqueConstraint("run_id", name="uq_run_classifier_health_run"),
+        {"schema": "ingest"},
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("ingest.ingest_run.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    stories_scored: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    """The denominator: every story the service scored. Zero-candidate rejections are not in
+    it; retrieval health counts those."""
+    classifier_rejections: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    candidates_retrieved: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    """Over the stories the classifier kept: the candidates retrieval offered them."""
+    candidates_offered: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    """Over the same stories: the ranker's top k the identity link call was offered."""
+    soft_breach: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    """The rejection share fell outside the soft band, on a run scoring the minimum."""
+    news_model_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ranker_model_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tagger_model_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 HOLD_BURST = "burst"
 # The two date reasons are `catalog.person_dates`' own names rather than a second spelling of
 # them: that module decides both conditions, for this hold and for person resolution's scoring

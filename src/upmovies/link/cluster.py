@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.catalog.models import Film
 from upmovies.catalog.queries import field_changed_at
+from upmovies.link.linker import LINK_BASIS_IDENTITY
 from upmovies.llm.types import CallLog, Completer, Prompt
 from upmovies.news.attachment_confirm import stamp_story_confirmed_changes
 from upmovies.news.catalog_events import (
@@ -295,6 +296,30 @@ Return [] for it when the new stories name no studio or franchise at all."""
 # earlier says nothing either way about whether its person joined.
 CLUSTER_PROMPT_VERSION = "4"
 
+# The cluster-news prompt (NEU-3047, D-3047.9, D-3047.10): production's cluster prompt plus a
+# news-value paragraph, used for a film when any of its new stories is an identity link
+# (`news.story.link_basis = 'identity'`), whose news value no call has judged yet. A new story
+# with none goes in an `off_topic` group, which `apply_cluster_decisions` already drops with
+# `link_note = off-topic`. Moved here unchanged from the NEU-3031 harness, which imports it; a
+# unit test pins its checksum to the hold-out's (`6422b1ea9afed28d`).
+CLUSTER_NEWS_INSTRUCTIONS = (
+    _INSTRUCTIONS
+    + """
+
+NEWS VALUE. In this tracker the stories were linked to the film on identity alone, so this \
+call also decides whether each NEW story is production news. A new story that announces \
+nothing new about this film's production goes in its own group with "type": "off_topic" and \
+"confidence": null, so it is dropped: fan or cast reactions, interview color, "everything we \
+know" roundups and release-calendar listicles, streaming or catalogue moves, a talent wish for a \
+role, and a later story that retells a beat the EXISTING events already hold without a new \
+development (a milestone or human-interest angle on a known casting, a re-circulated trailer). \
+Several outlets reporting the SAME new beat in the same days are all news: group or attach them \
+as usual."""
+)
+# Its own prompt version, stamped on the mention and organisation rows a cluster-news call
+# writes, so a row says which prompt produced it. The same contracts as version 4.
+CLUSTER_NEWS_PROMPT_VERSION = "4+news"
+
 
 @dataclass
 class ClusterResult:
@@ -313,6 +338,9 @@ class ClusterPlan:
     film_status: str | None = None
     film_release_date: date | None = None
     run_date: date | None = None
+    # Which prompt the call was asked with, stamped on the mention and organisation rows it
+    # writes: the cluster-news prompt's when any new story is an identity link (NEU-3047).
+    prompt_version: str = CLUSTER_PROMPT_VERSION
 
 
 @dataclass
@@ -592,9 +620,11 @@ def assemble_cluster_payload(
     new_payload: list[dict[str, Any]],
     run_date: date,
     max_tokens: int = _DEFAULT_MAX_TOKENS,
+    instructions: str = _INSTRUCTIONS,
 ) -> Prompt:
     """Pure prompt assembly shared by build_cluster_request (production) and the
-    validate_clustering harness. No DB, no LLM.
+    validate_clustering harness. No DB, no LLM. `instructions` is the cluster-news prompt for
+    a film with an identity link among its new stories (NEU-3047).
 
     The instructions are the stable prefix and the per-film payload is what varies; that this
     stage has never actually cached (the instructions sit under Sonnet 4.6's 2048-token floor —
@@ -610,7 +640,7 @@ def assemble_cluster_payload(
         "existing_events": existing_payload,
         "new_stories": new_payload,
     }
-    return Prompt(stable_prefix=_INSTRUCTIONS, user=json.dumps(user), max_tokens=max_tokens)
+    return Prompt(stable_prefix=instructions, user=json.dumps(user), max_tokens=max_tokens)
 
 
 async def build_cluster_request(
@@ -695,6 +725,12 @@ async def build_cluster_request(
         for i, s in enumerate(unclustered, start=1)
     ]
 
+    # The cluster-news prompt when any new story is an identity link: its news value is still
+    # to be judged, and this call is where (D-3047.9). It reads the stories, never the setting,
+    # so a switch back to `today` with identity links still unclustered judges them all the
+    # same. A film whose new stories mix both kinds gets the cluster-news prompt: a story the
+    # link call already judged is judged again, which can only drop it.
+    news = any(s.link_basis == LINK_BASIS_IDENTITY for s in unclustered)
     prompt = assemble_cluster_payload(
         film_title=film.title,
         film_year=film.release_date.year if film.release_date else None,
@@ -703,6 +739,7 @@ async def build_cluster_request(
         new_payload=new_payload,
         run_date=run_date,
         max_tokens=max_tokens,
+        instructions=CLUSTER_NEWS_INSTRUCTIONS if news else _INSTRUCTIONS,
     )
     plan = ClusterPlan(
         film_id=film_id,
@@ -711,6 +748,7 @@ async def build_cluster_request(
         film_status=film.status,
         film_release_date=film.release_date,
         run_date=run_date,
+        prompt_version=CLUSTER_NEWS_PROMPT_VERSION if news else CLUSTER_PROMPT_VERSION,
     )
     return prompt, plan
 
@@ -1131,6 +1169,7 @@ async def apply_cluster_decisions(
         mentions=mentions,
         story_ids=story_ids,
         clustered_sids=clustered_sids,
+        prompt_version=plan.prompt_version,
     )
     organisations_recorded = _record_organisations(
         session,
@@ -1138,6 +1177,7 @@ async def apply_cluster_decisions(
         raw=raw,
         story_ids=story_ids,
         clustered_sids=clustered_sids,
+        prompt_version=plan.prompt_version,
     )
     return ClusterResult(
         events_created,
@@ -1155,6 +1195,7 @@ def _record_mentions(
     mentions: list[ClusterMention],
     story_ids: list[UUID],
     clustered_sids: set[UUID],
+    prompt_version: str = CLUSTER_PROMPT_VERSION,
 ) -> int:
     """Persist the reply's mention tuples as unresolved `story_person` rows (D-20, D-24).
 
@@ -1189,7 +1230,7 @@ def _record_mentions(
                     "event_type": mention.event_type,
                     "joining": mention.joining,
                 },
-                prompt_version=CLUSTER_PROMPT_VERSION,
+                prompt_version=prompt_version,
             )
         )
         recorded += 1
@@ -1213,6 +1254,7 @@ def _record_organisations(
     raw: str,
     story_ids: list[UUID],
     clustered_sids: set[UUID],
+    prompt_version: str = CLUSTER_PROMPT_VERSION,
 ) -> int:
     """Persist the reply's organisation tuples as unresolved `story_entity` rows (EF-12).
 
@@ -1240,7 +1282,7 @@ def _record_organisations(
                     "title_mentioned": organisation.title_mentioned,
                     "event_type": organisation.event_type,
                 },
-                prompt_version=CLUSTER_PROMPT_VERSION,
+                prompt_version=prompt_version,
             )
         )
         recorded += 1

@@ -19,8 +19,6 @@ import pytest
 from sqlalchemy import make_url
 
 from scripts.replay_arrangement import (
-    _CLUSTER_INSTRUCTIONS,
-    CLUSTER_NEWS_INSTRUCTIONS,
     IDENTITY_LINK_INSTRUCTIONS,
     TODAY,
     Arrangement,
@@ -56,6 +54,8 @@ from scripts.replay_arrangement import (
     with_people_films,
 )
 from upmovies.config import Settings
+from upmovies.link.cluster import _INSTRUCTIONS as _CLUSTER_INSTRUCTIONS
+from upmovies.link.cluster import CLUSTER_NEWS_INSTRUCTIONS
 from upmovies.link.linker import StoryCandidates
 from upmovies.link.retrieval.index import IndexedFilm, build_index, indexed_film
 from upmovies.link.retrieval.select import CandidateSet, ScoredCandidate

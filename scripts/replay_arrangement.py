@@ -61,6 +61,17 @@ candidates, before the ranker, for an arrangement with `people_source`; an arran
 over the cut-off (`--ranks`), recorded as a rule decision with the note
 `pre-model:identity-decider`.
 
+**The inference service (NEU-3047, D-3047.13).** `--service <url>` takes the news scores,
+spans and ranks from the inference service, through the app's row builder and client, with
+each candidate's credits rewound to the day's cut; the frozen `--news` and `--ranks` files,
+when given, are read only as a reference, and `summary.json` counts how many stories'
+classifier rejection and top-k films differ from them. `--pre-model-only` (with `--service`)
+makes no model call: every kept story is rejected `pre-model-only-kept`, and only those counts
+are read. The production path's check is one replay:
+
+    python scripts/replay_arrangement.py --arrangement 'identity>cluster-news' \
+        --service http://upmovies-ml-serve:8000 --hold-out --no-cache …
+
 **Sanity check, reported and not gated:** how many of the replay's link verdicts match the
 verdict production stored, over the stories production's model decided.
 """
@@ -73,6 +84,7 @@ import logging
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -86,7 +98,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from upmovies.catalog.models import Film, FilmCredit, FilmCreditChange, Person
 from upmovies.config import Settings, get_settings
-from upmovies.link.cluster import _INSTRUCTIONS as _CLUSTER_INSTRUCTIONS
 from upmovies.link.cluster import (
     ClusterParseError,
     apply_cluster_decisions,
@@ -94,6 +105,10 @@ from upmovies.link.cluster import (
 )
 from upmovies.link.linker import (
     _RETRIEVAL_INSTRUCTIONS,
+    CLASSIFIER_REJECT_NOTE,
+    IDENTITY_LINK_INSTRUCTIONS,
+    LINK_BASIS_FUSED,
+    LINK_BASIS_IDENTITY,
     RULE_REJECT_NOTE,
     StoryCandidates,
     _extract_json_array,
@@ -102,6 +117,16 @@ from upmovies.link.linker import (
     build_retrieval_link_request,
     reject_zero_candidate_stories,
     story_dek,
+)
+from upmovies.link.ml_client import MLServiceClient
+from upmovies.link.premodel import (
+    Credit,
+    CreditChange,
+    billed,
+    credits_at,
+    load_credit_changes,
+    load_seed_credits,
+    story_row,
 )
 from upmovies.link.retrieval.index import (
     CandidateIndex,
@@ -335,72 +360,9 @@ def without_films_ingested_after(
 # story replayed with it shows the link model the actor the story announces, added to TMDB
 # days later. `catalog.film_credit_change` records each seed-grade credit (director, writer,
 # top-5 billed cast) attaching and detaching since 2026-08-12, which is enough to read the
-# credits back to the instant a day's run started.
-
-
-@dataclass(frozen=True)
-class Credit:
-    """One credit of a film. `job` is None for a cast credit; `order` is its billing."""
-
-    film_id: UUID
-    person_id: int
-    name: str
-    kind: str
-    job: str | None = None
-    character: str | None = None
-    order: int | None = None
-
-    @property
-    def key(self) -> tuple[UUID, int, str, str | None]:
-        return (self.film_id, self.person_id, self.kind, None if self.kind == "cast" else self.job)
-
-
-@dataclass(frozen=True)
-class CreditChange:
-    """A `film_credit_change` (or `film_company_change`) row: `change` is `added` or
-    `removed`. A company change carries the company as `person_id` and `kind="company"`."""
-
-    film_id: UUID
-    person_id: int
-    name: str
-    kind: str
-    job: str | None
-    change: str
-    changed_at: datetime
-
-    @property
-    def key(self) -> tuple[UUID, int, str, str | None]:
-        return (self.film_id, self.person_id, self.kind, None if self.kind == "cast" else self.job)
-
-
-def credits_at(
-    credits: Iterable[Credit], changes: Iterable[CreditChange], cut: datetime
-) -> list[Credit]:
-    """The credits as they stood at `cut`, read back from today's through the change history.
-
-    A credit's state at the cut is the one before its first change at or after it: a first
-    change `added` means it was absent then, `removed` that it was present. A credit with no
-    change since stands as it is today. A credit restored this way comes back with no
-    character and at the end of the billing order, since a removal row records neither."""
-    first: dict[tuple[UUID, int, str, str | None], CreditChange] = {}
-    for ch in sorted(changes, key=lambda c: c.changed_at):
-        if ch.changed_at >= cut:
-            first.setdefault(ch.key, ch)
-    now = list(credits)
-    current = {c.key for c in now}
-    kept = [c for c in now if not (c.key in first and first[c.key].change == "added")]
-    restored = [
-        Credit(film_id=ch.film_id, person_id=ch.person_id, name=ch.name, kind=ch.kind, job=ch.job)
-        for k, ch in first.items()
-        if ch.change == "removed" and k not in current
-    ]
-    return kept + sorted(restored, key=lambda c: (str(c.film_id), c.name))
-
-
-def billed(credits: Iterable[Credit]) -> list[Credit]:
-    """Cast in billing order, as the index orders it: by order with no order last, then name."""
-    cast = [c for c in credits if c.kind == "cast"]
-    return sorted(cast, key=lambda c: (c.order is None, c.order or 0, c.name))
+# credits back to the instant a day's run started. `Credit`, `CreditChange`, `credits_at` and
+# `billed` live in `upmovies.link.premodel` since NEU-3047, which the link stage's request to the
+# inference service is built with.
 
 
 def directors(credits: Iterable[Credit]) -> list[str]:
@@ -802,13 +764,17 @@ def load_step_inputs(
     news: Path | None,
     ranks: Path | None,
     people: Path | None = None,
+    service: bool = False,
 ) -> StepInputs:
-    """Read the files the arrangement needs, refusing one it needs and was not given."""
+    """Read the files the arrangement needs, refusing one it needs and was not given. With
+    `service`, the inference service answers the news scores and ranks, and those files are
+    optional, read as a reference only (NEU-3047)."""
     needs = {
         "--spans": (arrangement.needs_spans, spans),
-        "--news-scores": (arrangement.news_cutoff is not None, news),
+        "--news-scores": (arrangement.news_cutoff is not None and not service, news),
         "--ranks": (
-            arrangement.candidate_set == "ranker" or arrangement.identity_cutoff is not None,
+            (arrangement.candidate_set == "ranker" or arrangement.identity_cutoff is not None)
+            and not service,
             ranks,
         ),
         "--people": (arrangement.people_source, people),
@@ -878,7 +844,7 @@ def pre_model_rejection(
     if arrangement.reject_no_span and not inputs.spans[url]["spans"]:
         return "no-span"
     if arrangement.news_cutoff is not None and inputs.news[url] < arrangement.news_cutoff:
-        return "news-classifier"
+        return CLASSIFIER_REJECT_NOTE
     return None
 
 
@@ -901,8 +867,8 @@ def identity_decision(
 
 def link_by_ranker(story: Story, film_id: UUID, score: float) -> None:
     """The decider's link: no model was asked, so it is noted `pre-model:identity-decider`
-    and recorded as a rule's, which is what `link_decided_by` calls a verdict reached with no
-    model (CONTEXT.md has no name for this one: D-3039.9)."""
+    and recorded as a rule's: it was never shipped, so `link_decided_by` has no decider of its
+    own for it (D-3039.9)."""
     story.link_status = "linked"
     story.film_id = film_id
     story.link_confidence = round(score, 4)
@@ -913,8 +879,9 @@ def link_by_ranker(story: Story, film_id: UUID, score: float) -> None:
 
 def reject_pre_model(story: Story, rejecter: str, *, decided_by: str = "rule") -> None:
     """A rejection before the link call, noted `pre-model:<rejecter>`, as the zero-candidate
-    and rule rejections are recorded. A step with no model call is a rule verdict (CONTEXT.md);
-    the news gate's rejection is a model's, so it passes `decided_by="model"`."""
+    and rule rejections are recorded. The classifier's is a **classifier rejection**
+    (`decided_by="classifier"`, CONTEXT.md), the news gate's a model's (`"model"`), and any other
+    step's is recorded as a rule's."""
     story.link_status = "rejected"
     story.film_id = None
     story.link_confidence = None
@@ -925,18 +892,8 @@ def reject_pre_model(story: Story, rejecter: str, *, decided_by: str = "rule") -
 
 # --- Prompts built from the production builders' parts (spec § *The replay*) -------------
 
-# The identity-only link prompt of `gate>link` and `identity>cluster-news`: production's
-# instructions with the "about" definition stripped of news value and "not-news" removed.
-# Everything else, the franchise and medium traps above all, is production's text.
-_FUSED_DEFINITIONS = _RETRIEVAL_INSTRUCTIONS[
-    _RETRIEVAL_INSTRUCTIONS.index("Definitions:") : _RETRIEVAL_INSTRUCTIONS.index('- "mention":')
-]
-IDENTITY_LINK_INSTRUCTIONS = _RETRIEVAL_INSTRUCTIONS.replace(
-    _FUSED_DEFINITIONS,
-    'Definitions:\n- "about": the story is primarily about exactly one tracked film, WHATEVER its '
-    "news value. A reaction piece, an interview, a roundup or a re-report centred on one film is "
-    'still about it. News value is judged elsewhere: this call never answers "not-news".\n',
-)
+# The identity-only link prompt of `gate>link` and `identity>cluster-news` is production's
+# since NEU-3047 (`linker.IDENTITY_LINK_INSTRUCTIONS`), moved there unchanged and imported.
 UNTRACKED_HINT = """
 
 A story may carry "untracked_titles": film titles a tagger found in it that match none of its \
@@ -952,8 +909,13 @@ def link_prompt(
 ) -> Prompt:
     """Production's link request, with the identity instructions where the split moves news
     value out of the link call and the untracked-film hint where the arrangement asks for it."""
-    prompt = build_retrieval_link_request(batch, run_date)
-    prefix = IDENTITY_LINK_INSTRUCTIONS if arrangement.split != "today" else prompt.stable_prefix
+    identity = arrangement.split != "today"
+    prompt = build_retrieval_link_request(
+        batch,
+        run_date,
+        instructions=IDENTITY_LINK_INSTRUCTIONS if identity else _RETRIEVAL_INSTRUCTIONS,
+    )
+    prefix = prompt.stable_prefix
     user = prompt.user
     if arrangement.untracked_hint:
         prefix += UNTRACKED_HINT
@@ -1003,20 +965,8 @@ def parse_gate(raw: str) -> dict[str, bool]:
     }
 
 
-CLUSTER_NEWS_INSTRUCTIONS = (
-    _CLUSTER_INSTRUCTIONS
-    + """
-
-NEWS VALUE. In this tracker the stories were linked to the film on identity alone, so this \
-call also decides whether each NEW story is production news. A new story that announces \
-nothing new about this film's production goes in its own group with "type": "off_topic" and \
-"confidence": null, so it is dropped: fan or cast reactions, interview color, "everything we \
-know" roundups and release-calendar listicles, streaming or catalogue moves, a talent wish for a \
-role, and a later story that retells a beat the EXISTING events already hold without a new \
-development (a milestone or human-interest angle on a known casting, a re-circulated trailer). \
-Several outlets reporting the SAME new beat in the same days are all news: group or attach them \
-as usual."""
-)
+# The cluster-news prompt is production's since NEU-3047 (`cluster.CLUSTER_NEWS_INSTRUCTIONS`),
+# moved there unchanged and imported.
 
 
 # --- Caches: one answer per question across runs ----------------------------------------
@@ -1177,10 +1127,35 @@ class Tally:
     candidates_offered: int = 0
     cluster_films: int = 0
     cluster_films_failed: int = 0
+    # `--service` (NEU-3047, D-3047.13): what the inference service scored, and how its
+    # answers compare with the frozen files read as a reference.
+    service_scored: int = 0
+    service_rejected: int = 0
+    service_cpu_seconds: float = 0.0
+    service_rejection_diffs: int = 0
+    service_top_k_compared: int = 0
+    service_top_k_diffs: int = 0
+    pre_model_only_kept: int = 0
 
     def as_json(self) -> dict[str, Any]:
         """`asdict` rebuilds a Counter from its (key, count) pairs, keying it by the pairs."""
         return {**asdict(self), "pre_model_rejected": dict(self.pre_model_rejected)}
+
+
+@dataclass
+class ServiceSource:
+    """`--service` (NEU-3047, D-3047.13): the pre-model steps answered by the inference
+    service, through the link stage's own row builder (`premodel.story_row`) and client, with
+    each candidate's credits rewound to the day's cut as the spike's export rewound them. The
+    frozen files are read only as a reference to compare the answers with."""
+
+    client: MLServiceClient
+    credits: Mapping[UUID, Sequence[Credit]]
+    changes: Mapping[UUID, Sequence[CreditChange]]
+    tmdb_by_film: Mapping[UUID, int | None]
+    reference: StepInputs
+    k: int
+    cutoff: float
 
 
 @dataclass
@@ -1199,6 +1174,11 @@ class Run:
     tally: Tally = field(default_factory=Tally)
     # The films whose shown credits the day's rewind changed (NEU-3039), for the cache key.
     rewound: frozenset[UUID] = frozenset()
+    # `--service` (NEU-3047): the inference service, the frozen files as a reference, the
+    # credits and their changes to rewind to each day's cut, and that cut.
+    service: ServiceSource | None = None
+    cut: datetime | None = None
+    pre_model_only: bool = False
 
 
 async def replay_day(
@@ -1288,8 +1268,8 @@ async def _cluster_film(
             if built is None:
                 return
             prompt, plan = built
-            if arrangement.split == "identity>cluster-news":
-                prompt = replace(prompt, stable_prefix=CLUSTER_NEWS_INSTRUCTIONS)
+            # The cluster-news prompt is production's choice since NEU-3047: it reads the new
+            # stories' `link_basis`, which the identity link call below wrote `identity`.
             key = (
                 run.cluster_cache.key(
                     arrangement.cluster_provider, arrangement.cluster_model, prompt
@@ -1336,6 +1316,63 @@ async def _cluster_film(
         )
 
 
+async def _service_inputs(
+    run: Run, s: AsyncSession, retrieved: Sequence[tuple[Story, CandidateSet]]
+) -> None:
+    """Score the batch's stories with candidates through the service, and write its answers
+    into `run.inputs` where the frozen files' would be: the news score, the spans, and the
+    ranker's top k. A classifier rejection is never ranked, so its retrieval order stands in
+    for one, and `pre_model_rejection` rejects it as `news-classifier` all the same."""
+    service = run.service
+    assert service is not None and run.cut is not None
+    if not retrieved:
+        return
+    cut = run.cut
+    rewound: dict[UUID, list[Credit]] = {}
+    for _, candidates in retrieved:
+        for c in candidates.candidates:
+            film_id = c.film.film_id
+            if film_id not in rewound:
+                rewound[film_id] = credits_at(
+                    service.credits.get(film_id, ()), service.changes.get(film_id, ()), cut
+                )
+    rows = [
+        story_row(
+            story_id=story.url,
+            title=story.title,
+            dek=story_dek(story),
+            candidates=candidates,
+            tmdb_by_film=service.tmdb_by_film,
+            credits_by_film=rewound,
+        )
+        for story, candidates in retrieved
+    ]
+    reply = await service.client.score(cut.date(), rows)
+    tally, inputs, ref = run.tally, run.inputs, service.reference
+    tally.service_cpu_seconds += reply.cpu_seconds
+    assert isinstance(inputs.news, dict) and isinstance(inputs.ranks, dict)
+    assert isinstance(inputs.spans, dict) and isinstance(inputs.rank_scores, dict)
+    for story, candidates in retrieved:
+        answer = reply.stories[story.url]
+        tally.service_scored += 1
+        tally.service_rejected += answer.rejected
+        inputs.news[story.url] = answer.news_score
+        inputs.spans[story.url] = {"spans": list(answer.spans), "matched_film_ids": []}
+        inputs.ranks[story.url] = (
+            [str(f) for f in candidates.film_ids] if answer.rejected else list(answer.film_ids)
+        )
+        inputs.rank_scores[story.url] = list(answer.scores)
+        frozen = ref.news.get(story.url)
+        if frozen is not None and (frozen < service.cutoff) != answer.rejected:
+            tally.service_rejection_diffs += 1
+        frozen_order = ref.ranks.get(story.url)
+        if frozen_order is not None and not answer.rejected and frozen is not None:
+            if frozen >= service.cutoff:
+                tally.service_top_k_compared += 1
+                if list(frozen_order[: service.k]) != list(answer.film_ids):
+                    tally.service_top_k_diffs += 1
+
+
 async def _link_batch(
     factory: async_sessionmaker[AsyncSession],
     run: Run,
@@ -1369,6 +1406,14 @@ async def _link_batch(
                 zero.append(story)
                 continue
             retrieved_sets[story.id] = retrieved
+        if run.service is not None:
+            await _service_inputs(
+                run, s, [(st, retrieved_sets[st.id]) for st in stories if st.id in retrieved_sets]
+            )
+        for story in stories:
+            if story.id not in retrieved_sets:
+                continue
+            retrieved = retrieved_sets[story.id]
             widened = with_people_films(arrangement, story.url, retrieved, index, run.inputs)
             offered = offered_set(arrangement, story.url, widened, run.inputs)
             batch.append(StoryCandidates(story=story, candidates=offered))
@@ -1391,7 +1436,9 @@ async def _link_batch(
             if note is None:
                 to_classify.append(e)
             else:
-                reject_pre_model(e.story, note)
+                # The classifier is its own decider, as production records it (D-3047.8).
+                decider = "classifier" if note == CLASSIFIER_REJECT_NOTE else "rule"
+                reject_pre_model(e.story, note, decided_by=decider)
                 tally.pre_model_rejected[note] += 1
                 settled.append(e.story)
         await s.commit()
@@ -1415,6 +1462,14 @@ async def _link_batch(
             await s.commit()
         tally.stories_offered += len(to_classify)
         tally.candidates_offered += sum(len(e.candidates.candidates) for e in to_classify)
+        if run.pre_model_only:
+            # No model call: the kept stories are set aside in the scratch copy, so a later day
+            # does not score them again, and counted.
+            for e in to_classify:
+                reject_pre_model(e.story, "pre-model-only-kept")
+            tally.pre_model_only_kept += len(to_classify)
+            await s.commit()
+            return
         try:
             await _link_call(run, to_classify, day=day)
             await s.commit()
@@ -1508,6 +1563,15 @@ def _share(usage: Usage, n: int) -> Usage:
     )
 
 
+def link_basis(arrangement: Arrangement) -> str:
+    """What a link records in `link_basis`: `identity` where the cluster call judges news
+    value, so production's `build_cluster_request` asks it with the cluster-news prompt. The
+    identity link of `gate>link` is not one: its gate already judged news value."""
+    if arrangement.split == "identity>cluster-news":
+        return LINK_BASIS_IDENTITY
+    return LINK_BASIS_FUSED
+
+
 async def _link_call(run: Run, batch: list[StoryCandidates], *, day: date) -> None:
     """The link call for the stories no cached verdict covers, then the cached verdicts
     applied through `apply_retrieval_link_decisions` as a fresh reply is. Raises when the call
@@ -1541,7 +1605,12 @@ async def _link_call(run: Run, batch: list[StoryCandidates], *, day: date) -> No
                 model=arrangement.link_model, prompt=prompt, calls=calls
             )
             try:
-                apply_retrieval_link_decisions(raw=result.text, batch=ask, floor=arrangement.floor)
+                apply_retrieval_link_decisions(
+                    raw=result.text,
+                    batch=ask,
+                    floor=arrangement.floor,
+                    basis=link_basis(arrangement),
+                )
                 decisions = decisions_by_story(result.text, ask)
             except Exception:
                 calls.set_parse_ok(False)
@@ -1578,7 +1647,10 @@ async def _link_call(run: Run, batch: list[StoryCandidates], *, day: date) -> No
     reuse = [e for e in batch if e.story.id in cached]
     if reuse:
         apply_retrieval_link_decisions(
-            raw=replayed_reply(cached, reuse), batch=reuse, floor=arrangement.floor
+            raw=replayed_reply(cached, reuse),
+            batch=reuse,
+            floor=arrangement.floor,
+            basis=link_basis(arrangement),
         )
 
 
@@ -1683,7 +1755,12 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         pairs.append((arrangement.gate_provider, arrangement.gate_model))
     rates = {pair: rates_for(*pair) for pair in pairs}
     inputs = load_step_inputs(
-        arrangement, spans=args.spans, news=args.news_scores, ranks=args.ranks, people=args.people
+        arrangement,
+        spans=args.spans,
+        news=args.news_scores,
+        ranks=args.ranks,
+        people=args.people,
+        service=args.service is not None,
     )
     settings = stage_settings(get_settings())
     source = make_url(settings.database_url.get_secret_value())
@@ -1705,6 +1782,13 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
             }
             await rewind(s, start)
             history = await load_credit_history(s)
+            seed_credits: dict[UUID, list[Credit]] = {}
+            credit_changes: dict[UUID, list[CreditChange]] = {}
+            tmdb_by_film: dict[UUID, int | None] = {}
+            if args.service is not None:
+                seed_credits = await load_seed_credits(s)
+                credit_changes = await load_credit_changes(s)
+                tmdb_by_film = dict((await s.execute(select(Film.id, Film.tmdb_id))).all())
         window = [s for s in stored if s.fetched_at < end]
         started = run_starts(stored)
         rule_days = rule_reject_days(stored)
@@ -1714,9 +1798,13 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         overrides = {"link": arrangement.link_provider, "cluster": arrangement.cluster_provider}
         if arrangement.gate_provider:
             overrides["resolve"] = arrangement.gate_provider
+        service_health: dict[str, Any] | None = None
         with (args.out / "replies.jsonl").open("w") as out:
             replies = Replies(out, rates)
-            async with Gateway(settings, overrides=overrides) as gateway:
+            async with (
+                Gateway(settings, overrides=overrides) as gateway,
+                AsyncExitStack() as stack,
+            ):
                 run = Run(
                     gateway=gateway,
                     arrangement=arrangement,
@@ -1725,9 +1813,28 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                     link_cache=VerdictCache(cache_dir / "link.jsonl") if cache_dir else None,
                     gate_cache=VerdictCache(cache_dir / "gate.jsonl") if cache_dir else None,
                     cluster_cache=CallCache(cache_dir / "cluster.jsonl") if cache_dir else None,
+                    pre_model_only=args.pre_model_only,
                 )
+                if args.service is not None:
+                    client = await stack.enter_async_context(MLServiceClient(args.service))
+                    service_health = await client.health()
+                    run.service = ServiceSource(
+                        client=client,
+                        credits=seed_credits,
+                        changes=credit_changes,
+                        tmdb_by_film=tmdb_by_film,
+                        reference=inputs,
+                        k=int(service_health["k"]),
+                        cutoff=float(service_health["cutoff"]),
+                    )
+                    # The service's answers go where the frozen files' would: mutable, filled
+                    # batch by batch.
+                    run.inputs = StepInputs(
+                        spans={}, news={}, ranks={}, rank_scores={}, people=inputs.people
+                    )
                 for day in window_days(args.start, args.end):
                     cut = started.get(day)
+                    run.cut = cut or end_of_day(day)
                     async with factory() as s:
                         index = without_films_ingested_after(
                             await build_candidate_index(s, as_of=day, history_at=cut),
@@ -1749,7 +1856,7 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                         story_days=story_days,
                         index=index,
                         rule_on=rule_on,
-                        link_only=args.link_only,
+                        link_only=args.link_only or args.pre_model_only,
                     )
                     log.info(
                         "%s replayed: %d link calls, %d cluster calls (%d cached), $%.4f so far",
@@ -1786,6 +1893,11 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         "window": {"from": args.start.isoformat(), "to": args.end.isoformat()},
         "hold_out": args.hold_out,
         "link_only": args.link_only,
+        # `--service` and `--pre-model-only` (NEU-3047, D-3047.13): the service, the models it
+        # reported, and with the frozen files as reference, how many answers differ.
+        "service": args.service,
+        "service_models": (service_health or {}).get("models"),
+        "pre_model_only": args.pre_model_only,
         "stories": len(window),
         "published_events": len(events),
         "events_created_in_replay": sum(1 for e in events if e["created_in_replay"]),
@@ -1862,7 +1974,22 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "off with --hold-out",
     )
     parser.add_argument("--no-cache", dest="cache", action="store_const", const=None)
+    parser.add_argument(
+        "--service",
+        default=None,
+        help="the inference service's URL: it answers the news scores, spans and ranks through "
+        "the link stage's builder and client; --news-scores and --ranks become a reference "
+        "(NEU-3047)",
+    )
+    parser.add_argument(
+        "--pre-model-only",
+        action="store_true",
+        help="with --service: score the window and make no model call; the summary counts the "
+        "answers that differ from the reference files",
+    )
     args = parser.parse_args(argv)
+    if args.pre_model_only and args.service is None:
+        parser.error("--pre-model-only needs --service")
     if args.end is None:
         args.end = args.start + timedelta(days=1)
     if args.out is None:

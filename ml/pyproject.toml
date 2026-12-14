@@ -1,7 +1,14 @@
-# The NEU-3031 spike's pre-model ML steps (NEU-3037, spec D-3031.15): a uv project of its own,
-# never imported by the app and never importing it. It reads and writes the JSONL files
-# `scripts/spike_export.py` and `scripts/spike_label.py` write under `spike-data/`. CPU only.
-# Its tests run in its own container (`task ml:test`); `task test` never collects them.
+# The pre-model ML steps: the NEU-3031 spike's (NEU-3037, spec D-3031.15) and, since NEU-3047,
+# the inference service that serves three of them to the link stage (`ml_serve`, spec
+# D-3047.1). A uv project of its own: never imported by the app and never importing it. The
+# spike's offline commands read and write the JSONL files `scripts/spike_export.py` and
+# `scripts/spike_label.py` write under `spike-data/`; the service answers JSON over HTTP. CPU
+# only. Its tests run in its own container (`task ml:test`) and CI's `ml` job; `task test`
+# never collects them.
+#
+# The base dependencies are what the service needs. The `spike` group holds what only the
+# spike's offline commands need (spaCy and its model, Flair, the fine-tuning's), which the
+# `prod` image target does not install (spec D-3047.4). One lockfile.
 [project]
 name = "spike-ml"
 version = "0.1.0"
@@ -11,21 +18,27 @@ dependencies = [
     # GLiNER's DeBERTa tokenizer reads its SentencePiece model through these two.
     "sentencepiece>=0.2",
     "protobuf>=5",
+    "scikit-learn>=1.5",
+    "numpy>=1.26",
+    "torch>=2.5",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27"]
+spike = [
     # The Hugging Face Trainer, which fine-tuning GLiNER runs on, needs it.
     "accelerate>=1.1",
     "spacy>=3.8.2,<3.9",
     "en-core-web-trf",
-    "scikit-learn>=1.5",
-    "numpy>=1.26",
-    "torch>=2.5",
     "flair>=0.15",
 ]
 
-[dependency-groups]
-dev = ["pytest>=8"]
-
 [tool.uv]
 package = false
+# The dev image installs every group; the prod target installs none (`--no-default-groups`).
+default-groups = ["dev", "spike"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }

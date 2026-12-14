@@ -24,11 +24,13 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
 - **`CONTEXT.md`** — the domain glossary. Terms there are *enforced in code* (e.g. `provenance` vs
   `news_backed`, "total stage failure" vs partial failure). When naming a concept in code, tests, or
   a PR, use the glossary's term and avoid the listed synonyms.
-- **`docs/adr/`** — 34 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
+- **`docs/adr/`** — 35 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
   (0026–0027) the web app, (0028) overload handling, (0029) the entity-page edge cache,
   (0030) account deletion, (0031) Prefect and the deploy gate, (0032) admin-managed feeds,
   (0033) the rule-verdict gate: a rule may reject a story, only the model links one, and
-  (0034) stage routing: cluster and summarize on Claude, link and resolve on DeepInfra.
+  (0034) stage routing: cluster and summarize on Claude, link and resolve on DeepInfra, and
+  (0035) `identity>cluster-news`: a classifier rejects first, the link call judges identity,
+  the cluster call judges news value, with the models in an inference service.
   Read the ones touching your area; flag explicitly if your change contradicts one.
 - **`docs/specs/NEU-*.md`** — per-ticket specs (`specs_dir: docs`). Implementation work is spec-driven.
   A ticket with a backend and a frontend half may have two specs; the frontend one carries a
@@ -56,6 +58,16 @@ follows it, never leads it (Dependabot ignores it). A dependency change there is
 `task typecheck` checks it in a second pyright pass on Prefect's interpreter; `task test` never
 collects its tests.
 
+**A third uv project, `ml/`** (NEU-3031, NEU-3047, ADR-0035): Python 3.12, its own `pyproject.toml`
+and `uv.lock`, CPU only. `spike_ml` holds the spike's offline commands and the feature code;
+`ml_serve` serves the classifier, the GLiNER tagger and the ranker as the inference service
+(`POST /score`, `GET /health`), the `backlotter-ml` resource. The app reaches it over HTTP
+(`link/ml_client.py`) and never imports an ML library; `ml/` never imports `upmovies`. Its models
+are host files pinned by `ml/models.toml`. Its compose service `upmovies-ml` sits behind the `ml`
+profile, so `task up` never starts it: `task ml:test`, `task ml:run -- …`, `task ml:stage -- …`,
+`task ml:serve`, `task ml:lock` then `task ml:build`. `task test` never collects its tests; CI's
+`ml` job runs them.
+
 | What | Command |
 |---|---|
 | Build / start / stop / restart | `task build` / `task up` / `task down` / `task restart` |
@@ -67,6 +79,7 @@ collects its tests.
 | Full suite | `task test` |
 | Unit / integration only | `task test:unit` / `task test:integration` |
 | Orchestration (Prefect) tests, on `/opt/prefect-venv` | `task test:flows` (`-- -k <name>` to scope) |
+| ML project tests / serve locally / re-lock | `task ml:test` / `task ml:serve` / `task ml:lock` |
 | Single test | `task test -- tests/unit/path/test_x.py::test_name` (`--` forwards to pytest) |
 | Lint / format / format check / typecheck | `task lint` / `task format` / `task format:check` / `task typecheck` |
 | Coverage (HTML in `./htmlcov`) | `task coverage` |
@@ -176,6 +189,17 @@ models for feed/film/calendar/sitemap · `routers/` FastAPI routers.
   **audit sample** (NEU-2957): the rule verdict stands, the answer lands in `link_rule.audit`,
   and 7-day audit agreement under `LINK_RULE_AUDIT_HARD` fails the run. Modes, the audit and
   the production flip are in `AGENTS.md` → *The scheduled jobs*.
+- **`LINK_ARRANGEMENT`** (`today | identity>cluster-news`, default `today`, NEU-3047, ADR-0035)
+  adds a third decider. Under `identity>cluster-news` the inference service (`ML_SERVICE_URL`)
+  scores each batch before the link call: a story it rejects is a **classifier rejection**
+  (`link_decided_by = 'classifier'`, `link_note = news-classifier`), every scored story keeps
+  `news.story.news_score`, and the rest go to the identity-only link call with the ranker's top
+  2 films. A link records `news.story.link_basis` (`identity` or `identity+news`), and the
+  cluster stage uses the cluster-news prompt when a film's new stories include an identity link,
+  so it reads the stories, never the setting. Boot refuses it with `ML_SERVICE_URL` unset or
+  the reject side `on`. A service failure fails the batch; `ingest.run_classifier_health`
+  bands the rejection share (`LINK_CLASSIFIER_*`) and fails the run at 0.95. Details in
+  `AGENTS.md` → *The scheduled jobs* and *The inference service*.
 - **Rate limiting** is one dependency, `Depends(rate_limit("<bucket>"))` (`app/rate_limit.py`):
   per-IP token buckets, in-process, keyed on `request.client.host` — which is the real caller only
   because both CMDs pass `--proxy-headers`. A request signed with `SSR_ORIGIN_SECRET` names its

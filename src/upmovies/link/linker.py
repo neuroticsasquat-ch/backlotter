@@ -31,6 +31,10 @@ NO_DECISION_NOTE = "no-decision"
 # `rule-reject:<rule name>`, e.g. `rule-reject:no-credible-mention`.
 RULE_REJECT_NOTE = "rule-reject"
 
+# The note on a classifier rejection (NEU-3047, D-3047.8): the news-value classifier, a trained
+# pre-model step, scored the story under its cut-off, and no link call saw it.
+CLASSIFIER_REJECT_NOTE = "news-classifier"
+
 _SUMMARY_MAX = 500
 _MAX_TOKENS = 2048
 _NOT_NEWS_CATEGORIES = {"reaction", "roundup", "streaming-move", "interview-quote", "downstream"}
@@ -182,6 +186,28 @@ _RETRIEVAL_INSTRUCTIONS = (
     f"{_RETRIEVAL_TAIL}"
 )
 
+# The identity link prompt of `LINK_ARRANGEMENT=identity>cluster-news` (NEU-3047, D-3047.10):
+# production's instructions with the "about" definition stripped of news value and "not-news"
+# removed, so the link call judges which film and never whether it is news; the cluster call
+# judges that (`cluster.CLUSTER_NEWS_INSTRUCTIONS`). Everything else, the franchise and medium
+# traps above all, is production's text. Moved here unchanged from the NEU-3031 harness, which
+# now imports it: a unit test pins its checksum to the hold-out's (`0e61878b2b44d675`), so an
+# edit is a new arrangement nobody scored.
+_FUSED_DEFINITIONS = _RETRIEVAL_INSTRUCTIONS[
+    _RETRIEVAL_INSTRUCTIONS.index("Definitions:") : _RETRIEVAL_INSTRUCTIONS.index('- "mention":')
+]
+IDENTITY_LINK_INSTRUCTIONS = _RETRIEVAL_INSTRUCTIONS.replace(
+    _FUSED_DEFINITIONS,
+    'Definitions:\n- "about": the story is primarily about exactly one tracked film, WHATEVER its '
+    "news value. A reaction piece, an interview, a roundup or a re-report centred on one film is "
+    'still about it. News value is judged elsewhere: this call never answers "not-news".\n',
+)
+
+# What `news.story.link_basis` records on a story the link call linked (D-3047.9): an identity
+# link, or the fused identity-and-news verdict of `today`.
+LINK_BASIS_IDENTITY = "identity"
+LINK_BASIS_FUSED = "identity+news"
+
 
 @dataclass
 class BatchLinkResult:
@@ -227,7 +253,12 @@ def _extract_json_array(text: str) -> str:
     return text[start : end + 1]
 
 
-def build_retrieval_link_request(batch: Sequence[StoryCandidates], run_date: date) -> Prompt:
+def build_retrieval_link_request(
+    batch: Sequence[StoryCandidates],
+    run_date: date,
+    *,
+    instructions: str = _RETRIEVAL_INSTRUCTIONS,
+) -> Prompt:
     """The instructions-only stable prefix + a story payload carrying per-story candidates.
 
     Batches survive the rewrite — they still amortize the instruction block over 20 stories —
@@ -239,6 +270,9 @@ def build_retrieval_link_request(batch: Sequence[StoryCandidates], run_date: dat
     below Haiku 4.5's 4096-token floor, so no provider will cache it today — but that is a
     fact about the provider, not about this request, and `Prompt` is where the distinction
     now lives (spec §5.1).
+
+    `instructions` is `IDENTITY_LINK_INSTRUCTIONS` under `identity>cluster-news` (NEU-3047); the
+    payload is the same either way.
     """
     for entry in batch:
         # A zero-candidate story is rejected without a model call (ADR-0009), so one
@@ -260,7 +294,7 @@ def build_retrieval_link_request(batch: Sequence[StoryCandidates], run_date: dat
     # That would blow the ~320 tok/story the rendering was costed at (spec §4.3) on the
     # stories that can least afford it, and hand the model `\uXXXX` runs to disambiguate on.
     return Prompt(
-        stable_prefix=_RETRIEVAL_INSTRUCTIONS,
+        stable_prefix=instructions,
         user=json.dumps(payload, ensure_ascii=False),
         max_tokens=_MAX_TOKENS,
     )
@@ -318,7 +352,7 @@ def _answer(decision: dict, choice: _FilmChoice, floor: float) -> _ModelAnswer:
     return _ModelAnswer(note="no-match")
 
 
-def _write_model_verdict(story: Story, answer: _ModelAnswer, now: datetime) -> None:
+def _write_model_verdict(story: Story, answer: _ModelAnswer, now: datetime, basis: str) -> None:
     story.linked_at = now
     # A story the model was asked about and gave no answer for is still the model's verdict,
     # not a rule's.
@@ -327,6 +361,7 @@ def _write_model_verdict(story: Story, answer: _ModelAnswer, now: datetime) -> N
     story.link_confidence = answer.confidence
     story.link_note = answer.note
     story.link_status = "linked" if answer.film_id is not None else "rejected"
+    story.link_basis = basis if answer.film_id is not None else None
 
 
 def _write_audit(story: Story, answer: _ModelAnswer) -> None:
@@ -358,6 +393,7 @@ def apply_retrieval_link_decisions(
     batch: Sequence[StoryCandidates],
     floor: float,
     audited: Collection[UUID] = frozenset(),
+    basis: str = LINK_BASIS_FUSED,
 ) -> BatchLinkResult:
     """Apply the classifier's JSON decisions to each Story in place: resolve each reply's
     `film` against **that story's own candidate list**, apply the floor, and stamp the note.
@@ -370,7 +406,10 @@ def apply_retrieval_link_decisions(
 
     A story in `audited` is a rule rejection sent as the audit sample (NEU-2957). Its answer
     goes to `link_rule.audit` alone, and it is in neither count returned: its verdict is the
-    rule's, already written and counted."""
+    rule's, already written and counted.
+
+    `basis` is what a link records in `link_basis`: `identity` when the call was the identity
+    link call (NEU-3047), so the cluster stage judges the story's news value."""
     decisions = json.loads(_extract_json_array(raw))  # raises on un-parseable output
 
     candidates_by_story = {str(entry.story.id): entry.candidates for entry in batch}
@@ -402,7 +441,7 @@ def apply_retrieval_link_decisions(
         if sid in audited_ids:
             _write_audit(story, answer)
             continue
-        _write_model_verdict(story, answer, now)
+        _write_model_verdict(story, answer, now, basis)
         if answer.film_id is not None:
             linked += 1
         else:
@@ -433,6 +472,29 @@ def reject_zero_candidate_stories(stories: Sequence[Story]) -> int:
         story.linked_at = now
         story.link_decided_by = "rule"
         story.link_rule = {"outcome": "reject", "rule": RULE_NO_CANDIDATES}
+    return len(stories)
+
+
+def apply_classifier_rejections(stories: Sequence[Story]) -> int:
+    """Write each story as a **classifier rejection**, and return how many. No link call
+    (NEU-3047, D-3047.8).
+
+    A third decider beside the rule and the model: `link_decided_by = 'classifier'`, so rule
+    health, `link_rule` and the link call's own rejection rate keep meaning what they did.
+    `news_score` is written by the caller on every story the service scored.
+
+    The count is kept out of `StageCounts.processed` by the caller, for the reason given on
+    `reject_zero_candidate_stories`: a service that rejected everything must not stand in for
+    link-call output."""
+    now = datetime.now(UTC)
+    for story in stories:
+        story.link_status = "rejected"
+        story.film_id = None
+        story.link_confidence = None
+        story.link_note = CLASSIFIER_REJECT_NOTE
+        story.linked_at = now
+        story.link_decided_by = "classifier"
+        story.link_basis = None
     return len(stories)
 
 
@@ -468,6 +530,7 @@ async def link_retrieval_story_batch(
     run_date: date,
     calls: CallLog,
     audited: Collection[UUID] = frozenset(),
+    identity: bool = False,
 ) -> BatchLinkResult:
     """One classifier call for one batch of stories and their candidate sets, recorded into
     `calls` — including the parse outcome, which `link` deliberately raises on rather than
@@ -479,14 +542,25 @@ async def link_retrieval_story_batch(
 
     `batch` carries only stories with candidates — a zero-candidate story is rejected by
     `reject_zero_candidate_stories` without ever reaching a model — so an empty batch here
-    means the whole chunk was zero-candidate and there is nothing to ask about."""
+    means the whole chunk was zero-candidate and there is nothing to ask about.
+
+    `identity` makes it the identity link call of `identity>cluster-news` (NEU-3047): the
+    identity instructions, and its links recorded as identity links."""
     if not batch:
         return BatchLinkResult(0, 0)
-    prompt = build_retrieval_link_request(batch, run_date)
+    prompt = build_retrieval_link_request(
+        batch,
+        run_date,
+        instructions=IDENTITY_LINK_INSTRUCTIONS if identity else _RETRIEVAL_INSTRUCTIONS,
+    )
     result = await client.complete_call(model=model, prompt=prompt, calls=calls)
     try:
         decisions = apply_retrieval_link_decisions(
-            raw=result.text, batch=batch, floor=floor, audited=audited
+            raw=result.text,
+            batch=batch,
+            floor=floor,
+            audited=audited,
+            basis=LINK_BASIS_IDENTITY if identity else LINK_BASIS_FUSED,
         )
     except Exception:
         # `apply_retrieval_link_decisions` does no I/O, so anything it raises is the model's
