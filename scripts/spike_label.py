@@ -34,6 +34,19 @@ be at least 0.85 before any training week is labelled (spec § *Training data*).
 **`events`.** The same labeller groups each film's should-publish stories into events, as
 `propose_event_groups.py` does for the fixture. One row per event: `film_id`, `event`, `urls`.
 
+**The hold-out** (NEU-3038, D-3038.6, D-3038.9). `--model` swaps the labeller (Opus 5.5 there);
+`--every` sends rule-rejected stories too, so a wrong rule rejection reaches the pool; and
+`--project-after 200` projects the spend after the first 200 stories and stops there when the
+projection is over `--cap`. `events --labels` also reads the pass-1 page's download
+(`stories_rulings.json`), so the events are regrouped on Tom's rulings:
+
+    python scripts/spike_label.py label --rows spike-data/holdout/window.jsonl --every \
+        --model claude-opus-5-5 --max-candidates 20 --cap 20 --project-after 200 \
+        --out spike-data/holdout/opus.labels.jsonl
+    python scripts/spike_label.py events --rows spike-data/holdout/window.jsonl \
+        --labels spike-data/holdout/stories_rulings.json --model claude-opus-5-5 \
+        --out spike-data/holdout/opus.events.jsonl
+
 **`titles`.** Haiku 5.5 lists the film titles each story names, as written: the ceiling the
 `ml/` taggers are compared with (spec D-3031.8). Asked only of the stories title recall is
 measured on: the fixture's hand-labelled `about` rows, and the training weeks' should-publish
@@ -258,6 +271,14 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().split("\n") if line.strip()]
 
 
+def read_labels(path: Path) -> list[dict[str, Any]]:
+    """Labels as JSONL, or the hold-out pass-1 page's download (a JSON object whose `rulings`
+    carry `url`, `film_id` and `should_publish`, as a label does)."""
+    if path.suffix == ".json":
+        return list(json.loads(path.read_text())["rulings"])
+    return read_jsonl(path)
+
+
 def append_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
@@ -334,9 +355,14 @@ async def label(
     cap: float,
     skip_rule: bool = True,
     max_candidates: int | None = None,
+    model: str = LABEL_MODEL,
+    project_after: int | None = None,
 ) -> None:
-    """`skip_rule=False` asks about rule-rejected stories too, for the fixture check: the bar
-    is the labeller's, and the rule is reported apart."""
+    """`skip_rule=False` asks about rule-rejected stories too: for the fixture check, where
+    the bar is the labeller's and the rule is reported apart, and for the hold-out (D-3038.6).
+
+    `project_after` asks about that many stories first, then projects the whole run's spend
+    from them and stops when the projection is over `cap` (D-3038.6)."""
     done = {r["url"] for r in read_jsonl(out)}
     todo = [r for r in rows if r["url"] not in done]
     if skip_rule:
@@ -361,7 +387,7 @@ async def label(
         for i in range(0, len(day_rows), BATCH)
     ]
     print(f"{len(todo)} to label: {len(ask)} to ask in {len(batches)} calls", file=sys.stderr)
-    spend = Spend(calls_path(out), "anthropic", LABEL_MODEL)
+    spend = Spend(calls_path(out), "anthropic", model)
     prior = spent(out)
     gate = asyncio.Semaphore(CONCURRENCY)
     settings = get_settings().model_copy(update={"link_effort": None})
@@ -385,7 +411,19 @@ async def label(
             except (json.JSONDecodeError, AttributeError, TypeError) as exc:
                 print(f"unparseable reply: {exc}", file=sys.stderr)
 
-        for i in range(0, len(batches), 40):
+        first = first_batches(batches, project_after)
+        await asyncio.gather(*(one(b) for b in batches[:first]))
+        if first:
+            asked = sum(len(b) for b in batches[:first])
+            projected = projected_spend(prior, spend.cost, asked, len(ask))
+            print(
+                f"  {asked} stories for ${spend.cost:.2f}: projected ${projected:.2f} in all",
+                file=sys.stderr,
+            )
+            if projected > cap:
+                print(f"stopped: the projection is over the ${cap:.2f} cap", file=sys.stderr)
+                return
+        for i in range(first, len(batches), 40):
             await asyncio.gather(*(one(b) for b in batches[i : i + 40]))
             print(
                 f"  {min(i + 40, len(batches))}/{len(batches)} calls, ${spend.cost:.2f} this run",
@@ -394,6 +432,24 @@ async def label(
     if prior + spend.cost > cap:
         print(f"stopped at the ${cap:.2f} cap for this command", file=sys.stderr)
     print(f"spent ${spend.cost:.4f} this run, ${prior + spend.cost:.4f} in all", file=sys.stderr)
+
+
+def first_batches(batches: Sequence[Sequence[Any]], stories: int | None) -> int:
+    """How many batches, from the front, it takes to ask at least `stories` stories; 0 when
+    there is no projection to make."""
+    if not stories:
+        return 0
+    asked = 0
+    for i, batch in enumerate(batches, start=1):
+        asked += len(batch)
+        if asked >= stories:
+            return i
+    return 0
+
+
+def projected_spend(prior: float, cost: float, asked: int, to_ask: int) -> float:
+    """What the whole run will have cost, from what the first `asked` stories did."""
+    return prior + (cost / asked * to_ask if asked else 0.0)
 
 
 def check(
@@ -444,7 +500,12 @@ def check(
 
 
 async def events(
-    rows: list[dict[str, Any]], labels: list[dict[str, Any]], out: Path, *, cap: float
+    rows: list[dict[str, Any]],
+    labels: list[dict[str, Any]],
+    out: Path,
+    *,
+    cap: float,
+    model: str = LABEL_MODEL,
 ) -> None:
     by_url = {r["url"]: r for r in rows}
     done = {r["film_id"] for r in read_jsonl(out)}
@@ -457,7 +518,7 @@ async def events(
             film = next(c for c in row["candidates"] if c["film_id"] == lab["film_id"])
             titles[lab["film_id"]] = (film["title"], film.get("year"))
     print(f"{len(by_film)} films to group", file=sys.stderr)
-    spend = Spend(calls_path(out), "anthropic", LABEL_MODEL)
+    spend = Spend(calls_path(out), "anthropic", model)
     prior = spent(out)
     gate = asyncio.Semaphore(CONCURRENCY)
     settings = get_settings().model_copy(update={"link_effort": None})
@@ -597,8 +658,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         if name == "label":
             p.add_argument(
                 "--ask-rule-rejected",
+                "--every",
+                dest="ask_rule_rejected",
                 action="store_true",
-                help="ask about rule-rejected stories too (the fixture check)",
+                help="ask about rule-rejected stories too (the fixture check, the hold-out)",
+            )
+            p.add_argument(
+                "--project-after",
+                type=int,
+                default=None,
+                help="project the spend after this many stories, and stop if over --cap",
             )
             p.add_argument(
                 "--max-candidates",
@@ -613,6 +682,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             p.add_argument(
                 "--first", type=int, help="label only this many, then project the rest's cost"
             )
+        if name in ("label", "events"):
+            p.add_argument("--model", default=LABEL_MODEL, help=f"default {LABEL_MODEL}")
         if name != "check":
             p.add_argument("--out", type=Path, required=True)
             p.add_argument(
@@ -632,6 +703,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cap=args.cap,
                 skip_rule=not args.ask_rule_rejected,
                 max_candidates=args.max_candidates,
+                model=args.model,
+                project_after=args.project_after,
             )
         )
     elif args.command == "check":
@@ -642,7 +715,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         print(json.dumps(report, indent=2))
     elif args.command == "events":
-        asyncio.run(events(rows, read_jsonl(args.labels), args.out, cap=args.cap))
+        asyncio.run(
+            events(rows, read_labels(args.labels), args.out, cap=args.cap, model=args.model)
+        )
     else:
         labels = read_jsonl(args.labels) if args.labels else []
         asyncio.run(

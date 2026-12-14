@@ -42,8 +42,14 @@ any other credit would read as TMDB holds it today.
 candidate set `replay_arrangement.py` would offer it: the index of the day production's link
 run judged it, rewound to that run's start, without the films ingested since. A story with no
 candidate is kept, marked by an empty list, because production rejects it without a model
-(ADR-0009) and the scorers must still count it. The hold-out guard applies: a window reaching
-2026-12-07 is refused (spec D-3031.11).
+(ADR-0009) and the scorers must still count it.
+
+**Hold-out guard.** `window` and `credits` refuse a window reaching 2026-12-07 (spec
+D-3031.11) unless `--hold-out` is given, which only the hold-out reading passes (NEU-3038,
+D-3038.4):
+
+    python scripts/spike_export.py window --hold-out --from 2026-12-07 --to <E> \
+        --out spike-data/holdout/window.jsonl
 
 One row per story:
 
@@ -308,6 +314,7 @@ async def export_history(before: date, fixture: Path) -> list[dict[str, Any]]:
 
 # --- Credits rewound to each day (NEU-3039, spec D-3039.1, D-3039.6, D-3039.7) --------------
 
+
 async def _catalog_credits(
     session: AsyncSession,
 ) -> tuple[dict[UUID, list[Credit]], dict[UUID, list[CreditChange]]]:
@@ -509,6 +516,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     window.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
     window.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
     window.add_argument("--out", type=Path, required=True)
+    for p in (creds, window):
+        p.add_argument(
+            "--hold-out",
+            action="store_true",
+            help="allow a window reaching the hold-out: the hold-out reading only (NEU-3038)",
+        )
     return parser.parse_args(argv)
 
 
@@ -524,7 +537,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         rows = asyncio.run(export(args.before, args.fixture))
     elif args.what == "credits":
         try:
-            check_window(args.start, args.end, hold_out=False)
+            check_window(args.start, args.end, hold_out=args.hold_out)
         except ValueError as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 2
@@ -534,7 +547,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     else:
         try:
-            check_window(args.start, args.end, hold_out=False)
+            check_window(args.start, args.end, hold_out=args.hold_out)
         except ValueError as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 2
