@@ -737,7 +737,7 @@ so they are not a follow target anywhere)."""
 @cache
 def _entity_events_page(
     entity_type: str, *, after_cursor: bool
-) -> Select[Event, str, datetime | None, int, str, date | None, str | None]:
+) -> Select[Event, str, datetime | None, int, str, date | None, str | None, bool]:
     """The `get_entity_events` page query, built once per type and cursor shape, every value
     left as a bind parameter: `entity_event_params`' two, `page_rows`, and
     `cursor_created_at` / `cursor_event_id` past the first page.
@@ -750,7 +750,10 @@ def _entity_events_page(
     The film rides along (NEU-3049) because a card here has no film heading above it: its
     `tmdb_id` and `title` for the link, and since NEU-3050 its `release_date` and `status` for
     the title parenthetical. The join was already there, so they cost four columns and no
-    query. Columns, not the `Film` entity: that would carry `tmdb_raw` on every row."""
+    query. Columns, not the `Film` entity: that would carry `tmdb_raw` on every row.
+
+    `has_story` is the film page's classifier, `_has_story()`, one correlated EXISTS per card
+    (NEU-3051): the entity page files each card under In the news or Not yet reported on it."""
     filters: list[ColumnElement[bool]] = [
         Event.id.in_(entity_event_statement(entity_type)),
         *feed_visible(),
@@ -772,6 +775,7 @@ def _entity_events_page(
             Film.title,
             Film.release_date,
             Film.status,
+            _has_story().label("has_story"),
         )
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
@@ -845,8 +849,9 @@ async def get_entity_events(
                 directors=directors.get(event.film_id, []),
                 release_year=_release_year(release_date),
                 arc_stage=derive_arc_stage(status),
+                news_backed=has_story,
             )
-            for event, summary, edited_at, tmdb_id, title, release_date, status in page
+            for event, summary, edited_at, tmdb_id, title, release_date, status, has_story in page
         ],
         next_cursor=next_cursor,
     )

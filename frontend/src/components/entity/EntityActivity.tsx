@@ -1,10 +1,17 @@
 import { useState } from "react";
-import type { EntityEventsPage } from "@/api/types";
+import type { EntityEvent, EntityEventsPage } from "@/api/types";
 import { ENTITY_EVENTS_PAGE_SIZE, getEntityEvents, type EntityEventsKind } from "@/api/public";
 import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
+import { SectionWrapper } from "@/components/feed/FeedDayGroups";
+import { UpdateTypeGroups } from "@/components/feed/UpdateTypeGroups";
 import { EventCard } from "@/components/film/EventCard";
+import {
+  NOT_YET_REPORTED_LABEL,
+  NOT_YET_REPORTED_QUALIFIER,
+  SECTION_SPLIT_EXPLAINER,
+} from "@/components/film/labels";
 import { env } from "@/env";
-import { dayKey, formatDayHeading } from "@/lib/format";
+import { layoutEntityActivity } from "@/lib/entity-activity";
 
 /** The line under the heading, in the second person because the section is an argument for the
  *  button above it: this is what the follow would have delivered. */
@@ -16,9 +23,16 @@ export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or lea
  *
  * The same {@link EventCard} the film page's timeline draws, over the same event fields — the
  * point of the section is that the reader sees the card they would get, not a preview of one.
- * Each card gets its own dateline instead of the feed's day grouping — this list is one
- * entity's thin stream, where grouping a single card under a day heading would be more chrome
- * than card.
+ *
+ * Laid out as the timeline lays out an entity block (NEU-3051): by day, then In the news
+ * before Not yet reported, then, under Not yet reported, by update type (Attached, Detached,
+ * Canceled, Other updates). Pills follow the timeline's rule too: both under In the news; no
+ * confidence pill under Not yet reported, whose heading says "(unconfirmed)"; and no beat pill
+ * under an update-type heading that names the beat, which is all of them but Other updates
+ * (NR-5). The layout is `layoutEntityActivity`'s, over every card loaded so far, so a day that
+ * straddles two pages is one day after Load more. An earlier version gave each card its own
+ * date line and no grouping, on the reasoning that one entity's stream is thin; a studio's is
+ * not, and twenty cards read as twenty date lines and forty pills.
  *
  * Each card also gets its film's title above it, linked to the film's page (NEU-3049) and
  * written as the feed writes it, with its title parenthetical (NEU-3050). A summary is written
@@ -81,34 +95,43 @@ export function EntityActivitySection({
         <p className="mt-1 text-sm text-muted-foreground">{ACTIVITY_EMPTY}</p>
       ) : (
         <>
-          <ol className="mt-2 space-y-4">
-            {items.map((event) => {
-              // The feed's axis: `created_at` is when we published the card (ADR-0016). The card
-              // takes that day too, so a beat that happened earlier still discloses "first seen".
-              const day = dayKey(event.created_at);
-              return (
-                <li key={event.event_id} className="border-l-2 border-border pl-3">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    <time dateTime={day}>{formatDayHeading(event.created_at)}</time>
-                  </p>
-                  {/* Both or neither: a card from an API older than NEU-3049 has no film
-                      fields at all, and a title with no ref would have nowhere to link. */}
-                  {event.film_ref && event.film_title ? (
-                    <p className="mt-1">
-                      <FilmTitleLink
-                        filmRef={event.film_ref}
-                        title={event.film_title}
-                        parts={event}
+          <p className="mt-1 text-sm text-muted-foreground">{SECTION_SPLIT_EXPLAINER}</p>
+          <div className="mt-4 space-y-6">
+            {layoutEntityActivity(items).map((day) => (
+              <section key={day.dayKey}>
+                <h3 className="text-sm font-medium text-muted-foreground">
+                  <time dateTime={day.dayKey}>{day.heading}</time>
+                </h3>
+                <div className="mt-2">
+                  {day.news.length > 0 && (
+                    <SectionWrapper label="In the news" headingAs="h4">
+                      <ActivityCards events={day.news} day={day.dayKey} showBeat showConfidence />
+                    </SectionWrapper>
+                  )}
+                  {day.notYetReported.length > 0 && (
+                    <SectionWrapper
+                      label={NOT_YET_REPORTED_LABEL}
+                      qualifier={NOT_YET_REPORTED_QUALIFIER}
+                      headingAs="h4"
+                    >
+                      <UpdateTypeGroups
+                        groups={day.notYetReported}
+                        headingAs="h5"
+                        renderGroup={(group) => (
+                          <ActivityCards
+                            events={group.events}
+                            day={day.dayKey}
+                            showBeat={group.key === "other"}
+                            showConfidence={false}
+                          />
+                        )}
                       />
-                    </p>
-                  ) : null}
-                  <div className="mt-1">
-                    <EventCard event={event} day={day} />
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+                    </SectionWrapper>
+                  )}
+                </div>
+              </section>
+            ))}
+          </div>
           {cursor && (
             <div className="mt-6 text-center">
               <button
@@ -124,5 +147,48 @@ export function EntityActivitySection({
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * The cards under one heading: an In the news section, or one update type of Not yet reported.
+ *
+ * `day` is the heading the cards sit under, the UTC day of `created_at`, which is when we
+ * published them (ADR-0016). Each card takes it, so a beat that happened on another day
+ * discloses "first seen".
+ */
+function ActivityCards({
+  events,
+  day,
+  showBeat,
+  showConfidence,
+}: {
+  events: EntityEvent[];
+  day: string;
+  showBeat: boolean;
+  showConfidence: boolean;
+}) {
+  return (
+    <ol className="mt-2 space-y-4">
+      {events.map((event) => (
+        <li key={event.event_id} className="border-l-2 border-border pl-3">
+          {/* Both or neither: a card from an API older than NEU-3049 has no film fields at
+              all, and a title with no ref would have nowhere to link. */}
+          {event.film_ref && event.film_title ? (
+            <p>
+              <FilmTitleLink filmRef={event.film_ref} title={event.film_title} parts={event} />
+            </p>
+          ) : null}
+          <div className="mt-1">
+            <EventCard
+              event={event}
+              day={day}
+              showBeat={showBeat}
+              showConfidence={showConfidence}
+            />
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }

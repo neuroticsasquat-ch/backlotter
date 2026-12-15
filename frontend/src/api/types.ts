@@ -643,8 +643,8 @@ export interface EntityEventsPage {
  *
  * All optional, though the backend always sends them: nothing validates these payloads at
  * runtime (`api/public.ts` casts the JSON straight across) and the API deploys before the
- * Worker, so a card from an API older than NEU-3049 omits the film, and one older than
- * NEU-3050 omits the title parenthetical's four parts.
+ * Worker, so a card from an API older than NEU-3049 omits the film, one older than NEU-3050
+ * omits the title parenthetical's four parts, and one older than NEU-3051 omits `news_backed`.
  */
 export interface EntityEvent extends FilmEvent {
   // `<tmdb_id>-<slug-of-current-title>`, the film's canonical URL segment.
@@ -654,6 +654,10 @@ export interface EntityEvent extends FilmEvent {
   directors?: string[];
   release_year?: number | null;
   arc_stage?: ArcStage;
+  // True when the card has a linked story. The backend derives it from EXISTS(event_story),
+  // not from `provenance`, as it does a feed row's. Files the card under In the news or Not
+  // yet reported on the entity page (NEU-3051); read it through `isNewsBacked`.
+  news_backed?: boolean;
 }
 
 // --- Entity search, the follow graph's add path (NEU-1350 contracts) ---

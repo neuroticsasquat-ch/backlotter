@@ -124,8 +124,8 @@ export const ENTITY_ROUTE_SEGMENTS: Record<FeedVia["entity_type"], string> = {
 };
 
 /** The one line that says what the "In the news" / NOT_YET_REPORTED_LABEL split means, once per
- *  page: the global feed, the signed-in timeline and the film page. Built from the heading
- *  constant so the two cannot drift. */
+ *  page: the global feed, the signed-in timeline, the film page and an entity page's Recent
+ *  activity. Built from the heading constant so the two cannot drift. */
 export const SECTION_SPLIT_EXPLAINER =
   "Each day leads with what the trades have covered. Changes TMDB has recorded that no outlet " +
   `has reported yet sit under “${NOT_YET_REPORTED_LABEL}”.`;

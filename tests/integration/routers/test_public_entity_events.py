@@ -188,6 +188,38 @@ async def test_the_parenthetical_parts_are_batched_over_the_pages_cards(
 
 
 @pytest.mark.parametrize("kind", KINDS)
+async def test_each_card_says_whether_a_story_is_linked_to_it(
+    client, make_entity, make_film, add_event, kind
+):
+    """NEU-3051: the page files a card under In the news or Not yet reported, and what decides
+    it is a linked story, never `provenance` (CONTEXT.md **News-backed**). Both provenances both
+    ways, so a flag read off `provenance` fails on two of the four cards."""
+    prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
+    cases = {
+        "Born of a story": ("story", True),
+        "Carded from TMDB, covered later": ("catalog", True),
+        "Story provenance, story since delinked": ("story", False),
+        "Carded from TMDB": ("catalog", False),
+    }
+    for n, (title, (provenance, linked)) in enumerate(cases.items()):
+        film = await make_film(slug=f"flag-{n}", title=title)
+        await add_event(
+            film=film,
+            event_type=event_type,
+            subject_key=subject_key,
+            created_at=NOW + timedelta(minutes=n),
+            provenance=provenance,
+            sources=({"url": f"https://example.com/flag-{n}"},) if linked else (),
+        )
+
+    r = await client.get(f"/{prefix}/{entity_id}/events")
+
+    assert {item["film_title"]: item["news_backed"] for item in r.json()["items"]} == {
+        title: linked for title, (_provenance, linked) in cases.items()
+    }
+
+
+@pytest.mark.parametrize("kind", KINDS)
 async def test_the_films_other_beats_are_not_listed(
     client, make_entity, make_film, add_event, kind
 ):

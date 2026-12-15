@@ -279,7 +279,15 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   `/companies/{ref}/events`, `/collections/{ref}/events` (page-sized, same `EventOut`, same
   visibility terms as the feed). Each card also carries its film's `film_ref` and `film_title`
   (NEU-3049): these lists have no film heading, so the page names and links the film itself.
-  It carries the same four title parenthetical parts as a film row (NEU-3050).
+  It carries the same four title parenthetical parts as a film row (NEU-3050). The page lays
+  the cards out as the timeline lays out an entity block (NEU-3051): by the UTC day of
+  `created_at`, then In the news before Not yet reported, then, under Not yet reported, by
+  update type (Attached, Detached, Canceled, Other updates), with the timeline's pill rule
+  (NR-5). The split is each card's `news_backed`, which the API derives from a linked story
+  and never from `provenance`. The page reads `provenance` only for a card with no
+  `news_backed` at all, which is one from an API older than NEU-3051, in the minutes between
+  the API's deploy and the Worker's. The grouping is done in the browser over the cards loaded
+  so far, because the list is keyset-paged and a day can straddle two pages.
 - **EF-19 Vocabulary on screen:** a `company` is a **Studio**, a `franchise` (a TMDB
   collection) is a **Franchise**, a `title` is a **Film**. Code keeps `company` / `franchise`
   / `title`.

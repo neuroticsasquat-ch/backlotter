@@ -747,6 +747,8 @@ a film-day with one Variety story and four TMDB changes is one row in the news-b
 counting five, never the same film listed twice under one date heading. So `event_count` and
 `top_event_type` stay computed over *all* of the film-day's events — the section answers "is
 there reporting behind this film's activity today", not "is every item here reported".
+An entity page's **Recent activity** lists cards, not film-days, so there the same property is
+of one card (`EntityEventOut.news_backed`): that card has a linked story.
 _Avoid_: story-sourced (that is one event's provenance, not a day's rollup), sourced, reported.
 
 **First observation**:
@@ -1206,16 +1208,17 @@ on the client), locked tab.
 ### Web: the feed and the film page
 
 **Not yet reported** (section):
-The heading over the beats only TMDB has recorded, on the grouped feed, the timeline and the
-film page. It answers one question, whether a trade outlet has covered the beat, and pairs
-with **In the news**, which holds the beats an outlet has. It says nothing about whether the
-beat is true: that is the **confidence badge** on the card, which renders `confirmed` or
-`unconfirmed` and is independent of the section. A `confirmed` release date under "Not yet
-reported" is the normal case, not a contradiction. A beat moves from this section to "In the
-news" the day a story attaches, without changing day. On the grouped feed and the timeline the
-section is laid out by **update type**, not by film; In the news, and the film page's
-section, stay laid out by film. On the timeline the pair of sections repeats under every
-**follow block** of the day.
+The heading over the beats only TMDB has recorded, on the grouped feed, the timeline, the film
+page and an entity page's Recent activity. It answers one question, whether a trade outlet has
+covered the beat, and pairs with **In the news**, which holds the beats an outlet has. It says
+nothing about whether the beat is true: that is the **confidence badge** on the card, which
+renders `confirmed` or `unconfirmed` and is independent of the section. A `confirmed` release
+date under "Not yet reported" is the normal case, not a contradiction. A beat moves from this
+section to "In the news" the day a story attaches, without changing day. On the grouped feed,
+the timeline and an entity page the section is laid out by **update type**, not by film; In the
+news, and the film page's section, stay laid out by film. On the timeline the pair of sections
+repeats under every **follow block** of the day. An entity page has no follow blocks: its cards
+are all one entity's, so a day there is the pair of sections alone (NEU-3051).
 _Avoid_: unconfirmed updates (the old heading, retired by NEU-1406 because it borrowed the
 badge's word for a different axis), via TMDB (older still), catalog section (the codebase's
 word, not the reader's), TMDB-only (fine in code, not on screen).
@@ -1234,16 +1237,18 @@ _Avoid_: hidden, collapsed, muted (reads as colour, which is not one of the two 
 (a type-size step was tried and dropped in NEU-1467), titles-only, None today.
 
 **Update type**:
-A reader-facing grouping of beats that heads a block of the feed's and timeline's Not yet
-reported section. Under the feed, and under the timeline's Films block: Now available, Trailer,
-Release date, Production status, Cast, Crew, Studios, Franchise, and a trailing Other updates
-for any beat the grouping does not know. Under the timeline's People, Studios and Franchises
-blocks, where every card is about the entity joining, leaving or losing a film: **Attached**,
-**Detached**, **Canceled**, and the same trailing Other updates. Each update type gathers one
-or more `event_type`s (Cast is `casting` + `cast_removed`; Production status is
-`production_start` + `production_wrap` + `canceled`; Attached is every `*_attached` type plus
-`casting`), runs in that fixed order within a day, and holds one film row (or entity row) per
-film (or entity) it touched that day. A film with changes of two types appears under both.
+A reader-facing grouping of beats that heads a block of the Not yet reported section on the
+feed, the timeline and an entity page's Recent activity. Under the feed, and under the
+timeline's Films block: Now available, Trailer, Release date, Production status, Cast, Crew,
+Studios, Franchise, and a trailing Other updates for any beat the grouping does not know. Under
+the timeline's People, Studios and Franchises blocks, and on an entity page, where every card
+is about the entity joining, leaving or losing a film: **Attached**, **Detached**,
+**Canceled**, and the same trailing Other updates. Each update type gathers one or more
+`event_type`s (Cast is `casting` + `cast_removed`; Production status is `production_start` +
+`production_wrap` + `canceled`; Attached is every `*_attached` type plus `casting`), runs in
+that fixed order within a day, and holds one film row (or entity row) per film (or entity) it
+touched that day. A film with changes of two types appears under both. On an entity page it
+holds that day's cards themselves, newest first, each under its film's title.
 Under an update-type heading an event line carries no beat badge; under Other updates it keeps
 one, since that heading names nothing.
 _Avoid_: category, event type (that is the beat's own classification, one level finer), beat

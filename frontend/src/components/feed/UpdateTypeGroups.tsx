@@ -9,9 +9,11 @@ import { JustWatchAttribution } from "@/components/film/JustWatchAttribution";
  * map laid it out (FB-4).
  *
  * The heading is an h4 on the feed, whose sections are h3s, and an h5 on the timeline, where a
- * follow block sits between the day and the section (FB-1). What sits under each heading is the
- * caller's `renderGroup`: film rows (`FilmUpdateTypeRows`) for the feed and the timeline's Films
- * block, entity rows for an entity block. Each heading opens a new list, so
+ * follow block sits between the day and the section (FB-1), and on an entity page, whose
+ * sections are h4s under the day (NEU-3051). What sits under each heading is the caller's
+ * `renderGroup`: film rows (`FilmUpdateTypeRows`) for the feed and the timeline's Films block,
+ * entity rows for an entity block, the cards themselves on an entity page. Each heading opens a
+ * new list, so
  * the zebra stripe restarts under it. Groups sit well apart, so a heading reads as the start of
  * its block rather than the tail of the one above; the first (the section's first `div`, after
  * its section heading) keeps a small gap under that heading.

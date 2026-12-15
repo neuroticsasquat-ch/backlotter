@@ -24,14 +24,18 @@ const CONFIDENCE_PILL = {
  *  `day` is the "YYYY-MM-DD" heading the card sits under. When the beat's `occurred_at` falls
  *  outside it the card discloses "first seen <date>" (D-9, the ADR-0016 residual) — a backdated
  *  beat otherwise carries no hint of the gap. Omitted, nothing is disclosed.
- *  `showConfidence` is off under Not yet reported, whose heading says "(unconfirmed)" instead. */
+ *  `showConfidence` is off under Not yet reported, whose heading says "(unconfirmed)" instead.
+ *  `showBeat` is off under an update-type heading that already names the beat (NR-5): an entity
+ *  page's Attached, Detached and Canceled (NEU-3051). The film page never turns it off. */
 export function EventCard({
   event,
   day,
+  showBeat = true,
   showConfidence = true,
 }: {
   event: FilmEvent;
   day?: string;
+  showBeat?: boolean;
   showConfidence?: boolean;
 }) {
   const { user } = useAuth();
@@ -72,9 +76,11 @@ export function EventCard({
   return (
     <article id={eventAnchorId(event.event_id)}>
       <p className="text-[15px] leading-relaxed text-foreground">
-        <span className={`mr-2 bg-muted text-muted-foreground ${PILL}`}>
-          {eventTypeLabel(event.event_type)}
-        </span>
+        {showBeat && (
+          <span className={`mr-2 bg-muted text-muted-foreground ${PILL}`}>
+            {eventTypeLabel(event.event_type)}
+          </span>
+        )}
         {showConfidence && (
           <span className={`mr-2 ${CONFIDENCE_PILL[confidence]} ${PILL}`}>{confidence}</span>
         )}
