@@ -99,6 +99,7 @@ from upmovies.public.dto import (
     CompanySearchResponse,
     CrewMemberOut,
     DayGroup,
+    EntityEventOut,
     EntityEventsResponse,
     EventOut,
     FeedDayItem,
@@ -712,7 +713,7 @@ so they are not a follow target anywhere)."""
 @cache
 def _entity_events_page(
     entity_type: str, *, after_cursor: bool
-) -> Select[Event, str, datetime | None]:
+) -> Select[Event, str, datetime | None, int, str]:
     """The `get_entity_events` page query, built once per type and cursor shape, every value
     left as a bind parameter: `entity_event_params`' two, `page_rows`, and
     `cursor_created_at` / `cursor_event_id` past the first page.
@@ -720,7 +721,10 @@ def _entity_events_page(
     Built once for the reason `follow_queries.entity_event_statement` is (NEU-2288): the tree
     it composes is the API's most expensive one to build, and a statement reused whole keeps
     its memoized cache key too, which composing the cached part into a new query per request
-    would not. Nothing here varies by request but values: `feed_visible()` reads no clock."""
+    would not. Nothing here varies by request but values: `feed_visible()` reads no clock.
+
+    The film's `tmdb_id` and `title` ride along (NEU-3049) because a card here has no film
+    heading above it; the join was already there, so they cost two columns and no query."""
     filters: list[ColumnElement[bool]] = [
         Event.id.in_(entity_event_statement(entity_type)),
         *feed_visible(),
@@ -734,7 +738,7 @@ def _entity_events_page(
             )
         )
     return (
-        select(Event, EventSummary.summary, EventSummary.edited_at)
+        select(Event, EventSummary.summary, EventSummary.edited_at, Film.tmdb_id, Film.title)
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
         .where(*filters)
@@ -789,15 +793,19 @@ async def get_entity_events(
     ).all()
 
     page = rows[:limit]
-    sources = await _sources_by_event(session, [event.id for event, _summary, _edited in page])
+    sources = await _sources_by_event(session, [row[0].id for row in page])
     next_cursor = None
     if len(rows) > limit and page:
         last = page[-1][0]
         next_cursor = encode_cursor(last.created_at, last.id)
     return EntityEventsResponse(
         items=[
-            _event_out(event, summary, edited_at, sources.get(event.id, []))
-            for event, summary, edited_at in page
+            EntityEventOut(
+                **_event_out(event, summary, edited_at, sources.get(event.id, [])).model_dump(),
+                film_ref=film_ref(tmdb_id, title),
+                film_title=title,
+            )
+            for event, summary, edited_at, tmdb_id, title in page
         ],
         next_cursor=next_cursor,
     )

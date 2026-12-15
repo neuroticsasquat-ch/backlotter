@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import type { EntityEventsPage } from "@/api/types";
 import { ENTITY_EVENTS_PAGE_SIZE, getEntityEvents, type EntityEventsKind } from "@/api/public";
 import { EventCard } from "@/components/film/EventCard";
@@ -13,12 +14,17 @@ export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or lea
  * An entity page's **Recent activity**: the attach, detach and `canceled` cards this entity's
  * own follow would deliver (EF-18), newest first.
  *
- * The same {@link EventCard} the film page's timeline draws, over the same `EventOut` — the
+ * The same {@link EventCard} the film page's timeline draws, over the same event fields — the
  * point of the section is that the reader sees the card they would get, not a preview of one.
- * What the card cannot do here is link: the backend's `EventOut` carries no film ref, so the
- * summary text is the only place a film is named. Each card gets its own dateline instead of
- * the feed's day grouping — this list is one entity's thin stream, where grouping a single card
- * under a day heading would be more chrome than card.
+ * Each card gets its own dateline instead of the feed's day grouping — this list is one
+ * entity's thin stream, where grouping a single card under a day heading would be more chrome
+ * than card.
+ *
+ * Each card also gets its film's title above it, linked to the film's page (NEU-3049). A
+ * summary is written to sit under its film ("… joins the crew.", "The film has been
+ * canceled."), and this is the one list whose cards are on different films with no film
+ * heading over them. The title is drawn here rather than in `EventCard`, which the film page
+ * shares and which must not start naming the film the reader is already on.
  *
  * Paging is keyset, so it appends rather than replacing: the first page is server-rendered by
  * the route's loader and "Load more" fetches the next cursor browser-side (unsigned — the
@@ -84,6 +90,18 @@ export function EntityActivitySection({
                   <p className="text-xs font-medium text-muted-foreground">
                     <time dateTime={day}>{formatDayHeading(event.created_at)}</time>
                   </p>
+                  {/* Both or neither: a card from an API older than NEU-3049 has no film
+                      fields at all, and a title with no ref would have nowhere to link. */}
+                  {event.film_ref && event.film_title ? (
+                    <p className="mt-1">
+                      <Link
+                        to={`/film/${event.film_ref}`}
+                        className="text-sm font-medium text-foreground hover:underline"
+                      >
+                        {event.film_title}
+                      </Link>
+                    </p>
+                  ) : null}
                   <div className="mt-1">
                     <EventCard event={event} day={day} />
                   </div>
