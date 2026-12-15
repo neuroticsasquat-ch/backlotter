@@ -43,11 +43,30 @@ class EventOut(BaseModel):
     sources: list[SourceOut]
 
 
+class EntityEventOut(EventOut):
+    """A card on an entity page: `EventOut`, and the film it is about (NEU-3049).
+
+    A summary is written to sit under its film — "Jeremy Saulnier joins the crew.", "The film
+    has been canceled." — and the feed and the film page both give it that heading from the
+    row or page the card is nested in. An entity's list is the one surface whose cards are on
+    different films with nothing above them, so here the film travels on the card itself.
+
+    A subclass, not two more fields on `EventOut`: the other surfaces already carry the film one
+    level up, and a ref on every one of their cards would be the same string repeated per card.
+    """
+
+    # `<tmdb_id>-<slug-of-current-title>`, the segment the film page lives at, and the title
+    # as the catalog holds it today — the same pair a feed row carries.
+    film_ref: str
+    film_title: str
+
+
 class EntityEventsResponse(BaseModel):
     """A page of one entity's own cards (EF-18), newest first.
 
-    The same `EventOut` the feed and the film page carry, so an entity page renders a card with
-    the component they already use rather than a second one that drifts.
+    The same `EventOut` the feed and the film page carry, plus the card's film
+    (`EntityEventOut`), so an entity page renders a card with the component they already use
+    rather than a second one that drifts.
 
     **Keyset-paginated, not offset-paginated**, and so with no `total`: the list grows at the
     top while it is read — a studio's next attachment lands above whatever the visitor is
@@ -55,7 +74,7 @@ class EntityEventsResponse(BaseModel):
     on the last page, which is how a caller knows it has reached the end.
     """
 
-    items: list[EventOut]
+    items: list[EntityEventOut]
     next_cursor: str | None
 
 

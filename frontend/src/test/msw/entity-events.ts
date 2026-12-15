@@ -1,6 +1,6 @@
 import { HttpResponse, http } from "msw";
 import { env } from "@/env";
-import type { EntityEventsPage, FilmEvent } from "@/api/types";
+import type { EntityEvent, EntityEventsPage } from "@/api/types";
 
 const base = env.apiBaseUrl;
 
@@ -16,8 +16,10 @@ const PATHS = {
 export type EntityEventsKindFixture = keyof typeof PATHS;
 
 /** One card in an entity's stream. Defaults to a `casting` attach, which is the shape EF-18 is
- *  about; a test that wants a detach or a cancellation overrides `event_type`. */
-export function makeEvent(overrides: Partial<FilmEvent> = {}): FilmEvent {
+ *  about; a test that wants a detach or a cancellation overrides `event_type`. It names its
+ *  film, as every card the API sends does (NEU-3049); a test about an API older than that
+ *  overrides both film fields with `undefined`. */
+export function makeEvent(overrides: Partial<EntityEvent> = {}): EntityEvent {
   return {
     event_id: "e1111111-1111-4111-8111-111111111111",
     event_type: "casting",
@@ -31,6 +33,8 @@ export function makeEvent(overrides: Partial<FilmEvent> = {}): FilmEvent {
     superseded_by: null,
     video_key: null,
     sources: [],
+    film_ref: "1368337-the-odyssey",
+    film_title: "The Odyssey",
     ...overrides,
   };
 }
@@ -43,7 +47,7 @@ export function makeEvent(overrides: Partial<FilmEvent> = {}): FilmEvent {
  * string rather than the backend's opaque `(timestamp, uuid)` token — the client only ever
  * echoes it back, so what matters under test is that it is echoed and honoured.
  */
-export function entityEventsHandler(kind: EntityEventsKindFixture, events: FilmEvent[]) {
+export function entityEventsHandler(kind: EntityEventsKindFixture, events: EntityEvent[]) {
   return http.get(`${base}/${PATHS[kind]}/:ref/events`, ({ request }) => {
     const url = new URL(request.url);
     const limit = Number(url.searchParams.get("limit") ?? 20);

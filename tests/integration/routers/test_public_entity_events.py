@@ -95,6 +95,31 @@ async def test_the_entitys_own_card_is_listed(client, make_entity, make_film, ad
 
 
 @pytest.mark.parametrize("kind", KINDS)
+async def test_each_card_names_its_own_film(client, make_entity, make_film, add_event, kind):
+    """NEU-3049: a summary is written for the film page, where the film is the heading, so
+    "joins the crew." names no film. This list has no such heading — its cards are on different
+    films — so each one carries the film's title and the ref its page lives at. Two films, so a
+    card that named the wrong one would fail here rather than pass by coincidence."""
+    prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
+    older = await make_film(slug="portrait", title="Portrait of a Lady on Fire")
+    newer = await make_film(slug="petite", title="Petite Maman")
+    await add_event(film=older, event_type=event_type, subject_key=subject_key, created_at=NOW)
+    await add_event(
+        film=newer,
+        event_type=event_type,
+        subject_key=subject_key,
+        created_at=NOW + timedelta(days=1),
+    )
+
+    r = await client.get(f"/{prefix}/{entity_id}/events")
+
+    assert [(item["film_ref"], item["film_title"]) for item in r.json()["items"]] == [
+        (f"{newer.tmdb_id}-petite-maman", "Petite Maman"),
+        (f"{older.tmdb_id}-portrait-of-a-lady-on-fire", "Portrait of a Lady on Fire"),
+    ]
+
+
+@pytest.mark.parametrize("kind", KINDS)
 async def test_the_films_other_beats_are_not_listed(
     client, make_entity, make_film, add_event, kind
 ):
@@ -127,6 +152,8 @@ async def test_a_cancellation_of_an_attached_film_is_listed(
     r = await client.get(f"/{prefix}/{entity_id}/events")
 
     assert [item["event_id"] for item in r.json()["items"]] == [str(card.id)]
+    # The card that most needs its film (NEU-3049): "The film has been canceled." names nothing.
+    assert r.json()["items"][0]["film_title"] == "Shelved"
 
 
 @pytest.mark.parametrize("kind", KINDS)

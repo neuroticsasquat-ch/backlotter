@@ -609,10 +609,9 @@ export interface CollectionDetail {
  * `GET /people/{ref}/events`, `/companies/{ref}/events`, `/collections/{ref}/events` — one
  * page of an entity's own cards, newest first (EF-18).
  *
- * The items are the same {@link FilmEvent} the feed and the film page carry, so an entity page
- * renders a card with the component those already use rather than a second one that drifts.
- * Note what that shape does *not* carry: a film. The backend's `EventOut` has no film ref, so
- * these cards cannot link anywhere — the summary text is the only place the film is named.
+ * The items are the same {@link FilmEvent} the feed and the film page carry, plus the card's
+ * film ({@link EntityEvent}), so an entity page renders a card with the component those
+ * already use rather than a second one that drifts.
  *
  * **Keyset-paginated, so no `total`.** The list grows at the top while it is read — the next
  * attachment lands above whatever the visitor is looking at — and an offset would push unread
@@ -620,8 +619,27 @@ export interface CollectionDetail {
  * it has reached the end.
  */
 export interface EntityEventsPage {
-  items: FilmEvent[];
+  items: EntityEvent[];
   next_cursor: string | null;
+}
+
+/**
+ * A card on an entity page: a {@link FilmEvent}, and the film it is about (NEU-3049). Mirrors
+ * the backend `EntityEventOut`.
+ *
+ * A summary is written to sit under its film — "Jeremy Saulnier joins the crew." — and the feed
+ * and the film page give it that heading from the row or page the card sits in. An entity's
+ * list is the one surface whose cards are on different films with nothing above them, so here
+ * the film travels on the card.
+ *
+ * Both optional, though the backend always sends them: nothing validates these payloads at
+ * runtime (`api/public.ts` casts the JSON straight across) and the API deploys before the
+ * Worker, so a card from an API older than NEU-3049 omits both.
+ */
+export interface EntityEvent extends FilmEvent {
+  // `<tmdb_id>-<slug-of-current-title>`, the film's canonical URL segment.
+  film_ref?: string;
+  film_title?: string;
 }
 
 // --- Entity search, the follow graph's add path (NEU-1350 contracts) ---

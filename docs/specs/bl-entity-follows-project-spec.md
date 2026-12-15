@@ -275,7 +275,8 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   film list (no tier badges), each entity page lists the entity's own recent attach, detach
   and `canceled` cards, newest first, from `GET /people/{ref}/events`,
   `/companies/{ref}/events`, `/collections/{ref}/events` (page-sized, same `EventOut`, same
-  visibility terms as the feed).
+  visibility terms as the feed). Each card also carries its film's `film_ref` and `film_title`
+  (NEU-3049): these lists have no film heading, so the page names and links the film itself.
 - **EF-19 Vocabulary on screen:** a `company` is a **Studio**, a `franchise` (a TMDB
   collection) is a **Franchise**, a `title` is a **Film**. Code keeps `company` / `franchise`
   / `title`.

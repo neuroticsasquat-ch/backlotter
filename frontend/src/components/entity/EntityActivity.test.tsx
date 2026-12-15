@@ -10,12 +10,15 @@ import { entityEventsHandler, makeEvent } from "@/test/msw/entity-events";
 import type { EntityEventsPage } from "@/api/types";
 import { ACTIVITY_EMPTY, EntityActivitySection } from "@/components/entity/EntityActivity";
 
-/** `n` cards, newest first as the backend orders them, each distinguishable by its summary. */
+/** `n` cards, newest first as the backend orders them, each distinguishable by its summary
+ *  and each on a film of its own, as an entity's cards are. */
 function stream(n: number) {
   return Array.from({ length: n }, (_, i) =>
     makeEvent({
       event_id: `e${i}111111-1111-4111-8111-111111111111`,
       summary: `Card ${i}`,
+      film_ref: `${100 + i}-film-${i}`,
+      film_title: `Film ${i}`,
       created_at: `2026-09-${String(20 - i).padStart(2, "0")}T10:00:00Z`,
       occurred_at: `2026-09-${String(20 - i).padStart(2, "0")}T10:00:00Z`,
     }),
@@ -92,6 +95,47 @@ describe("EntityActivitySection", () => {
     expect(within(cards[0]).getByText("Casting")).toBeInTheDocument();
   });
 
+  it("names each card's film and links it to the film's page", async () => {
+    // NEU-3049: a summary is written to sit under its film ("… joins the crew."), and this
+    // list has no film heading — so without the title the reader cannot tell which film a card
+    // is about, and has nowhere to go to find out.
+    renderSection(firstPage(stream(2), 2), "person");
+
+    const cards = await screen.findAllByRole("listitem");
+    expect(within(cards[0]).getByRole("link", { name: "Film 0" })).toHaveAttribute(
+      "href",
+      "/film/100-film-0",
+    );
+    expect(within(cards[1]).getByRole("link", { name: "Film 1" })).toHaveAttribute(
+      "href",
+      "/film/101-film-1",
+    );
+  });
+
+  it("draws a card with no film to link to as a plain card", async () => {
+    // Nothing validates these payloads at runtime, and the API deploys before the Worker, so a
+    // card from an API older than NEU-3049 has neither field. It must still be a card — and a
+    // title with no ref is no better than neither, since there is nowhere to send the reader.
+    renderSection(
+      {
+        items: [
+          makeEvent({ summary: "OLD_API_CARD", film_ref: undefined, film_title: undefined }),
+          makeEvent({
+            event_id: "e7777777-7777-4777-8777-777777777777",
+            summary: "TITLE_ONLY_CARD",
+            film_ref: undefined,
+          }),
+        ],
+        next_cursor: null,
+      },
+      "company",
+    );
+
+    expect(await screen.findByText(/OLD_API_CARD/)).toBeInTheDocument();
+    expect(screen.getByText(/TITLE_ONLY_CARD/)).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("dates each card by when the card was published", async () => {
     renderSection(firstPage(stream(1), 1), "person");
     expect(await screen.findByText("Sunday, September 20, 2026")).toBeInTheDocument();
@@ -106,6 +150,12 @@ describe("EntityActivitySection", () => {
 
     expect(await screen.findByText(/Card 2/)).toBeInTheDocument();
     expect(screen.getByText(/Card 0/)).toBeInTheDocument();
+    // The appended page is fetched browser-side, by a different call than the loader's first
+    // page — its cards name their films too.
+    expect(screen.getByRole("link", { name: "Film 2" })).toHaveAttribute(
+      "href",
+      "/film/102-film-2",
+    );
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument(),
     );
