@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.fixtures.sql import count_statements
+
 TODAY = datetime.now(tz=UTC).date()
 MAX_AGE_DAYS = 365
 """`PROVIDER_POLL_MAX_AGE_DAYS`' default, which the `recent` list's window rides on."""
@@ -143,7 +145,84 @@ async def test_a_row_carries_no_credits(client, make_entity, make_film, kind):
     (row,) = (await client.get(f"/{path}/174")).json()["upcoming"]
     assert "credits" not in row
     assert "tier" not in row
-    assert set(row) == {"ref", "id", "tmdb_id", "slug", "title", "poster_path", "headline_release"}
+    assert set(row) == {
+        "ref",
+        "id",
+        "tmdb_id",
+        "slug",
+        "title",
+        "poster_path",
+        "headline_release",
+        "production_countries",
+        "directors",
+        "release_year",
+        "arc_stage",
+    }
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_row_carries_its_own_title_parenthetical_parts(
+    client, make_entity, make_film, attach_countries, attach_credits, kind
+):
+    """NEU-3050: the feed names a film as title plus parenthetical, and an entity page's rows
+    name the same films, so each row ships the same four parts the feed row does. Two films, one
+    of them bare, so a row that borrowed its neighbour's parts would fail here — and one in each
+    list, because `recent` is built by the same code as `upcoming` only for as long as it is."""
+    path, attach = await make_entity(kind, id=174, name="Warner Bros. Pictures")
+    full = await make_film(
+        slug="the-favourite",
+        title="The Favourite",
+        status="Released",
+        release_date=TODAY - timedelta(days=30),
+    )
+    await attach_countries(full, [("IE", "Ireland"), ("GB", "United Kingdom")])
+    await attach_credits(
+        full,
+        crew=[
+            {"id": 1, "name": "Yorgos Lanthimos", "job": "Director", "credit_order": 0},
+            {"id": 2, "name": "A Producer", "job": "Producer", "department": "Production"},
+        ],
+    )
+    bare = await make_film(slug="bare", title="Bare", status="Planned", release_date=None)
+    await attach(full)
+    await attach(bare)
+
+    body = (await client.get(f"/{path}/174")).json()
+    (recent,) = body["recent"]
+    (upcoming,) = body["upcoming"]
+
+    assert recent["title"] == "The Favourite"
+    assert recent["production_countries"] == ["Ireland", "UK"]  # display forms, sorted
+    assert recent["directors"] == ["Yorgos Lanthimos"]  # job=Director only
+    assert recent["release_year"] == (TODAY - timedelta(days=30)).year
+    assert recent["arc_stage"] == "released"
+    # Nothing to show but the stage, which is what the parenthetical falls back to.
+    assert upcoming["title"] == "Bare"
+    assert upcoming["production_countries"] == []
+    assert upcoming["directors"] == []
+    assert upcoming["release_year"] is None
+    assert upcoming["arc_stage"] == "announced"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_parenthetical_parts_are_batched_over_the_pages_films(
+    client, make_entity, make_film, attach_countries, attach_credits, kind
+):
+    """One country query and one director query per page, however many films it lists."""
+    path, attach = await make_entity(kind, id=174, name="Warner Bros. Pictures")
+    for n in range(3):
+        film = await make_film(slug=f"batched-{n}", title=f"Batched {n}", release_date=None)
+        await attach_countries(film, [("FR", "France")])
+        await attach_credits(
+            film, crew=[{"id": 100 + n, "name": f"Director {n}", "job": "Director"}]
+        )
+        await attach(film)
+
+    with count_statements("film_production_country", "film_credit") as counts:
+        body = (await client.get(f"/{path}/174")).json()
+
+    assert len(body["upcoming"]) == 3
+    assert counts == {"film_production_country": 1, "film_credit": 1}
 
 
 @pytest.mark.parametrize("kind", KINDS)

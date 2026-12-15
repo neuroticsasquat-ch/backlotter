@@ -9,6 +9,7 @@ returned.
 from datetime import UTC, date, datetime, timedelta
 
 from tests.fixtures.catalog import add_credit
+from tests.fixtures.sql import count_statements
 
 TODAY = datetime.now(tz=UTC).date()
 MAX_AGE_DAYS = 365
@@ -96,6 +97,63 @@ async def test_films_split_into_upcoming_and_recent_and_never_both(
     body = (await client.get("/people/525")).json()
     assert [i["film"]["title"] for i in body["upcoming"]] == ["Upcoming"]
     assert [i["film"]["title"] for i in body["recent"]] == ["Recent"]
+
+
+async def test_a_row_carries_its_own_title_parenthetical_parts(
+    client, session, make_person, make_film, attach_countries
+):
+    """NEU-3050: the feed names a film as title plus parenthetical, and this page's rows name
+    the same films, so each row ships the same four parts the feed row does. Two films, one of
+    them bare of country and year, so a row that borrowed its neighbour's parts would fail
+    here — and one in each list, because `recent` is built by the same code as `upcoming` only
+    for as long as it is. The director is the page's own person: the feed does not drop a name
+    for being the reader's subject, and neither does this."""
+    await make_person(id=525, name="Christopher Nolan")
+    full = await make_film(
+        slug="full", title="Full", status="Released", release_date=TODAY - timedelta(days=30)
+    )
+    await attach_countries(full, [("GB", "United Kingdom"), ("US", "United States of America")])
+    await add_credit(session, full, 525, credit_type="crew", job="Director", department="Directing")
+    bare = await make_film(slug="bare", title="Bare", status="Planned", release_date=None)
+    await add_credit(session, bare, 525, credit_type="cast", credit_order=0)
+    await session.commit()
+
+    body = (await client.get("/people/525")).json()
+    (recent,) = (row["film"] for row in body["recent"])
+    (upcoming,) = (row["film"] for row in body["upcoming"])
+
+    assert recent["title"] == "Full"
+    assert recent["production_countries"] == ["UK", "USA"]  # display forms, sorted
+    assert recent["directors"] == ["Christopher Nolan"]
+    assert recent["release_year"] == (TODAY - timedelta(days=30)).year
+    assert recent["arc_stage"] == "released"
+    # A cast credit is not a director credit, and there is nothing else to show but the stage.
+    assert upcoming["title"] == "Bare"
+    assert upcoming["production_countries"] == []
+    assert upcoming["directors"] == []
+    assert upcoming["release_year"] is None
+    assert upcoming["arc_stage"] == "announced"
+
+
+async def test_the_parenthetical_parts_are_batched_over_the_pages_films(
+    client, session, make_person, make_film, attach_countries
+):
+    """One country query and one director query per page, however many films it lists. The
+    page's own credit query reads `film_credit` too, which is the other one counted."""
+    await make_person(id=525, name="Christopher Nolan")
+    for n in range(3):
+        film = await make_film(slug=f"batched-{n}", title=f"Batched {n}", release_date=None)
+        await attach_countries(film, [("FR", "France")])
+        await add_credit(
+            session, film, 525, credit_type="crew", job="Director", department="Directing"
+        )
+    await session.commit()
+
+    with count_statements("film_production_country", "film_credit") as counts:
+        body = (await client.get("/people/525")).json()
+
+    assert len(body["upcoming"]) == 3
+    assert counts == {"film_production_country": 1, "film_credit": 2}
 
 
 async def test_a_writer_director_is_one_row_with_two_credits(

@@ -64,13 +64,21 @@ CURSOR = (datetime(2026, 11, 13, 9, 7, tzinfo=UTC), UUID("0b6f3f7e-6a43-4d0e-9a3
 
 def _page_as_it_was_built(entity_type, entity_id, limit, cursor):
     """`get_entity_events`' query as it was spelled inline, per request, before NEU-2288 —
-    with the two film columns NEU-3049 added to the select, which is a change to what the page
-    returns and not to how the statement is built."""
+    with the film columns NEU-3049 and NEU-3050 added to the select, which is a change to what
+    the page returns and not to how the statement is built."""
     filters = [Event.id.in_(entity_event_ids(entity_type, entity_id)), *feed_visible()]
     if cursor is not None:
         filters.append(tuple_(Event.created_at, Event.id) < cursor)
     return (
-        select(Event, EventSummary.summary, EventSummary.edited_at, Film.tmdb_id, Film.title)
+        select(
+            Event,
+            EventSummary.summary,
+            EventSummary.edited_at,
+            Film.tmdb_id,
+            Film.title,
+            Film.release_date,
+            Film.status,
+        )
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
         .where(*filters)

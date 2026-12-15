@@ -512,7 +512,12 @@ export interface HeadlineRelease {
  *
  *  Named for the backend's `FilmRowOut`, which three endpoints emit: the studio and franchise
  *  pages return it bare, the person page wraps it in {@link PersonFilm} to hang that person's
- *  credits off it, and that wrapper is the only thing the three pages do differently. */
+ *  credits off it, and that wrapper is the only thing the three pages do differently.
+ *
+ *  The last four fields are the title parenthetical's parts (NEU-3050), on the feed row's
+ *  contract. Optional, though the backend always sends them: nothing validates these payloads
+ *  at runtime and the API deploys before the Worker, so a row from an older API omits all
+ *  four. */
 export interface FilmRow {
   id: string;
   tmdb_id: number;
@@ -521,6 +526,10 @@ export interface FilmRow {
   poster_path: string | null;
   headline_release: HeadlineRelease | null;
   ref: string;
+  production_countries?: string[];
+  directors?: string[];
+  release_year?: number | null;
+  arc_stage?: ArcStage;
 }
 
 /** One credit a person holds on one film. A writer-director holds two of these on the same
@@ -632,14 +641,19 @@ export interface EntityEventsPage {
  * list is the one surface whose cards are on different films with nothing above them, so here
  * the film travels on the card.
  *
- * Both optional, though the backend always sends them: nothing validates these payloads at
+ * All optional, though the backend always sends them: nothing validates these payloads at
  * runtime (`api/public.ts` casts the JSON straight across) and the API deploys before the
- * Worker, so a card from an API older than NEU-3049 omits both.
+ * Worker, so a card from an API older than NEU-3049 omits the film, and one older than
+ * NEU-3050 omits the title parenthetical's four parts.
  */
 export interface EntityEvent extends FilmEvent {
   // `<tmdb_id>-<slug-of-current-title>`, the film's canonical URL segment.
   film_ref?: string;
   film_title?: string;
+  production_countries?: string[];
+  directors?: string[];
+  release_year?: number | null;
+  arc_stage?: ArcStage;
 }
 
 // --- Entity search, the follow graph's add path (NEU-1350 contracts) ---

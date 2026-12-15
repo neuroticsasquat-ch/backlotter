@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import type { EntityEventsPage } from "@/api/types";
 import { ENTITY_EVENTS_PAGE_SIZE, getEntityEvents, type EntityEventsKind } from "@/api/public";
+import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { EventCard } from "@/components/film/EventCard";
 import { env } from "@/env";
 import { dayKey, formatDayHeading } from "@/lib/format";
@@ -20,11 +20,12 @@ export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or lea
  * entity's thin stream, where grouping a single card under a day heading would be more chrome
  * than card.
  *
- * Each card also gets its film's title above it, linked to the film's page (NEU-3049). A
- * summary is written to sit under its film ("… joins the crew.", "The film has been
- * canceled."), and this is the one list whose cards are on different films with no film
- * heading over them. The title is drawn here rather than in `EventCard`, which the film page
- * shares and which must not start naming the film the reader is already on.
+ * Each card also gets its film's title above it, linked to the film's page (NEU-3049) and
+ * written as the feed writes it, with its title parenthetical (NEU-3050). A summary is written
+ * to sit under its film ("… joins the crew.", "The film has been canceled."), and this is the
+ * one list whose cards are on different films with no film heading over them. The title is
+ * drawn here rather than in `EventCard`, which the film page shares and which must not start
+ * naming the film the reader is already on.
  *
  * Paging is keyset, so it appends rather than replacing: the first page is server-rendered by
  * the route's loader and "Load more" fetches the next cursor browser-side (unsigned — the
@@ -94,12 +95,11 @@ export function EntityActivitySection({
                       fields at all, and a title with no ref would have nowhere to link. */}
                   {event.film_ref && event.film_title ? (
                     <p className="mt-1">
-                      <Link
-                        to={`/film/${event.film_ref}`}
-                        className="text-sm font-medium text-foreground hover:underline"
-                      >
-                        {event.film_title}
-                      </Link>
+                      <FilmTitleLink
+                        filmRef={event.film_ref}
+                        title={event.film_title}
+                        parts={event}
+                      />
                     </p>
                   ) : null}
                   <div className="mt-1">

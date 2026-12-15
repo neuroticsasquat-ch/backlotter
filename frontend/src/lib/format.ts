@@ -186,6 +186,25 @@ export function filmParenthetical(input: FilmParentheticalInput): string {
 }
 
 /**
+ * The title parenthetical for a surface whose payload may predate it: {@link filmParenthetical}
+ * when the film's parts arrived, null when none did (NEU-3050).
+ *
+ * The entity pages gained the parts after they shipped, the API deploys before the Worker, and
+ * nothing validates a payload at runtime, so a row can arrive with no parts at all. `arc_stage`
+ * is what tells the two apart: the backend sends it on every row, so its absence means an older
+ * API. That row gets the title alone, not a stage invented for a film it says nothing about.
+ */
+export function filmParentheticalIfSent(input: Partial<FilmParentheticalInput>): string | null {
+  if (input.arc_stage === undefined) return null;
+  return filmParenthetical({
+    production_countries: input.production_countries ?? [],
+    directors: input.directors ?? [],
+    release_year: input.release_year ?? null,
+    arc_stage: input.arc_stage,
+  });
+}
+
+/**
  * A film row's date line (NEU-1398) — one string per {@link HeadlineRelease} kind.
  *
  * The three kinds are not interchangeable and must not render alike. `upcoming` and `released`
