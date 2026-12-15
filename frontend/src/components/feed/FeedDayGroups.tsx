@@ -72,7 +72,8 @@ function FeedSection({ section }: { section: FilmSectionLayout }) {
  *  rows reaches it — the day layout leaves an empty one out, so there is no "None today"
  *  (NEU-1467). The heading carries no movie count (NR-6): under update types a film can appear
  *  more than once, so a count of rows would no longer be a count of films. An h3 under the feed's
- *  day, an h4 under the timeline's follow block (FB-1). */
+ *  day, an h4 under the timeline's follow block (FB-1) and under a day of an entity page's Recent
+ *  activity, where the day is the h3 (NEU-3051). */
 export function SectionWrapper({
   label,
   qualifier,

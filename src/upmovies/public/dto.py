@@ -56,6 +56,10 @@ class EntityEventOut(EventOut):
 
     The title is drawn as the feed draws it, with its **title parenthetical** (NEU-3050), so the
     card carries that row's four parts too, on `FeedDayItem`'s contract (NEU-1215).
+
+    The page groups its cards by day and then into In the news and Not yet reported (NEU-3051),
+    in the browser, because the list is keyset-paged and a day can straddle two pages. The film
+    page's cards arrive already split (`FilmDayGroup`); these carry the fact the split needs.
     """
 
     # `<tmdb_id>-<slug-of-current-title>`, the segment the film page lives at, and the title
@@ -69,6 +73,11 @@ class EntityEventOut(EventOut):
     release_year: int | None
     # Rendered only when the film has no country, director, or year.
     arc_stage: str
+    # True when this card has a linked story, i.e. an outlet has covered the beat. From
+    # EXISTS(event_story), never from `provenance`, which records where the card was born and
+    # does not move when a story attaches later (CONTEXT.md **News-backed**). Of one card, where
+    # `FeedDayItem.news_backed` is of a film-day.
+    news_backed: bool
 
 
 class EntityEventsResponse(BaseModel):

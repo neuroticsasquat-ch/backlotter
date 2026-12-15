@@ -17,9 +17,9 @@ export type EntityEventsKindFixture = keyof typeof PATHS;
 
 /** One card in an entity's stream. Defaults to a `casting` attach, which is the shape EF-18 is
  *  about; a test that wants a detach or a cancellation overrides `event_type`. It names its
- *  film, as every card the API sends does (NEU-3049), and carries that film's title
- *  parenthetical parts (NEU-3050); a test about an API older than either overrides those
- *  fields with `undefined`. */
+ *  film, as every card the API sends does (NEU-3049), carries that film's title parenthetical
+ *  parts (NEU-3050), and is news-backed (NEU-3051), so it sits under In the news; a test about
+ *  an API older than any of those overrides the fields with `undefined`. */
 export function makeEvent(overrides: Partial<EntityEvent> = {}): EntityEvent {
   return {
     event_id: "e1111111-1111-4111-8111-111111111111",
@@ -40,6 +40,7 @@ export function makeEvent(overrides: Partial<EntityEvent> = {}): EntityEvent {
     directors: ["Christopher Nolan"],
     release_year: 2026,
     arc_stage: "shooting",
+    news_backed: true,
     ...overrides,
   };
 }

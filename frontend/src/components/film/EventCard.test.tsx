@@ -26,11 +26,15 @@ const event: FilmEvent = {
   sources: [{ url: "https://x.test/a", source: "ScreenRant", title: "t", published_at: null }],
 };
 
-function renderCard(overrides: Partial<FilmEvent> = {}, day?: string) {
+function renderCard(
+  overrides: Partial<FilmEvent> = {},
+  day?: string,
+  pills: { showBeat?: boolean; showConfidence?: boolean } = {},
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const cardEvent = { ...event, ...overrides };
   const router = createMemoryRouter([
-    { path: "/", element: <EventCard event={cardEvent} day={day} /> },
+    { path: "/", element: <EventCard event={cardEvent} day={day} {...pills} /> },
   ]);
   render(
     <QueryClientProvider client={qc}>
@@ -55,6 +59,23 @@ it("badges a confirmed event as confirmed (D-9: confidence is visible on every c
   await screen.findByText("Bogus recast.");
   expect(screen.getByText("confirmed")).toBeInTheDocument();
   expect(screen.queryByText("unconfirmed")).toBeNull();
+});
+
+it("names its beat unless the heading above it already does", async () => {
+  // NEU-3051: an entity page files a card under Attached, Detached or Canceled, which names
+  // the beat, so the pill goes there. Everywhere else, the film page included, it stays.
+  server.use(meHandler({ is_admin: false }));
+  renderCard();
+  await screen.findByText("Bogus recast.");
+  expect(screen.getByText("Casting")).toBeInTheDocument();
+});
+
+it("drops the beat pill when told to, and keeps the confidence pill", async () => {
+  server.use(meHandler({ is_admin: false }));
+  renderCard({}, undefined, { showBeat: false });
+  await screen.findByText("Bogus recast.");
+  expect(screen.queryByText("Casting")).toBeNull();
+  expect(screen.getByText("confirmed")).toBeInTheDocument();
 });
 
 it("badges a rumored event as unconfirmed", async () => {

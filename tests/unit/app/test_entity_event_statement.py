@@ -24,7 +24,7 @@ from upmovies.app.follow_queries import (
 from upmovies.catalog.models import Film
 from upmovies.news.models import Event, EventSummary
 from upmovies.news.visibility import feed_visible
-from upmovies.public.service import _entity_events_page
+from upmovies.public.service import _entity_events_page, _has_story
 
 DIALECT = postgresql.dialect()
 
@@ -64,8 +64,8 @@ CURSOR = (datetime(2026, 11, 13, 9, 7, tzinfo=UTC), UUID("0b6f3f7e-6a43-4d0e-9a3
 
 def _page_as_it_was_built(entity_type, entity_id, limit, cursor):
     """`get_entity_events`' query as it was spelled inline, per request, before NEU-2288 —
-    with the film columns NEU-3049 and NEU-3050 added to the select, which is a change to what
-    the page returns and not to how the statement is built."""
+    with the film columns NEU-3049 and NEU-3050 added to the select, and NEU-3051's story
+    flag, which are changes to what the page returns and not to how the statement is built."""
     filters = [Event.id.in_(entity_event_ids(entity_type, entity_id)), *feed_visible()]
     if cursor is not None:
         filters.append(tuple_(Event.created_at, Event.id) < cursor)
@@ -78,6 +78,7 @@ def _page_as_it_was_built(entity_type, entity_id, limit, cursor):
             Film.title,
             Film.release_date,
             Film.status,
+            _has_story().label("has_story"),
         )
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
