@@ -53,12 +53,22 @@ class EntityEventOut(EventOut):
 
     A subclass, not two more fields on `EventOut`: the other surfaces already carry the film one
     level up, and a ref on every one of their cards would be the same string repeated per card.
+
+    The title is drawn as the feed draws it, with its **title parenthetical** (NEU-3050), so the
+    card carries that row's four parts too, on `FeedDayItem`'s contract (NEU-1215).
     """
 
     # `<tmdb_id>-<slug-of-current-title>`, the segment the film page lives at, and the title
     # as the catalog holds it today — the same pair a feed row carries.
     film_ref: str
     film_title: str
+    # Display forms sorted by display name, and names in billing order. Neither is capped:
+    # capping is presentation.
+    production_countries: list[str] = []
+    directors: list[str] = []
+    release_year: int | None
+    # Rendered only when the film has no country, director, or year.
+    arc_stage: str
 
 
 class EntityEventsResponse(BaseModel):
@@ -178,7 +188,12 @@ class FilmRowOut(BaseModel):
 
     The studio and franchise pages (NEU-1428) return this row **bare**; the person page wraps
     it in `PersonFilmOut` to hang that person's credits off it, which is the only thing the
-    three pages do differently."""
+    three pages do differently.
+
+    The last four fields are the **title parenthetical**'s parts (NEU-3050), on the feed row's
+    contract (`FeedDayItem`, NEU-1215): an entity page names the films the feed names, so it
+    names them the same way. `release_year` is the year in the film page's own title, which is
+    why it does not contradict the paragraph above: the row still cites no date of its own."""
 
     id: UUID
     tmdb_id: int
@@ -187,6 +202,13 @@ class FilmRowOut(BaseModel):
     poster_path: str | None
     headline_release: HeadlineReleaseOut | None
     ref: str
+    # Display forms sorted by display name, and names in billing order. Neither is capped:
+    # capping is presentation.
+    production_countries: list[str] = []
+    directors: list[str] = []
+    release_year: int | None
+    # Rendered only when the film has no country, director, or year.
+    arc_stage: str
 
 
 class PersonCreditOut(BaseModel):

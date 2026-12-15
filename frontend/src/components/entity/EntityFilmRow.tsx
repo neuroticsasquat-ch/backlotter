@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { FilmRow } from "@/api/types";
+import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { formatHeadlineRelease } from "@/lib/format";
 import { posterSrcSet, posterUrl } from "@/lib/poster";
 
 /**
- * One film cited on an entity page — a person's, a studio's or a franchise's: poster, title,
- * the one release date the backend chose.
+ * One film cited on an entity page — a person's, a studio's or a franchise's: poster, title
+ * with its title parenthetical (NEU-3050), the one release date the backend chose.
  *
  * That is the whole row for a studio and a franchise, whose relationship to a film has nothing
  * to name. A person's adds a line of credits through `children`, which is the only difference
@@ -36,9 +37,7 @@ export function EntityFilmRow({ film, children }: { film: FilmRow; children?: Re
       </Link>
 
       <div className="min-w-0 flex-1">
-        <Link to={href} className="text-sm font-medium text-foreground hover:underline">
-          {film.title}
-        </Link>
+        <FilmTitleLink filmRef={film.ref} title={film.title} parts={film} />
         <p className="mt-0.5 text-xs text-muted-foreground">
           {formatHeadlineRelease(film.headline_release)}
         </p>

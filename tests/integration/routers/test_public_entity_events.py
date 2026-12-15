@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.fixtures.sql import count_statements
 from upmovies.news.subject_key import normalize_name
 
 PERSON_ID = 525
@@ -117,6 +118,73 @@ async def test_each_card_names_its_own_film(client, make_entity, make_film, add_
         (f"{newer.tmdb_id}-petite-maman", "Petite Maman"),
         (f"{older.tmdb_id}-portrait-of-a-lady-on-fire", "Portrait of a Lady on Fire"),
     ]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_each_card_carries_its_films_title_parenthetical_parts(
+    client, make_entity, make_film, add_event, attach_countries, attach_credits, kind
+):
+    """NEU-3050: the title above a card reads as the feed's does, title plus parenthetical, so
+    the card ships the four parts the feed row ships. Two films, one of them bare, so a card
+    that borrowed its neighbour's parts would fail here."""
+    prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
+    full = await make_film(
+        slug="the-favourite",
+        title="The Favourite",
+        status="In Production",
+        release_date=datetime(2027, 3, 5, tzinfo=UTC).date(),
+    )
+    await attach_countries(full, [("IE", "Ireland"), ("GB", "United Kingdom")])
+    await attach_credits(
+        full,
+        crew=[
+            {"id": 1, "name": "Yorgos Lanthimos", "job": "Director", "credit_order": 0},
+            {"id": 2, "name": "A Producer", "job": "Producer", "department": "Production"},
+        ],
+    )
+    bare = await make_film(slug="bare", title="Bare", status="Planned", release_date=None)
+    for film in (full, bare):
+        await add_event(film=film, event_type=event_type, subject_key=subject_key, created_at=NOW)
+
+    r = await client.get(f"/{prefix}/{entity_id}/events")
+    cards = {item["film_title"]: item for item in r.json()["items"]}
+
+    assert cards["The Favourite"]["production_countries"] == ["Ireland", "UK"]  # display forms
+    assert cards["The Favourite"]["directors"] == ["Yorgos Lanthimos"]  # job=Director only
+    assert cards["The Favourite"]["release_year"] == 2027
+    assert cards["The Favourite"]["arc_stage"] == "shooting"
+    # Nothing to show but the stage, which is what the parenthetical falls back to.
+    assert cards["Bare"]["production_countries"] == []
+    assert cards["Bare"]["directors"] == []
+    assert cards["Bare"]["release_year"] is None
+    assert cards["Bare"]["arc_stage"] == "announced"
+
+
+async def test_the_parenthetical_parts_are_batched_over_the_pages_cards(
+    client, make_entity, make_film, add_event, attach_countries, attach_credits
+):
+    """One country query and one director query per page of cards, however many films the cards
+    are on. One type is enough, since the three share the code that follows the page query, and
+    the studio is the one whose own statement reads neither table."""
+    prefix, entity_id, _attach, (event_type, subject_key) = await make_entity("company")
+    for n in range(3):
+        film = await make_film(slug=f"batched-{n}", title=f"Batched {n}")
+        await attach_countries(film, [("FR", "France")])
+        await attach_credits(
+            film, crew=[{"id": 100 + n, "name": f"Director {n}", "job": "Director"}]
+        )
+        await add_event(
+            film=film,
+            event_type=event_type,
+            subject_key=subject_key,
+            created_at=NOW + timedelta(minutes=n),
+        )
+
+    with count_statements("film_production_country", "film_credit") as counts:
+        body = (await client.get(f"/{prefix}/{entity_id}/events")).json()
+
+    assert len(body["items"]) == 3
+    assert counts == {"film_production_country": 1, "film_credit": 1}
 
 
 @pytest.mark.parametrize("kind", KINDS)

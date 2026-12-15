@@ -10,6 +10,10 @@ import { entityEventsHandler, makeEvent } from "@/test/msw/entity-events";
 import type { EntityEventsPage } from "@/api/types";
 import { ACTIVITY_EMPTY, EntityActivitySection } from "@/components/entity/EntityActivity";
 
+/** The parenthetical every card built by `makeEvent` carries unless a test overrides its
+ *  parts: the fixture's country, director and year, as the feed would write them. */
+const PARENTHETICAL = "(USA, Dir: Christopher Nolan, 2026)";
+
 /** `n` cards, newest first as the backend orders them, each distinguishable by its summary
  *  and each on a film of its own, as an entity's cards are. */
 function stream(n: number) {
@@ -102,14 +106,76 @@ describe("EntityActivitySection", () => {
     renderSection(firstPage(stream(2), 2), "person");
 
     const cards = await screen.findAllByRole("listitem");
-    expect(within(cards[0]).getByRole("link", { name: "Film 0" })).toHaveAttribute(
+    expect(within(cards[0]).getByRole("link", { name: `Film 0 ${PARENTHETICAL}` })).toHaveAttribute(
       "href",
       "/film/100-film-0",
     );
-    expect(within(cards[1]).getByRole("link", { name: "Film 1" })).toHaveAttribute(
+    expect(within(cards[1]).getByRole("link", { name: `Film 1 ${PARENTHETICAL}` })).toHaveAttribute(
       "href",
       "/film/101-film-1",
     );
+  });
+
+  it("writes each film's title with the feed's title parenthetical", async () => {
+    // NEU-3050: many of these films are untitled or share a title with an older film, so the
+    // bare title often does not say which film a card is about. The feed's formatter, so the
+    // caps and the arc-stage fallback are the feed's.
+    renderSection(
+      {
+        items: [
+          makeEvent({
+            film_ref: "375262-the-favourite",
+            film_title: "The Favourite",
+            production_countries: ["Ireland", "UK", "USA", "France"],
+            directors: ["Yorgos Lanthimos"],
+            release_year: 2027,
+          }),
+          makeEvent({
+            event_id: "e7777777-7777-4777-8777-777777777777",
+            film_ref: "9-untitled",
+            film_title: "Untitled",
+            production_countries: [],
+            directors: [],
+            release_year: null,
+            arc_stage: "announced",
+          }),
+        ],
+        next_cursor: null,
+      },
+      "company",
+    );
+
+    const [full, bare] = await screen.findAllByRole("listitem");
+    // Capped at three countries, as on the feed row.
+    expect(
+      within(full).getByRole("link", {
+        name: "The Favourite (Ireland/UK/USA +1, Dir: Yorgos Lanthimos, 2027)",
+      }),
+    ).toHaveAttribute("href", "/film/375262-the-favourite");
+    expect(within(bare).getByRole("link", { name: "Untitled (Announced)" })).toBeInTheDocument();
+  });
+
+  it("writes the title alone for a card that carries no parenthetical parts", async () => {
+    // The API deploys before the Worker and nothing validates the payload, so a card from an
+    // API older than NEU-3050 names its film and nothing more. An empty "()" would read as a
+    // rendering bug, and so would a stage invented for a film the card says nothing about.
+    renderSection(
+      {
+        items: [
+          makeEvent({
+            film_title: "Slayground",
+            production_countries: undefined,
+            directors: undefined,
+            release_year: undefined,
+            arc_stage: undefined,
+          }),
+        ],
+        next_cursor: null,
+      },
+      "person",
+    );
+
+    expect(await screen.findByRole("link", { name: "Slayground" })).toBeInTheDocument();
   });
 
   it("draws a card with no film to link to as a plain card", async () => {
@@ -152,7 +218,7 @@ describe("EntityActivitySection", () => {
     expect(screen.getByText(/Card 0/)).toBeInTheDocument();
     // The appended page is fetched browser-side, by a different call than the loader's first
     // page — its cards name their films too.
-    expect(screen.getByRole("link", { name: "Film 2" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: `Film 2 ${PARENTHETICAL}` })).toHaveAttribute(
       "href",
       "/film/102-film-2",
     );

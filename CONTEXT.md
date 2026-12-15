@@ -513,10 +513,13 @@ The bracketed run after a film's title on a public surface. Composed of up to th
 with `", "`, with absent elements contributing nothing rather than an empty slot. Multi-value
 elements join with `"/"`, never a comma, so the comma always means "next element" (NEU-1215).
 Its shape is per-surface and deliberately so: the feed row carries all three, while the film page
-carries the year alone because its spec sheet already lists the director in a labelled row. It is
-no longer the *year* parenthetical, though `catalog.release_grade` and `ingest.sweep.field_events`
-still describe the **primary release date** that way — accurately, since the year element is
-that column's whole remaining surface.
+carries the year alone because its spec sheet already lists the director in a labelled row. An
+entity page carries all three too, on its Upcoming and Recently released rows and on the film
+title above each Recent activity card (NEU-3050): it names the films the feed names, so it names
+them the same way. That includes `Dir: ` on that director's own person page, as on the timeline's
+**entity row**. It is no longer the *year* parenthetical, though `catalog.release_grade` and
+`ingest.sweep.field_events` still describe the **primary release date** that way — accurately,
+since the year element is that column's whole remaining surface.
 _Avoid_: year parenthetical (only true of the film page), title suffix, byline.
 
 ### Undated film discovery

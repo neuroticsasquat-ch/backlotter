@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dayKey,
   filmParenthetical,
+  filmParentheticalIfSent,
   formatCountryList,
   formatDayHeading,
   formatEventDate,
@@ -246,6 +247,36 @@ describe("formatCountryList", () => {
 
   it("does not append a remainder when the list exactly fills the cap", () => {
     expect(formatCountryList(["A", "B", "C"], { cap: 3 })).toBe("A/B/C");
+  });
+});
+
+describe("filmParentheticalIfSent", () => {
+  it("is the feed's parenthetical when the film's parts arrived", () => {
+    expect(
+      filmParentheticalIfSent({
+        production_countries: ["USA"],
+        directors: ["Christopher Nolan"],
+        release_year: 2026,
+        arc_stage: "shooting",
+      }),
+    ).toBe("USA, Dir: Christopher Nolan, 2026");
+  });
+
+  it("falls back to the arc-stage label, as the feed does, for a film with nothing else", () => {
+    expect(
+      filmParentheticalIfSent({
+        production_countries: [],
+        directors: [],
+        release_year: null,
+        arc_stage: "announced",
+      }),
+    ).toBe("Announced");
+  });
+
+  it("is null for a payload that carries none of the parts", () => {
+    // An API older than the surface's parenthetical: there is no stage to fall back to, and
+    // the caller writes the title alone.
+    expect(filmParentheticalIfSent({})).toBeNull();
   });
 });
 

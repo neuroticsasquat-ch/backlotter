@@ -418,7 +418,27 @@ async def get_popular_people(session: AsyncSession, *, limit: int) -> PopularPeo
     return PopularPeopleResponse(items=_person_search_items(list(people)), limit=limit)
 
 
-def _film_row_out(film: Film, headline: HeadlineRelease | None) -> FilmRowOut:
+@dataclass(frozen=True)
+class _FilmRowLookups:
+    """What an entity page looks up once for all of its films, so no row costs a query: the
+    headline release each cites, and the two lists of its title parenthetical (NEU-3050)."""
+
+    headlines: dict[UUID, HeadlineRelease]
+    countries: dict[UUID, list[str]]
+    directors: dict[UUID, list[str]]
+
+
+async def _film_row_lookups(
+    session: AsyncSession, film_ids: set[UUID], *, today: date
+) -> _FilmRowLookups:
+    return _FilmRowLookups(
+        headlines=await headline_releases(session, list(film_ids), today=today),
+        countries=await _production_countries_for_films(session, film_ids),
+        directors=await _directors_for_films(session, film_ids),
+    )
+
+
+def _film_row_out(film: Film, lookups: _FilmRowLookups) -> FilmRowOut:
     """One film cited on an entity page (person, studio or franchise). One function because it
     is one row — a studio page and a person page disagreeing about a film's date would be the
     exact bug `FilmRowOut` exists to prevent."""
@@ -429,7 +449,11 @@ def _film_row_out(film: Film, headline: HeadlineRelease | None) -> FilmRowOut:
         slug=film.slug,
         title=film.title,
         poster_path=film.poster_path,
-        headline_release=headline_release_out(headline),
+        headline_release=headline_release_out(lookups.headlines.get(film.id)),
+        production_countries=lookups.countries.get(film.id, []),
+        directors=lookups.directors.get(film.id, []),
+        release_year=_release_year(film.release_date),
+        arc_stage=derive_arc_stage(film.status),
     )
 
 
@@ -451,11 +475,11 @@ def _film_row_order_key(row: FilmRowOut, *, sign: int) -> tuple[bool, float, str
 
 
 def _person_film_out(
-    film: Film, credits: list[PersonCreditOut], headline: HeadlineRelease | None
+    film: Film, credits: list[PersonCreditOut], lookups: _FilmRowLookups
 ) -> PersonFilmOut:
     """One row of a person page. Every credit on it is one a follow delivers (EF-2), so the row
     has nothing left to qualify itself with."""
-    return PersonFilmOut(film=_film_row_out(film, headline), credits=credits)
+    return PersonFilmOut(film=_film_row_out(film, lookups), credits=credits)
 
 
 _UNBILLED = 1_000_000
@@ -528,11 +552,11 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
         )
         if row.in_play:
             upcoming_ids.add(film.id)
-    headlines = await headline_releases(session, list(films), today=today)
+    lookups = await _film_row_lookups(session, set(films), today=today)
 
     def rows_for(film_ids: set[UUID], *, descending: bool) -> list[PersonFilmOut]:
         items = [
-            _person_film_out(films[fid], _ordered_credits(credits[fid]), headlines.get(fid))
+            _person_film_out(films[fid], _ordered_credits(credits[fid]), lookups)
             for fid in film_ids
         ]
         sign = -1 if descending else 1
@@ -614,10 +638,10 @@ async def _entity_film_lists(
 
     films: dict[UUID, Film] = {row[0].id: row[0] for row in rows}
     upcoming_ids = {row[0].id for row in rows if row.in_play}
-    headlines = await headline_releases(session, list(films), today=today)
+    lookups = await _film_row_lookups(session, set(films), today=today)
 
     def rows_for(film_ids: set[UUID], *, descending: bool) -> list[FilmRowOut]:
-        items = [_film_row_out(films[fid], headlines.get(fid)) for fid in film_ids]
+        items = [_film_row_out(films[fid], lookups) for fid in film_ids]
         sign = -1 if descending else 1
         return sorted(items, key=lambda row: _film_row_order_key(row, sign=sign))
 
@@ -713,7 +737,7 @@ so they are not a follow target anywhere)."""
 @cache
 def _entity_events_page(
     entity_type: str, *, after_cursor: bool
-) -> Select[Event, str, datetime | None, int, str]:
+) -> Select[Event, str, datetime | None, int, str, date | None, str | None]:
     """The `get_entity_events` page query, built once per type and cursor shape, every value
     left as a bind parameter: `entity_event_params`' two, `page_rows`, and
     `cursor_created_at` / `cursor_event_id` past the first page.
@@ -723,8 +747,10 @@ def _entity_events_page(
     its memoized cache key too, which composing the cached part into a new query per request
     would not. Nothing here varies by request but values: `feed_visible()` reads no clock.
 
-    The film's `tmdb_id` and `title` ride along (NEU-3049) because a card here has no film
-    heading above it; the join was already there, so they cost two columns and no query."""
+    The film rides along (NEU-3049) because a card here has no film heading above it: its
+    `tmdb_id` and `title` for the link, and since NEU-3050 its `release_date` and `status` for
+    the title parenthetical. The join was already there, so they cost four columns and no
+    query. Columns, not the `Film` entity: that would carry `tmdb_raw` on every row."""
     filters: list[ColumnElement[bool]] = [
         Event.id.in_(entity_event_statement(entity_type)),
         *feed_visible(),
@@ -738,7 +764,15 @@ def _entity_events_page(
             )
         )
     return (
-        select(Event, EventSummary.summary, EventSummary.edited_at, Film.tmdb_id, Film.title)
+        select(
+            Event,
+            EventSummary.summary,
+            EventSummary.edited_at,
+            Film.tmdb_id,
+            Film.title,
+            Film.release_date,
+            Film.status,
+        )
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
         .where(*filters)
@@ -794,6 +828,9 @@ async def get_entity_events(
 
     page = rows[:limit]
     sources = await _sources_by_event(session, [row[0].id for row in page])
+    film_ids = {row[0].film_id for row in page}
+    countries = await _production_countries_for_films(session, film_ids)
+    directors = await _directors_for_films(session, film_ids)
     next_cursor = None
     if len(rows) > limit and page:
         last = page[-1][0]
@@ -804,8 +841,12 @@ async def get_entity_events(
                 **_event_out(event, summary, edited_at, sources.get(event.id, [])).model_dump(),
                 film_ref=film_ref(tmdb_id, title),
                 film_title=title,
+                production_countries=countries.get(event.film_id, []),
+                directors=directors.get(event.film_id, []),
+                release_year=_release_year(release_date),
+                arc_stage=derive_arc_stage(status),
             )
-            for event, summary, edited_at, tmdb_id, title in page
+            for event, summary, edited_at, tmdb_id, title, release_date, status in page
         ],
         next_cursor=next_cursor,
     )
