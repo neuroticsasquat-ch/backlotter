@@ -367,7 +367,7 @@ These points are settled, and `/planit` should not ask about them again. Everyth
 
 | Ticket | Decided | Changes |
 |---|---|---|
-| NEU-3064 | A film does not read Released while its first US theatrical date is ahead. Until then it reads Wrapped, with "Opens Dec 18". Open: whether a limited release counts, and films with no US date | |
+| NEU-3064 | A film does not read Released while its first US theatrical date is ahead. Until then it reads Wrapped, with "Opens Dec 18". **Planned 2026-12-16** in `NEU-3064-released-means-opened.md`, which also makes an opened film read Released | |
 | NEU-3083 | Rumored and Planned films read "In development" | |
 | NEU-3066 | Company changes leave the main feed and go to the studio's followers, unless a trade reported them | ADR-0019 |
 | NEU-3082 | "Not yet reported" is replaced by headings that say what each group holds: Film updates, Cast and crew changes, Studio and franchise changes | Glossary |

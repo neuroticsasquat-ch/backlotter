@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import date
 
 ARC_STAGES: tuple[str, ...] = (
     "announced",
@@ -60,12 +61,30 @@ _EVENT_STAGE: dict[str, str] = {
 }
 
 
-def derive_arc_stage(status: str | None) -> str:
-    """Return a film's current arc stage, derived solely from its TMDB status.
+def derive_arc_stage(status: str | None, *, opening: date | None, today: date) -> str:
+    """Return a film's current arc stage, derived from TMDB data: its status and its
+    **opening** (`catalog.opening`), first match wins (NEU-3064):
 
-    News events never influence production status (NEU-452): a low-trust or fabricated
-    beat must not shift a film's stage. Only `film.status` (from TMDB) maps to a stage.
+    1. status `Canceled` → `canceled`;
+    2. an opening on or before `today` → `released`, whatever the status says, because we
+       stop refreshing a film once it opens and a status that had not turned by then is frozen;
+    3. an opening ahead and status `Released` → `wrapped`, because TMDB marks a film Released
+       after a premiere or an opening abroad;
+    4. anything else, a film with no opening included, → the status mapping.
+
+    `today` is `catalog.opening.opening_today()`, the US Eastern day. Both keyword arguments
+    are required so a call site that forgets the opening fails the typecheck.
+
+    News events never influence the stage (NEU-452): a low-trust or fabricated beat must not
+    shift a film's stage. Only TMDB's status and release dates do.
     """
+    if status == "Canceled":
+        return "canceled"
+    if opening is not None:
+        if opening <= today:
+            return "released"
+        if status == "Released":
+            return "wrapped"
     return ARC_STAGES[_RANK[_STATUS_BASELINE.get(status or "", "announced")]]
 
 

@@ -496,6 +496,16 @@ to. A film with no displayable row and no primary date has none.
 _Avoid_: next release date (wrong for a released film), release date (ambiguous between the
 primary scalar and the per-row TMDB value), US date (origin-country dates qualify too).
 
+**Opening**:
+The day a film first reaches theaters for this site's readers: its earliest US theatrical date,
+limited or wide, or, for a film with no US one, the earliest in a country of its own. A premiere is
+not an opening, and neither is a digital, disc or TV date. It decides when a film's stage reads
+Released: not before its opening, and always from that day on, unless the film is canceled. A film
+with no opening keeps the stage TMDB's status gives it. The day is counted in US Eastern time.
+Unlike the **headline release** it is always the *first* date, never the next one.
+_Avoid_: release (covers home and premiere dates too), premiere, US release date (an own-country
+date can be the opening).
+
 **Slip**:
 A release-date move whose new date is strictly later than the previous one, judged per
 `(region, bucket)` clause — never per card, since one observation can slip US wide while

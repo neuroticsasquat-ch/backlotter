@@ -52,6 +52,7 @@ from upmovies.catalog.models import (
     ProductionCompany,
     ProductionCountry,
 )
+from upmovies.catalog.opening import Opening, opening_today, openings
 from upmovies.catalog.queries import alert_window_clause, in_play_clause
 from upmovies.catalog.ref import (
     collection_ref,
@@ -83,7 +84,7 @@ from upmovies.public.arc import (
     most_significant_event_type,
     ordered_event_types,
 )
-from upmovies.public.country import country_display_name
+from upmovies.public.country import country_display_name, country_place_name
 from upmovies.public.dto import (
     CalendarItem,
     CalendarKind,
@@ -111,6 +112,7 @@ from upmovies.public.dto import (
     FilmIndexItem,
     FilmIndexResponse,
     FilmRowOut,
+    OpeningOut,
     PersonCreditOut,
     PersonDetailResponse,
     PersonFilmOut,
@@ -236,8 +238,11 @@ def _day_heading(d: date) -> str:
     return f"{_WEEKDAYS[d.weekday()]}, {_MONTHS[d.month - 1]} {d.day}, {d.year}"
 
 
-def _film_index_items(films: list[Film]) -> list[FilmIndexItem]:
-    """Build FilmIndexItem list for a page of Film rows."""
+def _film_index_items(
+    films: list[Film], *, film_openings: dict[UUID, Opening], today: date
+) -> list[FilmIndexItem]:
+    """Build FilmIndexItem list for a page of Film rows, given their openings and the Eastern
+    day (`catalog.opening`), looked up once for the page."""
     items: list[FilmIndexItem] = []
     for film in films:
         items.append(
@@ -246,10 +251,18 @@ def _film_index_items(films: list[Film]) -> list[FilmIndexItem]:
                 title=film.title,
                 release_year=_release_year(film.release_date),
                 poster_path=film.poster_path,
-                arc_stage=derive_arc_stage(film.status),
+                arc_stage=_arc_stage(film.id, film.status, film_openings, today=today),
             )
         )
     return items
+
+
+def _arc_stage(
+    film_id: UUID, status: str | None, film_openings: dict[UUID, Opening], *, today: date
+) -> str:
+    """`derive_arc_stage` for one film of a batch whose openings were looked up together."""
+    opening = film_openings.get(film_id)
+    return derive_arc_stage(status, opening=None if opening is None else opening.date, today=today)
 
 
 _PY_DIACRITIC = str.maketrans(DIACRITIC_FROM, DIACRITIC_TO)
@@ -320,7 +333,11 @@ async def get_film_search(
         .scalars()
         .all()
     )
-    items = _film_index_items(list(films))
+    items = _film_index_items(
+        list(films),
+        film_openings=await openings(session, [film.id for film in films]),
+        today=opening_today(),
+    )
     return FilmIndexResponse(items=items, total=total or 0, limit=limit, offset=offset)
 
 
@@ -421,11 +438,14 @@ async def get_popular_people(session: AsyncSession, *, limit: int) -> PopularPeo
 @dataclass(frozen=True)
 class _FilmRowLookups:
     """What an entity page looks up once for all of its films, so no row costs a query: the
-    headline release each cites, and the two lists of its title parenthetical (NEU-3050)."""
+    headline release each cites, the two lists of its title parenthetical (NEU-3050), and the
+    openings its stage reads with the Eastern day they are judged against (NEU-3064)."""
 
     headlines: dict[UUID, HeadlineRelease]
     countries: dict[UUID, list[str]]
     directors: dict[UUID, list[str]]
+    openings: dict[UUID, Opening]
+    stage_today: date
 
 
 async def _film_row_lookups(
@@ -435,6 +455,8 @@ async def _film_row_lookups(
         headlines=await headline_releases(session, list(film_ids), today=today),
         countries=await _production_countries_for_films(session, film_ids),
         directors=await _directors_for_films(session, film_ids),
+        openings=await openings(session, film_ids),
+        stage_today=opening_today(),
     )
 
 
@@ -453,7 +475,7 @@ def _film_row_out(film: Film, lookups: _FilmRowLookups) -> FilmRowOut:
         production_countries=lookups.countries.get(film.id, []),
         directors=lookups.directors.get(film.id, []),
         release_year=_release_year(film.release_date),
-        arc_stage=derive_arc_stage(film.status),
+        arc_stage=_arc_stage(film.id, film.status, lookups.openings, today=lookups.stage_today),
     )
 
 
@@ -835,6 +857,8 @@ async def get_entity_events(
     film_ids = {row[0].film_id for row in page}
     countries = await _production_countries_for_films(session, film_ids)
     directors = await _directors_for_films(session, film_ids)
+    film_openings = await openings(session, film_ids)
+    stage_today = opening_today()
     next_cursor = None
     if len(rows) > limit and page:
         last = page[-1][0]
@@ -848,7 +872,7 @@ async def get_entity_events(
                 production_countries=countries.get(event.film_id, []),
                 directors=directors.get(event.film_id, []),
                 release_year=_release_year(release_date),
-                arc_stage=derive_arc_stage(status),
+                arc_stage=_arc_stage(event.film_id, status, film_openings, today=stage_today),
                 news_backed=has_story,
             )
             for event, summary, edited_at, tmdb_id, title, release_date, status, has_story in page
@@ -997,7 +1021,13 @@ async def get_film_detail(session: AsyncSession, ref: str) -> FilmDetailResponse
     if film is None:
         return None
 
-    arc_stage = derive_arc_stage(film.status)
+    film_opening = (await openings(session, [film.id])).get(film.id)
+    stage_today = opening_today()
+    arc_stage = derive_arc_stage(
+        film.status,
+        opening=None if film_opening is None else film_opening.date,
+        today=stage_today,
+    )
 
     summarized = (
         await session.execute(
@@ -1219,7 +1249,27 @@ async def get_film_detail(session: AsyncSession, ref: str) -> FilmDetailResponse
         alternative_titles=alternative_titles,
         cast=cast_out,
         crew=crew_out,
+        opening=await _opening_out(session, film, film_opening, today=stage_today),
     )
+
+
+async def _opening_out(
+    session: AsyncSession, film: Film, opening: Opening | None, *, today: date
+) -> OpeningOut | None:
+    """The film page's opens line (NEU-3064), or None when it should not show: no opening, an
+    opening on or before `today` (the stage reads Released from that day), or a canceled film.
+
+    The place is named unless a film made in the US, or of unknown origin, opens in the US.
+    """
+    if opening is None or opening.date <= today or film.status == "Canceled":
+        return None
+    origins = {code for code in film.origin_country or () if code}
+    if opening.country == PRIMARY_REGION and (not origins or PRIMARY_REGION in origins):
+        return OpeningOut(date=opening.date, place=None)
+    catalog_name = await session.scalar(
+        select(ProductionCountry.name).where(ProductionCountry.iso_3166_1 == opening.country)
+    )
+    return OpeningOut(date=opening.date, place=country_place_name(opening.country, catalog_name))
 
 
 @dataclass
@@ -1408,17 +1458,20 @@ def _feed_day_item(
     news_backed: bool,
     countries_by_film: dict[UUID, list[str]],
     directors_by_film: dict[UUID, list[str]],
+    openings_by_film: dict[UUID, Opening],
+    stage_today: date,
     via: FeedVia | None = None,
 ) -> FeedDayItem:
     """One grouped-feed row. `film` is any row carrying `film_id`, `tmdb_id`, `title`,
     `release_date`, `poster_path` and `film_status`; `event_count`, `event_types` and
-    `top_event_type` are computed over `events` and nothing else (NEU-1199)."""
+    `top_event_type` are computed over `events` and nothing else (NEU-1199). The stage reads
+    the film's opening against `stage_today`, the Eastern day (NEU-3064)."""
     return FeedDayItem(
         film_ref=film_ref(film.tmdb_id, film.title),
         film_title=film.title,
         release_year=_release_year(film.release_date),
         poster_path=film.poster_path,
-        arc_stage=derive_arc_stage(film.film_status),
+        arc_stage=_arc_stage(film.film_id, film.film_status, openings_by_film, today=stage_today),
         production_countries=countries_by_film.get(film.film_id, []),
         directors=directors_by_film.get(film.film_id, []),
         day=day,
@@ -1522,6 +1575,8 @@ async def _film_day_items(
     feed_film_ids = {r.film_id for r in rows}
     countries_by_film = await _production_countries_for_films(session, feed_film_ids)
     directors_by_film = await _directors_for_films(session, feed_film_ids)
+    openings_by_film = await openings(session, feed_film_ids)
+    stage_today = opening_today()
 
     items: list[FeedDayItem] = []
     for row in rows:
@@ -1538,6 +1593,8 @@ async def _film_day_items(
                         news_backed=news_backed,
                         countries_by_film=countries_by_film,
                         directors_by_film=directors_by_film,
+                        openings_by_film=openings_by_film,
+                        stage_today=stage_today,
                     )
                 )
 
@@ -1595,6 +1652,8 @@ async def _entity_day_items(
     film_ids = {e.film_id for e in event_rows}
     countries_by_film = await _production_countries_for_films(session, film_ids)
     directors_by_film = await _directors_for_films(session, film_ids)
+    openings_by_film = await openings(session, film_ids)
+    stage_today = opening_today()
     names = await entity_names(session, {(e.entity_type, e.entity_id) for e in event_rows})
 
     groups: dict[tuple[str, str, UUID, date, bool], list[Any]] = {}
@@ -1616,6 +1675,8 @@ async def _entity_day_items(
                 news_backed=has_story,
                 countries_by_film=countries_by_film,
                 directors_by_film=directors_by_film,
+                openings_by_film=openings_by_film,
+                stage_today=stage_today,
                 # Validated rather than constructed: `entity_type` is the pair builder's text,
                 # and the model's `Literal` is what holds it to the three entity words.
                 via=FeedVia.model_validate(

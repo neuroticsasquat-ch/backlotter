@@ -1,4 +1,6 @@
-from upmovies.public.country import COUNTRY_DISPLAY_NAMES, country_display_name
+import pytest
+
+from upmovies.public.country import COUNTRY_DISPLAY_NAMES, country_display_name, country_place_name
 
 
 def test_mapped_code_uses_the_curated_display_name():
@@ -22,3 +24,20 @@ def test_mapped_code_wins_even_when_the_catalog_row_is_missing():
 
 def test_map_is_keyed_by_uppercase_alpha_2_codes():
     assert all(len(code) == 2 and code.isupper() for code in COUNTRY_DISPLAY_NAMES)
+
+
+@pytest.mark.parametrize(
+    ("code", "catalog_name", "expected"),
+    [
+        ("US", "United States of America", "the US"),
+        ("GB", "United Kingdom", "the UK"),
+        ("NL", "Netherlands", "the Netherlands"),
+        ("JP", "Japan", "Japan"),
+        ("BA", "Bosnia and Herzegovina", "Bosnia"),
+        ("XX", None, "XX"),
+    ],
+)
+def test_country_place_name_reads_in_a_sentence(code, catalog_name, expected):
+    """NEU-3064's opens line: "Opens Dec 25, 2026 in the UK". The prose names are their own
+    map, so a title parenthetical still reads "USA" and "UK"."""
+    assert country_place_name(code, catalog_name) == expected

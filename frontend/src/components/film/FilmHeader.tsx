@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { CrewMember, FilmDetail } from "@/api/types";
-import { formatRuntime, pickRating } from "@/lib/format";
+import { formatEventDate, formatRuntime, pickRating } from "@/lib/format";
 import { posterUrl } from "@/lib/poster";
 import { collectionTarget, franchisePath, titleTarget } from "@/lib/film-entities";
 import { latestTrailerKey } from "@/lib/trailers";
@@ -23,6 +23,8 @@ import { TrailerEmbed } from "./TrailerEmbed";
  *  labelled row.
  *  A canceled film is not at any step, so a **Canceled** banner takes the stepper's place
  *  (UX-8, NEU-3063). The banner says it in words, not colour alone.
+ *  While a film's opening is ahead, "Opens Dec 18, 2026" sits above the stepper (NEU-3064),
+ *  with the place when it is not a US film opening at home. The API decides whether it shows.
  *  Production companies render in their own collapsible section below the cast.
  *  **One follow button on the page** — `TitleFollowButton`, under the title, with
  *  {@link FOLLOW_CUE} beneath it (EF-16). The collection keeps its labelled row, but the row
@@ -94,6 +96,12 @@ export function FilmHeader({ film, watchable = false }: { film: FilmDetail; watc
           />
         )}
         <div className="min-w-0 flex-1">
+          {film.opening && (
+            <p className="mb-2 text-sm font-medium text-foreground">
+              Opens {formatEventDate(film.opening.date)}
+              {film.opening.place && ` in ${film.opening.place}`}
+            </p>
+          )}
           {film.arc_stage === "canceled" ? (
             <p className="inline-block rounded-md border border-red-400/40 bg-red-500/10 px-3 py-1.5 text-sm font-semibold text-red-300">
               <span className="sr-only">Production status: </span>

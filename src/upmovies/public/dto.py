@@ -341,6 +341,18 @@ class DayGroup(BaseModel):
     tmdb_events: list[EventOut]
 
 
+class OpeningOut(BaseModel):
+    """The film page's opens line (NEU-3064): the day a film first reaches theaters, while that
+    day is still ahead.
+
+    `place` is prose ("the US", "Japan") and null when the opening needs no place named: a US
+    opening of a film made in the US or of unknown origin. The server decides whether the line
+    shows at all; a client renders what it is given."""
+
+    date: date
+    place: str | None
+
+
 class FilmDetailResponse(BaseModel):
     ref: str
     # `catalog.film`'s UUID — the `title` entity id the follow graph keys on (D-10). Opaque,
@@ -376,6 +388,9 @@ class FilmDetailResponse(BaseModel):
     alternative_titles: list[str] = []
     cast: list[CastMemberOut] = []
     crew: list[CrewMemberOut] = []
+    # Set only while the film's opening is ahead and it is not canceled (NEU-3064). Defaulted so
+    # the frontend and this service deploy in either order (UX-6).
+    opening: OpeningOut | None = None
 
 
 class FeedItem(BaseModel):

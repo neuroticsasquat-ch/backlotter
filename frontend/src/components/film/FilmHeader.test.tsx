@@ -139,6 +139,30 @@ describe("FilmHeader", () => {
     }
   });
 
+  it("says when a film opens above the steps, with no place for a US film at home", () => {
+    // NEU-3064: Remain, Wrapped until its US opening.
+    render(
+      <FilmHeader
+        film={{ ...film, arc_stage: "wrapped", opening: { date: "2027-02-05", place: null } }}
+      />,
+    );
+    expect(screen.getByText("Opens Feb 5, 2027")).toBeInTheDocument();
+    expect(screen.getByLabelText("Production status")).toBeInTheDocument();
+  });
+
+  it("names the place a film opens in when the API gives one", () => {
+    render(<FilmHeader film={{ ...film, opening: { date: "2027-03-10", place: "France" } }} />);
+    expect(screen.getByText("Opens Mar 10, 2027 in France")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["null", null],
+    ["missing", undefined],
+  ])("shows no opens line when the opening is %s", (_label, opening) => {
+    render(<FilmHeader film={{ ...film, opening }} />);
+    expect(screen.queryByText(/^Opens /)).toBeNull();
+  });
+
   it("renders a stage this build does not know without failing", () => {
     // The API can deploy ahead of the Worker (UX-6): an unknown stage draws the steps with
     // none current rather than throwing.
