@@ -17,6 +17,8 @@ one title matcher every tagger is scored with, so the comparison cannot favour o
   story's candidates a span names; `unmatched_spans` name none of them.
 - scores: `{"url", "score"}`, a news-value score in `[0, 1]`.
 - ranks: `{"url", "film_ids", "scores"}`, the story's candidates re-ordered best first.
+- vectors: `{"url", "vector"}`, a story's headline and dek embedded by a sentence encoder,
+  unit length (`spike_ml.embed`, NEU-3045). `scripts/spike_dupes.py` reads them.
 """
 
 import json

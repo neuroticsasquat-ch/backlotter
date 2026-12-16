@@ -17,6 +17,8 @@ NEU-3039).
              [--archive A --archive-spans S] --out-dir D [--name N] [--device D]
                                                       fine-tune a tagger from its shipped checkpoint
     people  --rows R --credits C --out O              the candidate source keyed on people
+    embed   --encoder E --rows R --out O [--device D]  sentence vectors for the near-duplicate
+                                                      measures (NEU-3045)
 
 Reports go to stdout as JSON, and beside the outputs as `<name>.report.json`.
 """
@@ -33,6 +35,7 @@ import joblib
 import numpy as np
 
 from spike_ml.contract import read_jsonl, should_publish, story_text, write_jsonl
+from spike_ml.embed import ENCODERS, embed_rows, hf_encoder
 from spike_ml.finetune import (
     archive_examples,
     examples,
@@ -345,6 +348,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ft.add_argument("--name", help="the saved directory's name; default <tagger>-ft")
     ft.add_argument("--epochs", type=int, default=3)
     ft.add_argument("--device", default="cpu", help="cpu, or mps on the host (D-3031.15)")
+    embed = sub.add_parser("embed")
+    embed.add_argument("--encoder", choices=sorted(ENCODERS), required=True)
+    embed.add_argument("--rows", type=Path, required=True)
+    embed.add_argument("--out", type=Path, required=True)
+    embed.add_argument("--device", default="cpu", help="cpu, as D-3045.3 fixes")
     apply = sub.add_parser("apply")
     apply.add_argument("--model", type=Path, required=True)
     apply.add_argument("--rows", type=Path, required=True)
@@ -393,6 +401,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         cmd_people(args)
     elif args.command == "augment":
         cmd_augment(args)
+    elif args.command == "embed":
+        rows = read_jsonl(args.rows)
+        n = write_jsonl(args.out, embed_rows(rows, hf_encoder(args.encoder, args.device)))
+        print(f"wrote {n} vectors to {args.out}")
     else:
         cmd_apply(args)
     return 0
