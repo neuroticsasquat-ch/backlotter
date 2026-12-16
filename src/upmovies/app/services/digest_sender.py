@@ -127,6 +127,7 @@ from upmovies.catalog.models import (
     Film,
     FilmReleaseDateChange,
 )
+from upmovies.catalog.opening import opening_today, openings
 from upmovies.catalog.ref import film_ref, parse_film_ref
 from upmovies.catalog.release_grade import PRIMARY_REGION, RELEASE_TYPE_BUCKETS
 from upmovies.config import WEEKDAYS, Settings
@@ -145,12 +146,13 @@ from upmovies.mail import (
 )
 from upmovies.mail.dates import DAY_NAMES, MONTH_NAMES, day_heading
 from upmovies.news.models import Event, EventSummary
-from upmovies.public.arc import derive_arc_stage, event_stage_rank, most_significant_event_type
+from upmovies.public.arc import event_stage_rank, most_significant_event_type
 from upmovies.public.dto import CalendarItem, CalendarKind
 from upmovies.public.release import RELEASE_BUCKET_LABELS
 from upmovies.public.service import (
     _CALENDAR_BUCKET_ORDER,
     CALENDAR_KIND_TYPES,
+    _arc_stage,
     _calendar_governing_cte,
     _calendar_page,
     _directors_for_films,
@@ -1227,6 +1229,10 @@ async def load_lines(
     film_ids = {row.film_id for row in sendable}
     directors = await _directors_for_films(session, film_ids)
     countries = await _production_countries_for_films(session, film_ids)
+    # The stage is judged on the Eastern day, not the run's UTC `today` (NEU-3064): the mail
+    # must call a film what its page calls it.
+    film_openings = await openings(session, film_ids)
+    stage_today = opening_today()
     sources = await _first_sources(session, [row.event_id for row in sendable if row.has_story])
 
     films: dict[UUID, DigestFilm] = {}
@@ -1248,7 +1254,9 @@ async def load_lines(
                     production_countries=countries.get(row.film_id, []),
                     directors=directors.get(row.film_id, []),
                     release_year=_release_year(row.release_date),
-                    arc_stage=derive_arc_stage(row.film_status),
+                    arc_stage=_arc_stage(
+                        row.film_id, row.film_status, film_openings, today=stage_today
+                    ),
                 ),
             )
         beat = DigestBeat(

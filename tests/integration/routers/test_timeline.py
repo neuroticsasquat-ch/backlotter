@@ -14,7 +14,7 @@ normalized name or an id token in `subject_key` — because that is what the del
 matches on.
 """
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete as sa_delete
@@ -844,3 +844,45 @@ async def test_the_timeline_is_scoped_to_its_own_user(
 
     items = (await entitled_client.get("/me/timeline")).json()["items"]
     assert [i["film_ref"] for i in items] == [ref(mine)]
+
+
+async def test_a_rows_stage_reads_the_films_opening_through_either_follow(
+    entitled_client,
+    session,
+    make_film,
+    add_release_date,
+    attach_companies,
+    catalog_card,
+    follow,
+):
+    """NEU-3064, on both of the timeline's builders: a title follow's rows and a studio
+    follow's rows judge the stage by the film's opening, not its TMDB status alone. A
+    `Released` film whose US date is ahead reads Wrapped; a `Post Production` film whose US
+    date has passed reads Released."""
+    from upmovies.catalog.models import FilmProductionCompany
+
+    now = datetime.now(UTC)
+    early = await make_film(slug="early", title="Early", status="Released", release_date=None)
+    await add_release_date(film=early, release_type=3, release_date=now + timedelta(days=30))
+    opened = await make_film(
+        slug="opened", title="Opened", status="Post Production", release_date=None
+    )
+    await add_release_date(film=opened, release_type=2, release_date=now - timedelta(days=30))
+    await attach_companies(early, [(508, "Regency")])
+    session.add(FilmProductionCompany(film_id=opened.id, company_id=508))
+    await session.commit()
+    for film in (early, opened):
+        await catalog_card(
+            film, event_type="company_attached", tokens=(company_subject_token(508),)
+        )
+        await follow("title", film.id)
+    await follow("company", 508)
+
+    items = (await entitled_client.get("/me/timeline")).json()["items"]
+    stages = {(i["film_ref"], i["via"] is None): i["arc_stage"] for i in items}
+    assert stages == {
+        (ref(early), True): "wrapped",
+        (ref(early), False): "wrapped",
+        (ref(opened), True): "released",
+        (ref(opened), False): "released",
+    }

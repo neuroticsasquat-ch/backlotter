@@ -763,6 +763,32 @@ async def test_a_film_row_is_headed_by_its_parenthetical_and_no_status_line(
         assert "See the film page" not in part
 
 
+async def test_a_film_rows_stage_reads_its_opening_not_its_status_alone(
+    session, subscriber, make_film, add_event, add_release_date, queue_digest, send
+):
+    """NEU-3064: the stage the parenthetical falls back to follows the film's opening, judged on
+    today's Eastern day rather than the run's `today`. A `Released` film whose US date is ahead
+    reads Wrapped; a `Post Production` film whose US date has passed reads Released. Neither
+    has a year, country or director, so the stage is the whole parenthetical."""
+    user = await subscriber()
+    now = datetime.now(UTC)
+    early = await make_film(slug="early", title="Early", status="Released", release_date=None)
+    await add_release_date(film=early, release_type=3, release_date=now + timedelta(days=30))
+    opened = await make_film(
+        slug="opened", title="Opened", status="Post Production", release_date=None
+    )
+    await add_release_date(film=opened, release_type=2, release_date=now - timedelta(days=30))
+    for film in (early, opened):
+        event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)
+        await queue_digest(user_id=user.id, event_id=event.id)
+
+    _result, mailbox = await send("weekly")
+
+    (envelope,) = mailbox.sent
+    assert f"Early (Wrapped) — {BASE_URL}/film/{early.tmdb_id}-early\n" in envelope.text
+    assert f"Opened (Released) — {BASE_URL}/film/{opened.tmdb_id}-opened\n" in envelope.text
+
+
 async def test_a_card_three_follows_reached_is_a_line_in_each_of_their_blocks(
     session,
     subscriber,

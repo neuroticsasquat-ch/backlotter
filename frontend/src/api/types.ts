@@ -322,6 +322,17 @@ export interface FilmDetail {
   alternative_titles: string[];
   cast: CastMember[];
   crew: CrewMember[];
+  // The film page's opens line (NEU-3064): present only while the film's opening is ahead and
+  // it is not canceled, so the page renders it whenever it is given one. Optional because an
+  // older API sends none (UX-6).
+  opening?: FilmOpening | null;
+}
+
+/** A film's opening, while it is ahead: its first theatrical day for this site's readers.
+ *  `place` is prose ("the US", "Japan") and null when a US film opens in the US. */
+export interface FilmOpening {
+  date: string; // "YYYY-MM-DD"
+  place: string | null;
 }
 
 export interface FeedDayItem {

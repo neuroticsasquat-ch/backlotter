@@ -1,18 +1,26 @@
+from datetime import date, timedelta
+
+import pytest
+
 from upmovies.public.arc import derive_arc_stage, most_significant_event_type, ordered_event_types
+
+TODAY = date(2026, 12, 16)
+YESTERDAY = TODAY - timedelta(days=1)
+TOMORROW = TODAY + timedelta(days=1)
 
 
 def test_status_baselines():
-    assert derive_arc_stage("Rumored") == "announced"
-    assert derive_arc_stage("Planned") == "announced"
-    assert derive_arc_stage("In Production") == "shooting"
-    assert derive_arc_stage("Post Production") == "wrapped"
-    assert derive_arc_stage("Released") == "released"
-    assert derive_arc_stage("Canceled") == "canceled"
+    assert derive_arc_stage("Rumored", opening=None, today=TODAY) == "announced"
+    assert derive_arc_stage("Planned", opening=None, today=TODAY) == "announced"
+    assert derive_arc_stage("In Production", opening=None, today=TODAY) == "shooting"
+    assert derive_arc_stage("Post Production", opening=None, today=TODAY) == "wrapped"
+    assert derive_arc_stage("Released", opening=None, today=TODAY) == "released"
+    assert derive_arc_stage("Canceled", opening=None, today=TODAY) == "canceled"
 
 
 def test_unknown_or_none_status_floors_to_announced():
-    assert derive_arc_stage(None) == "announced"
-    assert derive_arc_stage("Whatever") == "announced"
+    assert derive_arc_stage(None, opening=None, today=TODAY) == "announced"
+    assert derive_arc_stage("Whatever", opening=None, today=TODAY) == "announced"
 
 
 def test_most_significant_picks_highest_ranked_type():
@@ -66,14 +74,14 @@ def test_a_canceled_film_is_in_the_canceled_stage():
     """UX-8 (NEU-3063): a film TMDB marks `Canceled` reads as Canceled, not the `announced`
     floor, which had every canceled film's page saying Announced beside its own "The film has
     been canceled" update."""
-    assert derive_arc_stage("Canceled") == "canceled"
+    assert derive_arc_stage("Canceled", opening=None, today=TODAY) == "canceled"
 
 
 def test_crew_attached_does_not_move_the_arc_stage():
     """`derive_arc_stage` stays status-only (NEU-452): a catalog event is not a status, any
     more than a news event is."""
-    assert derive_arc_stage("Planned") == "announced"
-    assert derive_arc_stage("In Production") == "shooting"
+    assert derive_arc_stage("Planned", opening=None, today=TODAY) == "announced"
+    assert derive_arc_stage("In Production", opening=None, today=TODAY) == "shooting"
 
 
 def test_ordered_event_types_most_significant_first():
@@ -111,3 +119,43 @@ def test_now_available_outranks_the_date_that_promised_it():
     theatrical run can still raise."""
     assert most_significant_event_type(["release_date", "now_available"]) == "now_available"
     assert most_significant_event_type(["trailer", "now_available"]) == "now_available"
+
+
+# NEU-3064: the stage reads the film's opening (`catalog.opening`) as well as its status.
+
+
+@pytest.mark.parametrize("opening", [YESTERDAY, TODAY, TOMORROW, None])
+def test_a_canceled_film_is_canceled_whatever_its_opening(opening):
+    assert derive_arc_stage("Canceled", opening=opening, today=TODAY) == "canceled"
+
+
+@pytest.mark.parametrize("opening", [YESTERDAY, TODAY])
+@pytest.mark.parametrize(
+    "status", ["Rumored", "Planned", "In Production", "Post Production", "Released", None]
+)
+def test_a_film_whose_opening_has_come_is_released_whatever_its_status(status, opening):
+    """Opening day counts: the stage turns Released on the day itself."""
+    assert derive_arc_stage(status, opening=opening, today=TODAY) == "released"
+
+
+def test_a_released_film_whose_opening_is_ahead_reads_wrapped():
+    """TMDB marks a film Released after a premiere or an opening abroad."""
+    assert derive_arc_stage("Released", opening=TOMORROW, today=TODAY) == "wrapped"
+
+
+@pytest.mark.parametrize(
+    ("status", "stage"),
+    [
+        ("Rumored", "announced"),
+        ("Planned", "announced"),
+        ("In Production", "shooting"),
+        ("Post Production", "wrapped"),
+    ],
+)
+def test_any_other_status_with_an_opening_ahead_keeps_its_mapping(status, stage):
+    assert derive_arc_stage(status, opening=TOMORROW, today=TODAY) == stage
+
+
+def test_a_released_film_with_no_opening_stays_released():
+    """Streaming and premiere-only films keep TMDB's word."""
+    assert derive_arc_stage("Released", opening=None, today=TODAY) == "released"
