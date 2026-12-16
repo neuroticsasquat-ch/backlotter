@@ -649,7 +649,7 @@ export interface EntityEventsPage {
  * A card on an entity page: a {@link FilmEvent}, and the film it is about (NEU-3049). Mirrors
  * the backend `EntityEventOut`.
  *
- * A summary is written to sit under its film — "Jeremy Saulnier joins the crew." — and the feed
+ * A summary is written to sit under its film — "Jeremy Saulnier is now listed in the crew." — and the feed
  * and the film page give it that heading from the row or page the card sits in. An entity's
  * list is the one surface whose cards are on different films with nothing above them, so here
  * the film travels on the card.

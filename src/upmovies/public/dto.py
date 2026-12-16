@@ -46,10 +46,10 @@ class EventOut(BaseModel):
 class EntityEventOut(EventOut):
     """A card on an entity page: `EventOut`, and the film it is about (NEU-3049).
 
-    A summary is written to sit under its film — "Jeremy Saulnier joins the crew.", "The film
-    has been canceled." — and the feed and the film page both give it that heading from the
-    row or page the card is nested in. An entity's list is the one surface whose cards are on
-    different films with nothing above them, so here the film travels on the card itself.
+    A summary is written to sit under its film — "Jeremy Saulnier is now listed in the crew.",
+    "The film has been canceled." — and the feed and the film page both give it that heading
+    from the row or page the card is nested in. An entity's list is the one surface whose cards
+    are on different films with nothing above them, so here the film travels on the card itself.
 
     A subclass, not two more fields on `EventOut`: the other surfaces already carry the film one
     level up, and a ref on every one of their cards would be the same string repeated per card.

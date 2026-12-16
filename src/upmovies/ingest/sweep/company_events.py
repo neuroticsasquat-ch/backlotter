@@ -38,9 +38,9 @@ mirrored, and the reason is the baseline rule: every film in the catalog on the 
 its companies recorded as a baseline, so almost no studio on almost any film has an attach card for
 years to come. Requiring one would silence essentially every detachment the phase could raise, which
 is half of what EF-3 promises a studio follower. A detachment with no attachment card is a
-complete beat on its own — "Legendary is no longer attached" needs no prior card to be news —
-where a person's is not, because the credit half's cards are the only reason a reader knew
-they were attached.
+complete beat on its own — "Legendary is no longer listed as a production company" needs no
+prior card to be news — where a person's is not, because the credit half's cards are the only
+reason a reader knew they were attached.
 
 **Sanity hold: a company attached to too many films in one observation day** (D-8's shape, its
 own threshold). Stateless — no `ingest.credit_hold` row, and that is a decision rather than an

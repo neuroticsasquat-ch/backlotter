@@ -31,7 +31,7 @@ export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or lea
  *
  * Each card also gets its film's title above it, linked to the film's page (NEU-3049) and
  * written as the feed writes it, with its title parenthetical (NEU-3050). A summary is written
- * to sit under its film ("… joins the crew.", "The film has been canceled."), and this is the
+ * to sit under its film ("… is now listed in the crew.", "The film has been canceled."), and this is the
  * one list whose cards are on different films with no film heading over them. The title is
  * drawn here rather than in `EventCard`, which the film page shares and which must not start
  * naming the film the reader is already on.

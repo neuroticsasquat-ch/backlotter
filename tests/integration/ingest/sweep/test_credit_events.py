@@ -161,7 +161,7 @@ async def test_a_director_attaching_cards_a_rumored_crew_event(session, session_
     assert event.occurred_at == YESTERDAY
     assert event.subject_key == ["denis villeneuve"]
     summary = await _summary(session, event)
-    assert summary.summary == "Denis Villeneuve attached to direct."
+    assert summary.summary == "Denis Villeneuve is now listed as director."
     assert summary.model == DETERMINISTIC_MODEL
     assert summary.prompt_version == TEMPLATE_VERSION
 
@@ -176,7 +176,7 @@ async def test_a_writer_attaching_cards_the_same_type(session, session_factory, 
 
     (event,) = await _events(session, film)
     assert event.event_type == "crew_attached"
-    assert (await _summary(session, event)).summary == "Jon Spaihts attached to write."
+    assert (await _summary(session, event)).summary == "Jon Spaihts is now listed as writer."
 
 
 async def test_cast_added_in_one_pass_card_as_one_event_naming_all_of_them(
@@ -197,7 +197,7 @@ async def test_cast_added_in_one_pass_card_as_one_event_naming_all_of_them(
     assert event.confidence == "rumored"
     assert event.subject_key == ["timothée chalamet", "zendaya", "rebecca ferguson"]
     assert (await _summary(session, event)).summary == (
-        "Timothée Chalamet, Zendaya and Rebecca Ferguson join the cast."
+        "Timothée Chalamet, Zendaya and Rebecca Ferguson are now listed in the cast."
     )
 
 
@@ -391,7 +391,7 @@ async def test_only_the_performers_already_carded_are_suppressed(session, sessio
     assert result.events_created == 1
     carded = [e for e in await _events(session, film) if e.provenance == "catalog"]
     assert [e.subject_key for e in carded] == [["josh brolin"]]
-    assert (await _summary(session, carded[0])).summary == "Josh Brolin joins the cast."
+    assert (await _summary(session, carded[0])).summary == "Josh Brolin is now listed in the cast."
 
 
 async def test_each_film_commits_on_its_own(session, session_factory, run_id, monkeypatch):
@@ -696,7 +696,7 @@ async def test_a_burst_clearing_together_is_one_card_in_billing_order(
     assert event.occurred_at == NOW - timedelta(days=4)
     assert event.subject_key == ["first", "second", "third", "fourth", "fifth"]
     assert (await _summary(session, event)).summary == (
-        "First, Second, Third, Fourth and Fifth join the cast."
+        "First, Second, Third, Fourth and Fifth are now listed in the cast."
     )
 
     # And the re-read stays idempotent: same rows, same latest timestamp, same card.
@@ -1199,7 +1199,7 @@ async def test_detachment_cards_when_prior_catalog_attachment(session, session_f
     assert removal[0].region is None
     assert removal[0].subject_key == ["denis villeneuve"]
     summary = await _summary(session, removal[0])
-    assert summary.summary == "Denis Villeneuve is no longer attached to direct."
+    assert summary.summary == "Denis Villeneuve is no longer listed as director."
     assert summary.model == DETERMINISTIC_MODEL
 
 
@@ -1338,9 +1338,11 @@ async def test_detachment_one_card_per_observation_and_class(session, session_fa
     assert crew.subject_key == ["denis villeneuve"]
     assert cast.subject_key == ["timothée chalamet"]
     assert (await _summary(session, crew)).summary == (
-        "Denis Villeneuve is no longer attached to direct."
+        "Denis Villeneuve is no longer listed as director."
     )
-    assert (await _summary(session, cast)).summary == "Timothée Chalamet departs the cast."
+    assert (
+        await _summary(session, cast)
+    ).summary == "Timothée Chalamet is no longer listed in the cast."
 
 
 async def test_a_director_and_a_writer_departing_together_share_a_crew_card(
@@ -1364,8 +1366,8 @@ async def test_a_director_and_a_writer_departing_together_share_a_crew_card(
     (removal,) = await _by_type(session, film, CREW_REMOVED_EVENT_TYPE)
     assert removal.subject_key == ["denis villeneuve", "jon spaihts"]
     assert (await _summary(session, removal)).summary == (
-        "Denis Villeneuve is no longer attached to direct. "
-        "Jon Spaihts is no longer attached to write."
+        "Denis Villeneuve is no longer listed as director. "
+        "Jon Spaihts is no longer listed as writer."
     )
 
 
@@ -2363,7 +2365,9 @@ async def test_a_followed_persons_minor_cast_credit_cards_as_casting(
     (event,) = await _events(session, film)
     assert event.event_type == "casting"
     assert event.subject_key == ["a supporting actor"]
-    assert (await _summary(session, event)).summary == "A Supporting Actor joins the cast."
+    assert (
+        await _summary(session, event)
+    ).summary == "A Supporting Actor is now listed in the cast."
 
 
 async def test_a_followed_persons_non_seed_crew_credit_cards_as_crew_attached(
@@ -2387,7 +2391,9 @@ async def test_a_followed_persons_non_seed_crew_credit_cards_as_crew_attached(
     assert result.events_created == 1
     (event,) = await _events(session, film)
     assert event.event_type == "crew_attached"
-    assert (await _summary(session, event)).summary == "A Cinematographer joins the crew."
+    assert (
+        await _summary(session, event)
+    ).summary == "A Cinematographer is now listed in the crew."
 
 
 async def test_a_director_and_a_followed_crew_member_share_one_card(
@@ -2414,7 +2420,7 @@ async def test_a_director_and_a_followed_crew_member_share_one_card(
     (event,) = await _events(session, film)
     assert event.event_type == "crew_attached"
     assert (await _summary(session, event)).summary == (
-        "A Director attached to direct. A Cinematographer joins the crew."
+        "A Director is now listed as director. A Cinematographer is now listed in the crew."
     )
 
 
@@ -2528,4 +2534,4 @@ async def test_two_crew_jobs_in_one_edit_name_the_person_once(
     assert (result.attachments_read, result.events_created) == (2, 1)
     (event,) = await _events(session, film)
     assert event.subject_key == ["a sparks"]
-    assert (await _summary(session, event)).summary == "A Sparks joins the crew."
+    assert (await _summary(session, event)).summary == "A Sparks is now listed in the crew."

@@ -105,7 +105,7 @@ async def test_a_followed_director_on_a_new_film_cards_an_ordinary_crew_event(
     assert event.provenance == "catalog"
     assert event.confidence == "rumored"
     assert event.subject_key == ["person 100"]
-    assert (await _summary(session, event)).summary == "Person 100 attached to direct."
+    assert (await _summary(session, event)).summary == "Person 100 is now listed as director."
     # The beat is dated at the observation, not at the pass that carded it — which is what
     # puts the card under the right day on the film page (NEU-1204) even though the hold
     # delayed it by three.

@@ -39,7 +39,7 @@ DETERMINISTIC_MODEL = "deterministic"
 # Written to `event_summary.prompt_version`. Namespaced so it can never be confused with the
 # summarizer's own version counter (`SUMMARY_PROMPT_VERSION`, a bare integer). Bump it whenever
 # a template below changes wording, so a body can be traced back to the phrasing that produced it.
-TEMPLATE_VERSION = "deterministic-11"
+TEMPLATE_VERSION = "deterministic-12"
 
 
 @dataclass(frozen=True)
@@ -118,8 +118,8 @@ class CreditsAttached:
     """Every credit one observation of a film attached, rendered as one body (NEU-1083).
 
     The credit history is diffed per *observation*, not per person: TMDB routinely gains a
-    whole top-billed cast between two ingests, and three cards each reading "X joins the
-    cast." is three cards about one beat. `uq_event_catalog_change` says the same thing
+    whole top-billed cast between two ingests, and three cards each reading "X is now listed
+    in the cast." is three cards about one beat. `uq_event_catalog_change` says the same thing
     structurally — one catalog event per film, type and timestamp — so a director and a
     writer arriving in one edit have to share a body too.
 
@@ -171,7 +171,7 @@ class CompaniesAttached:
     Grouped for the reason `CreditsAttached` is: `uq_event_catalog_change` allows one catalog
     event per film, type and timestamp, and a film entering production routinely gains its
     studio, its financier and its production arm in a single TMDB edit. Three cards each
-    reading "X joins the production." would be three cards about one beat.
+    reading "X is now listed as a production company." would be three cards about one beat.
     """
 
     companies: tuple[CompanyAttached, ...]
@@ -425,25 +425,35 @@ def _render_role(role: str, people: list[CreditAttached]) -> str:
     people = sorted(people, key=credit_order_key)
     names = _join_names([p.name for p in people])
     match role:
-        case "director":
-            return f"{names} attached to direct."
-        case "writer":
-            return f"{names} attached to write."
+        case "director" | "writer":
+            return f"{names} {_listing(len(people), 'now')} {_role_noun(role, len(people))}."
         case "cast":
             # The character is only legible when one performer is named — `film_credit_change`
             # does not record it, so in practice only a caller that has it supplies it.
             if len(people) == 1 and people[0].character:
-                return f"{names} joins the cast as {people[0].character}."
-            verb = "joins" if len(people) == 1 else "join"
-            return f"{names} {verb} the cast."
+                return f"{names} is now listed in the cast as {people[0].character}."
+            return f"{names} {_listing(len(people), 'now')} in the cast."
         case "crew":
             # A followed person's non-seed crew credit (D-49). The job it was for is
             # deliberately not named: `catalog.film_credit_change` records `job`, but the
             # attachment this card is built from carries only its role, and a body that
             # sometimes said "as cinematographer" and sometimes did not would be two templates.
-            verb = "joins" if len(people) == 1 else "join"
-            return f"{names} {verb} the crew."
+            return f"{names} {_listing(len(people), 'now')} in the crew."
     raise ValueError(f"unknown credit role: {role!r}")
+
+
+def _listing(count: int, adverb: str) -> str:
+    """ "is now listed" / "are no longer listed" — the verb every credit and company body
+    shares (NEU-3073). These bodies come from a TMDB edit, which shows only that a name was
+    listed or unlisted: "attached to direct" and "departs the cast" are the trades' words for a
+    reported deal, and a removed credit is not proof that anyone left."""
+    return f"{'is' if count == 1 else 'are'} {adverb} listed"
+
+
+def _role_noun(role: str, count: int) -> str:
+    """ "as director" / "as writers": the plural follows the names, so two co-directors are
+    "listed as directors"."""
+    return f"as {role}" if count == 1 else f"as {role}s"
 
 
 def _render_credits(change: CreditsAttached) -> str:
@@ -465,18 +475,14 @@ def _render_credits(change: CreditsAttached) -> str:
 
 def _render_detached_role(role: str, people: list[CreditDetached]) -> str:
     names = _join_names([p.name for p in people])
-    verb = "is" if len(people) == 1 else "are"
+    listing = _listing(len(people), "no longer")
     match role:
-        case "director":
-            return f"{names} {verb} no longer attached to direct."
-        case "writer":
-            return f"{names} {verb} no longer attached to write."
+        case "director" | "writer":
+            return f"{names} {listing} {_role_noun(role, len(people))}."
         case "cast":
-            departs = "departs" if len(people) == 1 else "depart"
-            return f"{names} {departs} the cast."
+            return f"{names} {listing} in the cast."
         case "crew":
-            departs = "departs" if len(people) == 1 else "depart"
-            return f"{names} {departs} the crew."
+            return f"{names} {listing} in the crew."
     raise ValueError(f"unknown credit role: {role!r}")
 
 
@@ -493,9 +499,10 @@ def _render_detachments(change: CreditsDetached) -> str:
 
 
 def _render_companies(change: CompaniesAttached) -> str:
-    """ "Legendary Pictures joins the production." — one clause, however many companies.
+    """ "Legendary Pictures is now listed as a production company." — one clause, however many
+    companies.
 
-    **The film is not named**, which is where this departs from the illustrative phrasing in
+    **The film is not named**, which is where this differs from the illustrative phrasing in
     the EF-5 spec line ("Legendary Pictures joins *Dune: Part Three*"). Every other body in
     this module leaves the title out for a reason that applies here unchanged and is recorded
     on `_STATUS_BODIES`: the card renders under the film's own title on the feed, the film page
@@ -504,24 +511,31 @@ def _render_companies(change: CompaniesAttached) -> str:
     literal template, and following it literally would make the studio bodies the only ones on
     the feed that repeat their heading.
 
-    "the production" rather than "the film": it is what the beat is called, and it keeps the
-    clause parallel with the crew body's "join the crew."
+    "Listed", as in the credit bodies (NEU-3073): a TMDB edit shows a company was added to the
+    film's list, not that it signed a deal.
     """
     names = _join_names([c.name for c in change.companies])
-    verb = "joins" if len(change.companies) == 1 else "join"
-    return f"{names} {verb} the production."
+    return (
+        f"{names} {_listing(len(change.companies), 'now')} {_company_noun(len(change.companies))}."
+    )
+
+
+def _company_noun(count: int) -> str:
+    return "as a production company" if count == 1 else "as production companies"
 
 
 def _render_company_detachments(change: CompaniesDetached) -> str:
-    """ "Legendary Pictures is no longer attached." — the mirror, phrased off the detached
-    credit bodies ("X is no longer attached to direct") so one vocabulary covers both halves.
+    """ "Legendary Pictures is no longer listed as a production company." — the mirror,
+    phrased off the detached credit bodies ("X is no longer listed as director") so one
+    vocabulary covers both halves (NEU-3073).
 
-    No "to produce": the credit bodies can name the job because the credit carries one, and a
-    company row does not — TMDB publishes no role for a production company, so a body that
-    claimed one would be inventing it."""
+    "Production company" is TMDB's own name for the list, not a role: TMDB publishes no job
+    for a company, so the body names the list the company left and claims nothing more."""
     names = _join_names([c.name for c in change.companies])
-    verb = "is" if len(change.companies) == 1 else "are"
-    return f"{names} {verb} no longer attached."
+    return (
+        f"{names} {_listing(len(change.companies), 'no longer')} "
+        f"{_company_noun(len(change.companies))}."
+    )
 
 
 def _render_collections(change: CollectionsAttached) -> str:
@@ -548,9 +562,9 @@ def _render_collections(change: CollectionsAttached) -> str:
 def _render_collection_detachments(change: CollectionsDetached) -> str:
     """ "The film leaves the Dune Collection." — the mirror, and the spec line's own verb.
 
-    "Leaves" rather than the credit bodies' "is no longer attached to": the subject is the
-    film, and a film is not *attached* to a franchise in the sense a director is attached to a
-    film — it is filed under one.
+    "Leaves" rather than the credit bodies' "is no longer listed": the subject is the film,
+    and a film is not *listed* on a franchise the way a director is listed on a film — it is
+    filed under one.
     """
     names = _join_names([c.name for c in change.collections])
     return f"The film leaves the {names}."
