@@ -367,11 +367,17 @@ def average_lines(parts: Sequence[Sequence[dict[str, Any]]], target: str) -> lis
 
 
 def type_report(
-    stories: Sequence[Story], hand: Mapping[str, str | None], lines: Sequence[dict[str, Any]]
+    stories: Sequence[Story],
+    hand: Mapping[str, str | None],
+    lines: Sequence[dict[str, Any]],
+    after_link: bool = False,
 ) -> dict[str, Any]:
     """A type model's figures: on the training weeks against Haiku's types, on the fixture
-    against the hand-labelled ones only."""
+    against the hand-labelled ones only. An `after-link` model never learns `not-film`, so its
+    figures leave those stories out."""
     kind = {s.url: s.kind for s in stories}
+    if after_link:
+        lines = [r for r in lines if kind[r["url"]] != "not-film"]
     training = [r for r in lines if r["fold"] != FIXTURE]
     fixture = [r for r in lines if r["fold"] == FIXTURE]
     return {
@@ -413,7 +419,12 @@ def cmd_types(args: argparse.Namespace) -> None:
         "types": type_counts(stories),
         "filters": present,
         "type_models": {
-            name: type_report(stories, hand, read_jsonl(out / f"{name}.jsonl"))
+            name: type_report(
+                stories,
+                hand,
+                read_jsonl(out / f"{name}.jsonl"),
+                after_link=name.startswith("after-link."),
+            )
             for name in present
             if name.endswith(".type")
         },
