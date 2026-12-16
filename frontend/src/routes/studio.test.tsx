@@ -171,7 +171,12 @@ beforeEach(() => localStorage.clear());
 describe("studio page", () => {
   it("heads the page with the name and calls it a Studio", async () => {
     renderPage();
-    expect(await screen.findByRole("heading", { name: "Universal Pictures" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Universal Pictures" })).toHaveClass(
+      "name-heading",
+    );
+    expect(screen.getByRole("heading", { name: /recent activity/i })).not.toHaveClass(
+      "name-heading",
+    );
     expect(screen.getByText("Studio")).toBeInTheDocument();
   });
 

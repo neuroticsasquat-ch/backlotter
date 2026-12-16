@@ -53,7 +53,7 @@ const film: FilmDetail = {
 describe("FilmHeader", () => {
   it("renders the title, parenthetical year, poster, and arc", () => {
     render(<FilmHeader film={film} />);
-    expect(screen.getByRole("heading", { name: "The Odyssey" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "The Odyssey" })).toHaveClass("name-heading");
     expect(screen.getByText("(2026)")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /the odyssey poster/i })).toHaveAttribute(
       "src",

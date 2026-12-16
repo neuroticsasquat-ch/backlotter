@@ -62,7 +62,7 @@ export function FilmHeader({ film, watchable = false }: { film: FilmDetail; watc
   return (
     <header>
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <h1 className="text-2xl font-bold">{film.title}</h1>
+        <h1 className="name-heading text-2xl font-bold">{film.title}</h1>
         {film.release_year != null && (
           <span className="text-2xl font-normal text-muted-foreground">({film.release_year})</span>
         )}
