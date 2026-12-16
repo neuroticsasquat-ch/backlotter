@@ -399,6 +399,7 @@ ARC_STAGE_LABELS: dict[str, str] = {
     "shooting": "Shooting",
     "wrapped": "Wrapped",
     "released": "Released",
+    "canceled": "Canceled",
 }
 """The frontend's `components/film/labels.ts::ARC_STAGE_LABELS`, word for word (D-1460.3): the
 parenthetical falls back to one of these, and it has to read as the feed row reads."""

@@ -89,6 +89,18 @@ describe("useDebouncedSearch", () => {
     expect(result.current.groups?.[0].items[0].detail).toBe("Announced");
   });
 
+  it("labels an undated canceled film Canceled", async () => {
+    server.use(
+      ...headerSearchHandlers({
+        films: [{ ...film, release_year: null, arc_stage: "canceled" }],
+      }),
+    );
+    const { result } = renderHook(() => useDebouncedSearch("ma", BACKEND));
+    await waitFor(() => expect(result.current.groups).not.toBeNull(), { timeout: 1000 });
+
+    expect(result.current.groups?.[0].items[0].detail).toBe("Canceled");
+  });
+
   it("caps each group at five hits however many the endpoint sends", async () => {
     const people = Array.from({ length: 9 }, (_, i) => ({ ...person, id: i + 1 }));
     server.use(...headerSearchHandlers({ people }));

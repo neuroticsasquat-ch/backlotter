@@ -83,6 +83,7 @@ describe("arcStageLabel", () => {
     expect(arcStageLabel("shooting")).toBe("Shooting");
     expect(arcStageLabel("wrapped")).toBe("Wrapped");
     expect(arcStageLabel("released")).toBe("Released");
+    expect(arcStageLabel("canceled")).toBe("Canceled");
   });
 
   it("falls back to Announced for a stage the frontend does not know", () => {
