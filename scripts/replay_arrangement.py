@@ -74,6 +74,25 @@ are read. The production path's check is one replay:
 
 **Sanity check, reported and not gated:** how many of the replay's link verdicts match the
 verdict production stored, over the stories production's model decided.
+
+**Cadences (NEU-3040, `docs/specs/NEU-3040-hourly-link-cadence.md`).** `--cadence` sets when
+the link and cluster stages run; `daily`, the default, replays as above, one step a day with
+the same cache keys. The others take a step every UTC hour, at the instant production's
+`feeds` run for that hour finished (five past the hour when there is none), and the 09:00
+hour's step is the daily step, at production's link start that day. A step links the pending
+stories fetched by its instant against the catalog as it stood then:
+
+- `hourly` links and clusters every hour;
+- `hourly-recheck` does too, and its daily step first puts back to the link call a story the
+  link call rejected (or rejected for no candidates) whose offered films have gained one that
+  entered the catalog after its verdict (D-3040.2);
+- `link-hourly` links every hour and clusters at the daily step only.
+
+A closing step at the window's end links and clusters what is left, as `daily`'s clamp does.
+`events.jsonl` gains each event's creating step and each story's step, `stories.jsonl` each
+story's first verdict and its instant, and `films_added.json` when each film the window added
+entered the catalog: what `spike_score.py cadence` reads. An hourly cadence reads the saved
+`--news-scores` and `--ranks`, never `--service` (D-3040.5).
 """
 
 import argparse
@@ -98,6 +117,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from upmovies.catalog.models import Film, FilmCredit, FilmCreditChange, Person
 from upmovies.config import Settings, get_settings
+from upmovies.ingest.models import IngestRun
 from upmovies.link.cluster import (
     ClusterParseError,
     apply_cluster_decisions,
@@ -333,6 +353,209 @@ def window_days(start: date, end: date) -> list[date]:
 def end_of_day(day: date) -> datetime:
     """The UTC midnight after `day`."""
     return day_start(day + timedelta(days=1))
+
+
+# --- Cadences (NEU-3040, spec D-3040.1, § *The harness*) ------------------------------------
+
+Cadence = Literal["daily", "hourly", "hourly-recheck", "link-hourly"]
+CADENCES: tuple[Cadence, ...] = ("daily", "hourly", "hourly-recheck", "link-hourly")
+# The daily job's hour (UTC): the hourly cadences' step in it is the daily step.
+DAILY_HOUR = 9
+# A step's instant when production has no `feeds` run for its hour.
+FEEDS_FALLBACK = timedelta(minutes=5)
+
+
+@dataclass(frozen=True)
+class Step:
+    """One simulated run. `at` is its instant: the catalog's cut, the recency window's anchor
+    and the stories' fetch cut-off. `day` is its UTC day, the date its prompts carry.
+    `history_at` is the instant film status is read at, which `daily` leaves unset on a day
+    production ran no link stage, as it always has."""
+
+    at: datetime
+    day: date
+    history_at: datetime | None
+    daily: bool = True
+    cluster: bool = True
+    recheck: bool = False
+
+
+def feeds_by_hour(runs: Iterable[tuple[datetime, datetime | None]]) -> dict[datetime, datetime]:
+    """Each UTC hour's `feeds` instant: the latest finish of a run started in it. The 09:00
+    hour holds the daily chain's run as well as the hourly one."""
+    out: dict[datetime, datetime] = {}
+    for started, finished in runs:
+        if finished is None:
+            continue
+        hour = started.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        out[hour] = max(finished, out.get(hour, finished))
+    return out
+
+
+def cadence_steps(
+    cadence: Cadence,
+    start: date,
+    end: date,
+    started: Mapping[date, datetime],
+    feeds: Mapping[datetime, datetime],
+) -> list[Step]:
+    """The window's steps in order. `daily` has one a day, at production's link start that
+    day, exactly as the harness always replayed. The hourly cadences have one an hour, and a
+    closing step at the window's end that links and clusters what is left."""
+    days = window_days(start, end)
+    if cadence == "daily":
+        return [
+            Step(at=started.get(d) or end_of_day(d), day=d, history_at=started.get(d)) for d in days
+        ]
+    steps = []
+    for d in days:
+        for h in range(24):
+            hour = day_start(d) + timedelta(hours=h)
+            hourly = feeds.get(hour, hour + FEEDS_FALLBACK)
+            if h == DAILY_HOUR:
+                at = started.get(d) or hourly
+                steps.append(Step(at=at, day=d, history_at=at, recheck=cadence == "hourly-recheck"))
+            else:
+                steps.append(
+                    Step(
+                        at=hourly,
+                        day=d,
+                        history_at=hourly,
+                        daily=False,
+                        cluster=cadence != "link-hourly",
+                    )
+                )
+    close = day_start(end)
+    steps.append(Step(at=close, day=end, history_at=close, daily=False))
+    return sorted(steps, key=lambda s: s.at)
+
+
+def due_stories(
+    cadence: Cadence,
+    step: Step,
+    story_days: Mapping[UUID, date],
+    fetched: Mapping[UUID, datetime],
+) -> list[UUID]:
+    """The window stories a step may link, if still pending: under `daily` those
+    `replay_days` puts on its day or before, as always; under an hourly cadence those fetched
+    by its instant."""
+    if cadence == "daily":
+        return [story_id for story_id, d in story_days.items() if d <= step.day]
+    return [story_id for story_id, at in fetched.items() if at <= step.at]
+
+
+async def read_feeds_runs(
+    session: AsyncSession, start: datetime, end: datetime
+) -> list[tuple[datetime, datetime | None]]:
+    rows = await session.execute(
+        select(IngestRun.started_at, IngestRun.finished_at).where(
+            IngestRun.kind == "feeds",
+            IngestRun.started_at >= start - timedelta(hours=1),
+            IngestRun.started_at < end,
+        )
+    )
+    return [(s, f) for s, f in rows.all()]
+
+
+# --- The recheck (NEU-3040, spec D-3040.2) --------------------------------------------------
+
+NO_CANDIDATES_NOTE = "no-candidates"
+
+
+@dataclass(frozen=True)
+class LinkVerdict:
+    """A story's verdict from the link stage, at the step that reached it. The cluster stage
+    may reject a linked story later; that does not change its link verdict."""
+
+    at: datetime
+    status: str
+    film_id: UUID | None
+    note: str | None
+    decided_by: str | None
+
+
+def recheckable(verdict: LinkVerdict) -> bool:
+    """A rejection the recheck may reopen: the link call's own, or one for having no
+    candidates. Never a classifier's (it does not read the film), a rule's or another
+    pre-model step's, and never a link, which the cluster stage may since have rejected."""
+    if verdict.status != "rejected":
+        return False
+    if verdict.note == NO_CANDIDATES_NOTE:
+        return True
+    return verdict.decided_by == "model" and not (verdict.note or "").startswith(
+        f"{PRE_MODEL_NOTE}:"
+    )
+
+
+def should_recheck(
+    verdict: LinkVerdict,
+    offered: Iterable[UUID],
+    film_ingested_at: Mapping[UUID, datetime],
+) -> bool:
+    """Whether the daily step puts the story back to the link call: a recheckable rejection
+    whose offered films now include one that entered the catalog at or after its verdict, so
+    could not have been offered then (`without_films_ingested_after`)."""
+    if not recheckable(verdict):
+        return False
+    return any(
+        (at := film_ingested_at.get(film_id)) is not None and at >= verdict.at
+        for film_id in offered
+    )
+
+
+def reopen(story: Story) -> None:
+    """Back to `pending`, as the rewind leaves a window story."""
+    story.link_status = "pending"
+    story.film_id = None
+    story.link_confidence = None
+    story.linked_at = None
+    story.link_note = None
+    story.link_decided_by = None
+    story.link_rule = None
+    story.link_basis = None
+
+
+# --- What each step published (NEU-3040, spec § *The harness*) -----------------------------
+
+
+def record_publication(
+    event_steps: dict[str, datetime],
+    story_steps: dict[tuple[str, str], datetime],
+    memberships: Iterable[tuple[UUID, str, datetime]],
+    at: datetime,
+    start: datetime,
+) -> None:
+    """After a cluster pass, the step instant of every event it created and of every story
+    newly in an event. Row timestamps in the scratch copy are wall-clock time, so they cannot
+    say this. An event created before the window has no creating step."""
+    for event_id, url, created_at in memberships:
+        story_steps.setdefault((str(event_id), url), at)
+        if created_at >= start:
+            event_steps.setdefault(str(event_id), at)
+
+
+def with_steps(
+    rows: Iterable[dict[str, Any]],
+    event_steps: Mapping[str, datetime],
+    story_steps: Mapping[tuple[str, str], datetime],
+) -> list[dict[str, Any]]:
+    """`published_events` rows with their creating step and each story's step."""
+    out = []
+    for row in rows:
+        eid = row["event_id"]
+        created = event_steps.get(eid)
+        out.append(
+            {
+                **row,
+                "created_step": created.isoformat() if created else None,
+                "story_steps": {
+                    url: story_steps[(eid, url)].isoformat()
+                    for url in row["story_urls"]
+                    if (eid, url) in story_steps
+                },
+            }
+        )
+    return out
 
 
 # --- The day's catalog --------------------------------------------------------------------
@@ -576,9 +799,15 @@ def compare_verdicts(
 # --- The scratch database -----------------------------------------------------------------
 
 
-def scratch_url(source: URL, arrangement: str) -> URL:
-    """One scratch database per arrangement, so two arrangements can replay at once."""
-    slug = "".join(c if c.isalnum() else "_" for c in arrangement.lower())
+def run_name(arrangement: str, cadence: Cadence = "daily") -> str:
+    """An arrangement and cadence's name, for the scratch database and the output folder.
+    `daily` keeps the arrangement's own name, as before cadences."""
+    return arrangement if cadence == "daily" else f"{arrangement}_{cadence}"
+
+
+def scratch_url(source: URL, arrangement: str, cadence: Cadence = "daily") -> URL:
+    """One scratch database per arrangement and cadence, so two can replay at once."""
+    slug = "".join(c if c.isalnum() else "_" for c in run_name(arrangement, cadence).lower())
     name = f"{source.database}_replay_{slug}"
     if name == source.database:
         raise ValueError("the scratch database must not be the source")
@@ -819,7 +1048,12 @@ def with_people_films(
 def offered_set(
     arrangement: Arrangement, url: str, candidates: CandidateSet, inputs: StepInputs
 ) -> CandidateSet:
-    """The candidate set the model is offered under the arrangement's `candidate_set`."""
+    """The candidate set the model is offered under the arrangement's `candidate_set`.
+
+    The ranker's order is cut to the films offered first and to its top `ranker_k` after
+    (NEU-3040, D-3040.5), so a ranked film the step's catalog lacks leaves room for the next.
+    An offered film the ranking does not hold keeps its retrieval order after the ranked ones,
+    and a story with no ranking keeps its retrieval order (`ranking_gaps` counts both)."""
     if arrangement.candidate_set == "retrieved" or candidates.is_empty:
         return candidates
     by_id = {c.film.film_id: c for c in candidates.candidates}
@@ -827,9 +1061,32 @@ def offered_set(
         matched = {UUID(f) for f in inputs.spans[url]["matched_film_ids"]}
         kept = [c for c in candidates.candidates if c.film.film_id in matched]
     else:
-        order = [UUID(f) for f in inputs.ranks[url]][: arrangement.ranker_k]
-        kept = [by_id[f] for f in order if f in by_id]
+        ranked = [by_id[f] for f in (UUID(f) for f in inputs.ranks.get(url, ())) if f in by_id]
+        seen = {c.film.film_id for c in ranked}
+        rest = [c for c in candidates.candidates if c.film.film_id not in seen]
+        kept = [*ranked, *rest][: arrangement.ranker_k]
     return CandidateSet(scored=tuple(kept), limit=len(kept))
+
+
+def ranking_gaps(
+    arrangement: Arrangement, url: str, candidates: CandidateSet, inputs: StepInputs
+) -> list[str]:
+    """Where the saved ranking did not cover what a step offered: `ranking-missing` (the story
+    has none), `unranked-offered` (a film in the top k is not in it), `ranked-not-offered` (a
+    film of its own top k is not among the step's candidates, so the cut-first order of
+    D-3040.5 changed the set)."""
+    if arrangement.candidate_set != "ranker" or candidates.is_empty:
+        return []
+    ranking = [UUID(f) for f in inputs.ranks.get(url, ())]
+    if not ranking:
+        return ["ranking-missing"]
+    gaps = []
+    offered = offered_set(arrangement, url, candidates, inputs).film_ids
+    if any(f not in set(ranking) for f in offered):
+        gaps.append("unranked-offered")
+    if any(f not in set(candidates.film_ids) for f in ranking[: arrangement.ranker_k]):
+        gaps.append("ranked-not-offered")
+    return gaps
 
 
 def pre_model_rejection(
@@ -1136,10 +1393,19 @@ class Tally:
     service_top_k_compared: int = 0
     service_top_k_diffs: int = 0
     pre_model_only_kept: int = 0
+    # NEU-3040: the recheck (D-3040.2), and where the saved ranking did not cover what a step
+    # offered (`ranking_gaps`, by story and step).
+    rechecked: int = 0
+    recheck_linked: int = 0
+    ranking_gaps: Counter[str] = field(default_factory=Counter)
 
     def as_json(self) -> dict[str, Any]:
         """`asdict` rebuilds a Counter from its (key, count) pairs, keying it by the pairs."""
-        return {**asdict(self), "pre_model_rejected": dict(self.pre_model_rejected)}
+        return {
+            **asdict(self),
+            "pre_model_rejected": dict(self.pre_model_rejected),
+            "ranking_gaps": dict(self.ranking_gaps),
+        }
 
 
 @dataclass
@@ -1179,52 +1445,73 @@ class Run:
     service: ServiceSource | None = None
     cut: datetime | None = None
     pre_model_only: bool = False
+    # NEU-3040: the window, when each film entered the catalog, each story's latest and first
+    # link verdict, the stories the recheck reopened, and the step each event was created at
+    # and each story joined an event at (keyed on the event id as a string).
+    start: datetime = datetime.min.replace(tzinfo=UTC)
+    end: datetime = datetime.max.replace(tzinfo=UTC)
+    film_ingested_at: Mapping[UUID, datetime] = field(default_factory=dict)
+    link_verdicts: dict[UUID, LinkVerdict] = field(default_factory=dict)
+    first_verdicts: dict[UUID, LinkVerdict] = field(default_factory=dict)
+    rechecked: set[UUID] = field(default_factory=set)
+    event_steps: dict[str, datetime] = field(default_factory=dict)
+    story_steps: dict[tuple[str, str], datetime] = field(default_factory=dict)
 
 
-async def replay_day(
+async def replay_step(
     factory: async_sessionmaker[AsyncSession],
     run: Run,
     *,
-    day: date,
-    run_at: datetime,
-    story_days: Mapping[UUID, date],
+    step: Step,
+    due: Sequence[UUID],
     index: CandidateIndex,
     rule_on: bool,
     link_only: bool = False,
 ) -> None:
-    """Link the day's stories, then cluster every film with linked, unclustered stories.
+    """Link the step's stories, then, if the step clusters, cluster every film with linked,
+    unclustered stories.
 
-    The day's stories are those `replay_days` puts on it or before it and still pending,
-    published within the recency window of `run_at`, as `run_link_ingest` selects them. A story
-    whose batch failed stays `pending` and is linked again the next day, as it would be by
-    production's next run; a film whose cluster call failed is clustered again too."""
+    The step's stories are those of `due` still pending, published within the recency window
+    of its instant, as `run_link_ingest` selects them; a daily step of `hourly-recheck` first
+    reopens the rejections D-3040.2 rechecks, and links them first. A story whose batch failed
+    stays `pending` and is linked again at the next step, as it would be by production's next
+    run; a film whose cluster call failed is clustered again too."""
     arrangement = run.arrangement
-    due = [story_id for story_id, d in story_days.items() if d <= day]
+    reopened = await _recheck(factory, run, step=step, index=index) if step.recheck else []
     async with factory() as s:
         pending = (
             await s.scalars(
                 select(Story.id)
                 .where(
-                    Story.id.in_(due),
+                    Story.id.in_({*due, *reopened}),
                     Story.link_status == "pending",
                     func.coalesce(Story.published_at, Story.fetched_at)
-                    >= run_at - timedelta(days=arrangement.recency_days),
+                    >= step.at - timedelta(days=arrangement.recency_days),
                 )
                 .order_by(Story.fetched_at, Story.id)
             )
         ).all()
+    first = set(reopened)
+    pending = [i for i in pending if i in first] + [i for i in pending if i not in first]
 
     for i in range(0, len(pending), arrangement.batch_size):
         await _link_batch(
             factory,
             run,
             story_ids=pending[i : i + arrangement.batch_size],
-            day=day,
+            day=step.day,
             index=index,
             rule_on=rule_on,
         )
-    if link_only:
+    await _record_verdicts(factory, run, story_ids=pending, at=step.at)
+    run.tally.recheck_linked += sum(
+        1
+        for i in reopened
+        if (v := run.link_verdicts.get(i)) is not None and v.at == step.at and v.status == "linked"
+    )
+    if link_only or not step.cluster:
         return
+    day = step.day
 
     async with factory() as s:
         film_ids = sorted(
@@ -1244,6 +1531,92 @@ async def replay_day(
     for film_id in film_ids:
         if film_id is not None:
             await _cluster_film(factory, run, film_id=film_id, day=day)
+    await _record_publication(factory, run, at=step.at)
+
+
+async def _recheck(
+    factory: async_sessionmaker[AsyncSession], run: Run, *, step: Step, index: CandidateIndex
+) -> list[UUID]:
+    """Reopen each rejection D-3040.2 rechecks: recheckable, still inside the recency window,
+    and offered at this step a film that entered the catalog since its verdict. The offered
+    films are read as the link batch reads them, the ranker's top k after the people source."""
+    arrangement = run.arrangement
+    candidates = [i for i, v in run.link_verdicts.items() if recheckable(v)]
+    if not candidates:
+        return []
+    reopened: list[UUID] = []
+    async with factory() as s:
+        stories = (
+            await s.scalars(
+                select(Story).where(
+                    Story.id.in_(candidates),
+                    Story.link_status == "rejected",
+                    func.coalesce(Story.published_at, Story.fetched_at)
+                    >= step.at - timedelta(days=arrangement.recency_days),
+                )
+            )
+        ).all()
+        for story in stories:
+            retrieved = select_candidates(
+                index,
+                headline=story.title,
+                dek=story_dek(story),
+                threshold=arrangement.threshold,
+                limit=arrangement.limit,
+            )
+            widened = with_people_films(arrangement, story.url, retrieved, index, run.inputs)
+            offered = offered_set(arrangement, story.url, widened, run.inputs)
+            if should_recheck(run.link_verdicts[story.id], offered.film_ids, run.film_ingested_at):
+                reopen(story)
+                reopened.append(story.id)
+        await s.commit()
+    run.rechecked.update(reopened)
+    run.tally.rechecked += len(reopened)
+    return reopened
+
+
+async def _record_verdicts(
+    factory: async_sessionmaker[AsyncSession],
+    run: Run,
+    *,
+    story_ids: Sequence[UUID],
+    at: datetime,
+) -> None:
+    """The link verdict each of the step's stories reached, at the step's instant. A story
+    whose batch failed is still pending and has none yet."""
+    if not story_ids:
+        return
+    async with factory() as s:
+        rows = (
+            await s.execute(
+                select(
+                    Story.id,
+                    Story.link_status,
+                    Story.film_id,
+                    Story.link_note,
+                    Story.link_decided_by,
+                ).where(Story.id.in_(story_ids), Story.link_status != "pending")
+            )
+        ).all()
+    for story_id, status, film_id, note, decided_by in rows:
+        verdict = LinkVerdict(at, status, film_id, note, decided_by)
+        run.link_verdicts[story_id] = verdict
+        run.first_verdicts.setdefault(story_id, verdict)
+
+
+async def _record_publication(
+    factory: async_sessionmaker[AsyncSession], run: Run, *, at: datetime
+) -> None:
+    async with factory() as s:
+        rows = (
+            await s.execute(
+                select(EventStory.event_id, Story.url, Event.created_at)
+                .join(Story, Story.id == EventStory.story_id)
+                .join(Event, Event.id == EventStory.event_id)
+                .where(Story.fetched_at >= run.start, Story.fetched_at < run.end)
+            )
+        ).all()
+    record_publication(run.event_steps, run.story_steps, rows, at, run.start)
 
 
 async def _cluster_film(
@@ -1416,6 +1789,7 @@ async def _link_batch(
             retrieved = retrieved_sets[story.id]
             widened = with_people_films(arrangement, story.url, retrieved, index, run.inputs)
             offered = offered_set(arrangement, story.url, widened, run.inputs)
+            tally.ranking_gaps.update(ranking_gaps(arrangement, story.url, widened, run.inputs))
             batch.append(StoryCandidates(story=story, candidates=offered))
         tally.zero_candidate += reject_zero_candidate_stories(zero)
         settled += zero
@@ -1722,26 +2096,48 @@ def stage_settings(settings: Settings) -> Settings:
     )
 
 
-async def story_outcomes(
-    session: AsyncSession, start: datetime, end: datetime
-) -> list[dict[str, Any]]:
+async def story_outcomes(session: AsyncSession, run: Run) -> list[dict[str, Any]]:
     """Every window story's verdict at the end of the replay, after the cluster stage's
-    rejections: what the per-story scores and the rejecter counts read."""
+    rejections: what the per-story scores and the rejecter counts read. With its fetch, its
+    first link verdict and that verdict's step, and whether the recheck reopened it, for the
+    late-film figures (NEU-3040)."""
     rows = await session.execute(
-        select(Story.url, Story.link_status, Film.tmdb_id, Story.film_id, Story.link_note)
+        select(
+            Story.id,
+            Story.url,
+            Story.fetched_at,
+            Story.link_status,
+            Film.tmdb_id,
+            Story.film_id,
+            Story.link_note,
+        )
         .outerjoin(Film, Film.id == Story.film_id)
-        .where(Story.fetched_at >= start, Story.fetched_at < end)
+        .where(Story.fetched_at >= run.start, Story.fetched_at < run.end)
     )
-    return [
-        {
-            "url": url,
-            "link_status": status,
-            "film_id": str(film_id) if film_id else None,
-            "tmdb_id": tmdb_id,
-            "link_note": note,
-        }
-        for url, status, tmdb_id, film_id, note in rows.all()
-    ]
+    out = []
+    for story_id, url, fetched_at, status, tmdb_id, film_id, note in rows.all():
+        first = run.first_verdicts.get(story_id)
+        out.append(
+            {
+                "url": url,
+                "fetched_at": fetched_at.isoformat(),
+                "link_status": status,
+                "film_id": str(film_id) if film_id else None,
+                "tmdb_id": tmdb_id,
+                "link_note": note,
+                "first_verdict_at": first.at.isoformat() if first else None,
+                "first_verdict": None
+                if first is None
+                else {
+                    "status": first.status,
+                    "film_id": str(first.film_id) if first.film_id else None,
+                    "note": first.note,
+                    "decided_by": first.decided_by,
+                },
+                "rechecked": story_id in run.rechecked,
+            }
+        )
+    return out
 
 
 async def replay(args: argparse.Namespace) -> dict[str, Any]:
@@ -1764,7 +2160,7 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
     )
     settings = stage_settings(get_settings())
     source = make_url(settings.database_url.get_secret_value())
-    scratch = scratch_url(source, arrangement.name)
+    scratch = scratch_url(source, arrangement.name, args.cadence)
 
     counts_before = await row_counts(source)
     await create_scratch(source, scratch)
@@ -1780,6 +2176,7 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                 film_id: created
                 for film_id, created in (await s.execute(select(Film.id, Film.created_at))).all()
             }
+            feeds = feeds_by_hour(await read_feeds_runs(s, start, end))
             await rewind(s, start)
             history = await load_credit_history(s)
             seed_credits: dict[UUID, list[Credit]] = {}
@@ -1793,6 +2190,8 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         started = run_starts(stored)
         rule_days = rule_reject_days(stored)
         story_days = replay_days(window, args.start, args.end - timedelta(days=1))
+        fetched = {s.story_id: s.fetched_at for s in window}
+        steps = cadence_steps(args.cadence, args.start, args.end, started, feeds)
 
         rewound_films: set[UUID] = set()
         overrides = {"link": arrangement.link_provider, "cluster": arrangement.cluster_provider}
@@ -1814,6 +2213,9 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                     gate_cache=VerdictCache(cache_dir / "gate.jsonl") if cache_dir else None,
                     cluster_cache=CallCache(cache_dir / "cluster.jsonl") if cache_dir else None,
                     pre_model_only=args.pre_model_only,
+                    start=start,
+                    end=end,
+                    film_ingested_at=film_ingested_at,
                 )
                 if args.service is not None:
                     client = await stack.enter_async_context(MLServiceClient(args.service))
@@ -1832,35 +2234,35 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                     run.inputs = StepInputs(
                         spans={}, news={}, ranks={}, rank_scores={}, people=inputs.people
                     )
-                for day in window_days(args.start, args.end):
-                    cut = started.get(day)
-                    run.cut = cut or end_of_day(day)
+                for step in steps:
+                    # `daily`'s instant is production's link start that day, or the day's end
+                    # when it ran none; its status history only when it ran, as always.
+                    run.cut = step.at
                     async with factory() as s:
                         index = without_films_ingested_after(
-                            await build_candidate_index(s, as_of=day, history_at=cut),
-                            cut or end_of_day(day),
+                            await build_candidate_index(
+                                s, as_of=step.day, history_at=step.history_at
+                            ),
+                            step.at,
                             film_ingested_at,
                         )
-                    index, run.rewound = with_credits_rewound(
-                        index, history, cut or end_of_day(day)
-                    )
+                    index, run.rewound = with_credits_rewound(index, history, step.at)
                     rewound_films.update(run.rewound)
                     rule_on = arrangement.rule_reject == "on" or (
-                        arrangement.rule_reject == "as-production" and day in rule_days
+                        arrangement.rule_reject == "as-production" and step.day in rule_days
                     )
-                    await replay_day(
+                    await replay_step(
                         factory,
                         run,
-                        day=day,
-                        run_at=cut or end_of_day(day),
-                        story_days=story_days,
+                        step=step,
+                        due=due_stories(args.cadence, step, story_days, fetched),
                         index=index,
                         rule_on=rule_on,
                         link_only=args.link_only or args.pre_model_only,
                     )
                     log.info(
                         "%s replayed: %d link calls, %d cluster calls (%d cached), $%.4f so far",
-                        day,
+                        step.at.isoformat(timespec="minutes"),
                         replies.calls["link"],
                         replies.calls["cluster"],
                         replies.cached_calls["cluster"],
@@ -1868,14 +2270,26 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                     )
 
         async with factory() as s:
-            events = await published_events(s, start, end)
-            outcomes = await story_outcomes(s, start, end)
+            events = with_steps(
+                await published_events(s, start, end), run.event_steps, run.story_steps
+            )
+            outcomes = await story_outcomes(s, run)
         with (args.out / "events.jsonl").open("w") as out:
             for row in events:
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
         with (args.out / "stories.jsonl").open("w") as out:
             for row in outcomes:
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
+        # When each film the window added entered the catalog: a story judged before its
+        # film's instant here was judged without it (NEU-3040's late films).
+        (args.out / "films_added.json").write_text(
+            json.dumps(
+                {str(f): at.isoformat() for f, at in film_ingested_at.items() if at >= start},
+                indent=1,
+                sort_keys=True,
+            )
+            + "\n"
+        )
     finally:
         await engine.dispose()
         if not args.keep_scratch:
@@ -1891,6 +2305,12 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
     summary = {
         "arrangement": asdict(arrangement),
         "window": {"from": args.start.isoformat(), "to": args.end.isoformat()},
+        # NEU-3040: the cadence, its steps, every cluster call asked (cached or not), and the
+        # recheck's reopened stories and how many of them the link call then linked.
+        "cadence": args.cadence,
+        "steps": len(steps),
+        "cluster_calls": replies.calls["cluster"] + replies.cached_calls["cluster"],
+        "recheck": {"rechecked": tally.rechecked, "linked": tally.recheck_linked},
         "hold_out": args.hold_out,
         "link_only": args.link_only,
         # `--service` and `--pre-model-only` (NEU-3047, D-3047.13): the service, the models it
@@ -1987,13 +2407,22 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="with --service: score the window and make no model call; the summary counts the "
         "answers that differ from the reference files",
     )
+    parser.add_argument(
+        "--cadence",
+        choices=CADENCES,
+        default="daily",
+        help="when link and cluster run (NEU-3040); daily, the default, replays as production",
+    )
     args = parser.parse_args(argv)
     if args.pre_model_only and args.service is None:
         parser.error("--pre-model-only needs --service")
+    if args.cadence != "daily" and args.service is not None:
+        parser.error("an hourly cadence reads the saved scores and ranks, not --service")
     if args.end is None:
         args.end = args.start + timedelta(days=1)
     if args.out is None:
-        args.out = Path("replays") / f"{args.arrangement}_{args.start}_{args.end}"
+        name = run_name(args.arrangement, args.cadence)
+        args.out = Path("replays") / f"{name}_{args.start}_{args.end}"
     return args
 
 

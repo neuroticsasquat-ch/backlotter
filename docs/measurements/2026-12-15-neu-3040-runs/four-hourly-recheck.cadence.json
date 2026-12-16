@@ -1,0 +1,200 @@
+{
+  "cadence": "hourly-recheck",
+  "arrangement": "identity>cluster-news",
+  "window": {
+    "from": "2026-11-09",
+    "to": "2026-12-07"
+  },
+  "stories": 7026,
+  "steps": 673,
+  "event": {
+    "published": 241,
+    "right": 184,
+    "true": 269,
+    "found": 184,
+    "precision": 0.7635,
+    "recall": 0.684,
+    "f1": 0.7216
+  },
+  "event_by_week": [
+    {
+      "from": "2026-11-09",
+      "to": "2026-11-16",
+      "event": {
+        "published": 84,
+        "right": 66,
+        "true": 95,
+        "found": 66,
+        "precision": 0.7857,
+        "recall": 0.6947,
+        "f1": 0.7374
+      }
+    },
+    {
+      "from": "2026-11-16",
+      "to": "2026-11-23",
+      "event": {
+        "published": 53,
+        "right": 41,
+        "true": 60,
+        "found": 41,
+        "precision": 0.7736,
+        "recall": 0.6833,
+        "f1": 0.7257
+      }
+    },
+    {
+      "from": "2026-11-23",
+      "to": "2026-11-30",
+      "event": {
+        "published": 44,
+        "right": 34,
+        "true": 48,
+        "found": 34,
+        "precision": 0.7727,
+        "recall": 0.7083,
+        "f1": 0.7391
+      }
+    },
+    {
+      "from": "2026-11-30",
+      "to": "2026-12-07",
+      "event": {
+        "published": 63,
+        "right": 45,
+        "true": 69,
+        "found": 45,
+        "precision": 0.7143,
+        "recall": 0.6522,
+        "f1": 0.6818
+      }
+    }
+  ],
+  "daily_event": {
+    "published": 232,
+    "right": 183,
+    "true": 269,
+    "found": 183,
+    "precision": 0.7888,
+    "recall": 0.6803,
+    "f1": 0.7305
+  },
+  "daily_event_by_week": [
+    {
+      "from": "2026-11-09",
+      "to": "2026-11-16",
+      "event": {
+        "published": 82,
+        "right": 67,
+        "true": 95,
+        "found": 67,
+        "precision": 0.8171,
+        "recall": 0.7053,
+        "f1": 0.7571
+      }
+    },
+    {
+      "from": "2026-11-16",
+      "to": "2026-11-23",
+      "event": {
+        "published": 55,
+        "right": 43,
+        "true": 60,
+        "found": 43,
+        "precision": 0.7818,
+        "recall": 0.7167,
+        "f1": 0.7478
+      }
+    },
+    {
+      "from": "2026-11-23",
+      "to": "2026-11-30",
+      "event": {
+        "published": 41,
+        "right": 33,
+        "true": 48,
+        "found": 33,
+        "precision": 0.8049,
+        "recall": 0.6875,
+        "f1": 0.7416
+      }
+    },
+    {
+      "from": "2026-11-30",
+      "to": "2026-12-07",
+      "event": {
+        "published": 58,
+        "right": 42,
+        "true": 69,
+        "found": 42,
+        "precision": 0.7241,
+        "recall": 0.6087,
+        "f1": 0.6614
+      }
+    }
+  ],
+  "last_week_recall": 0.6521739130434783,
+  "month": {
+    "link": 0.12,
+    "cluster": 18.21,
+    "summarize": 0.07,
+    "total": 18.4
+  },
+  "cluster_calls": {
+    "cadence": 602,
+    "daily": 416
+  },
+  "latency": {
+    "events": 228,
+    "median_hours": 0.09,
+    "p90_hours": 16.11
+  },
+  "late_films": {
+    "fetched_before_film": 96,
+    "judged_before_film": 96,
+    "first_verdict": {
+      "linked_to_another_film": 2,
+      "rejected_link_call": 94
+    },
+    "rechecked": 93,
+    "end": {
+      "linked_to_another_film": 1,
+      "lost": 16,
+      "recovered_by_recheck": 79
+    }
+  },
+  "recheck": {
+    "rechecked": 97,
+    "linked": 92
+  },
+  "summaries": {
+    "events_created": 229,
+    "gain_a_story_later": 29,
+    "share": 0.1266
+  },
+  "spend": {
+    "spent": 8.3863,
+    "uncached": 10.7649,
+    "by_stage_uncached": {
+      "link": 0.2113,
+      "cluster": 10.5536
+    }
+  },
+  "ranking_gaps": {
+    "ranked-not-offered": 124
+  },
+  "rule": {
+    "f1_below_daily": 0.009,
+    "recall_below_daily": -0.0037,
+    "month_total": 18.4,
+    "median_latency_hours": 0.09,
+    "tests": {
+      "f1": true,
+      "recall": true,
+      "cost": true,
+      "latency": true
+    },
+    "qualifies": true
+  },
+  "qualifies": true
+}
