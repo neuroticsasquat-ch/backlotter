@@ -1,7 +1,7 @@
 """`film_parenthetical` (NEU-1460, DC-4): the digest's film header spells the feed row's
 parenthetical exactly as the frontend's `filmParenthetical` does.
 
-These are the nine fixtures of `describe("filmParenthetical")` in the frontend's
+These are the ten fixtures of `describe("filmParenthetical")` in the frontend's
 `lib/format.test.ts`, ported verbatim. If one of them changes there, it changes here: the two
 are one rule written twice, and a reader who sees a film in the mail and on the feed must read
 the same words."""
@@ -60,6 +60,9 @@ def _parenthetical(
         pytest.param({"directors": ["Bong Joon-ho"]}, "Dir: Bong Joon-ho", id="director alone"),
         pytest.param(
             {"arc_stage": "shooting"}, "Shooting", id="arc-stage label only when all are absent"
+        ),
+        pytest.param(
+            {"arc_stage": "canceled"}, "Canceled", id="a canceled film falls back to Canceled"
         ),
         pytest.param(
             {"directors": ["Ethan Coen", "Joel Coen"]},

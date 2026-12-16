@@ -8,6 +8,7 @@ import { TitleFollowButton } from "@/components/follow/TitleFollowButton";
 import { FOLLOW_CUE } from "@/components/follow/access";
 import { PersonName } from "./PersonName";
 import { ArcStepper } from "./ArcStepper";
+import { ARC_STAGE_LABELS } from "./labels";
 import { ExternalLinks } from "./ExternalLinks";
 import { TrailerEmbed } from "./TrailerEmbed";
 
@@ -20,6 +21,8 @@ import { TrailerEmbed } from "./TrailerEmbed";
  *  The spec sheet is the complete structured record — it caps nothing, and the title
  *  parenthetical stays year-only here so the director is not repeated 100px above its own
  *  labelled row.
+ *  A canceled film is not at any step, so a **Canceled** banner takes the stepper's place
+ *  (UX-8, NEU-3063). The banner says it in words, not colour alone.
  *  Production companies render in their own collapsible section below the cast.
  *  **One follow button on the page** — `TitleFollowButton`, under the title, with
  *  {@link FOLLOW_CUE} beneath it (EF-16). The collection keeps its labelled row, but the row
@@ -91,7 +94,14 @@ export function FilmHeader({ film, watchable = false }: { film: FilmDetail; watc
           />
         )}
         <div className="min-w-0 flex-1">
-          <ArcStepper current={film.arc_stage} />
+          {film.arc_stage === "canceled" ? (
+            <p className="inline-block rounded-md border border-red-400/40 bg-red-500/10 px-3 py-1.5 text-sm font-semibold text-red-300">
+              <span className="sr-only">Production status: </span>
+              <span>{ARC_STAGE_LABELS.canceled}</span>
+            </p>
+          ) : (
+            <ArcStepper current={film.arc_stage} />
+          )}
         </div>
       </div>
 

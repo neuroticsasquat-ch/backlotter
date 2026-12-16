@@ -325,6 +325,10 @@ describe("filmParenthetical", () => {
     expect(filmParenthetical(input({ arc_stage: "shooting" }))).toBe("Shooting");
   });
 
+  it("falls back to Canceled for a canceled film with nothing else to show", () => {
+    expect(filmParenthetical(input({ arc_stage: "canceled" }))).toBe("Canceled");
+  });
+
   it("joins co-directors with a slash", () => {
     expect(filmParenthetical(input({ directors: ["Ethan Coen", "Joel Coen"] }))).toBe(
       "Dir: Ethan Coen/Joel Coen",

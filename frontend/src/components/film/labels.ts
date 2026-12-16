@@ -1,7 +1,8 @@
 import type { ArcStage, FeedVia } from "@/api/types";
 import type { EntityUpdateType, FollowBlock, UpdateType } from "@/lib/feed-groups";
 
-/** The canonical arc, ascending — mirrors the backend's derivation order. */
+/** The canonical arc, ascending — mirrors the backend's derivation order. These are the
+ *  stepper's steps: `canceled` is not one, so it is absent here (UX-9). */
 export const ARC_STAGES: readonly ArcStage[] = ["announced", "shooting", "wrapped", "released"];
 
 /** Display label for each arc stage. */
@@ -10,6 +11,7 @@ export const ARC_STAGE_LABELS: Record<ArcStage, string> = {
   shooting: "Shooting",
   wrapped: "Wrapped",
   released: "Released",
+  canceled: "Canceled",
 };
 
 /** Display label for a film's arc stage, for use where a null release year would leave a

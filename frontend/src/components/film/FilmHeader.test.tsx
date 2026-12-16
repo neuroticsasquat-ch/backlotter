@@ -9,7 +9,7 @@ import { followGraphHandlers } from "@/test/msw/follows";
 import { AuthProvider } from "@/components/AuthContext";
 import { FilmHeader } from "@/components/film/FilmHeader";
 import { FOLLOW_CUE, LOCKED_COPY } from "@/components/follow/access";
-import type { FilmDetail, FilmEvent } from "@/api/types";
+import type { ArcStage, FilmDetail, FilmEvent } from "@/api/types";
 
 const film: FilmDetail = {
   ref: "the-odyssey-2026",
@@ -126,6 +126,25 @@ describe("FilmHeader", () => {
     expect(screen.queryByText("(2026)")).toBeNull();
     expect(screen.queryByText("(Announced)")).toBeNull();
     expect(screen.queryByText("()")).toBeNull();
+  });
+
+  it("shows a Canceled banner in place of the steps for a canceled film", () => {
+    // A canceled film is not at any step (UX-8, NEU-3063): the banner replaces the stepper.
+    render(<FilmHeader film={{ ...film, arc_stage: "canceled" }} />);
+    expect(screen.getByText("Canceled")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Production status")).toBeNull();
+    expect(document.querySelector('[aria-current="step"]')).toBeNull();
+    for (const label of ["Announced", "Shooting", "Wrapped", "Released"]) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
+  });
+
+  it("renders a stage this build does not know without failing", () => {
+    // The API can deploy ahead of the Worker (UX-6): an unknown stage draws the steps with
+    // none current rather than throwing.
+    render(<FilmHeader film={{ ...film, arc_stage: "in_development" as ArcStage }} />);
+    expect(screen.getByLabelText("Production status")).toBeInTheDocument();
+    expect(document.querySelector('[aria-current="step"]')).toBeNull();
   });
 
   it("keeps the year and omits the arc-stage label for a dated film", () => {

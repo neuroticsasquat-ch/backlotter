@@ -7,6 +7,7 @@ def test_status_baselines():
     assert derive_arc_stage("In Production") == "shooting"
     assert derive_arc_stage("Post Production") == "wrapped"
     assert derive_arc_stage("Released") == "released"
+    assert derive_arc_stage("Canceled") == "canceled"
 
 
 def test_unknown_or_none_status_floors_to_announced():
@@ -61,11 +62,11 @@ def test_canceled_outranks_every_other_beat_on_its_day():
     assert most_significant_event_type(["canceled"]) == "canceled"
 
 
-def test_no_film_is_ever_in_the_canceled_arc_stage():
-    """The stage exists to give `_EVENT_STAGE` a rank to point at, not to widen what
-    `arc_stage` can return: `_STATUS_BASELINE` has no `Canceled` entry, so a cancelled film
-    still floors to `announced` and the API's stage vocabulary is unchanged."""
-    assert derive_arc_stage("Canceled") == "announced"
+def test_a_canceled_film_is_in_the_canceled_stage():
+    """UX-8 (NEU-3063): a film TMDB marks `Canceled` reads as Canceled, not the `announced`
+    floor, which had every canceled film's page saying Announced beside its own "The film has
+    been canceled" update."""
+    assert derive_arc_stage("Canceled") == "canceled"
 
 
 def test_crew_attached_does_not_move_the_arc_stage():

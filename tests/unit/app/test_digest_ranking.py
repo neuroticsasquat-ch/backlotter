@@ -536,12 +536,14 @@ def test_the_short_date_carries_the_year_only_when_it_is_not_the_runs():
     assert short_date(date(2025, 9, 22), today=TODAY) == "22 Sep 2025"
 
 
-def test_the_arc_stage_labels_are_the_frontends_four():
-    assert [arc_stage_label(s) for s in ("announced", "shooting", "wrapped", "released")] == [
+def test_the_arc_stage_labels_are_the_frontends():
+    stages = ("announced", "shooting", "wrapped", "released", "canceled")
+    assert [arc_stage_label(s) for s in stages] == [
         "Announced",
         "Shooting",
         "Wrapped",
         "Released",
+        "Canceled",
     ]
     assert arc_stage_label("in_production") == "Announced"
 
