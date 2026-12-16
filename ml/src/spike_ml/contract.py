@@ -10,6 +10,9 @@ one title matcher every tagger is scored with, so the comparison cannot favour o
   with `film_id`, `title`, `original_title` and `titles` among others. Fixture rows carry
   `labels` (the hand labels, `should_publish` among them).
 - labels: one model label per line, with `url`, `film_id` and `should_publish`.
+- story types (NEU-3046, `spike_label.py types`): `{"url", "production_news", "type"}`, Haiku
+  5.5's news value (true, false, or null for a story not about a film) and one of
+  `STORY_TYPES`.
 
 **Written** (read by `scripts/replay_arrangement.py` and `scripts/spike_score.py`):
 
@@ -19,6 +22,9 @@ one title matcher every tagger is scored with, so the comparison cannot favour o
 - ranks: `{"url", "film_ids", "scores"}`, the story's candidates re-ordered best first.
 - vectors: `{"url", "vector"}`, a story's headline and dek embedded by a sentence encoder,
   unit length (`spike_ml.embed`, NEU-3045). `scripts/spike_dupes.py` reads them.
+- filter scores (NEU-3046, `spike_ml.story_types`): `{"url", "fold", "score"}`, one file per
+  filter, the score the probability the story has news value; a `type` filter's lines carry
+  `type`, its predicted story type, too. `scripts/spike_filter.py` reads them.
 """
 
 import json
@@ -29,6 +35,36 @@ from pathlib import Path
 from typing import Any
 
 Row = dict[str, Any]
+
+# The story types (NEU-3046, D-3046.2): the cluster call's event types (`_VALID_TYPES` in
+# `upmovies.link.cluster`, which `ml/` never imports) for a story with news value, and
+# production's five not-news categories and three more for one without. The same tuples as
+# `scripts/spike_label.py`'s.
+NEWS_TYPES = (
+    "announced",
+    "casting",
+    "collection_attached",
+    "collection_removed",
+    "company_attached",
+    "company_removed",
+    "first_look",
+    "other",
+    "production_start",
+    "production_wrap",
+    "release_date",
+    "trailer",
+)
+NO_NEWS_TYPES = (
+    "reaction",
+    "roundup",
+    "streaming-move",
+    "interview-quote",
+    "downstream",
+    "coverage",
+    "not-film",
+    "other-no-news",
+)
+STORY_TYPES = (*NEWS_TYPES, *NO_NEWS_TYPES)
 
 
 def read_jsonl(path: str | Path) -> list[Row]:
@@ -134,3 +170,29 @@ def should_publish(row: Mapping[str, Any], labels: Mapping[str, Row]) -> bool:
         return bool(row["labels"]["should_publish"])
     label = labels.get(row["url"])
     return bool(label and label["should_publish"])
+
+
+def read_types(path: str | Path) -> dict[str, Row]:
+    """The story-type labels by URL. A line with a type outside `STORY_TYPES` is refused."""
+    out = {}
+    for row in read_jsonl(path):
+        if row["type"] not in STORY_TYPES:
+            raise ValueError(f"{row['url']}: unknown story type {row['type']!r}")
+        if row["production_news"] not in (True, False, None):
+            raise ValueError(f"{row['url']}: news value {row['production_news']!r}")
+        out[row["url"]] = row
+    return out
+
+
+def hand_type(hand: Mapping[str, Any]) -> str | None:
+    """A fixture story's hand-labelled type: its event type when it is production news, its
+    exclusion category when it is not ("other" read as `other-no-news`). None for a story with
+    no hand-labelled news value, or a type outside the list. As `spike_label.hand_type`."""
+    if hand.get("relation") != "about" or hand.get("is_production_news") is None:
+        return None
+    if hand["is_production_news"]:
+        kind = hand.get("event_type")
+        return kind if kind in NEWS_TYPES else None
+    kind = hand.get("exclusion_category")
+    kind = "other-no-news" if kind == "other" else kind
+    return kind if kind in NO_NEWS_TYPES else None

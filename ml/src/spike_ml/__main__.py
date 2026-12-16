@@ -19,6 +19,12 @@ NEU-3039).
     people  --rows R --credits C --out O              the candidate source keyed on people
     embed   --encoder E --rows R --out O [--device D]  sentence vectors for the near-duplicate
                                                       measures (NEU-3045)
+    types   --fixture F --training T --archive A --labels L --types Y… --vectors V…
+            --out-dir D [--models M] [--targets T] [--positions P] [--device D]
+                                                      the no-news filters' out-of-fold scores
+                                                      and the type models' figures (NEU-3046)
+    final   --filter NAME (same inputs) --out-dir D   one filter fitted on every fold, for
+                                                      `apply` (NEU-3046, D-3046.9)
 
 Reports go to stdout as JSON, and beside the outputs as `<name>.report.json`.
 """
@@ -27,15 +33,23 @@ import argparse
 import json
 import random
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import joblib
 import numpy as np
+from sklearn.linear_model import LogisticRegression
 
-from spike_ml.contract import read_jsonl, should_publish, story_text, write_jsonl
-from spike_ml.embed import ENCODERS, embed_rows, hf_encoder
+from spike_ml.contract import (
+    hand_type,
+    read_jsonl,
+    read_types,
+    should_publish,
+    story_text,
+    write_jsonl,
+)
+from spike_ml.embed import ENCODERS, dupe_text, embed_rows, hf_encoder
 from spike_ml.finetune import (
     archive_examples,
     examples,
@@ -57,6 +71,31 @@ from spike_ml.learn import (
     ranked,
 )
 from spike_ml.people import PEOPLE_FEATURES, CreditBook, candidate_row, people_source
+from spike_ml.story_types import (
+    BASE_MODELS,
+    FIXTURE,
+    MODELS,
+    POSITIONS,
+    TARGETS,
+    TUNED,
+    TUNED_BASE,
+    Story,
+    average,
+    average_probs,
+    build_stories,
+    classes_for,
+    filter_name,
+    fitter,
+    labels_for,
+    load_tuned,
+    out_of_fold,
+    predicted_types,
+    score_of,
+    sklearn_predictor,
+    tuned_fitter,
+    type_counts,
+    type_metrics,
+)
 from spike_ml.tag import (
     TAGGERS,
     ceiling_spans,
@@ -243,7 +282,16 @@ def cmd_finetune(args: argparse.Namespace) -> None:
 def cmd_apply(args: argparse.Namespace) -> None:
     saved = joblib.load(args.model)
     rows = read_jsonl(args.rows)
-    if saved["kind"] == "news":
+    if saved["kind"] == "story-filter":
+        scores = apply_filter(saved, rows, args.model.parent, args.device)
+        n = write_jsonl(
+            args.out,
+            (
+                {"url": r["url"], "score": round(float(s), 6)}
+                for r, s in zip(rows, scores, strict=True)
+            ),
+        )
+    elif saved["kind"] == "news":
         scores = saved["pipeline"].predict_proba([story_text(r) for r in rows])[:, 1]
         n = write_jsonl(
             args.out,
@@ -260,6 +308,188 @@ def cmd_apply(args: argparse.Namespace) -> None:
         x, _, owner = rank_matrix(rows, {}, spans, book, people=saved.get("people", False))
         n = write_jsonl(args.out, ranked(rows, saved["model"].predict_proba(x)[:, 1], owner))
     print(f"wrote {n} rows to {args.out}")
+
+
+# --- The no-news filters (NEU-3046) -------------------------------------------------------
+
+
+def _filter_stories(args: argparse.Namespace) -> tuple[list[Story], dict[str, Any]]:
+    haiku: dict[str, dict[str, Any]] = {}
+    for path in args.types:
+        haiku |= read_types(path)
+    vectors = {r["url"]: r["vector"] for path in args.vectors for r in read_jsonl(path)}
+    return build_stories(
+        read_jsonl(args.fixture),
+        read_jsonl(args.training),
+        read_jsonl(args.archive),
+        _labels(args.labels),
+        haiku,
+        vectors,
+    )
+
+
+def score_lines(scored: Sequence[Story], probs: np.ndarray, target: str) -> list[dict[str, Any]]:
+    """The score file's lines (the file contract's filter scores): a `type` filter's carry the
+    predicted type and the class probabilities too, which `average` reads."""
+    scores = score_of(probs, target)
+    kinds = predicted_types(probs) if target == "type" else None
+    out = []
+    for i, story in enumerate(scored):
+        line: dict[str, Any] = {
+            "url": story.url,
+            "fold": story.fold,
+            "score": round(float(scores[i]), 6),
+        }
+        if kinds is not None:
+            line["type"] = kinds[i]
+            line["probs"] = [round(float(p), 5) for p in probs[i]]
+        out.append(line)
+    return out
+
+
+def average_lines(parts: Sequence[Sequence[dict[str, Any]]], target: str) -> list[dict[str, Any]]:
+    by_url = [{r["url"]: r for r in part} for part in parts]
+    out = []
+    for line in parts[0]:
+        rows = [b[line["url"]] for b in by_url]
+        score = average([np.array([r["score"]]) for r in rows])[0]
+        avg: dict[str, Any] = {
+            "url": line["url"],
+            "fold": line["fold"],
+            "score": round(float(score), 6),
+        }
+        if target == "type":
+            probs = average_probs([np.array([r["probs"]]) for r in rows])
+            avg["type"] = predicted_types(probs)[0]
+            avg["probs"] = [round(float(p), 5) for p in probs[0]]
+        out.append(avg)
+    return out
+
+
+def type_report(
+    stories: Sequence[Story],
+    hand: Mapping[str, str | None],
+    lines: Sequence[dict[str, Any]],
+    after_link: bool = False,
+) -> dict[str, Any]:
+    """A type model's figures: on the training weeks against Haiku's types, on the fixture
+    against the hand-labelled ones only. An `after-link` model never learns `not-film`, so its
+    figures leave those stories out."""
+    kind = {s.url: s.kind for s in stories}
+    if after_link:
+        lines = [r for r in lines if kind[r["url"]] != "not-film"]
+    training = [r for r in lines if r["fold"] != FIXTURE]
+    fixture = [r for r in lines if r["fold"] == FIXTURE]
+    return {
+        "training": type_metrics([kind[r["url"]] for r in training], [r["type"] for r in training]),
+        "fixture": type_metrics(
+            [hand.get(r["url"]) for r in fixture], [r["type"] for r in fixture]
+        ),
+    }
+
+
+def cmd_types(args: argparse.Namespace) -> None:
+    """Every requested filter's out-of-fold scores, resumable: a filter whose score file is
+    there already is not trained again unless `--force`. Then `average` for each position and
+    target whose three parts are there, and the report over every score file present."""
+    stories, counts = _filter_stories(args)
+    out = args.out_dir / "scores"
+    for position in args.positions:
+        for target in args.targets:
+            for model in args.models:
+                path = out / f"{filter_name(position, model, target)}.jsonl"
+                if path.exists() and not args.force:
+                    continue
+                scored, probs = out_of_fold(stories, target, position, fitter(model, args.device))
+                write_jsonl(path, score_lines(scored, probs, target))
+                print(f"wrote {path}", file=sys.stderr)
+    for position in POSITIONS:
+        for target in TARGETS:
+            parts = [out / f"{filter_name(position, m, target)}.jsonl" for m in BASE_MODELS]
+            if all(p.exists() for p in parts):
+                write_jsonl(
+                    out / f"{filter_name(position, 'average', target)}.jsonl",
+                    average_lines([read_jsonl(p) for p in parts], target),
+                )
+    hand = {r["url"]: hand_type(r["labels"]) for r in read_jsonl(args.fixture)}
+    present = sorted(p.stem for p in out.glob("*.jsonl"))
+    report = {
+        "labels": counts,
+        "stories": len(stories),
+        "types": type_counts(stories),
+        "filters": present,
+        "type_models": {
+            name: type_report(
+                stories,
+                hand,
+                read_jsonl(out / f"{name}.jsonl"),
+                after_link=name.startswith("after-link."),
+            )
+            for name in present
+            if name.endswith(".type")
+        },
+        "tuned": {"base": TUNED_BASE, **TUNED},
+    }
+    _report(args.out_dir / "types.report.json", report)
+
+
+def cmd_final(args: argparse.Namespace) -> None:
+    """One filter fitted on every fold's stories and the archive (D-3046.9), saved to
+    `<out-dir>/<filter>/` for `apply`: `filter.joblib`, and `tuned/` for a fine-tune."""
+    position, model, target = args.filter.split(".")
+    stories, _ = _filter_stories(args)
+    train = [s for s in stories if s.trains(target, position)]
+    y, classes = labels_for(train, target), classes_for(target)
+    dest = args.out_dir / args.filter
+    dest.mkdir(parents=True, exist_ok=True)
+    fitted: dict[str, Any] = {}
+    for part in BASE_MODELS if model == "average" else (model,):
+        if part == "words":
+            fitted["words"] = news_pipeline("words").fit([s.text for s in train], y)
+        elif part == "embed":
+            lr = LogisticRegression(C=4.0, class_weight="balanced", max_iter=4000)
+            fitted["embed"] = lr.fit(np.array([s.vector for s in train]), y)
+        else:
+            tuned_fitter(args.device, save_to=dest / "tuned")(train, y, classes)
+            fitted["tuned"] = "tuned"
+    joblib.dump(
+        {
+            "kind": "story-filter",
+            "filter": args.filter,
+            "position": position,
+            "model": model,
+            "target": target,
+            "classes": list(classes),
+            "parts": fitted,
+            "trained_on": len(train),
+        },
+        dest / "filter.joblib",
+    )
+    print(f"saved {args.filter} to {dest}, fitted on {len(train)} stories")
+
+
+def apply_filter(
+    saved: Mapping[str, Any], rows: Sequence[dict[str, Any]], directory: Path, device: str
+) -> np.ndarray:
+    """A saved filter's scores for new rows."""
+    stories = [
+        Story(url=r["url"], text=story_text(r), fold="apply", news=0, kind=None) for r in rows
+    ]
+    classes, target = saved["classes"], saved["target"]
+    scores = []
+    for part, model in saved["parts"].items():
+        if part == "words":
+            predict = sklearn_predictor(model, classes, lambda b: [s.text for s in b])
+        elif part == "embed":
+            encoded = hf_encoder("bge-small", device)([dupe_text(r) for r in rows])
+            vectors = {s.url: v for s, v in zip(stories, encoded, strict=True)}
+            predict = sklearn_predictor(
+                model, classes, lambda b, v=vectors: np.array([v[s.url] for s in b])
+            )
+        else:
+            predict = load_tuned(directory / model, device)
+        scores.append(score_of(predict(stories), target))
+    return scores[0] if len(scores) == 1 else average(scores)
 
 
 def cmd_tagset(args: argparse.Namespace) -> None:
@@ -353,12 +583,31 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     embed.add_argument("--rows", type=Path, required=True)
     embed.add_argument("--out", type=Path, required=True)
     embed.add_argument("--device", default="cpu", help="cpu, as D-3045.3 fixes")
+    for name in ("types", "final"):
+        p = sub.add_parser(name)
+        p.add_argument("--fixture", type=Path, required=True)
+        p.add_argument("--training", type=Path, required=True)
+        p.add_argument("--archive", type=Path, required=True)
+        p.add_argument("--labels", type=Path, required=True, help="the training weeks' (Sonnet)")
+        p.add_argument("--types", type=Path, nargs="+", required=True, help="Haiku's type files")
+        p.add_argument("--vectors", type=Path, nargs="+", required=True, help="bge-small vectors")
+        p.add_argument("--out-dir", type=Path, required=True)
+        p.add_argument("--device", default="cpu", help="cpu, or mps on the host for `tuned`")
+        if name == "types":
+            p.add_argument("--models", nargs="+", choices=BASE_MODELS, default=list(BASE_MODELS))
+            p.add_argument("--targets", nargs="+", choices=TARGETS, default=list(TARGETS))
+            p.add_argument("--positions", nargs="+", choices=POSITIONS, default=list(POSITIONS))
+            p.add_argument("--force", action="store_true", help="retrain filters already scored")
+        else:
+            names = [filter_name(q, m, t) for q in POSITIONS for m in MODELS for t in TARGETS]
+            p.add_argument("--filter", choices=names, required=True)
     apply = sub.add_parser("apply")
     apply.add_argument("--model", type=Path, required=True)
     apply.add_argument("--rows", type=Path, required=True)
     apply.add_argument("--spans", type=Path)
     apply.add_argument("--credits", type=Path, help="credits rewound to each day (D-3039.1)")
     apply.add_argument("--out", type=Path, required=True)
+    apply.add_argument("--device", default="cpu", help="a story filter's encoder: cpu or mps")
     return parser.parse_args(argv)
 
 
@@ -401,6 +650,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         cmd_people(args)
     elif args.command == "augment":
         cmd_augment(args)
+    elif args.command == "types":
+        cmd_types(args)
+    elif args.command == "final":
+        cmd_final(args)
     elif args.command == "embed":
         rows = read_jsonl(args.rows)
         n = write_jsonl(args.out, embed_rows(rows, hf_encoder(args.encoder, args.device)))
