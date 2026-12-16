@@ -24,7 +24,7 @@ const CONFIDENCE_PILL = {
  *  `day` is the "YYYY-MM-DD" heading the card sits under. When the beat's `occurred_at` falls
  *  outside it the card discloses "first seen <date>" (D-9, the ADR-0016 residual) — a backdated
  *  beat otherwise carries no hint of the gap. Omitted, nothing is disclosed.
- *  `showConfidence` is off under Not yet reported, whose heading says "(unconfirmed)" instead.
+ *  `showConfidence` is off under Not yet reported, which carries no confidence pill.
  *  `showBeat` is off under an update-type heading that already names the beat (NR-5): an entity
  *  page's Attached, Detached and Canceled (NEU-3051). The film page never turns it off. */
 export function EventCard({

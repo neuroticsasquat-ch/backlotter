@@ -241,7 +241,7 @@ describe("feed day sections", () => {
     expect(tuesday.querySelector('a[href="/film/reported-monday"]')).toBeNull();
     expect([...monday.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
       "In the news",
-      "Not yet reported (unconfirmed)",
+      "Not yet reported",
     ]);
     // Within each section, items are alphabetically sorted. News section renders first (reported-monday),
     // then "Not yet reported" section (monday-tmdb).
@@ -252,7 +252,7 @@ describe("feed day sections", () => {
     expect(mondayLinks.length).toBe(2);
     // Tuesday is TMDB-only: no "In the news" heading at all, just "Not yet reported".
     expect([...tuesday.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
-      "Not yet reported (unconfirmed)",
+      "Not yet reported",
     ]);
     expect(within(tuesday).getByText("TUESDAY-TMDB")).toBeInTheDocument();
   });
@@ -260,7 +260,7 @@ describe("feed day sections", () => {
   it("opens every section with the same filled heading bar", async () => {
     renderFeed(oneDay(dayItem("reported", { news_backed: true }), dayItem("tmdb")));
     const news = await screen.findByRole("heading", { level: 3, name: "In the news" });
-    const tmdb = screen.getByRole("heading", { level: 3, name: "Not yet reported (unconfirmed)" });
+    const tmdb = screen.getByRole("heading", { level: 3, name: "Not yet reported" });
     expect(news).toHaveClass("bg-foreground/90");
     expect(tmdb.className).toBe(news.className);
   });
@@ -354,7 +354,7 @@ describe("Not yet reported section", () => {
     // The update-type heading names the beat, so the line carries no beat pill of its own (NR-5).
     expect(screen.getByRole("heading", { level: 4, name: "Release date" })).toBeInTheDocument();
     expect(within(summary).queryByText("Release date")).toBeNull();
-    // Nor a confidence badge: the section heading says "(unconfirmed)" once for all of them.
+    // Nor a confidence badge: none renders under Not yet reported.
     expect(within(summary).queryByText("confirmed")).toBeNull();
     // No source chip: the only external links would be source chips, and there are none.
     expect(document.querySelectorAll('a[target="_blank"]')).toHaveLength(0);
@@ -438,7 +438,7 @@ describe("Not yet reported by update type", () => {
     renderFeed(oneDay(heat, blade));
     await screen.findByText(/June 23, 2026/);
 
-    expect(headings(3)).toEqual(["Not yet reported (unconfirmed)"]);
+    expect(headings(3)).toEqual(["Not yet reported"]);
     expect(headings(4)).toEqual(["Release date", "Production status", "Cast"]);
     expect(filmsUnder("Release date")).toEqual([expect.stringMatching(/^Heat 2/)]);
     expect(filmsUnder("Production status")).toEqual([expect.stringMatching(/^Blade/)]);

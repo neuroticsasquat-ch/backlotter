@@ -40,10 +40,10 @@ export function UpdateTypeGroups<G extends { key: string; label: string }>({
 /**
  * One update type's film rows: a `FeedDayCard` header without its badges or credit. Its event
  * lines drop the beat pill, which would only repeat the heading, except under Other updates,
- * whose heading names nothing (NR-5), and always drop the confidence badge, which the section
- * heading's "(unconfirmed)" replaces. Source chips still render when an event has any. The
- * JustWatch credit appears once, beneath the Now available block, the only heading whose bodies
- * name providers (NR-8) — and only here, so it never fires under an entity block.
+ * whose heading names nothing (NR-5), and always drop the confidence badge. Source chips still
+ * render when an event has any. The JustWatch credit appears once, beneath the Now available
+ * block, the only heading whose bodies name providers (NR-8) — and only here, so it never fires
+ * under an entity block.
  */
 export function FilmUpdateTypeRows<K extends string>(group: UpdateTypeGroup<K>) {
   return (

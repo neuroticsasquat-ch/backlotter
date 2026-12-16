@@ -89,7 +89,7 @@ export function FeedRowTitle({
 
 /** A feed row's event lines, or nothing for a row with none. `showBeat` is off under an
  *  update-type heading, which already names the beat (NR-5); `showConfidence` is off under Not
- *  yet reported, whose heading says "(unconfirmed)" once for the section. */
+ *  yet reported, which carries no confidence pill. */
 export function FeedEvents({
   events,
   filmRef,

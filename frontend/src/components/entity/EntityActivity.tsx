@@ -5,11 +5,7 @@ import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { SectionWrapper } from "@/components/feed/FeedDayGroups";
 import { UpdateTypeGroups } from "@/components/feed/UpdateTypeGroups";
 import { EventCard } from "@/components/film/EventCard";
-import {
-  NOT_YET_REPORTED_LABEL,
-  NOT_YET_REPORTED_QUALIFIER,
-  SECTION_SPLIT_EXPLAINER,
-} from "@/components/film/labels";
+import { NOT_YET_REPORTED_LABEL, SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
 import { env } from "@/env";
 import { layoutEntityActivity } from "@/lib/entity-activity";
 
@@ -27,9 +23,8 @@ export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or lea
  * Laid out as the timeline lays out an entity block (NEU-3051): by day, then In the news
  * before Not yet reported, then, under Not yet reported, by update type (Attached, Detached,
  * Canceled, Other updates). Pills follow the timeline's rule too: both under In the news; no
- * confidence pill under Not yet reported, whose heading says "(unconfirmed)"; and no beat pill
- * under an update-type heading that names the beat, which is all of them but Other updates
- * (NR-5). The layout is `layoutEntityActivity`'s, over every card loaded so far, so a day that
+ * confidence pill under Not yet reported; and no beat pill under an update-type heading that
+ * names the beat, which is all of them but Other updates (NR-5). The layout is `layoutEntityActivity`'s, over every card loaded so far, so a day that
  * straddles two pages is one day after Load more. An earlier version gave each card its own
  * date line and no grouping, on the reasoning that one entity's stream is thin; a studio's is
  * not, and twenty cards read as twenty date lines and forty pills.
@@ -109,11 +104,7 @@ export function EntityActivitySection({
                     </SectionWrapper>
                   )}
                   {day.notYetReported.length > 0 && (
-                    <SectionWrapper
-                      label={NOT_YET_REPORTED_LABEL}
-                      qualifier={NOT_YET_REPORTED_QUALIFIER}
-                      headingAs="h4"
-                    >
+                    <SectionWrapper label={NOT_YET_REPORTED_LABEL} headingAs="h4">
                       <UpdateTypeGroups
                         groups={day.notYetReported}
                         headingAs="h5"

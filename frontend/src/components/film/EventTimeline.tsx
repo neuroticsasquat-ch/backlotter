@@ -1,9 +1,5 @@
 import type { FilmDayGroup, FilmEvent } from "@/api/types";
-import {
-  NOT_YET_REPORTED_LABEL,
-  NOT_YET_REPORTED_QUALIFIER,
-  SECTION_SPLIT_EXPLAINER,
-} from "./labels";
+import { NOT_YET_REPORTED_LABEL, SECTION_SPLIT_EXPLAINER } from "./labels";
 import { SectionHeading } from "./SectionHeading";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { EventCard } from "./EventCard";
@@ -14,11 +10,7 @@ const SECTION_BREAK = "[&:not(:first-child)]:mt-6";
 function TmdbSubSection({ events, day }: { events: FilmEvent[]; day: string }) {
   return (
     <div className={SECTION_BREAK}>
-      <SectionHeading
-        as="h4"
-        label={NOT_YET_REPORTED_LABEL}
-        qualifier={NOT_YET_REPORTED_QUALIFIER}
-      />
+      <SectionHeading as="h4" label={NOT_YET_REPORTED_LABEL} />
       <EventList events={events} day={day} showConfidence={false} />
     </div>
   );

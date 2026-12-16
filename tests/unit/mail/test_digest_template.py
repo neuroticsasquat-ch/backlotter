@@ -228,7 +228,7 @@ Dune: Part Three (US, 2026) — {BASE}/film/1
   Casting [unconfirmed] · Zendaya returns.
     via Variety — https://variety.example/x
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Release date --
 
@@ -243,7 +243,7 @@ Denis Villeneuve — {BASE}/person/5-denis
   Crew attached · Dune: Part Three (US, 2026) · Villeneuve will direct. — {BASE}/film/1
     via Variety — https://variety.example/x
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Canceled --
 
@@ -252,7 +252,7 @@ Denis Villeneuve — {BASE}/person/5-denis
 
 STUDIOS
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Attached --
 
@@ -266,7 +266,7 @@ Legendary Pictures — {BASE}/studio/9-legendary
 
 FRANCHISES
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Attached --
 
@@ -277,7 +277,7 @@ Thursday, October 1, 2026
 
 FILMS
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Now available --
 
@@ -308,7 +308,7 @@ def test_the_daily_html_part_carries_the_same_tree_under_a_heading_ladder():
         ">Films</h4>",
         ">In the news</h5>",
         "Zendaya returns.",
-        ">Not yet reported <span",
+        ">Not yet reported</h5>",
         ">Release date</h6>",
         "US wide date slipped.",
         ">People</h4>",
@@ -329,6 +329,17 @@ def test_the_daily_html_part_carries_the_same_tree_under_a_heading_ladder():
     assert f'<a href="{BASE}/person/5-denis"' in html
     assert f'<a href="{BASE}/studio/9-legendary"' in html
     assert html.count("The film has been canceled.") == 2
+
+
+def test_the_not_yet_reported_heading_makes_no_claim_about_certainty_in_either_part():
+    """NEU-3065: 36.4% of the section's updates over the 30 days to 2026-12-16 were confirmed,
+    so its heading says only that no outlet has covered the update yet."""
+    envelope = _mail(*ALL_BLOCKS)
+
+    assert "\nNot yet reported\n" in envelope.text
+    assert ">Not yet reported</h5>" in envelope.html
+    assert "(unconfirmed)" not in envelope.text
+    assert "(unconfirmed)" not in envelope.html
 
 
 def test_an_entity_the_catalog_cannot_name_is_its_fallback_unlinked():
@@ -427,7 +438,7 @@ Dune: Part Three (US, 2026) — {BASE}/film/1
   2 Oct · Casting [unconfirmed] · Zendaya returns.
     via Variety — https://variety.example/x
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Now available --
 
@@ -449,7 +460,7 @@ Denis Villeneuve — {BASE}/person/5-denis
   2 Oct · Crew attached · Dune: Part Three (US, 2026) · Villeneuve will direct. — {BASE}/film/1
     via Variety — https://variety.example/x
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Attached --
 
@@ -464,7 +475,7 @@ Denis Villeneuve — {BASE}/person/5-denis
 
 STUDIOS
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Attached --
 
@@ -478,7 +489,7 @@ Legendary Pictures — {BASE}/studio/9-legendary
 
 FRANCHISES
 
-Not yet reported (unconfirmed)
+Not yet reported
 
 -- Attached --
 
@@ -605,7 +616,6 @@ ONE_DAY = [
                 "sections": [
                     {
                         "label": "In the news",
-                        "qualifier": None,
                         "rows": [
                             {
                                 "film": {

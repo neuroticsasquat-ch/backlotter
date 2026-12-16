@@ -3,7 +3,7 @@ import { type FilmSectionLayout, groupByDay, layoutFeedDay } from "@/lib/feed-gr
 import { FeedDayCard } from "@/components/feed/FeedDayCard";
 import { FeedDayPosters } from "@/components/feed/FeedDayPosters";
 import { FilmUpdateTypeRows, UpdateTypeGroups } from "@/components/feed/UpdateTypeGroups";
-import { NOT_YET_REPORTED_LABEL, NOT_YET_REPORTED_QUALIFIER } from "@/components/film/labels";
+import { NOT_YET_REPORTED_LABEL } from "@/components/film/labels";
 import { SectionHeading } from "@/components/film/SectionHeading";
 
 // Space before every section after the first. The filled heading bar is the divider itself, so
@@ -62,7 +62,7 @@ function FeedSection({ section }: { section: FilmSectionLayout }) {
       ))}
     </SectionWrapper>
   ) : (
-    <SectionWrapper label={NOT_YET_REPORTED_LABEL} qualifier={NOT_YET_REPORTED_QUALIFIER}>
+    <SectionWrapper label={NOT_YET_REPORTED_LABEL}>
       <UpdateTypeGroups groups={section.groups} renderGroup={FilmUpdateTypeRows} />
     </SectionWrapper>
   );
@@ -76,18 +76,16 @@ function FeedSection({ section }: { section: FilmSectionLayout }) {
  *  activity, where the day is the h3 (NEU-3051). */
 export function SectionWrapper({
   label,
-  qualifier,
   headingAs = "h3",
   children,
 }: {
   label: string;
-  qualifier?: string;
   headingAs?: "h3" | "h4";
   children: React.ReactNode;
 }) {
   return (
     <div className={SECTION_BREAK}>
-      <SectionHeading as={headingAs} label={label} qualifier={qualifier} />
+      <SectionHeading as={headingAs} label={label} />
       {children}
     </div>
   );

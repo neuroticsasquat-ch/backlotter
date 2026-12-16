@@ -324,9 +324,8 @@ frontend's `ENTITY_FALLBACK_NAMES`. Rendered unlinked: there is no ref to link."
 
 IN_THE_NEWS_LABEL = "In the news"
 NOT_YET_REPORTED_LABEL = "Not yet reported"
-NOT_YET_REPORTED_QUALIFIER = "(unconfirmed)"
-"""The section headings, as the feed spells them (`components/film/labels.ts`): the qualifier
-is said once for the section, which is why its lines carry no Unconfirmed marker (NR-5)."""
+"""The section headings, as the feed spells them (`components/film/labels.ts`). Not yet
+reported's lines carry no Unconfirmed marker (NR-5)."""
 
 
 def digest_beat_label(event_type: str) -> str:
@@ -1613,7 +1612,7 @@ def _row_context(
             beat,
             names_film=row.reach is not None,
             show_label=show_label,
-            # Not yet reported's heading carries "(unconfirmed)" for the whole section (NR-5).
+            # Not yet reported's lines carry no Unconfirmed marker (NR-5).
             show_marker=news_backed,
             with_dates=with_dates,
             today=today,
@@ -1641,7 +1640,6 @@ def _section_context(
     if section.news_backed:
         return {
             "label": IN_THE_NEWS_LABEL,
-            "qualifier": None,
             "rows": [
                 _row_context(
                     row, news_backed=True, show_label=True, with_dates=with_dates, today=today
@@ -1652,7 +1650,6 @@ def _section_context(
         }
     return {
         "label": NOT_YET_REPORTED_LABEL,
-        "qualifier": NOT_YET_REPORTED_QUALIFIER,
         "rows": [],
         "update_types": [
             {

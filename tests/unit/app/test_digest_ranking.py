@@ -736,7 +736,7 @@ def test_in_the_news_lines_carry_the_label_and_the_marker_and_their_source():
     (day,) = _days(context)
     (block,) = day["blocks"]
     (section,) = block["sections"]
-    assert (section["label"], section["qualifier"]) == ("In the news", None)
+    assert section["label"] == "In the news"
     (row,) = section["rows"]
     assert row["film"]["title"] == "Heat 2" and row["entity"] is None
     (line,) = row["lines"]
@@ -757,7 +757,7 @@ def test_not_yet_reported_drops_the_marker_and_the_label_under_a_named_type_only
 
     (day,) = _days(context)
     (section,) = day["blocks"][0]["sections"]
-    assert (section["label"], section["qualifier"]) == ("Not yet reported", "(unconfirmed)")
+    assert section["label"] == "Not yet reported"
     cast_type, other = section["update_types"]
     assert cast_type["rows"][0]["lines"][0]["prefix"] is None
     assert other["rows"][0]["lines"][0]["prefix"] == "First look"

@@ -269,11 +269,9 @@ describe("EntityActivitySection", () => {
 
     await screen.findByText(/IN_TRADES/);
     // In the news first, though its card is the older of the two.
-    expect(headings(4)).toEqual(["In the news", "Not yet reported (unconfirmed)"]);
+    expect(headings(4)).toEqual(["In the news", "Not yet reported"]);
     expect(within(cardsUnder("In the news", 4)[0]).getByText(/IN_TRADES/)).toBeInTheDocument();
-    expect(
-      within(cardsUnder("Not yet reported (unconfirmed)", 4)[0]).getByText(/TMDB_ONLY/),
-    ).toBeInTheDocument();
+    expect(within(cardsUnder("Not yet reported", 4)[0]).getByText(/TMDB_ONLY/)).toBeInTheDocument();
     // What the two headings mean, once for the whole list.
     expect(screen.getAllByText(SECTION_SPLIT_EXPLAINER)).toHaveLength(1);
   });
@@ -295,15 +293,13 @@ describe("EntityActivitySection", () => {
     const day = (name: string) =>
       screen.getByRole("heading", { name }).parentElement as HTMLElement;
     expect(headings(4, day("Sunday, September 20, 2026"))).toEqual(["In the news"]);
-    expect(headings(4, day("Saturday, September 19, 2026"))).toEqual([
-      "Not yet reported (unconfirmed)",
-    ]);
+    expect(headings(4, day("Saturday, September 19, 2026"))).toEqual(["Not yet reported"]);
   });
 
   it("heads Not yet reported by update type and drops the pills the headings replace", async () => {
-    // The timeline's rule for an entity block (NR-5, FB-4): the section heading says
-    // "(unconfirmed)", so no confidence pill beneath it, and Attached, Detached and Canceled
-    // name the beat, so no beat pill beneath them. Other updates names nothing and keeps it.
+    // The timeline's rule for an entity block (NR-5, FB-4): no confidence pill under Not yet
+    // reported, and Attached, Detached and Canceled name the beat, so no beat pill beneath them.
+    // Other updates names nothing and keeps it.
     const uncovered = (summary: string, hour: number, event_type: string) =>
       card(summary, `2026-09-20T${hour}:00:00Z`, { event_type, news_backed: false });
     renderSection(
@@ -382,7 +378,7 @@ describe("EntityActivitySection", () => {
     ]);
     const saturday = screen.getByRole("heading", { name: "Saturday, September 19, 2026" })
       .parentElement as HTMLElement;
-    expect(headings(4, saturday)).toEqual(["In the news", "Not yet reported (unconfirmed)"]);
+    expect(headings(4, saturday)).toEqual(["In the news", "Not yet reported"]);
     expect(within(saturday).getAllByRole("listitem")).toHaveLength(2);
   });
 

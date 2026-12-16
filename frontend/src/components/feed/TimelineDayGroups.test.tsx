@@ -109,7 +109,7 @@ describe("timeline day by follow block", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/June 23, 2026/);
     expect(blockHeadings()).toEqual(["Films", "People", "Studios", "Franchises"]);
     expect(within(block("People")).getByRole("heading", { level: 4 })).toHaveTextContent(
-      "Not yet reported (unconfirmed)",
+      /^Not yet reported$/,
     );
     expect(within(block("People")).getByRole("heading", { level: 5 })).toHaveTextContent(
       "Attached",
