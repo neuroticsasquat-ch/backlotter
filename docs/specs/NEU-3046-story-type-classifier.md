@@ -12,7 +12,9 @@ NEU-3057, which ship the last two ·
 `../adr/0035-a-classifier-rejects-the-model-judges-identity-the-cluster-call-judges-news.md`
 
 Written by `/personal:planit NEU-3046` on 2026-12-15, from an interview with Tom, before any label
-was bought or model trained. Where it and the ticket differ, this file governs. See
+was bought or model trained. The baseline moved to NEU-3056's `skip` prompt the same day, by Tom's
+ruling, once that spike's result was in (D-3046.14). Where this file and the ticket differ, this
+file governs. See
 [Changes from the ticket](#changes-from-the-ticket).
 
 ## Problem
@@ -43,36 +45,37 @@ throwaway scripts. The spike measures them again.
 
 **What a filter could save**
 
-- **The saved week:** 92 cluster calls, 200 stories, $2.21 uncached. 95 of the 200 should not
-  publish by the labels.
-- **A call costs about $0.0088 plus $0.0070 a story** *(estimate, a fit over the 92 calls)*.
-- **A perfect filter** *(estimate)* removes those 95 stories and 34 whole calls. That is 44% of the
-  cluster cost, about $6.60 a month, and 17 stories the replay wrongly published.
+- **The saved week:** 92 cluster calls and 200 stories. 95 of the 200 should not publish by the
+  labels.
+- **What the week costs:** $2.14 uncached on production's prompt and $1.80 on `skip`, each the mean
+  of NEU-3056's three runs.
+- **On `skip`** *(estimate, a fit over its 276 calls)*, a call costs $0.0077, plus $0.0070 for a
+  story that should publish and $0.0037 for one that should not.
+- **A perfect filter** *(estimate)* removes those 95 stories and 34 whole calls. That is 34% of
+  `skip`'s cluster cost, about $4.40 a month, and 17 stories the replay wrongly published. On
+  production's prompt it would be 44%, about $6.60.
 - **Today's classifier cannot be pushed further.** Over the four training weeks 706 stories pass it
   and have a labelled film, and 402 of them should publish. On those 706 its AUC is 0.81, against
   0.94 on all stories.
 - **Quick tests of cheap models** *(estimate)*, out of week, at a cut-off keeping 0.99 of the 402:
 
-  | Model | No-news stories rejected, of 304 | Saving on the saved week |
-  |---|---|---|
-  | Today's classifier, cut-off raised | 0.05 | 2.8% |
-  | bge-small, logistic regression, trained on the 706 | 0.18 | 4.4% |
-  | Word counts, trained on the 706 | 0.16 | 4.5% |
-  | Word counts and two encoders averaged, trained on 1,903 news-value labels | 0.32 | 10.7% |
+  | Model | No-news stories rejected, of 304 | Saving on `skip` | On production's prompt |
+  |---|---|---|---|
+  | Today's classifier, cut-off raised | 0.05 | 2.0% | 2.8% |
+  | bge-small, logistic regression, trained on the 706 | 0.18 | 3.1% | 4.4% |
+  | Word counts, trained on the 706 | 0.16 | 2.8% | 4.5% |
+  | Word counts and two encoders averaged, trained on 1,903 news-value labels | 0.32 | 7.1% | 10.7% |
 
-  The last lost 2 should-publish stories in that week. More labels helped most.
+  The last lost 2 should-publish stories in that week. More labels helped most. None reaches the
+  10% bar on `skip`.
 
 **What the other spikes found** (merged the same day, after the interview)
 
 - **NEU-3056 recommends `skip`,** a prompt that lists no names for a story it drops. It cuts the
-  cluster cost by 16%, and NEU-3058 ships it once NEU-3048 closes.
-- **That shrinks what a filter can save,** because a filter removes mostly the stories `skip` makes
-  cheaper. A perfect filter would save about 34% of the cluster cost after `skip`, or $4.40 a month
-  *(estimate, taking the $0.33 a run NEU-3056 measured for dropped stories off both sides)*.
+  cluster cost by 16%, to a projected $12.79 a month, and NEU-3058 ships it once NEU-3048 closes.
 - **NEU-3040 recommends hourly runs with a daily recheck,** which NEU-3057 ships. It makes 45% more
-  cluster calls, each with fewer stories, so removing a story removes a whole call more often.
-- **The decisions below were made before these results and are unchanged.** The baseline is the
-  cluster prompt and the daily cadence production runs today.
+  cluster calls, each with fewer stories, so removing a story removes a whole call more often. This
+  spike keeps the daily cadence.
 
 **Labels**
 
@@ -107,6 +110,7 @@ Used in this file and the measurement doc only. `CONTEXT.md` does not change: no
   event type describes a beat.
 - **No-news type**: a story type whose stories never carry news value.
 - **Filter**: a model, what it predicts, and its position (D-3046.4 to D-3046.6).
+- **`skip`**: NEU-3056's arm, the cluster-news prompt with one more sentence. The baseline here.
 - **Today's classifier**: the news-value classifier ADR-0035 ships, at its 0.05117 cut-off.
 
 ## Decisions
@@ -186,18 +190,19 @@ one. Each is scored by a model trained without it. The archive is always in trai
 than every training week, and holds none of the fixture's stories.
 
 **D-3046.8 — The replay bar, judged on the training weeks.** A filter passes when its estimated
-cluster cost, over the four weeks, is at least 10% below today's classifier's.
+cluster cost on `skip`, over the four weeks, is at least 10% below today's classifier's.
 
 - **The population** is NEU-3045's: stories that pass today's classifier and have a labelled film.
   A batch is one film and one `day`. For `replace`, a story today's classifier rejects and the new
   one keeps joins the population, and its cost counts against the filter.
-- **The estimate** is the per-call and per-story cost fitted on the saved week's 92 calls.
+- **The estimate** uses three costs, fixed here: $0.0077 a call, $0.0070 a story that should
+  publish and $0.0037 one that should not.
 - **One winner.** Of the 16 filters, the one that saves most. If others are within 2 percentage
   points of it, the simplest of them wins: `replace` before `after-link`, then `words`, `embed`,
   `tuned`, `average`, then `news` before `type`.
 
 If none passes, the spike ends here: the doc says no, and only the labels were paid for. Rejected:
-a 5% bar, worth about $0.75 a month. Rejected: 20%.
+a 5% bar, worth about $0.64 a month. Rejected: 20%.
 
 **D-3046.9 — The winner is checked once against Tom's rulings.** The winner, its cut-off and the bar
 are committed first (the **freeze commit**), with the model file's SHA-256. The model is fitted on
@@ -212,11 +217,11 @@ every fold, then scores the 456 ruled stories.
 Rejected: checking the best of each position, which is two looks. Rejected: leaving the rulings
 unread, since the verdict would rest on Sonnet's labels.
 
-**D-3046.10 — The replay.** `identity>cluster-news` over 2026-11-30 to 2026-12-07, twice: with
+**D-3046.10 — The replay.** `identity>cluster-news-skip` over 2026-11-30 to 2026-12-07, twice: with
 today's out-of-fold scores, then with the winner's. The winner's decisions are written as a score
 file, 0 for a rejected story and 1 for a kept one, so either position runs through `--news-scores`
-unchanged. Both runs use the same database and the reply cache, so they differ only where the
-filter acted.
+unchanged. Both runs use the same database, the reply cache and `--rep 1`, so they differ only where
+the filter acted, and NEU-3056's first `skip` run answers most of both.
 
 **D-3046.11 — The ship rule, fixed before any run.** The winner is worth shipping when all three
 hold, with the filter against without:
@@ -236,13 +241,19 @@ would pass it, stop and ask Tom.
 |---|---|
 | Haiku on the fixture, twice at most | $0.20 |
 | Haiku on the archive and the training weeks | $2 to $3 |
-| Two replays | up to $4.60, less what the cache answers |
+| Two replays | up to $3.60, less what the cache answers |
 
 After the first 1,000 archive stories the labeller projects its whole spend, and stops if that is
 over $4.
 
 **D-3046.13 — Nothing under `src/upmovies/` or `ml/src/ml_serve/` changes.** The work is in
 `scripts/`, `ml/src/spike_ml/`, their tests and the measurement doc. `ml/` gains no dependency.
+
+**D-3046.14 — The baseline is `skip`, not production's prompt.** D-3046.8's bar and D-3046.11's rule
+both compare a filter on `skip` with `skip` alone. NEU-3058 will probably ship before any filter
+could, and a filter removes mostly the stories `skip` already makes cheaper. Against production's
+prompt it could pass on savings that are already made. Rejected: production's prompt, the baseline
+this file first had. If NEU-3058 is dropped before this spike runs, ask Tom which baseline to use.
 
 ## What is built
 
@@ -280,10 +291,10 @@ over $4.
 - **The losses:** the should-publish stories the winner rejects, by type, with a few headlines.
 - **The rulings check,** if it ran: the freeze commit and both counts.
 - **The replay,** if it ran: event precision, recall and F1, true events found, stories and calls
-  removed, and cluster cost, with and without. Projected monthly cost is $15.25 times the ratio of
+  removed, and cluster cost, with and without. Projected monthly cost is $12.79 times the ratio of
   the two uncached cluster costs, plus $0.18 for the other stages.
-- **The saving after `skip`:** the winner's estimated saving if NEU-3058 ships first, from NEU-3056's
-  measured cost of dropped stories. Reported, not judged.
+- **The saving on production's prompt,** estimated for the winner, so it can be read beside
+  NEU-3045's and NEU-3056's. Reported, not judged.
 - **Spend, commands and approximations.**
 
 ## The sequence
@@ -300,8 +311,11 @@ the inputs in.
 6. Commit the frozen settings file. This is the freeze commit.
 7. Score the ruled stories from `spike-data/holdout/window.jsonl` with the saved model. Run
    `rulings` once. If it fails, write the doc and stop.
-8. Replay without the filter, then with it. Run no `task db:refresh` between the two, and no other
-   daily replay of `identity>cluster-news`: the scratch database is named by arrangement and cadence.
+8. Copy NEU-3056's cluster cache, `replays/cache/cluster.jsonl` in the worktree that ran it
+   (`signup-form-access-control-7de995`), beside this ticket's. If it is gone, the run without the
+   filter costs about $1.80. Replay without the filter, then with it. Run no `task db:refresh`
+   between the two, and no other daily replay of `identity>cluster-news-skip`: the scratch database
+   is named by arrangement and cadence.
 9. Write the doc. If it is a yes, open the follow-up ticket and name it in the doc.
 
 ## Tests
@@ -366,8 +380,9 @@ The follow-up ticket inherits these, which this spike does not settle:
 - **Classifier health** expects a rejection share between 0.30 and 0.80. A stricter filter may need
   new limits.
 - **Memory.** The service peaked at 2,069 MB of its 4 GB. An encoder adds to that.
-- **NEU-3058 and NEU-3057 change the base.** `skip` lowers this filter's saving and hourly runs
-  probably raise it. If either has shipped, decide on the saving that is left.
+- **NEU-3058 ships first.** The saving was measured on its prompt.
+- **NEU-3057 changes the cadence.** Hourly runs probably raise the saving. If it has shipped, decide
+  on the saving that is left.
 - **NEU-3045's matching** failed on reaction pieces. With them filtered out it could be measured
   again, as a new spike.
 
@@ -383,6 +398,7 @@ The follow-up ticket inherits these, which this spike does not settle:
 - A fine-tuned encoder replaces SetFit, and the rules model is dropped (D-3046.5).
 - Both positions are measured, under one loss budget (D-3046.6).
 - The rulings are read for one check of one filter, with no replay (D-3046.9).
+- The baseline is NEU-3056's `skip` prompt (D-3046.14).
 - A label check, a ship rule and a $10 cap are added. The ticket's cap was $3, for labels alone.
 - `spike_score.py filter` replaces `replay` as the command that reproduces the replay's figures.
 
@@ -408,6 +424,8 @@ NEU-3031's replay approximations apply. These are added:
   the real tests.
 - **The winner is the best of 16,** so its training-week figure flatters it. The rulings check and
   the replay each look at one filter only.
+- **The cost estimate reads the labels,** not what the cluster call would drop. The two agree on the
+  saved week: 34% for a perfect filter either way.
 - **The training population is built from labels, not link verdicts,** as in NEU-3045.
 - **The saved model is fitted on more stories than any fold's,** but keeps the folds' cut-off, as
   today's classifier does.
