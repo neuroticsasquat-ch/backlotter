@@ -11,7 +11,7 @@ import { FeedDayCard } from "@/components/feed/FeedDayCard";
 import { SectionWrapper } from "@/components/feed/FeedDayGroups";
 import { FeedDayPosters } from "@/components/feed/FeedDayPosters";
 import { FilmUpdateTypeRows, UpdateTypeGroups } from "@/components/feed/UpdateTypeGroups";
-import { NOT_YET_REPORTED_LABEL, NOT_YET_REPORTED_QUALIFIER } from "@/components/film/labels";
+import { NOT_YET_REPORTED_LABEL } from "@/components/film/labels";
 
 // Space before every follow block after the first, wider than a section's: a block heading opens
 // a new kind of follow, not one more half of the same one.
@@ -76,12 +76,7 @@ function FollowBlock({ block }: { block: BlockLayout }) {
               <SectionRows section={section} />
             </SectionWrapper>
           ) : (
-            <SectionWrapper
-              key={section.section}
-              label={NOT_YET_REPORTED_LABEL}
-              qualifier={NOT_YET_REPORTED_QUALIFIER}
-              headingAs="h4"
-            >
+            <SectionWrapper key={section.section} label={NOT_YET_REPORTED_LABEL} headingAs="h4">
               <SectionRows section={section} />
             </SectionWrapper>
           ),
@@ -93,9 +88,8 @@ function FollowBlock({ block }: { block: BlockLayout }) {
 
 /** A section's rows. Films render as the feed's do; an entity block renders one `EntityRow` per
  *  entity. Under In the news an entity line keeps both its pills; under Not yet reported the
- *  confidence pill goes — the section heading says "(unconfirmed)" — and the beat pill goes
- *  wherever the update-type heading already names it: under Attached, Detached and Canceled, not
- *  under Other updates (NR-5). */
+ *  confidence pill goes, and the beat pill goes wherever the update-type heading already names
+ *  it: under Attached, Detached and Canceled, not under Other updates (NR-5). */
 function SectionRows({ section }: { section: SectionLayout }) {
   if (section.kind === "films") {
     return section.section === "news" ? (

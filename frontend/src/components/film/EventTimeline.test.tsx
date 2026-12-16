@@ -141,9 +141,10 @@ describe("EventTimeline", () => {
     expect(screen.queryByRole("button", { name: /not yet reported/i })).not.toBeInTheDocument();
   });
 
-  it("qualifies the Not yet reported heading instead of badging its events", async () => {
-    // Per-event badges under Not yet reported read as an unexplained mix, so the heading says
-    // "(unconfirmed)" once; In the news keeps its badges.
+  it("heads Not yet reported with the bare name and badges only In the news", async () => {
+    // Per-event badges under Not yet reported read as an unexplained mix, and the heading makes
+    // no certainty claim, since many of its events are confirmed (NEU-3065). In the news keeps
+    // its badges.
     renderTimeline([
       {
         day: "2026-06-01",
@@ -168,7 +169,7 @@ describe("EventTimeline", () => {
     ]);
     const tmdbHeading = await screen.findByRole("heading", {
       level: 4,
-      name: "Not yet reported (unconfirmed)",
+      name: "Not yet reported",
     });
     const tmdbSection = tmdbHeading.parentElement!;
     expect(within(tmdbSection).queryByText("confirmed")).toBeNull();

@@ -24,8 +24,7 @@
 {{ block.label | upper }}
 
 {% for section in block.sections %}
-{{ section.label }}{% if section.qualifier %} {{ section.qualifier }}{% endif %}
-
+{{ section.label }}
 
 {% for row in section.rows %}
 {{ digest_row(row) }}

@@ -291,7 +291,7 @@ async def test_the_weekly_digest_carries_the_slate_and_the_timeline_under_follow
     # The timeline: Not yet reported's headings in the feed's order (NR-3), each line dated
     # and with no beat label under a heading that names its type.
     timeline = _timeline(text)
-    assert "FILMS\n\nNot yet reported (unconfirmed)\n" in timeline
+    assert "FILMS\n\nNot yet reported\n" in timeline
     assert timeline.index("-- Trailer --") < timeline.index("-- Production status --")
     assert timeline.index("-- Production status --") < timeline.index("-- Cast --")
     assert "  15 Sep · A trailer landed.\n" in timeline
@@ -716,7 +716,7 @@ async def test_a_story_covered_card_is_in_the_news_with_its_marker_and_first_out
     (envelope,) = mailbox.sent
     text = _timeline(envelope.text)
     assert text.index("In the news") < text.index("Ada is in talks.")
-    assert text.index("Ada is in talks.") < text.index("Not yet reported (unconfirmed)")
+    assert text.index("Ada is in talks.") < text.index("Not yet reported")
     assert (
         "  17 Sep · Casting [unconfirmed] · Ada is in talks.\n"
         "    via Variety — https://variety.example/b\n"
