@@ -15,16 +15,16 @@ import { EditSummaryDialog } from "./EditSummaryDialog";
 const PILL =
   "inline-block rounded px-1.5 py-0.5 align-middle text-[11px] font-medium uppercase leading-none tracking-wide";
 
-const CONFIDENCE_PILL = {
-  confirmed: "bg-muted text-muted-foreground",
-  unconfirmed: "bg-amber-100 text-amber-800",
-} as const;
+/** The confidence badge's colour. Only an unconfirmed event carries one (NEU-3074). */
+const UNCONFIRMED_PILL = "bg-amber-100 text-amber-800";
 
 /** One event on the film page's timeline.
  *  `day` is the "YYYY-MM-DD" heading the card sits under. When the beat's `occurred_at` falls
  *  outside it the card discloses "first seen <date>" (D-9, the ADR-0016 residual) — a backdated
  *  beat otherwise carries no hint of the gap. Omitted, nothing is disclosed.
- *  `showConfidence` is off under Not yet reported, which carries no confidence pill.
+ *  Only an unconfirmed event carries a confidence badge (NEU-3074): nearly every In the news
+ *  event is confirmed, so a label on each would bury the few that are not.
+ *  `showConfidence` is off under Not yet reported, which carries no confidence badge.
  *  `showBeat` is off under an update-type heading that already names the beat (NR-5): an entity
  *  page's Attached, Detached and Canceled (NEU-3051). The film page never turns it off. */
 export function EventCard({
@@ -45,7 +45,7 @@ export function EventCard({
   const isAdmin = Boolean(user?.is_admin);
   const displaySummary = summaryOverride ?? event.summary;
   const isEdited = event.summary_edited || summaryOverride !== null;
-  const confidence = confidenceLabel(event.confidence);
+  const unconfirmed = confidenceLabel(event.confidence) === "unconfirmed";
   const showFirstSeen = day !== undefined && dayKey(event.occurred_at) !== day;
   // A now_available body names the providers a poll found the film on (D-28), which makes this
   // card a surface where provider names render — and TMDB's terms want JustWatch credited on
@@ -81,8 +81,8 @@ export function EventCard({
             {eventTypeLabel(event.event_type)}
           </span>
         )}
-        {showConfidence && (
-          <span className={`mr-2 ${CONFIDENCE_PILL[confidence]} ${PILL}`}>{confidence}</span>
+        {showConfidence && unconfirmed && (
+          <span className={`mr-2 ${UNCONFIRMED_PILL} ${PILL}`}>unconfirmed</span>
         )}
         {displaySummary}
         {isEdited ? (

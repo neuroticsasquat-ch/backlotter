@@ -188,7 +188,12 @@ beforeEach(() => localStorage.clear());
 describe("person page", () => {
   it("heads the page with the name, department and date of birth", async () => {
     renderPage();
-    expect(await screen.findByRole("heading", { name: "Christopher Nolan" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Christopher Nolan" })).toHaveClass(
+      "name-heading",
+    );
+    expect(screen.getByRole("heading", { name: /recently released/i })).not.toHaveClass(
+      "name-heading",
+    );
     expect(screen.getByText("Directing")).toBeInTheDocument();
     expect(screen.getByText("Born Jul 30, 1970")).toBeInTheDocument();
   });

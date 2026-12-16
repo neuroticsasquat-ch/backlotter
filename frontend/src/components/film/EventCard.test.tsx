@@ -53,11 +53,11 @@ it("omits the per-event date when the event falls on the heading's day", async (
   expect(document.querySelector("time")).toBeNull();
 });
 
-it("badges a confirmed event as confirmed (D-9: confidence is visible on every card)", async () => {
+it("badges nothing on a confirmed event (NEU-3074: only the unconfirmed are marked)", async () => {
   server.use(meHandler({ is_admin: false }));
   renderCard();
   await screen.findByText("Bogus recast.");
-  expect(screen.getByText("confirmed")).toBeInTheDocument();
+  expect(screen.queryByText("confirmed")).toBeNull();
   expect(screen.queryByText("unconfirmed")).toBeNull();
 });
 
@@ -70,12 +70,12 @@ it("names its beat unless the heading above it already does", async () => {
   expect(screen.getByText("Casting")).toBeInTheDocument();
 });
 
-it("drops the beat pill when told to, and keeps the confidence pill", async () => {
+it("drops the beat pill when told to, and keeps the confidence badge", async () => {
   server.use(meHandler({ is_admin: false }));
-  renderCard({}, undefined, { showBeat: false });
+  renderCard({ confidence: "rumored" }, undefined, { showBeat: false });
   await screen.findByText("Bogus recast.");
   expect(screen.queryByText("Casting")).toBeNull();
-  expect(screen.getByText("confirmed")).toBeInTheDocument();
+  expect(screen.getByText("unconfirmed")).toBeInTheDocument();
 });
 
 it("badges a rumored event as unconfirmed", async () => {
@@ -83,6 +83,21 @@ it("badges a rumored event as unconfirmed", async () => {
   renderCard({ confidence: "rumored" });
   await screen.findByText("Bogus recast.");
   expect(screen.getByText("unconfirmed")).toBeInTheDocument();
+});
+
+it("badges a confidence it does not know as unconfirmed, never as confirmed", async () => {
+  server.use(meHandler({ is_admin: false }));
+  renderCard({ confidence: "verified" });
+  await screen.findByText("Bogus recast.");
+  expect(screen.getByText("unconfirmed")).toBeInTheDocument();
+});
+
+it("badges nothing when told not to, even an unconfirmed event", async () => {
+  // Not yet reported carries no confidence badge (NR-5).
+  server.use(meHandler({ is_admin: false }));
+  renderCard({ confidence: "rumored" }, undefined, { showConfidence: false });
+  await screen.findByText("Bogus recast.");
+  expect(screen.queryByText("unconfirmed")).toBeNull();
 });
 
 it("anchors every card by event id so a retraction marker can point at it", async () => {

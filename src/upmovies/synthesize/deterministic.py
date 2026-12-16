@@ -39,7 +39,7 @@ DETERMINISTIC_MODEL = "deterministic"
 # Written to `event_summary.prompt_version`. Namespaced so it can never be confused with the
 # summarizer's own version counter (`SUMMARY_PROMPT_VERSION`, a bare integer). Bump it whenever
 # a template below changes wording, so a body can be traced back to the phrasing that produced it.
-TEMPLATE_VERSION = "deterministic-11"
+TEMPLATE_VERSION = "deterministic-12"
 
 
 @dataclass(frozen=True)
@@ -54,10 +54,16 @@ class ReleaseDateChanged:
     """
 
     region: str
-    """ISO 3166-1 alpha-2, e.g. `US`."""
+    """ISO 3166-1 alpha-2, e.g. `US`. What the event is keyed and matched on; the sentence
+    names `market_name` instead."""
+    market_name: str
+    """The market as the sentence names it (NEU-3067): `US` for the US, the country's display
+    name for any other ("India"), and the code itself when the catalog has no name for it. The
+    sweep chooses it (`sweep.release_events.market_name`), so this module stays pure. A code
+    alone read badly: "IN wide release date…" reads as the word "in"."""
     label: str
     """`limited`, `wide` or `digital` — `public.release.RELEASE_BUCKET_LABELS` renders the
-    display form. One template covers all three: "US digital release date set to
+    display form. One template covers all three: "US: digital release date set to
     14 October 2026" needs no phrasing of its own, and a second one would be the drift this
     module exists to prevent."""
     new_date: date
@@ -343,8 +349,11 @@ def _render_release_date(change: ReleaseDateChanged) -> str:
     earlier date. Decided here, per clause, and nowhere else — the digest renders this
     body verbatim, so a second derivation of direction in the sender would be free to drift
     from the card. An equal pair should never arrive (the sweep only sets `previous_date` on a
-    `moved` row) and renders as "moved" rather than raising: the renderer stays total."""
-    market = f"{change.region} {change.label}"
+    `moved` row) and renders as "moved" rather than raising: the renderer stays total.
+
+    The market is named, then a colon (NEU-3067): "India: wide release date moved from …".
+    The US takes the colon too, so a body naming several markets reads the same throughout."""
+    market = f"{change.market_name}: {change.label}"
     if change.previous_date is None:
         return f"{market} release date set to {_format_date(change.new_date)}."
     verb = "slipped" if change.new_date > change.previous_date else "moved"

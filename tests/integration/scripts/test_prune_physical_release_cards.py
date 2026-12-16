@@ -141,7 +141,7 @@ async def test_a_dry_run_reports_every_card_and_writes_nothing(session, make_use
     assert [status for _, status, _ in by_id[physical.id].notifications] == ["sent"]
     assert by_id[mixed.id].outcome == RE_RENDERED
     assert by_id[mixed.id].tokens_after == ["US:wide"]
-    assert by_id[mixed.id].body_after == "US wide release date set to 2 October 2026."
+    assert by_id[mixed.id].body_after == "US: wide release date set to 2 October 2026."
     assert (pruned.deleted, pruned.updated) == ({}, 0)
     assert await _count(session, Event) == 2
     assert await _tokens(session, mixed) == ["US:wide", "US:physical"]
@@ -168,7 +168,7 @@ async def test_apply_re_renders_a_mixed_card_from_its_change_rows(session):
 
     assert pruned.updated == 1
     assert await _tokens(session, mixed) == ["US:wide"]
-    assert await _summary(session, mixed) == "US wide release date set to 2 October 2026."
+    assert await _summary(session, mixed) == "US: wide release date set to 2 October 2026."
 
 
 async def test_a_hand_edited_mixed_card_keeps_its_body_and_loses_the_token(session):
@@ -261,4 +261,5 @@ async def test_a_card_left_with_an_origin_country_move_is_tagged_with_that_marke
         )
     ).scalar_one()
     assert (await _tokens(session, card), region) == (["FR:wide"], "FR")
-    assert await _summary(session, card) == "FR wide release date set to 2 October 2026."
+    # No `catalog.production_country` row for FR here, so the market falls back to its code.
+    assert await _summary(session, card) == "FR: wide release date set to 2 October 2026."

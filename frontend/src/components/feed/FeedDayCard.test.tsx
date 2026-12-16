@@ -327,41 +327,35 @@ describe("FeedDayCard", () => {
     expect(screen.getByText("The official trailer was released.")).toBeInTheDocument();
   });
 
-  it("badges every event's confidence (D-9)", () => {
+  it("badges only the events that are not confirmed (NEU-3074)", () => {
+    const line = (event_id: string, confidence: string, summary: string) => ({
+      event_id,
+      event_type: "casting",
+      confidence,
+      created_at: "2026-06-23T12:00:00Z",
+      occurred_at: "2026-06-23T12:00:00Z",
+      summary,
+      summary_edited: false,
+      status: "published" as const,
+      superseded_by: null,
+      video_key: null,
+      provenance: "story" as const,
+      sources: [],
+    });
     renderCard({
       events: [
-        {
-          event_id: "evt-c",
-          event_type: "trailer",
-          confidence: "confirmed",
-          created_at: "2026-06-23T12:00:00Z",
-          occurred_at: "2026-06-23T12:00:00Z",
-          summary: "Trailer released.",
-          summary_edited: false,
-          status: "published",
-          superseded_by: null,
-          video_key: null,
-          provenance: "story",
-          sources: [],
-        },
-        {
-          event_id: "evt-r",
-          event_type: "casting",
-          confidence: "rumored",
-          created_at: "2026-06-23T12:00:00Z",
-          occurred_at: "2026-06-23T12:00:00Z",
-          summary: "Actor cast.",
-          summary_edited: false,
-          status: "published",
-          superseded_by: null,
-          video_key: null,
-          provenance: "story",
-          sources: [],
-        },
+        line("evt-c", "confirmed", "Trailer released."),
+        line("evt-r", "rumored", "Actor cast."),
+        // A value the frontend does not know is never promoted to confirmed.
+        line("evt-u", "verified", "Director attached."),
       ],
     });
-    expect(screen.getByText("confirmed")).toBeInTheDocument();
-    expect(screen.getByText("unconfirmed")).toBeInTheDocument();
+    expect(screen.queryByText("confirmed")).toBeNull();
+    expect(within(screen.getByText(/Trailer released/)).queryByText("unconfirmed")).toBeNull();
+    expect(within(screen.getByText(/Actor cast/)).getByText("unconfirmed")).toBeInTheDocument();
+    expect(
+      within(screen.getByText(/Director attached/)).getByText("unconfirmed"),
+    ).toBeInTheDocument();
   });
 
   it("links a superseded event's 'later retracted' marker to the retraction on the film page", () => {

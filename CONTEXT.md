@@ -653,8 +653,8 @@ transition, a credit attached — with **no story behind it**. It carries a dete
 On the grouped feed and film page it is filed under the **"Not yet reported"** heading
 (formerly "unconfirmed updates", before that "via TMDB"); the per-card "via TMDB" attribution line
 has been removed. The section heading is the *provenance* signal — no trade outlet has covered the
-beat yet — and the card's confidence badge (D-9) is the *veracity* signal; the two are independent,
-so a `confirmed` badge under "Not yet reported" is normal (NEU-1406). Confidence follows the field: a release-date or
+beat yet — and the event's confidence (D-9) is the *veracity* signal; the two are independent,
+so a `confirmed` event under "Not yet reported" is normal (NEU-1406). Confidence follows the field: a release-date or
 status change is `confirmed`, because ADR-0002 already makes TMDB the system of record for its
 own scalar fields, while a credit — which any editor can add — sits below a trade-sourced beat.
 When a trade story later clusters onto it, the LLM summary supersedes the deterministic one and
@@ -729,7 +729,7 @@ still cards a real final departure later; one that ends in `added` self-corrects
 is suppressed by removal-aware suppression during the hold). The transient ≤N-day hold window is
 the one cost — the latest *carded* event is briefly "attached" while TMDB says "removed" — bounded
 and self-correcting. On both the feed and the film page it sits under the **"Not yet
-reported"** heading, carries an `unconfirmed` confidence badge (`rumored`), and is ordered after
+reported"** heading, carries `rumored` confidence, and is ordered after
 trade news (NEU-1467); it is no longer hidden behind a collapse.
 _Avoid_: flicker, churn (too vague — a credit changing departments is churn but not a flap),
 vandalism (that is the *cause*, not the observable pattern), bounce.
@@ -1231,9 +1231,9 @@ on the client), locked tab.
 The heading over the beats only TMDB has recorded, on the grouped feed, the timeline, the film
 page and an entity page's Recent activity. It answers one question, whether a trade outlet has
 covered the beat, and pairs with **In the news**, which holds the beats an outlet has. It says
-nothing about whether the beat is true: that is the **confidence badge** on the card, which
-renders `confirmed` or `unconfirmed` and is independent of the section. A `confirmed` release
-date under "Not yet reported" is the normal case, not a contradiction. A beat moves from this
+nothing about whether the beat is true: that is the **confidence badge**, an `unconfirmed`
+marker on an In the news card that is not `confirmed`, independent of the section. A `confirmed`
+release date under "Not yet reported" is the normal case, not a contradiction. A beat moves from this
 section to "In the news" the day a story attaches, without changing day. On the grouped feed,
 the timeline and an entity page the section is laid out by **update type**, not by film; In the
 news, and the film page's section, stay laid out by film. On the timeline the pair of sections
@@ -1247,7 +1247,8 @@ word, not the reader's), TMDB-only (fine in code, not on screen).
 How a Not yet reported beat reads as lighter than an In the news beat without being hidden or
 cut down. It has exactly two parts: **order** (within a day, In the news leads) and the
 **heading** (the section is named). Nothing else differs: the same event text at the same size,
-weight and colour, the same confidence badge, the same link. The feed's **update type** layout
+weight and colour, the same link. The confidence badge is not a third part either: it marks an
+unconfirmed In the news card, and a Not yet reported card carries none (NEU-3074). The feed's **update type** layout
 is not a third part: it is a different arrangement, not a lighter one, and the beat badge it
 drops is redundant with the update-type heading above it rather than withheld.
 A section with nothing in it is not rendered at all, so an empty "Not yet reported" is silence,
@@ -1290,11 +1291,14 @@ timeline), thumbnail row, carousel (it clips; it does not scroll).
 ### Web: the timeline
 
 **Confidence badge**:
-The `confirmed` / `unconfirmed` pill on every event card. The backend says `rumored`; the
-badge says `unconfirmed`, and anything the frontend does not recognise also reads
-`unconfirmed`. It is the card's only truth signal and the only place "unconfirmed" means
-"we are not sure this is true", together with the "(unconfirmed)" release-date parenthetical.
-_Avoid_: veracity heading, section badge, rumored (on screen).
+The `unconfirmed` marker on an In the news event card, shown only when the event is not
+`confirmed`; a confirmed card carries none (NEU-3074, which retired the `confirmed` pill on every
+card because nearly every news item is confirmed). The backend says `rumored`; the badge says
+`unconfirmed`, and anything the frontend does not recognise also reads `unconfirmed`. Not yet
+reported cards carry no badge. It is the card's only truth signal and the only place
+"unconfirmed" means "we are not sure this is true", together with the "(unconfirmed)"
+release-date parenthetical.
+_Avoid_: veracity heading, section badge, rumored (on screen), confirmed badge (there is none).
 
 ### Web: the home page and access
 

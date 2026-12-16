@@ -30,21 +30,23 @@ from upmovies.synthesize.deterministic import (
 def test_release_date_set_names_the_market_and_the_new_date():
     # A first date is never a slip (D-1403.1): it has nothing to be later than.
     assert render_summary(
-        ReleaseDateChanged(region="US", label="wide", new_date=date(2026, 8, 14))
-    ) == ("US wide release date set to 14 August 2026.")
+        ReleaseDateChanged(region="US", market_name="US", label="wide", new_date=date(2026, 8, 14))
+    ) == ("US: wide release date set to 14 August 2026.")
 
 
 def test_release_date_set_does_not_zero_pad_the_day():
     assert render_summary(
-        ReleaseDateChanged(region="US", label="wide", new_date=date(2026, 8, 2))
-    ) == ("US wide release date set to 2 August 2026.")
+        ReleaseDateChanged(region="US", market_name="US", label="wide", new_date=date(2026, 8, 2))
+    ) == ("US: wide release date set to 2 August 2026.")
 
 
 def test_home_release_date_uses_the_same_template():
     # D-26 widens the labels, not the phrasing — one template covers all four buckets.
     assert render_summary(
-        ReleaseDateChanged(region="US", label="digital", new_date=date(2026, 10, 14))
-    ) == ("US digital release date set to 14 October 2026.")
+        ReleaseDateChanged(
+            region="US", market_name="US", label="digital", new_date=date(2026, 10, 14)
+        )
+    ) == ("US: digital release date set to 14 October 2026.")
 
 
 def test_home_release_date_slip_uses_the_same_verb():
@@ -52,11 +54,12 @@ def test_home_release_date_slip_uses_the_same_verb():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="digital",
             new_date=date(2026, 12, 1),
             previous_date=date(2026, 11, 3),
         )
-    ) == ("US digital release date slipped from 3 November 2026 to 1 December 2026.")
+    ) == ("US: digital release date slipped from 3 November 2026 to 1 December 2026.")
 
 
 def test_release_date_slip_names_both_dates():
@@ -64,11 +67,12 @@ def test_release_date_slip_names_both_dates():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="limited",
             previous_date=date(2026, 8, 14),
             new_date=date(2026, 10, 2),
         )
-    ) == ("US limited release date slipped from 14 August 2026 to 2 October 2026.")
+    ) == ("US: limited release date slipped from 14 August 2026 to 2 October 2026.")
 
 
 def test_two_markets_moving_together_share_one_body():
@@ -79,21 +83,26 @@ def test_two_markets_moving_together_share_one_body():
             changes=(
                 ReleaseDateChanged(
                     region="US",
+                    market_name="US",
                     label="wide",
                     previous_date=date(2027, 12, 17),
                     new_date=date(2028, 1, 15),
                 ),
-                ReleaseDateChanged(region="GB", label="limited", new_date=date(2028, 1, 8)),
+                ReleaseDateChanged(
+                    region="GB", market_name="UK", label="limited", new_date=date(2028, 1, 8)
+                ),
             )
         )
     ) == (
-        "US wide release date slipped from 17 December 2027 to 15 January 2028. "
-        "GB limited release date set to 8 January 2028."
+        "US: wide release date slipped from 17 December 2027 to 15 January 2028. "
+        "UK: limited release date set to 8 January 2028."
     )
 
 
 def test_a_one_market_group_renders_as_the_single_change_does():
-    single = ReleaseDateChanged(region="US", label="wide", new_date=date(2026, 8, 14))
+    single = ReleaseDateChanged(
+        region="US", market_name="US", label="wide", new_date=date(2026, 8, 14)
+    )
     assert render_summary(ReleaseDatesChanged(changes=(single,))) == render_summary(single)
 
 
@@ -103,11 +112,12 @@ def test_an_earlier_date_is_not_a_slip():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="wide",
             previous_date=date(2026, 10, 2),
             new_date=date(2026, 8, 14),
         )
-    ) == ("US wide release date moved from 2 October 2026 to 14 August 2026.")
+    ) == ("US: wide release date moved from 2 October 2026 to 14 August 2026.")
 
 
 def test_a_mixed_group_flags_only_the_clauses_that_slipped():
@@ -118,23 +128,27 @@ def test_a_mixed_group_flags_only_the_clauses_that_slipped():
             changes=(
                 ReleaseDateChanged(
                     region="US",
+                    market_name="US",
                     label="wide",
                     previous_date=date(2027, 12, 17),
                     new_date=date(2028, 1, 15),
                 ),
                 ReleaseDateChanged(
                     region="US",
+                    market_name="US",
                     label="digital",
                     previous_date=date(2028, 3, 1),
                     new_date=date(2028, 2, 15),
                 ),
-                ReleaseDateChanged(region="GB", label="limited", new_date=date(2028, 1, 8)),
+                ReleaseDateChanged(
+                    region="GB", market_name="UK", label="limited", new_date=date(2028, 1, 8)
+                ),
             )
         )
     ) == (
-        "US wide release date slipped from 17 December 2027 to 15 January 2028. "
-        "US digital release date moved from 1 March 2028 to 15 February 2028. "
-        "GB limited release date set to 8 January 2028."
+        "US: wide release date slipped from 17 December 2027 to 15 January 2028. "
+        "US: digital release date moved from 1 March 2028 to 15 February 2028. "
+        "UK: limited release date set to 8 January 2028."
     )
 
 
@@ -142,12 +156,26 @@ def test_a_slip_in_another_region_uses_the_same_verb():
     # D-1403.4: no per-region phrasing.
     assert render_summary(
         ReleaseDateChanged(
-            region="GB",
-            label="limited",
+            region="IN",
+            market_name="India",
+            label="wide",
             previous_date=date(2026, 8, 14),
             new_date=date(2026, 8, 21),
         )
-    ) == ("GB limited release date slipped from 14 August 2026 to 21 August 2026.")
+    ) == ("India: wide release date slipped from 14 August 2026 to 21 August 2026.")
+
+
+def test_another_market_is_named_not_coded():
+    # NEU-3067: "IN wide release date…" read as the word "in". The body names the market the
+    # sweep chose, never the code it is keyed on.
+    body = render_summary(
+        ReleaseDateChanged(
+            region="IN", market_name="India", label="wide", new_date=date(2026, 8, 14)
+        )
+    )
+
+    assert body == "India: wide release date set to 14 August 2026."
+    assert "IN" not in body
 
 
 def test_an_equal_date_renders_as_moved():
@@ -156,11 +184,12 @@ def test_an_equal_date_renders_as_moved():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="wide",
             previous_date=date(2026, 8, 14),
             new_date=date(2026, 8, 14),
         )
-    ) == ("US wide release date moved from 14 August 2026 to 14 August 2026.")
+    ) == ("US: wide release date moved from 14 August 2026 to 14 August 2026.")
 
 
 @pytest.mark.parametrize(
@@ -327,10 +356,11 @@ def test_unknown_role_is_rejected_in_a_group_too():
 
 
 def test_template_version_bumped():
-    """Bumped to 11 when the credit and company bodies began saying a name is listed rather
-    than that a deal was made (NEU-3073): a summary has to be traceable back to the phrasing
-    that produced it, so this moves whenever a template does."""
-    assert TEMPLATE_VERSION == "deterministic-11"
+    """Bumped to 12 when the credit and company bodies began saying a name is listed rather
+    than that a deal was made (NEU-3073), after 11 named the release-date market (NEU-3067): a
+    summary has to be traceable back to the phrasing that produced it, so this moves whenever a
+    template does."""
+    assert TEMPLATE_VERSION == "deterministic-12"
 
 
 # ── Detachment summary tests (NEU-1200) ──────────────────────────────────

@@ -12,10 +12,8 @@ import { filmParenthetical } from "@/lib/format";
 const PILL =
   "inline-block rounded px-1.5 py-0.5 align-middle text-[10px] font-medium uppercase leading-none tracking-wide";
 
-const CONFIDENCE_PILL = {
-  confirmed: "bg-muted text-muted-foreground",
-  unconfirmed: "bg-amber-100 text-amber-800",
-} as const;
+/** The confidence badge's colour. Only an unconfirmed event carries one (NEU-3074). */
+const UNCONFIRMED_PILL = "bg-amber-100 text-amber-800";
 
 /** One (film, day) row for the home feed: the film title + its parenthetical, linked to the
  *  film page. The parenthetical carries country, director, and year (NEU-1215) — country and
@@ -117,7 +115,8 @@ export function FeedEvents({
   );
 }
 
-/** One event line on a feed row. Carries the D-9 confidence badge and, on a
+/** One event line on a feed row. Carries the D-9 confidence badge when the event is
+ *  unconfirmed (NEU-3074: a confirmed one carries none) and, on a
  *  superseded event, the D-2 "later retracted" marker — linked to the film page, since the
  *  retraction is a different day's card and so never on this row. No first-seen line: the feed
  *  is a publication log (ADR-0016), so its heading already says when this was published.
@@ -136,7 +135,7 @@ export function FeedEvent({
   showConfidence: boolean;
   lead?: React.ReactNode;
 }) {
-  const confidence = confidenceLabel(event.confidence);
+  const unconfirmed = confidenceLabel(event.confidence) === "unconfirmed";
   return (
     <div>
       <p className="text-xs leading-relaxed text-foreground">
@@ -145,8 +144,8 @@ export function FeedEvent({
             {eventTypeLabel(event.event_type)}
           </span>
         )}
-        {showConfidence && (
-          <span className={`mr-1 ${CONFIDENCE_PILL[confidence]} ${PILL}`}>{confidence}</span>
+        {showConfidence && unconfirmed && (
+          <span className={`mr-1 ${UNCONFIRMED_PILL} ${PILL}`}>unconfirmed</span>
         )}
         {lead}
         {event.summary}

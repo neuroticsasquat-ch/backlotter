@@ -55,4 +55,11 @@ body {
     font-family: var(--font-mono);
     text-transform: lowercase;
   }
+
+  /* A heading that holds a name — a film title, a person, a studio or franchise — keeps the
+     name as written, still in the mono font. Our own headings ("recent activity", "release
+     dates") stay lowercase. Every heading that renders a name carries this class (NEU-3072). */
+  .name-heading {
+    text-transform: none;
+  }
 }

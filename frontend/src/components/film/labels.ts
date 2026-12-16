@@ -143,10 +143,10 @@ export function eventTypeLabel(eventType: string): string {
   );
 }
 
-/** Display label for an event's confidence (D-9). The backend's vocabulary is `confirmed` |
- *  `rumored`; the card reads `confirmed` / `unconfirmed`. Badged on In the news events only.
- *  Anything that is not `confirmed` reads as unconfirmed — a value the frontend doesn't know must
- *  never be promoted to confirmed. */
+/** An event's confidence (D-9) in the card's words. The backend's vocabulary is `confirmed` |
+ *  `rumored`; the card says `unconfirmed` for the second and shows nothing for the first
+ *  (NEU-3074). Badged on In the news events only. Anything that is not `confirmed` reads as
+ *  unconfirmed — a value the frontend doesn't know must never be promoted to confirmed. */
 export function confidenceLabel(confidence: string): "confirmed" | "unconfirmed" {
   return confidence === "confirmed" ? "confirmed" : "unconfirmed";
 }
