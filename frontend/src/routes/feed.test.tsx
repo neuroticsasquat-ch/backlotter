@@ -16,7 +16,7 @@ import { useToggleFollow } from "@/api/me";
 import FeedPage, { loader, meta } from "@/routes/feed";
 import { TimelineOrFeed } from "@/components/feed/TimelineOrFeed";
 import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
-import type { AuthedUser } from "@/api/types";
+import type { AuthedUser, FeedDayItem } from "@/api/types";
 import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
 
 const BACKEND = "https://api.upmovies.localhost";
@@ -66,6 +66,21 @@ describe("feed route loader", () => {
     await callLoader({ headers: { "CF-Connecting-IP": "203.0.113.7" } });
     expect(captured?.get("X-Backlotter-Origin")).toBeNull();
     expect(captured?.get("X-Backlotter-Client-IP")).toBeNull();
+  });
+
+  it("server-renders the same three days the client pages by (NEU-3075)", async () => {
+    // The client's "View more" asks for three as well (`GlobalFeed.test.tsx`); the API's own
+    // default of 10 must never be what the server render gets by leaving `limit` off.
+    let asked: URLSearchParams | undefined;
+    server.use(
+      http.get(`${BACKEND}/feed/grouped`, ({ request }) => {
+        asked = new URL(request.url).searchParams;
+        return HttpResponse.json(feed);
+      }),
+    );
+    await callLoader();
+    expect(asked?.get("limit")).toBe("3");
+    expect(asked?.get("offset") ?? "0").toBe("0");
   });
 
   it("fetches the grouped feed from the backend", async () => {
@@ -314,27 +329,66 @@ describe("home route — signed in and entitled", () => {
     expect(screen.getAllByText(SECTION_SPLIT_EXPLAINER)).toHaveLength(1);
   });
 
-  it("fetches the next page of days when there are more than fit on one", async () => {
-    const days = Array.from({ length: 12 }, (_, n) =>
-      // News-backed so every day lands in the same section: a test asserting on paging should
-      // not also be asserting on which section the item landed in.
-      dayItem(`film-${n}`, {
-        day: `2026-06-${String(23 - n).padStart(2, "0")}`,
-        film_title: `Film ${n}`,
-        news_backed: true,
-      }),
+  /** One news-backed film a day — so every day lands in the same section, and a test asserting
+   *  on paging is not also asserting on sections — on each of `days`, newest first. */
+  function filmPerDay(days: string[]) {
+    return days.map((day, n) =>
+      dayItem(`film-${n}`, { day, film_title: `Film ${n}`, news_backed: true }),
     );
-    server.use(meHandler({ entitled: true }), timelineHandler(days, 12));
+  }
+
+  /** The `/me/timeline` paging the page asked for, as `[limit, offset]` pairs in order. */
+  function recordTimelineAsks(items: FeedDayItem[]) {
+    const asked: [string | null, string | null][] = [];
+    server.use(
+      timelineHandler(items, undefined, (params) =>
+        asked.push([params.get("limit"), params.get("offset")]),
+      ),
+    );
+    return asked;
+  }
+
+  const shownDays = () =>
+    [...document.querySelectorAll("main section time")].map((t) => t.getAttribute("datetime"));
+
+  it("pages three days at a time, with no day repeated or skipped (NEU-3075)", async () => {
+    const days = ["2026-06-23", "2026-06-22", "2026-06-21", "2026-06-20", "2026-06-19"];
+    server.use(meHandler({ entitled: true }));
+    const asked = recordTimelineAsks(filmPerDay(days));
     renderHome();
 
     await timelineHeading();
-    // Two round trips and twelve days of markup behind them, so the default 1s is tight.
-    expect(await screen.findByText("Film 0", {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.queryByText("Film 10")).toBeNull();
+    // Two round trips behind it, so the default 1s is tight.
+    expect(await screen.findByText("Film 2", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByText("Film 3")).toBeNull();
 
     await userEvent.click(await screen.findByRole("button", { name: /view more/i }));
-    expect(await screen.findByText("Film 10", {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getByText("Film 11")).toBeInTheDocument();
+    expect(await screen.findByText("Film 4", {}, { timeout: 3000 })).toBeInTheDocument();
+
+    expect(asked).toEqual([
+      ["3", "0"],
+      ["3", "3"],
+    ]);
+    expect(shownDays()).toEqual(days);
+    expect(screen.queryByRole("button", { name: /view more/i })).toBeNull();
+  });
+
+  it("reaches older days when the newest ones hold nothing for this reader", async () => {
+    // The endpoint counts only days with something this reader follows, so a first page can be
+    // weeks old and far apart. `offset` counts days on screen, never calendar days, so the next
+    // page carries on from the last of them.
+    const days = ["2026-05-30", "2026-05-11", "2026-04-02", "2026-03-15"];
+    server.use(meHandler({ entitled: true }));
+    const asked = recordTimelineAsks(filmPerDay(days));
+    renderHome();
+
+    expect(await screen.findByText("Film 2", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(shownDays()).toEqual(days.slice(0, 3));
+
+    await userEvent.click(await screen.findByRole("button", { name: /view more/i }));
+    expect(await screen.findByText("Film 3", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(asked.at(-1)).toEqual(["3", "3"]);
+    expect(shownDays()).toEqual(days);
   });
 
   it("shows a skeleton in the content area until the first page lands", async () => {
