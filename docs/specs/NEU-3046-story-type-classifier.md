@@ -67,7 +67,7 @@ throwaway scripts. The spike measures them again.
 - **NEU-3056 recommends `skip`,** a prompt that lists no names for a story it drops. It cuts the
   cluster cost by 16%, and NEU-3058 ships it once NEU-3048 closes.
 - **That shrinks what a filter can save,** because a filter removes mostly the stories `skip` makes
-  cheaper. A perfect filter would save about 36% of the cluster cost after `skip`, or $4.50 a month
+  cheaper. A perfect filter would save about 34% of the cluster cost after `skip`, or $4.40 a month
   *(estimate, taking the $0.33 a run NEU-3056 measured for dropped stories off both sides)*.
 - **NEU-3040 recommends hourly runs with a daily recheck,** which NEU-3057 ships. It makes 45% more
   cluster calls, each with fewer stories, so removing a story removes a whole call more often.
