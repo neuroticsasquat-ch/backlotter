@@ -226,7 +226,7 @@ async def test_an_uncancellation_and_a_re_cancellation_do_not_card_again(
 
 async def test_a_cancellation_raises_no_detachment_cards(session, session_factory, run_id):
     """EF-6: "it fires **no detach cards**" — TMDB rarely strips a dead title's credits, and a
-    run of "no longer attached" cards for a film that has already been called off would
+    run of "no longer listed" cards for a film that has already been called off would
     mislead. Pinned from the outside across all three attachment kinds the spec names (any
     credit, any company, the collection): every carding phase runs over a film that holds all
     three and whose status is the only thing that moved, and the only card that exists

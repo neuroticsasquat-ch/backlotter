@@ -98,9 +98,9 @@ async def test_the_entitys_own_card_is_listed(client, make_entity, make_film, ad
 @pytest.mark.parametrize("kind", KINDS)
 async def test_each_card_names_its_own_film(client, make_entity, make_film, add_event, kind):
     """NEU-3049: a summary is written for the film page, where the film is the heading, so
-    "joins the crew." names no film. This list has no such heading — its cards are on different
-    films — so each one carries the film's title and the ref its page lives at. Two films, so a
-    card that named the wrong one would fail here rather than pass by coincidence."""
+    "is now listed in the crew." names no film. This list has no such heading — its cards are on
+    different films — so each one carries the film's title and the ref its page lives at. Two
+    films, so a card that named the wrong one would fail here rather than pass by coincidence."""
     prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
     older = await make_film(slug="portrait", title="Portrait of a Lady on Fire")
     newer = await make_film(slug="petite", title="Petite Maman")

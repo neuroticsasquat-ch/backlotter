@@ -126,7 +126,7 @@ describe("EntityActivitySection", () => {
   });
 
   it("names each card's film and links it to the film's page", async () => {
-    // NEU-3049: a summary is written to sit under its film ("… joins the crew."), and this
+    // NEU-3049: a summary is written to sit under its film ("… is now listed in the crew."), and this
     // list has no film heading — so without the title the reader cannot tell which film a card
     // is about, and has nowhere to go to find out.
     renderSection(firstPage(stream(2), 2), "person");

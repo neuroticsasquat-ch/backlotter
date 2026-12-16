@@ -111,7 +111,7 @@ async def test_the_card_carries_a_deterministic_summary(session, session_factory
     (event,) = await _events(session, film)
     summary = await _summary(session, event)
     assert summary.model == DETERMINISTIC_MODEL
-    assert summary.summary == "Legendary Pictures joins the production."
+    assert summary.summary == "Legendary Pictures is now listed as a production company."
 
 
 async def test_a_film_with_no_history_rows_cards_nothing(session, session_factory, run_id):
@@ -146,7 +146,7 @@ async def test_one_pass_cards_a_burst_as_one_event(session, session_factory, run
     # cannot collide with this card under `uq_event_catalog_change`.
     assert event.occurred_at == AGED
     assert (await _summary(session, event)).summary == (
-        "Atlas, Legendary Pictures and Warner Bros. join the production."
+        "Atlas, Legendary Pictures and Warner Bros. are now listed as production companies."
     )
 
 
@@ -285,7 +285,7 @@ async def test_a_detachment_cards_and_supersedes_the_attach_card_it_corrects(
     assert removed.event_type == "company_removed"
     assert removed.subject_key == ["company:100"]
     assert (await _summary(session, removed)).summary == (
-        "Legendary Pictures is no longer attached."
+        "Legendary Pictures is no longer listed as a production company."
     )
 
 

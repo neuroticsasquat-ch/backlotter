@@ -302,9 +302,9 @@ def group_attachments(attachments: list[AttachedCredit]) -> list[CreditGroup]:
     a recorded credit is identified by `(person, credit_type, job)`, so nobody could hold two
     `director` rows at one `changed_at`. `crew` folds every non-seed job into one role, and
     somebody who picks up `Gaffer` and `Best Boy` in a single edit holds two — which would
-    render as "X and X join the crew." The job is kept on the row for matching (`match_key`)
-    and dropped for naming, so the dedupe belongs here, after the canonical sort so the
-    survivor is the strongest-billed of the duplicates.
+    render as "X and X are now listed in the crew." The job is kept on the row for matching
+    (`match_key`) and dropped for naming, so the dedupe belongs here, after the canonical sort so
+    the survivor is the strongest-billed of the duplicates.
 
     Keyed on the observation, **not** on the person and role alone, because two attachments a
     person holds at two different `changed_at` are two beats and not a duplicate: attach,
@@ -348,7 +348,7 @@ async def load_attachment_backlog(
     """Every recorded credit *attachment* recorded at or after `since`, oldest first.
 
     Detachments are read past. A credit leaving a film is real history — it is what makes a
-    later re-attachment a change again — but "X is no longer attached" is not a beat, and a
+    later re-attachment a change again — but "X is no longer listed" is not a beat, and a
     card announcing one would mostly report TMDB reverting its own vandalism.
 
     A fixed rolling window rather than a watermark, for the reason the field-change phase

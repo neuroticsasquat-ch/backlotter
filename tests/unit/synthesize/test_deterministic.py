@@ -188,25 +188,25 @@ def test_unknown_status_falls_back_to_naming_it():
 
 def test_director_attached():
     assert render_summary(CreditAttached(role="director", name="Denis Villeneuve")) == (
-        "Denis Villeneuve attached to direct."
+        "Denis Villeneuve is now listed as director."
     )
 
 
 def test_writer_attached():
     assert render_summary(CreditAttached(role="writer", name="Jon Spaihts")) == (
-        "Jon Spaihts attached to write."
+        "Jon Spaihts is now listed as writer."
     )
 
 
 def test_cast_attached_without_a_character():
     assert render_summary(CreditAttached(role="cast", name="Zendaya")) == (
-        "Zendaya joins the cast."
+        "Zendaya is now listed in the cast."
     )
 
 
 def test_cast_attached_with_a_character():
     assert render_summary(CreditAttached(role="cast", name="Zendaya", character="Chani")) == (
-        "Zendaya joins the cast as Chani."
+        "Zendaya is now listed in the cast as Chani."
     )
 
 
@@ -233,7 +233,7 @@ def test_several_cast_attached_in_one_observation_read_as_one_beat():
                 CreditAttached(role="cast", name="Rebecca Ferguson"),
             )
         )
-    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson join the cast.")
+    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson are now listed in the cast.")
 
 
 def test_a_cast_clause_reads_in_billing_order():
@@ -247,7 +247,7 @@ def test_a_cast_clause_reads_in_billing_order():
                 CreditAttached(role="cast", name="Zendaya", credit_order=1),
             )
         )
-    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson join the cast.")
+    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson are now listed in the cast.")
 
 
 def test_an_unbilled_cast_credit_reads_after_the_billed_ones():
@@ -259,7 +259,7 @@ def test_an_unbilled_cast_credit_reads_after_the_billed_ones():
                 CreditAttached(role="cast", name="Top Billed", credit_order=0),
             )
         )
-    ) == ("Top Billed and Unbilled join the cast.")
+    ) == ("Top Billed and Unbilled are now listed in the cast.")
 
 
 def test_two_people_in_one_role_share_a_clause():
@@ -270,7 +270,7 @@ def test_two_people_in_one_role_share_a_clause():
                 CreditAttached(role="writer", name="Eric Roth"),
             )
         )
-    ) == ("Jon Spaihts and Eric Roth attached to write.")
+    ) == ("Jon Spaihts and Eric Roth are now listed as writers.")
 
 
 def test_roles_render_one_clause_each_in_seed_grade_order():
@@ -284,7 +284,7 @@ def test_roles_render_one_clause_each_in_seed_grade_order():
                 CreditAttached(role="director", name="Denis Villeneuve"),
             )
         )
-    ) == ("Denis Villeneuve attached to direct. Jon Spaihts attached to write.")
+    ) == ("Denis Villeneuve is now listed as director. Jon Spaihts is now listed as writer.")
 
 
 def test_one_credit_renders_exactly_as_the_singular_change():
@@ -293,15 +293,44 @@ def test_one_credit_renders_exactly_as_the_singular_change():
     assert render_summary(CreditsAttached(credits=(change,))) == render_summary(change)
 
 
+def test_several_directors_attached_are_listed_as_directors():
+    assert render_summary(
+        CreditsAttached(
+            credits=(
+                CreditAttached(role="director", name="Phil Lord"),
+                CreditAttached(role="director", name="Chris Miller"),
+            )
+        )
+    ) == ("Phil Lord and Chris Miller are now listed as directors.")
+
+
+def test_crew_attached():
+    assert render_summary(CreditAttached(role="crew", name="Greig Fraser")) == (
+        "Greig Fraser is now listed in the crew."
+    )
+
+
+def test_several_crew_attached_share_a_clause():
+    assert render_summary(
+        CreditsAttached(
+            credits=(
+                CreditAttached(role="crew", name="Greig Fraser"),
+                CreditAttached(role="crew", name="Hans Zimmer"),
+            )
+        )
+    ) == ("Greig Fraser and Hans Zimmer are now listed in the crew.")
+
+
 def test_unknown_role_is_rejected_in_a_group_too():
     with pytest.raises(ValueError, match="producer"):
         render_summary(CreditsAttached(credits=(CreditAttached(role="producer", name="M P"),)))
 
 
 def test_template_version_bumped():
-    """Bumped to 10 when the rent and buy bodies stopped naming stores: a summary has to be
-    traceable back to the phrasing that produced it, so this moves whenever a template does."""
-    assert TEMPLATE_VERSION == "deterministic-10"
+    """Bumped to 11 when the credit and company bodies began saying a name is listed rather
+    than that a deal was made (NEU-3073): a summary has to be traceable back to the phrasing
+    that produced it, so this moves whenever a template does."""
+    assert TEMPLATE_VERSION == "deterministic-11"
 
 
 # ── Detachment summary tests (NEU-1200) ──────────────────────────────────
@@ -310,7 +339,7 @@ def test_template_version_bumped():
 def test_render_detached_director_singular():
     assert (
         render_summary(CreditDetached(role="director", name="Denis Villeneuve"))
-        == "Denis Villeneuve is no longer attached to direct."
+        == "Denis Villeneuve is no longer listed as director."
     )
 
 
@@ -324,14 +353,14 @@ def test_render_detached_director_plural():
                 )
             )
         )
-        == "Phil Lord and Chris Miller are no longer attached to direct."
+        == "Phil Lord and Chris Miller are no longer listed as directors."
     )
 
 
 def test_render_detached_writer_singular():
     assert (
         render_summary(CreditDetached(role="writer", name="Jon Spaihts"))
-        == "Jon Spaihts is no longer attached to write."
+        == "Jon Spaihts is no longer listed as writer."
     )
 
 
@@ -345,13 +374,14 @@ def test_render_detached_writer_plural():
                 )
             )
         )
-        == "Jon Spaihts and Eric Roth are no longer attached to write."
+        == "Jon Spaihts and Eric Roth are no longer listed as writers."
     )
 
 
 def test_render_detached_cast_singular():
     assert (
-        render_summary(CreditDetached(role="cast", name="Zendaya")) == "Zendaya departs the cast."
+        render_summary(CreditDetached(role="cast", name="Zendaya"))
+        == "Zendaya is no longer listed in the cast."
     )
 
 
@@ -365,7 +395,7 @@ def test_render_detached_cast_plural():
                 )
             )
         )
-        == "Timothée Chalamet and Zendaya depart the cast."
+        == "Timothée Chalamet and Zendaya are no longer listed in the cast."
     )
 
 
@@ -377,12 +407,36 @@ def test_render_detached_multi_role_group():
                 CreditDetached(role="cast", name="Timothée Chalamet"),
             )
         )
-    ) == ("Denis Villeneuve is no longer attached to direct. Timothée Chalamet departs the cast.")
+    ) == (
+        "Denis Villeneuve is no longer listed as director. "
+        "Timothée Chalamet is no longer listed in the cast."
+    )
 
 
 def test_detached_one_credit_renders_as_singular():
     change = CreditDetached(role="cast", name="Zendaya")
     assert render_summary(CreditsDetached(credits=(change,))) == render_summary(change)
+
+
+def test_render_detached_crew_singular():
+    assert (
+        render_summary(CreditDetached(role="crew", name="Greig Fraser"))
+        == "Greig Fraser is no longer listed in the crew."
+    )
+
+
+def test_render_detached_crew_plural():
+    assert (
+        render_summary(
+            CreditsDetached(
+                credits=(
+                    CreditDetached(role="crew", name="Greig Fraser"),
+                    CreditDetached(role="crew", name="Hans Zimmer"),
+                )
+            )
+        )
+        == "Greig Fraser and Hans Zimmer are no longer listed in the crew."
+    )
 
 
 def test_unknown_role_rejected_in_detachment():
@@ -468,10 +522,10 @@ def test_the_trailer_body_does_not_name_the_film_or_the_video():
 # --- production companies (EF-5, NEU-1433) --------------------------------------
 
 
-def test_a_studio_attaching_joins_the_production():
+def test_a_studio_attaching_is_listed_as_a_production_company():
     assert (
         render_summary(CompaniesAttached(companies=(CompanyAttached(name="Legendary Pictures"),)))
-        == "Legendary Pictures joins the production."
+        == "Legendary Pictures is now listed as a production company."
     )
 
 
@@ -487,14 +541,14 @@ def test_several_studios_attaching_share_one_clause():
                 )
             )
         )
-        == "Legendary Pictures and Warner Bros. Pictures join the production."
+        == "Legendary Pictures and Warner Bros. Pictures are now listed as production companies."
     )
 
 
-def test_a_studio_detaching_is_no_longer_attached():
+def test_a_studio_detaching_is_no_longer_listed():
     assert (
         render_summary(CompaniesDetached(companies=(CompanyDetached(name="Legendary Pictures"),)))
-        == "Legendary Pictures is no longer attached."
+        == "Legendary Pictures is no longer listed as a production company."
     )
 
 
@@ -505,8 +559,38 @@ def test_several_studios_detaching_share_one_clause():
                 companies=(CompanyDetached(name="A Studio"), CompanyDetached(name="B Studio"))
             )
         )
-        == "A Studio and B Studio are no longer attached."
+        == "A Studio and B Studio are no longer listed as production companies."
     )
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_no_credit_or_company_body_reports_a_deal(count: int):
+    """NEU-3073: these bodies come from a TMDB edit, which shows a name was listed or unlisted,
+    not that anyone signed on or left. The trades' words for a deal belong to trade stories."""
+    names = ["Ada Ames", "Bo Bell"][:count]
+    bodies = [
+        render_summary(
+            CreditsAttached(credits=tuple(CreditAttached(role=role, name=n) for n in names))
+        )
+        for role in ("director", "writer", "cast", "crew")
+    ]
+    bodies += [
+        render_summary(
+            CreditsDetached(credits=tuple(CreditDetached(role=role, name=n) for n in names))
+        )
+        for role in ("director", "writer", "cast", "crew")
+    ]
+    bodies.append(render_summary(CreditAttached(role="cast", name="Ada Ames", character="Y")))
+    bodies.append(
+        render_summary(CompaniesAttached(companies=tuple(CompanyAttached(name=n) for n in names)))
+    )
+    bodies.append(
+        render_summary(CompaniesDetached(companies=tuple(CompanyDetached(name=n) for n in names)))
+    )
+    for body in bodies:
+        assert "listed" in body
+        for word in ("attached", "join", "depart"):
+            assert word not in body.lower(), body
 
 
 def test_one_company_renders_as_the_singular_change():

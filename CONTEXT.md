@@ -703,7 +703,7 @@ re-attach window is fully observed. The forward gate reads raw `catalog.film_cre
 and so is never carded; it is scoped to the same seed-grade role so a cast→director move is two
 events, not a flap. Like attachments it is keyed on the observation — one card per `(film, changed_at,
 role class)`, every person of that class in one body — and it sits beside the attachment card (which
-stays visible) in the "Not yet reported" section, so the later "no longer attached" card *is*
+stays visible) in the "Not yet reported" section, so the later "no longer listed" card *is*
 the correction. Both removal types are deliberately unmapped in `_EVENT_STAGE` (a removal is not
 forward progress and should not headline a day) and excluded from the LLM and story-dedup
 vocabularies: the model cannot emit them, and a trade "X exits" story does not yet attach to

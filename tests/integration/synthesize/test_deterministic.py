@@ -111,7 +111,7 @@ async def test_writer_is_idempotent_on_the_one_row_per_event(session):
         .all()
     )
     assert len(rows) == 1
-    assert rows[0].summary == "Denis Villeneuve attached to direct."
+    assert rows[0].summary == "Denis Villeneuve is now listed as director."
 
 
 async def test_the_sentinel_never_reaches_the_cost_ledger(session):

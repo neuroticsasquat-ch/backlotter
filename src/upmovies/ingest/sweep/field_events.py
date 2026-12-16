@@ -30,7 +30,7 @@ credit half's 72-hour quarantine (EF-6): quarantine is protection against an att
 somebody invented, and `status` is not a claim anybody makes.
 
 **A cancellation raises no detachment cards** (EF-6). TMDB rarely strips a dead title's
-credits, and if it ever did, a run of "no longer attached" cards for a film that has already
+credits, and if it ever did, a run of "no longer listed" cards for a film that has already
 been called off would mislead — the beat is that the film stopped, not that its crew left.
 Nothing here suppresses them: the credit and company halves diff observed rows, and a status
 flip changes none, so there is nothing to suppress. The integration suite pins it.

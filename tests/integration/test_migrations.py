@@ -904,13 +904,13 @@ async def test_the_split_retypes_single_class_cards_and_splits_a_mixed_one(
                     _MIXED,
                     "cast_removed",
                     ["alan bell", "jack black"],
-                    "Alan Bell and Jack Black depart the cast.",
+                    "Alan Bell and Jack Black are no longer listed in the cast.",
                 ),
                 (
                     rows[1].id,
                     "crew_removed",
                     ["d.c. shen"],
-                    "D.C. Shen is no longer attached to write.",
+                    "D.C. Shen is no longer listed as writer.",
                 ),
                 (_CAST_ONLY, "cast_removed", ["alan bell"], "Alan Bell departs the cast."),
                 (

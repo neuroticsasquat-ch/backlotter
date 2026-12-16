@@ -28,8 +28,8 @@ A name on a card with no matching credit row **fails the migration**, naming the
 history table is the only record of who was which class, and parsing the summary instead would
 break on a name with a period in it. Fix the data and re-run.
 
-A mixed card whose unedited deterministic summary does not re-render from its matched rows
-also fails, naming the card. The name filter cannot see the old flap gate, which dropped
+A mixed card whose unedited deterministic summary is not what the sweep wrote from its matched
+rows (in the wording of the day, `_CARDED_WORDING`) also fails, naming the card. The name filter cannot see the old flap gate, which dropped
 credits per (person, role), so a person whose director credit flapped back while their cast
 exit stuck would otherwise get a crew half saying they left a chair they still hold.
 
@@ -57,7 +57,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import Connection
 
-from upmovies.catalog.seed_grade import recorded_role
+from upmovies.catalog.seed_grade import ROLE_ORDER, recorded_role
 from upmovies.news.subject_key import normalize_name
 from upmovies.synthesize.deterministic import (
     DETERMINISTIC_MODEL,
@@ -156,6 +156,34 @@ def _render(credits: list[CreditDetached]) -> str:
     return render_summary(CreditsDetached(credits=tuple(credits)))
 
 
+# The detachment wording every `credit_removed` card was written with (`deterministic-8` up to
+# NEU-3073), frozen here for the flap check alone. The check asks whether a stored body is what
+# the sweep wrote *then* from these credits; the live renderer has since moved to "no longer
+# listed", so comparing against it would fail every unedited mixed card. The re-render still
+# uses the live renderer, as NR-12 accepted.
+_CARDED_WORDING = {
+    "director": ("is no longer attached to direct", "are no longer attached to direct"),
+    "writer": ("is no longer attached to write", "are no longer attached to write"),
+    "cast": ("departs the cast", "depart the cast"),
+    "crew": ("departs the crew", "depart the crew"),
+}
+
+
+def _render_as_carded(credits: list[CreditDetached]) -> str:
+    by_role: dict[str, list[str]] = {}
+    for credit in credits:
+        by_role.setdefault(credit.role, []).append(credit.name)
+    clauses = []
+    for role in ROLE_ORDER:
+        if role not in by_role:
+            continue
+        names = by_role[role]
+        joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        singular, plural = _CARDED_WORDING[role]
+        clauses.append(f"{joined} {singular if len(names) == 1 else plural}.")
+    return " ".join(clauses)
+
+
 def _split(conn: Connection, card: sa.Row, credits: list[tuple[str, CreditDetached]]) -> None:
     """Split a mixed card: the original becomes the cast half, a new event the crew half."""
     cast = [credit for _, credit in credits if credit.role == "cast"]
@@ -180,7 +208,7 @@ def _split(conn: Connection, card: sa.Row, credits: list[tuple[str, CreditDetach
         summary is not None
         and summary.model == DETERMINISTIC_MODEL
         and summary.edited_at is None
-        and summary.summary != _render([credit for _, credit in credits])
+        and summary.summary != _render_as_carded([credit for _, credit in credits])
     ):
         raise RuntimeError(
             f"credit_removed card {card.id} reads as mixed from its credit rows, but its "
