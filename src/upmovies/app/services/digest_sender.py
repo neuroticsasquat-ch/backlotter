@@ -397,7 +397,7 @@ def carries_slate(cadence: DigestCadence, today: date, settings: Settings) -> bo
 
 
 ARC_STAGE_LABELS: dict[str, str] = {
-    "announced": "Announced",
+    "in_development": "In development",
     "shooting": "Shooting",
     "wrapped": "Wrapped",
     "released": "Released",
@@ -430,9 +430,9 @@ def natural_title(title: str) -> str:
 
 
 def arc_stage_label(stage: str) -> str:
-    """The reader's word for an arc stage; an unknown one reads as "Announced", as the
-    frontend's `arcStageLabel` has it."""
-    return ARC_STAGE_LABELS.get(stage, ARC_STAGE_LABELS["announced"])
+    """The reader's word for an arc stage; an unknown one reads as "In development", the first
+    step, as the frontend's `arcStageLabel` has it (NEU-3083)."""
+    return ARC_STAGE_LABELS.get(stage, ARC_STAGE_LABELS["in_development"])
 
 
 def _join_capped(values: Sequence[str], cap: int) -> str | None:

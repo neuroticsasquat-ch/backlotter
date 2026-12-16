@@ -10,17 +10,28 @@ TOMORROW = TODAY + timedelta(days=1)
 
 
 def test_status_baselines():
-    assert derive_arc_stage("Rumored", opening=None, today=TODAY) == "announced"
-    assert derive_arc_stage("Planned", opening=None, today=TODAY) == "announced"
+    assert derive_arc_stage("Rumored", opening=None, today=TODAY) == "in_development"
+    assert derive_arc_stage("Planned", opening=None, today=TODAY) == "in_development"
     assert derive_arc_stage("In Production", opening=None, today=TODAY) == "shooting"
     assert derive_arc_stage("Post Production", opening=None, today=TODAY) == "wrapped"
     assert derive_arc_stage("Released", opening=None, today=TODAY) == "released"
     assert derive_arc_stage("Canceled", opening=None, today=TODAY) == "canceled"
 
 
-def test_unknown_or_none_status_floors_to_announced():
-    assert derive_arc_stage(None, opening=None, today=TODAY) == "announced"
-    assert derive_arc_stage("Whatever", opening=None, today=TODAY) == "announced"
+def test_unknown_or_none_status_floors_to_in_development():
+    """The weakest stage claims the least (NEU-3083, D-3)."""
+    assert derive_arc_stage(None, opening=None, today=TODAY) == "in_development"
+    assert derive_arc_stage("Whatever", opening=None, today=TODAY) == "in_development"
+
+
+@pytest.mark.parametrize("status", ["Rumored", "Planned", None, "Whatever"])
+def test_a_film_before_its_shoot_is_in_development_with_or_without_an_opening_ahead(status):
+    """NEU-3083: no film is ever in an Announced stage. A dated film in development keeps its
+    stage until its opening comes."""
+    assert derive_arc_stage(status, opening=None, today=TODAY) == "in_development"
+    assert derive_arc_stage(status, opening=TOMORROW, today=TODAY) == "in_development"
+    assert derive_arc_stage(status, opening=TODAY, today=TODAY) == "released"
+    assert derive_arc_stage(status, opening=YESTERDAY, today=TODAY) == "released"
 
 
 def test_most_significant_picks_highest_ranked_type():
@@ -71,7 +82,7 @@ def test_canceled_outranks_every_other_beat_on_its_day():
 
 
 def test_a_canceled_film_is_in_the_canceled_stage():
-    """UX-8 (NEU-3063): a film TMDB marks `Canceled` reads as Canceled, not the `announced`
+    """UX-8 (NEU-3063): a film TMDB marks `Canceled` reads as Canceled, not the stage
     floor, which had every canceled film's page saying Announced beside its own "The film has
     been canceled" update."""
     assert derive_arc_stage("Canceled", opening=None, today=TODAY) == "canceled"
@@ -80,7 +91,7 @@ def test_a_canceled_film_is_in_the_canceled_stage():
 def test_crew_attached_does_not_move_the_arc_stage():
     """`derive_arc_stage` stays status-only (NEU-452): a catalog event is not a status, any
     more than a news event is."""
-    assert derive_arc_stage("Planned", opening=None, today=TODAY) == "announced"
+    assert derive_arc_stage("Planned", opening=None, today=TODAY) == "in_development"
     assert derive_arc_stage("In Production", opening=None, today=TODAY) == "shooting"
 
 
@@ -146,8 +157,8 @@ def test_a_released_film_whose_opening_is_ahead_reads_wrapped():
 @pytest.mark.parametrize(
     ("status", "stage"),
     [
-        ("Rumored", "announced"),
-        ("Planned", "announced"),
+        ("Rumored", "in_development"),
+        ("Planned", "in_development"),
         ("In Production", "shooting"),
         ("Post Production", "wrapped"),
     ],

@@ -2,12 +2,18 @@ import type { ArcStage, FeedVia } from "@/api/types";
 import type { EntityUpdateType, FollowBlock, UpdateType } from "@/lib/feed-groups";
 
 /** The canonical arc, ascending — mirrors the backend's derivation order. These are the
- *  stepper's steps: `canceled` is not one, so it is absent here (UX-9). */
-export const ARC_STAGES: readonly ArcStage[] = ["announced", "shooting", "wrapped", "released"];
+ *  stepper's steps: `canceled` is not one, so it is absent here (UX-9). A film before its shoot,
+ *  rumored or planned, is In development; "Announced" is an update, never a stage (NEU-3083). */
+export const ARC_STAGES: readonly ArcStage[] = [
+  "in_development",
+  "shooting",
+  "wrapped",
+  "released",
+];
 
 /** Display label for each arc stage. */
 export const ARC_STAGE_LABELS: Record<ArcStage, string> = {
-  announced: "Announced",
+  in_development: "In development",
   shooting: "Shooting",
   wrapped: "Wrapped",
   released: "Released",
@@ -15,11 +21,12 @@ export const ARC_STAGE_LABELS: Record<ArcStage, string> = {
 };
 
 /** Display label for a film's arc stage, for use where a null release year would leave a
- *  hole. Falls back to "Announced" for a stage the frontend doesn't know — the backend
- *  derives the same default for an unmapped or absent TMDB status, and rendering nothing
- *  here would put an empty "()" on screen. */
+ *  hole. Falls back to "In development", the first step, for a stage the frontend doesn't
+ *  know, an older API's `announced` included — the backend derives the same default for an
+ *  unmapped or absent TMDB status, and rendering nothing here would put an empty "()" on
+ *  screen. */
 export function arcStageLabel(stage: ArcStage): string {
-  return ARC_STAGE_LABELS[stage] ?? ARC_STAGE_LABELS.announced;
+  return ARC_STAGE_LABELS[stage] ?? ARC_STAGE_LABELS.in_development;
 }
 
 /** What to call each beat on screen. Equal, key for key, to the backend's `DIGEST_BEAT_LABELS`

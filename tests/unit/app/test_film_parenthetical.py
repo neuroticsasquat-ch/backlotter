@@ -28,7 +28,7 @@ def _parenthetical(
     production_countries: list[str] | None = None,
     directors: list[str] | None = None,
     release_year: int | None = None,
-    arc_stage: str = "announced",
+    arc_stage: str = "in_development",
 ) -> str:
     return film_parenthetical(
         production_countries=production_countries or [],
@@ -85,5 +85,10 @@ def test_the_frontend_fixtures(kwargs, expected):
     assert _parenthetical(**kwargs) == expected
 
 
-def test_an_unknown_arc_stage_reads_as_announced():
-    assert _parenthetical(arc_stage="bogus") == "Announced"
+def test_an_unknown_arc_stage_reads_as_in_development():
+    assert _parenthetical(arc_stage="bogus") == "In development"
+
+
+def test_a_film_in_development_reads_in_development():
+    """NEU-3083: a Rumored or Planned film with nothing else to show reads its stage."""
+    assert _parenthetical(arc_stage="in_development") == "In development"

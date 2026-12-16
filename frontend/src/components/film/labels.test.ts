@@ -79,17 +79,19 @@ describe("eventTypeLabel", () => {
 
 describe("arcStageLabel", () => {
   it("returns the label for each known stage", () => {
-    expect(arcStageLabel("announced")).toBe("Announced");
+    expect(arcStageLabel("in_development")).toBe("In development");
     expect(arcStageLabel("shooting")).toBe("Shooting");
     expect(arcStageLabel("wrapped")).toBe("Wrapped");
     expect(arcStageLabel("released")).toBe("Released");
     expect(arcStageLabel("canceled")).toBe("Canceled");
   });
 
-  it("falls back to Announced for a stage the frontend does not know", () => {
-    // The backend derives "announced" for an unmapped or absent TMDB status, and this
+  it("falls back to In development for a stage the frontend does not know", () => {
+    // The backend derives "in_development" for an unmapped or absent TMDB status, and this
     // label fills the release year's slot — returning undefined would render a bare "()".
-    expect(arcStageLabel("in_limbo" as ArcStage)).toBe("Announced");
+    // An older API's `announced` is no stage any more and reads the same (NEU-3083).
+    expect(arcStageLabel("in_limbo" as ArcStage)).toBe("In development");
+    expect(arcStageLabel("announced" as ArcStage)).toBe("In development");
   });
 });
 

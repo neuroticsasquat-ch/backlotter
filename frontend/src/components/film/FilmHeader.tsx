@@ -16,7 +16,7 @@ import { TrailerEmbed } from "./TrailerEmbed";
  *  (left-aligned), with a labeled spec sheet (countries, director, runtime, rating, genres)
  *  below. An undated film drops the parenthetical entirely rather than showing its arc-stage
  *  label: the `ArcStepper` directly below states production status in a better form, so
- *  "(Announced)" beside the title is duplication (NEU-1215). The feed row, which has no such
+ *  "(In development)" beside the title is duplication (NEU-1215). The feed row, which has no such
  *  affordance, keeps that fallback.
  *  The spec sheet is the complete structured record — it caps nothing, and the title
  *  parenthetical stays year-only here so the director is not repeated 100px above its own

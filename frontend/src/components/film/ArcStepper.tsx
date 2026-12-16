@@ -4,9 +4,12 @@ import { ARC_STAGES, ARC_STAGE_LABELS } from "./labels";
 
 /** The 4-stage status arc as a vertical timeline: dots connected by a rail, with the
  *  completed portion filled (brand blue) and the rest hollow/muted. Dots sit on the
- *  left edge nearest the poster; the current stage is emphasised. */
+ *  left edge nearest the poster; the current stage is emphasised.
+ *  A `current` that is not a step, such as an older API's `announced`, counts as the first
+ *  step, as `arcStageLabel` reads it (NEU-3083). `canceled` never gets here: `FilmHeader`
+ *  shows its banner instead. */
 export function ArcStepper({ current }: { current: ArcStage }) {
-  const currentIndex = ARC_STAGES.indexOf(current);
+  const currentIndex = Math.max(ARC_STAGES.indexOf(current), 0);
   return (
     <ol role="list" className="flex flex-col" aria-label="Production status">
       {ARC_STAGES.map((stage, i) => {

@@ -40,9 +40,9 @@ describe("FeedDayCard", () => {
   it("falls back to the arc-stage label only when country, director, and year are all absent", () => {
     // The last resort for the 2% of films carrying none of the three — a bare title with no
     // parenthetical at all would read as a rendering bug (NEU-1215).
-    renderCard({ release_year: null, arc_stage: "announced" });
+    renderCard({ release_year: null, arc_stage: "in_development" });
     expect(screen.queryByText(/\(\d{4}\)/)).toBeNull();
-    expect(screen.getByText("(Announced)")).toBeInTheDocument();
+    expect(screen.getByText("(In development)")).toBeInTheDocument();
   });
 
   it("composes country, director, and year into one parenthetical", () => {
@@ -59,12 +59,12 @@ describe("FeedDayCard", () => {
     // The 78% case: no year, but the parenthetical still places the film.
     renderCard({
       release_year: null,
-      arc_stage: "announced",
+      arc_stage: "in_development",
       production_countries: ["Japan"],
       directors: ["Ryusuke Hamaguchi"],
     });
     expect(screen.getByText("(Japan, Dir: Ryusuke Hamaguchi)")).toBeInTheDocument();
-    expect(screen.queryByText(/Announced/)).toBeNull();
+    expect(screen.queryByText(/In development/)).toBeNull();
   });
 
   it("caps a co-production's countries and reports the remainder", () => {

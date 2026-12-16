@@ -277,7 +277,7 @@ async def test_grouped_carries_arc_stage_derived_from_status(client, make_film, 
     body = (await client.get("/feed/grouped")).json()
     assert [(i["film_ref"], i["release_year"], i["arc_stage"]) for i in body["items"]] == [
         (ref(shooting), None, "shooting"),
-        (ref(undated), None, "announced"),
+        (ref(undated), None, "in_development"),
     ]
 
 
@@ -293,7 +293,7 @@ async def test_grouped_dated_film_still_carries_its_arc_stage(client, make_film,
 async def test_grouped_arc_stage_covers_wrapped_and_the_unknown_status_fallback(
     client, make_film, add_event
 ):
-    # `derive_arc_stage` defaults an absent/unmapped status to "announced". That fallback now
+    # `derive_arc_stage` defaults an absent/unmapped status to "in_development". That fallback
     # reaches a third surface, so pin it here rather than inferring it from the other two.
     # Within-day order is alphabetical by title.
     unknown = await make_film(slug="unknown-film", status=None, release_date=None, popularity=5.0)
@@ -305,7 +305,7 @@ async def test_grouped_arc_stage_covers_wrapped_and_the_unknown_status_fallback(
 
     body = (await client.get("/feed/grouped")).json()
     assert [(i["film_ref"], i["arc_stage"]) for i in body["items"]] == [
-        (ref(unknown), "announced"),
+        (ref(unknown), "in_development"),
         (ref(wrapped), "wrapped"),
     ]
 

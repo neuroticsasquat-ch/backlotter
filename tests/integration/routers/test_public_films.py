@@ -1,5 +1,7 @@
 from datetime import UTC, date, datetime
 
+import pytest
+
 from tests.fixtures.public import ref
 
 
@@ -835,7 +837,7 @@ async def test_search_item_shape(client, make_film, add_event):
     assert item["title"] == "Shape Film"
     assert item["release_year"] == 2026
     assert item["poster_path"] == "/shape.jpg"
-    assert item["arc_stage"] == "announced"  # Planned TMDB status → announced (NEU-452)
+    assert item["arc_stage"] == "in_development"  # Planned TMDB status (NEU-3083)
 
 
 async def test_search_subthreshold_q_returns_empty(client):
@@ -1250,6 +1252,24 @@ async def test_arc_stage_ignores_events_and_tracks_tmdb_status(client, make_film
     r = await client.get("/films/mshale-2027")
     assert r.status_code == 200
     assert r.json()["arc_stage"] == "shooting"
+
+
+@pytest.mark.parametrize("status", ["Rumored", "Planned"])
+async def test_a_film_before_its_shoot_is_in_development_on_its_page_and_in_search(
+    client, make_film, add_event, status
+):
+    """NEU-3083: a film TMDB lists as Rumored or Planned is in development, never Announced,
+    and an `announced` update does not move it (NEU-452)."""
+    film = await make_film(slug="early-film", title="Early Film", status=status)
+    await add_event(film=film, event_type="announced", summary="A studio announced it.")
+
+    detail = await client.get("/films/early-film")
+    assert detail.status_code == 200
+    assert detail.json()["arc_stage"] == "in_development"
+
+    search = await client.get("/films/search", params={"q": "Early Film"})
+    (item,) = search.json()["items"]
+    assert item["arc_stage"] == "in_development"
 
 
 async def test_detail_renders_a_catalog_sourced_event_with_no_outlets(client, make_film, add_event):

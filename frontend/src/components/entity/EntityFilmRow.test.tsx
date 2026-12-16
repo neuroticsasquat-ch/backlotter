@@ -54,11 +54,11 @@ describe("EntityFilmRow", () => {
         production_countries: [],
         directors: [],
         release_year: null,
-        arc_stage: "announced",
+        arc_stage: "in_development",
       }),
     );
 
-    expect(screen.getByRole("link", { name: "Untitled (Announced)" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Untitled (In development)" })).toBeInTheDocument();
   });
 
   it("writes the title alone for a row that carries no parenthetical parts", () => {

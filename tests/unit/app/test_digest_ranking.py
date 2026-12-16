@@ -15,6 +15,7 @@ import pytest
 
 from upmovies.app.services.digest_sender import (
     DAY_LINE_ORDER,
+    DIGEST_BEAT_LABELS,
     MAX_DAY_POSTERS,
     DigestBatch,
     DigestBeat,
@@ -537,15 +538,24 @@ def test_the_short_date_carries_the_year_only_when_it_is_not_the_runs():
 
 
 def test_the_arc_stage_labels_are_the_frontends():
-    stages = ("announced", "shooting", "wrapped", "released", "canceled")
+    stages = ("in_development", "shooting", "wrapped", "released", "canceled")
     assert [arc_stage_label(s) for s in stages] == [
-        "Announced",
+        "In development",
         "Shooting",
         "Wrapped",
         "Released",
         "Canceled",
     ]
-    assert arc_stage_label("in_production") == "Announced"
+    # A stage this map does not know, the retired `announced` included, reads as the first step
+    # (NEU-3083).
+    assert arc_stage_label("in_production") == "In development"
+    assert arc_stage_label("announced") == "In development"
+
+
+def test_an_announced_update_still_reads_announced():
+    """NEU-3083 retires `announced` as a stage only. As an update it is still news, and the
+    digest calls it Announced, as the card does."""
+    assert DIGEST_BEAT_LABELS["announced"] == "Announced"
 
 
 # --- subject (DC-7) ----------------------------------------------------------------------

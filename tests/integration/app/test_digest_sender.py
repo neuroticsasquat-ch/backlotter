@@ -789,6 +789,27 @@ async def test_a_film_rows_stage_reads_its_opening_not_its_status_alone(
     assert f"Opened (Released) — {BASE_URL}/film/{opened.tmdb_id}-opened\n" in envelope.text
 
 
+async def test_a_rumored_or_planned_film_row_reads_in_development(
+    session, subscriber, make_film, add_event, queue_digest, send
+):
+    """NEU-3083: a Rumored and a Planned film with no year, country or director read
+    "(In development)", never "(Announced)"."""
+    user = await subscriber()
+    rumored = await make_film(slug="rumored", title="Rumored", status="Rumored", release_date=None)
+    planned = await make_film(slug="planned", title="Planned", status="Planned", release_date=None)
+    for film in (rumored, planned):
+        event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)
+        await queue_digest(user_id=user.id, event_id=event.id)
+
+    _result, mailbox = await send("weekly")
+
+    (envelope,) = mailbox.sent
+    for film in (rumored, planned):
+        url = f"{BASE_URL}/film/{film.tmdb_id}-{film.slug}"
+        assert f"{film.title} (In development) — {url}\n" in envelope.text
+    assert "(Announced)" not in envelope.text
+
+
 async def test_a_card_three_follows_reached_is_a_line_in_each_of_their_blocks(
     session,
     subscriber,

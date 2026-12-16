@@ -170,7 +170,7 @@ export interface IngestRun {
 
 /** `canceled` is terminal and not a step: the film page shows it as a banner in place of the
  *  stepper (UX-8, NEU-3063). */
-export type ArcStage = "announced" | "shooting" | "wrapped" | "released" | "canceled";
+export type ArcStage = "in_development" | "shooting" | "wrapped" | "released" | "canceled";
 
 export interface FilmSource {
   url: string;
