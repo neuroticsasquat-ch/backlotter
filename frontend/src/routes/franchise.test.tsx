@@ -188,7 +188,9 @@ describe("franchise page", () => {
   it("heads the page with the name and calls it a Franchise", async () => {
     expect.hasAssertions();
     renderPage();
-    expect(await screen.findByRole("heading", { name: "Dune Collection" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dune Collection" })).toHaveClass(
+      "name-heading",
+    );
     expect(screen.getByText("Franchise")).toBeInTheDocument();
   });
 

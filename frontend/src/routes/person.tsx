@@ -105,7 +105,7 @@ export default function PersonPage({ loaderData }: Route.ComponentProps) {
           />
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-foreground">{person.name}</h1>
+          <h1 className="name-heading text-2xl font-semibold text-foreground">{person.name}</h1>
           {person.known_for_department && (
             <p className="mt-0.5 text-sm text-muted-foreground">{person.known_for_department}</p>
           )}
