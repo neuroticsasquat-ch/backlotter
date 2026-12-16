@@ -31,6 +31,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.ingest.health_window import earlier_rows
 from upmovies.ingest.models import RunRetrievalHealth
 from upmovies.link.retrieval.select import CandidateSet
 
@@ -284,6 +285,58 @@ def soft_breach_note(
         f"cap saturation {tally.saturated_stories}/{tally.stories_retrieved} "
         f"({rate:.1%}, over the {warn_rate:.1%} warn rate)"
     )
+
+
+@dataclass(frozen=True)
+class WindowedTally:
+    """The tally both tiers judge, and how many link runs it spans: this run's own alone when
+    it reached the minimum, otherwise this run's and the earlier runs' the window took."""
+
+    tally: RetrievalTally
+    runs: int
+
+
+async def trailing_tally(
+    session_factory: SessionFactory,
+    *,
+    run_id: UUID,
+    tally: RetrievalTally,
+    min_stories: int = MIN_STORIES_FOR_BREACH,
+) -> WindowedTally:
+    """This run's tally, widened over the earlier runs' rows until it holds `min_stories`
+    (NEU-3057, `ingest/health_window.py`). An hourly run brings about 10 stories, under the
+    minimum, so judged alone it would never be judged at all.
+
+    A failed read is logged and leaves this run judged alone, which under the minimum means not
+    judged: a telemetry read is not worth failing a run whose stories are decided."""
+    try:
+        rows = await earlier_rows(
+            session_factory,
+            RunRetrievalHealth,
+            stories=lambda row: row.stories_retrieved,
+            run_id=run_id,
+            have=tally.stories_retrieved,
+            need=min_stories,
+        )
+    except Exception:
+        log.exception("reading the retrieval health window failed")
+        return WindowedTally(tally, 1)
+    widened = RetrievalTally(
+        stories_retrieved=tally.stories_retrieved,
+        zero_candidate_stories=tally.zero_candidate_stories,
+        saturated_stories=tally.saturated_stories,
+        candidates_offered=tally.candidates_offered,
+    )
+    for taken in rows:
+        row = taken.row
+        widened.stories_retrieved += taken.of(row.stories_retrieved)
+        widened.zero_candidate_stories += taken.of(row.zero_candidate_stories)
+        widened.saturated_stories += taken.of(row.saturated_stories)
+        # The row keeps the mean, not the sum; the product gives the sum back.
+        widened.candidates_offered += taken.of(
+            round((row.mean_candidates or 0.0) * row.stories_retrieved)
+        )
+    return WindowedTally(widened, 1 + len(rows))
 
 
 async def record_retrieval_health(

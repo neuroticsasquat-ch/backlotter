@@ -62,7 +62,7 @@ exits non-zero, so the gate fails closed.
   and posts the failure to `#alerts`. That post is the prompt to **redeploy by hand** once the run
   ends; the next merge outside a run also carries the change.
 - A backend merge during a run deploys the API and is refused on the worker: the hourly job's few
-  minutes each hour, providers from 04:00 UTC, the purge at 07:00, the sweep from 07:30 to about
+  minutes each hour (feeds, link and synthesize since NEU-3057), providers from 04:00 UTC, the purge at 07:00, the sweep from 07:30 to about
   09:00 UTC, then the daily job, notify and the digests, usually done by about 11:00 but, when a
   job waits or runs long, until past noon. Redeploy the worker by hand once the run ends.
 - **A run started from an admin trigger is not protected.** `POST /admin/ingest/tmdb`, `feeds`,
@@ -250,11 +250,11 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all e
 
 | Mode | Runs after (waits up to 45 minutes) | What it does |
 |---|---|---|
-| `hourly` | — | the feeds pass, the same one the daily chain runs (AF-13) |
+| `hourly` | — | feeds → link → synthesize, fail-fast: the daily chain's stages without tmdb and without the recheck (AF-13, NEU-3057, ADR-0036) |
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
 | `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
-| `daily` | `sweep` | tmdb → feeds → link → synthesize, fail-fast |
+| `daily` | `sweep` | tmdb → feeds → link (with the recheck) → synthesize, fail-fast |
 | `notify` | `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
 | `digest weekly` | `notify`, weekly on `SLATE_WEEKDAY` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
@@ -406,9 +406,13 @@ and the compose seed) or `identity>cluster-news`:
   and the model checksums `/health` reported. A share under `LINK_CLASSIFIER_REJECT_WARN_LOW`
   (0.30) or over `LINK_CLASSIFIER_REJECT_WARN_HIGH` (0.80) flags the row and names it in the run's
   detail; at `LINK_CLASSIFIER_REJECT_MAX` (0.95) the run **finalizes `failed`**. Neither fires
-  under `LINK_CLASSIFIER_HEALTH_MIN_STORIES` (50) scored stories. **A hard breach is
-  recoverable**: once the cause is fixed, put that run's classifier rejections back to `pending`
-  and the next run judges them again:
+  under `LINK_CLASSIFIER_HEALTH_MIN_STORIES` (50) scored stories, counted over the trailing
+  window of link runs (see *The hourly job*). **A hard breach is
+  recoverable**: once the cause is fixed, put the fault's classifier rejections back to `pending`
+  and the next run judges them again. A breach judged over several link runs (its error ends
+  `(over the last N link runs)`) started before the run that failed: set `<run id>` below to the
+  first run of the fault (from `/admin/runs`, its `run_classifier_health` share) and `<last run
+  id>` to the one that failed. For a single run, both are that run:
 
   ```sql
   UPDATE news.story
@@ -416,7 +420,7 @@ and the compose seed) or `identity>cluster-news`:
          linked_at = NULL, news_score = NULL
    WHERE link_decided_by = 'classifier'
      AND linked_at BETWEEN (SELECT started_at FROM ingest.ingest_run WHERE id = '<run id>')
-                       AND (SELECT finished_at FROM ingest.ingest_run WHERE id = '<run id>');
+                       AND (SELECT finished_at FROM ingest.ingest_run WHERE id = '<last run id>');
   ```
 
 - **The switch** is an environment change in both resources' UIs: set `LINK_ARRANGEMENT` and
@@ -424,8 +428,36 @@ and the compose seed) or `identity>cluster-news`:
   resource](#the-worker-resource). **The rollback** is `LINK_ARRANGEMENT=today` in both, the same
   way. Either is safe with stories linked and not yet clustered.
 
-**The hourly job** waits for no other job and none waits for it, and it overlaps the daily job's
-`feeds` stage at 09:00. As the job that runs most often, it is the first to fail on a bad value in
+**The hourly job** waits for no other job and none waits for it. Since NEU-3057 (ADR-0036) it
+links, clusters and summarizes the hour's stories, so a story is published within the hour it is
+fetched. It overlaps the daily job, and their `link` and `synthesize` stages take turns on one
+Postgres advisory lock (`ingest/link_lock.py`): **the daily job waits for it; the hourly job skips
+both stages and succeeds** when it is taken, logging `hourly pipeline skips link and synthesize:
+another job holds them`. An admin-triggered link or synthesize run does not take the lock, so
+start one outside an hourly job's first minutes.
+
+**The recheck.** Before the daily job's link run selects its pending stories, it reopens every
+rejection the link call reached (`link_decided_by = 'model'` with a link-call note) or that had
+no candidates, inside the recency window, for which retrieval now finds a film created after the
+verdict. Never a classifier, rule, cluster-stage or manual rejection. A reopened story goes back
+to `pending` with its verdict columns cleared, keeps the old verdict in `news.story.link_reopened`
+(`{reopened_at, films, verdict}`), and is judged with the day's other stories; the run's detail
+says `reopened N for the recheck`. To list them:
+
+```sql
+SELECT url, link_status, link_reopened->'verdict'->>'note' AS was
+  FROM news.story WHERE link_reopened IS NOT NULL ORDER BY link_reopened->>'reopened_at' DESC;
+```
+
+**The health checks read a trailing window** (NEU-3057). Retrieval and classifier health judge
+nothing under 50 stories, and an hourly run holds about 10, so a run under the minimum is judged
+with the link runs before it: the newest health rows, until the window holds exactly 50 stories
+(the oldest taken in part), inside 24 hours. A breach judged that way ends `(over the last N link
+runs)`. **A failed run's row is left out of later windows**, and a run that judged no story is
+not judged, so a fixed fault stops failing the hourly job at once and a persisting one fails it
+again within a run or two.
+
+As the job that runs most often, it is the first to fail on a bad value in
 the worker's environment (the gotchas below) or on a schema the worker's image disagrees with
 ([the migration rule](#the-schema-check-and-the-migration-rule)).
 

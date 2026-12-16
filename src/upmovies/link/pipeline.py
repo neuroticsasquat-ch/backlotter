@@ -1,7 +1,13 @@
 """The `link` pipeline (Stage 1 → Stage 2): select recent pending stories and link them
 in batches, then cluster each film's unclustered linked stories into events. Idempotent —
 only touches `pending` stories inside the recency window; re-runs with nothing pending are
-a no-op. One batch's failure never rolls back others."""
+a no-op. One batch's failure never rolls back others.
+
+Both the hourly and the daily job run it (NEU-3057, ADR-0036). The daily run passes
+`recheck=True`, which first reopens the rejections whose candidates have gained a film
+(`link/recheck.py`), so they are judged with the rest of the pending stories. An hourly run
+holds about 10 stories, so the health checks judge it over a trailing window of link runs
+(`ingest/health_window.py`)."""
 
 import logging
 import random
@@ -40,6 +46,7 @@ from upmovies.link.linker import (
 )
 from upmovies.link.ml_client import MLServiceClient, MLServiceError
 from upmovies.link.premodel import load_seed_credits, load_tmdb_ids, story_row
+from upmovies.link.recheck import reopen_rechecked
 from upmovies.link.resolve.org_pipeline import run_org_resolution
 from upmovies.link.resolve.pipeline import (
     DEFAULT_MENTIONS_PER_RUN,
@@ -57,6 +64,7 @@ from upmovies.link.retrieval.health import (
     hard_breach_error,
     record_retrieval_health,
     soft_breach_note,
+    trailing_tally,
 )
 from upmovies.link.retrieval.index import CandidateIndex, build_candidate_index
 from upmovies.link.retrieval.select import (
@@ -498,6 +506,14 @@ async def _read_audit_breach(
     )
 
 
+def _over_window(message: str | None, runs: int) -> str | None:
+    """`message`, saying how many link runs it was judged over when that was more than this one
+    (NEU-3057), so a breach on an hourly run is not read as that hour's alone."""
+    if message is None or runs == 1:
+        return message
+    return f"{message} (over the last {runs} link runs)"
+
+
 def _retrieve(index: CandidateIndex, story: Story, *, threshold: float, limit: int) -> CandidateSet:
     """One story's candidate set, scored on the headline + dek the classifier is shown."""
     return select_candidates(
@@ -626,20 +642,13 @@ async def run_link_ingest(
     classifier_warn_high: float = classifier_health.WARN_HIGH,
     classifier_reject_max: float = classifier_health.REJECT_MAX,
     classifier_health_min_stories: int = classifier_health.MIN_STORIES,
+    recheck: bool = False,
 ) -> LinkIngestResult:
     identity = arrangement == IDENTITY_CLUSTER_NEWS
     if identity and ml_client is None:
         raise ValueError("LINK_ARRANGEMENT=identity>cluster-news needs the inference service")
     run_date = datetime.now(UTC).date()
     cutoff = datetime.now(UTC) - timedelta(days=recency_days)
-    async with _owned_session(session_factory) as s:
-        result = await s.execute(
-            select(Story.id).where(
-                Story.link_status == "pending",
-                func.coalesce(Story.published_at, Story.fetched_at) >= cutoff,
-            )
-        )
-        pending_ids = [row[0] for row in result.all()]
 
     # The link path owns the catalog read it needs. **No roster is built at all** — deleting
     # that ~50k-token prefix was the project's whole point (spec §1) — and a failed index
@@ -648,6 +657,28 @@ async def run_link_ingest(
     # so the run must crash and finalize `failed` instead.
     async with _owned_session(session_factory) as s:
         index = await build_candidate_index(s)
+
+    # The daily run's recheck (NEU-3057, ADR-0036): before the pending stories are selected,
+    # so the stories it reopens are judged with them. On the index just built, so a film the
+    # recheck finds is one the link call can be offered.
+    reopened = None
+    if recheck:
+        reopened = await reopen_rechecked(
+            session_factory,
+            index=index,
+            cutoff=cutoff,
+            threshold=retrieval_threshold,
+            limit=retrieval_max_candidates,
+        )
+
+    async with _owned_session(session_factory) as s:
+        result = await s.execute(
+            select(Story.id).where(
+                Story.link_status == "pending",
+                func.coalesce(Story.published_at, Story.fetched_at) >= cutoff,
+            )
+        )
+        pending_ids = [row[0] for row in result.all()]
     tally = RetrievalTally()
     rule_tally = RuleVerdictTally()
     classifier_tally = ClassifierTally()
@@ -679,11 +710,18 @@ async def run_link_ingest(
         classifier_tally=classifier_tally,
     )
     # Both tiers are read off the tally rather than off the row: that write is best-effort by
-    # contract, and an outage that swallowed it must not also disarm the guards.
-    saturation_note = soft_breach_note(
-        tally,
-        warn_rate=retrieval_saturation_warn_rate,
-        min_stories=retrieval_health_min_stories,
+    # contract, and an outage that swallowed it must not also disarm the guards. A run under the
+    # minimum is judged with the link runs before it (NEU-3057): their rows, and this tally.
+    retrieval_window = await trailing_tally(
+        session_factory, run_id=run_id, tally=tally, min_stories=retrieval_health_min_stories
+    )
+    saturation_note = _over_window(
+        soft_breach_note(
+            retrieval_window.tally,
+            warn_rate=retrieval_saturation_warn_rate,
+            min_stories=retrieval_health_min_stories,
+        ),
+        retrieval_window.runs,
     )
     # Immediately after the stage that produced the numbers: a *missing* health row is how
     # "retrieval did not run at all" is told apart from a run whose retrieval found nothing.
@@ -698,11 +736,20 @@ async def run_link_ingest(
     # classifier: like the other two, both tiers are read off the tally, not the row.
     classifier_note = classifier_error = None
     if identity:
-        classifier_note = classifier_health.soft_breach_note(
-            classifier_tally,
-            low=classifier_warn_low,
-            high=classifier_warn_high,
+        classifier_window = await classifier_health.trailing_tally(
+            session_factory,
+            run_id=run_id,
+            tally=classifier_tally,
             min_stories=classifier_health_min_stories,
+        )
+        classifier_note = _over_window(
+            classifier_health.soft_breach_note(
+                classifier_window.tally,
+                low=classifier_warn_low,
+                high=classifier_warn_high,
+                min_stories=classifier_health_min_stories,
+            ),
+            classifier_window.runs,
         )
         await classifier_health.record_classifier_health(
             session_factory,
@@ -711,10 +758,13 @@ async def run_link_ingest(
             soft_breach=classifier_note is not None,
             checksums=checksums,
         )
-        classifier_error = classifier_health.hard_breach_error(
-            classifier_tally,
-            maximum=classifier_reject_max,
-            min_stories=classifier_health_min_stories,
+        classifier_error = _over_window(
+            classifier_health.hard_breach_error(
+                classifier_window.tally,
+                maximum=classifier_reject_max,
+                min_stories=classifier_health_min_stories,
+            ),
+            classifier_window.runs,
         )
         if classifier_error:
             log.error("%s", classifier_error)
@@ -739,11 +789,14 @@ async def run_link_ingest(
         log.warning("%s", audit.message)
     if saturation_note:
         log.warning("%s", saturation_note)
-    retrieval_breach = hard_breach_error(
-        tally,
-        max_zero_candidate_rate=retrieval_max_zero_candidate_rate,
-        min_mean_candidates=retrieval_min_mean_candidates,
-        min_stories=retrieval_health_min_stories,
+    retrieval_breach = _over_window(
+        hard_breach_error(
+            retrieval_window.tally,
+            max_zero_candidate_rate=retrieval_max_zero_candidate_rate,
+            min_mean_candidates=retrieval_min_mean_candidates,
+            min_stories=retrieval_health_min_stories,
+        ),
+        retrieval_window.runs,
     )
     if retrieval_breach:
         log.error("%s", retrieval_breach)
@@ -882,6 +935,7 @@ async def run_link_ingest(
                     None,
                     (
                         f"linked {linked}, rejected {rejected}",
+                        None if reopened is None else f"reopened {reopened} for the recheck",
                         f"{events_created} events from {stories_clustered} stories "
                         f"({stories_rejected} stale-stage rejected)",
                         resolution.detail(),
