@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 from sqlalchemy import select
 
 from tests.fixtures.catalog import add_film
-from upmovies.catalog.models import FilmReleaseDateChange
+from upmovies.catalog.models import FilmReleaseDateChange, ProductionCountry
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.sweep import release_events, run_release_date_events
 from upmovies.news.models import Event, EventSummary
@@ -102,7 +102,7 @@ async def test_a_set_date_cards_a_summarized_region_tagged_event(session, sessio
     assert event.region == "US"
     assert event.subject_key == ["US:wide"]
     summary = await _summary(session, event)
-    assert summary.summary == "US wide release date set to 4 December 2026."
+    assert summary.summary == "US: wide release date set to 4 December 2026."
     assert summary.model == DETERMINISTIC_MODEL
     assert summary.prompt_version == TEMPLATE_VERSION
 
@@ -124,7 +124,7 @@ async def test_a_moved_date_names_both_dates_and_the_market(session, session_fac
     (event,) = await _events(session, film)
     summary = await _summary(session, event)
     assert summary.summary == (
-        "US limited release date slipped from 14 August 2026 to 4 December 2026."
+        "US: limited release date slipped from 14 August 2026 to 4 December 2026."
     )
     assert event.subject_key == ["US:limited"]
 
@@ -147,6 +147,58 @@ async def test_two_markets_in_one_observation_share_one_card(session, session_fa
     assert "limited release date set to 8 January 2028." in summary.summary
 
 
+async def test_another_market_is_named_from_the_catalog_and_keyed_on_its_code(
+    session, session_factory, run_id
+):
+    """NEU-3067: "IN wide release date…" read as the word "in". The body names the market the
+    catalog stores, and the US keeps "US" rather than its title-parenthetical "USA"; the
+    subject token and the region stay codes, because later stories are matched on them."""
+    session.add_all(
+        [
+            ProductionCountry(iso_3166_1="IN", name="India"),
+            ProductionCountry(iso_3166_1="US", name="United States of America"),
+        ]
+    )
+    film = await add_film(session, 1)
+    await _change(session, film, region="US", new=date(2028, 1, 15))
+    await _change(
+        session,
+        film,
+        region="IN",
+        previous=date(2028, 1, 8),
+        new=date(2028, 1, 22),
+        change="moved",
+    )
+    await session.commit()
+
+    await _run(session_factory, run_id)
+
+    (event,) = await _events(session, film)
+    assert event.subject_key == ["US:wide", "IN:wide"]
+    assert event.region == "US"
+    summary = await _summary(session, event)
+    assert summary.summary == (
+        "US: wide release date set to 15 January 2028. "
+        "India: wide release date slipped from 8 January 2028 to 22 January 2028."
+    )
+
+
+async def test_a_market_with_no_stored_name_is_named_by_its_code(session, session_factory, run_id):
+    """The outer join keeps a change whose code the catalog has no name for, and the body
+    falls back to the code rather than dropping the card."""
+    film = await add_film(session, 1)
+    await _change(session, film, region="PH", new=date(2026, 12, 4))
+    await session.commit()
+
+    result = await _run(session_factory, run_id)
+
+    assert result.events_created == 1
+    (event,) = await _events(session, film)
+    assert event.subject_key == ["PH:wide"]
+    summary = await _summary(session, event)
+    assert summary.summary == "PH: wide release date set to 4 December 2026."
+
+
 async def test_a_us_digital_date_cards_with_a_home_release_subject(
     session, session_factory, run_id
 ):
@@ -165,7 +217,7 @@ async def test_a_us_digital_date_cards_with_a_home_release_subject(
     assert event.region == "US"
     assert event.subject_key == ["US:digital"]
     summary = await _summary(session, event)
-    assert summary.summary == "US digital release date set to 14 October 2026."
+    assert summary.summary == "US: digital release date set to 14 October 2026."
 
 
 async def test_a_theatrical_and_a_home_date_in_one_observation_share_one_card(
@@ -201,7 +253,7 @@ async def test_a_recorded_physical_change_is_never_carded(session, session_facto
     (event,) = await _events(session, mixed)
     assert event.subject_key == ["US:wide"]
     summary = await _summary(session, event)
-    assert summary.summary == "US wide release date set to 14 August 2026."
+    assert summary.summary == "US: wide release date set to 14 August 2026."
 
 
 async def test_separate_observations_stay_separate_cards(session, session_factory, run_id):
@@ -264,7 +316,7 @@ async def test_a_mixed_observation_cards_only_its_upcoming_moves(session, sessio
     (event,) = await _events(session, film)
     assert event.subject_key == ["US:digital"]
     summary = await _summary(session, event)
-    assert summary.summary == "US digital release date set to 14 October 2026."
+    assert summary.summary == "US: digital release date set to 14 October 2026."
 
 
 async def test_a_change_is_judged_as_of_its_observation_not_the_carding_day(

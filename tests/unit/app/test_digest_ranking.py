@@ -889,7 +889,19 @@ def test_a_slate_marker_is_new_when_any_change_set_the_date_and_moved_otherwise(
 @pytest.mark.parametrize(
     ("summary", "bucket", "expected"),
     [
+        ("US: wide release date set to 14 October 2026.", "wide", "set"),
+        # NEU-3067 added the colon; cards written before it stay inside the marker window.
         ("US wide release date set to 14 October 2026.", "wide", "set"),
+        ("US: wide release date slipped from 1 October 2026 to 14 October 2026.", "wide", "moved"),
+        # Another market's "set to" is not the US's, in either spelling.
+        ("India: wide release date set to 14 October 2026.", "wide", "moved"),
+        ("IN wide release date set to 14 October 2026.", "wide", "moved"),
+        (
+            "India: wide release date set to 2 October 2026. "
+            "US: wide release date moved from 9 October 2026 to 16 October 2026.",
+            "wide",
+            "moved",
+        ),
         ("US wide release date slipped from 1 October 2026 to 14 October 2026.", "wide", "moved"),
         ("US wide release date moved from 14 October 2026 to 1 October 2026.", "wide", "moved"),
         # One card, two markets: each reads its own clause.
