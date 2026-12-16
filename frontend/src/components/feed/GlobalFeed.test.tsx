@@ -110,6 +110,34 @@ describe("global feed render", () => {
     expect(captured?.get("X-Backlotter-Origin")).toBeNull();
     expect(captured?.get("X-Backlotter-Client-IP")).toBeNull();
   });
+
+  it("pages three days at a time, with no day repeated or skipped (NEU-3075)", async () => {
+    // Six days, one film each, newest first: June 23 down to June 18.
+    const days = Array.from({ length: 6 }, (_, n) =>
+      dayItem(`film-${n}`, { day: `2026-06-${23 - n}`, news_backed: true }),
+    );
+    const page1: FeedDayResponse = { items: days.slice(0, 3), total: 6, limit: 3, offset: 0 };
+    const asked: URLSearchParams[] = [];
+    server.use(
+      http.get(`${env.apiBaseUrl}/feed/grouped`, ({ request }) => {
+        asked.push(new URL(request.url).searchParams);
+        return HttpResponse.json({ items: days.slice(3), total: 6, limit: 3, offset: 3 });
+      }),
+    );
+    renderFeed(page1);
+    await screen.findByText(/June 21, 2026/);
+    expect(screen.queryByText(/June 20, 2026/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: /view more/i }));
+    await screen.findByText(/June 18, 2026/);
+
+    expect(asked.map((p) => [p.get("limit"), p.get("offset")])).toEqual([["3", "3"]]);
+    const shown = [...document.querySelectorAll("main section time")].map((t) =>
+      t.getAttribute("datetime"),
+    );
+    expect(shown).toEqual(days.map((d) => d.day));
+    expect(screen.queryByRole("button", { name: /view more/i })).toBeNull();
+  });
 });
 
 describe("feed day sections", () => {
