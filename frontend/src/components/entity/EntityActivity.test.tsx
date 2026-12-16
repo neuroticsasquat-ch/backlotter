@@ -120,7 +120,7 @@ describe("EntityActivitySection", () => {
     expect(cards).toHaveLength(2);
     expect(within(cards[0]).getByText(/Card 0/)).toBeInTheDocument();
     expect(within(cards[1]).getByText(/Card 1/)).toBeInTheDocument();
-    // The event's own type and confidence, drawn by the card the film page uses — the reader
+    // The event's own type, drawn by the card the film page uses — the reader
     // sees the card a follow would deliver, not a preview of one.
     expect(within(cards[0]).getByText("Casting")).toBeInTheDocument();
   });
@@ -300,8 +300,13 @@ describe("EntityActivitySection", () => {
     // The timeline's rule for an entity block (NR-5, FB-4): no confidence pill under Not yet
     // reported, and Attached, Detached and Canceled name the beat, so no beat pill beneath them.
     // Other updates names nothing and keeps it.
+    // Rumored, so a confidence badge would show if the section allowed one (NEU-3074).
     const uncovered = (summary: string, hour: number, event_type: string) =>
-      card(summary, `2026-09-20T${hour}:00:00Z`, { event_type, news_backed: false });
+      card(summary, `2026-09-20T${hour}:00:00Z`, {
+        event_type,
+        news_backed: false,
+        confidence: "rumored",
+      });
     renderSection(
       {
         items: [
@@ -321,7 +326,7 @@ describe("EntityActivitySection", () => {
     const [joined] = cardsUnder("Attached", 5);
     expect(within(joined).getByText(/JOINED/)).toBeInTheDocument();
     expect(within(joined).queryByText("Casting")).not.toBeInTheDocument();
-    expect(within(joined).queryByText("confirmed")).not.toBeInTheDocument();
+    expect(within(joined).queryByText("unconfirmed")).not.toBeInTheDocument();
     // Still named and linked: the title line is the entity page's, not a pill.
     expect(
       within(joined).getByRole("link", { name: `The Odyssey ${PARENTHETICAL}` }),
@@ -337,13 +342,15 @@ describe("EntityActivitySection", () => {
 
     const [dated] = cardsUnder("Other updates", 5);
     expect(within(dated).getByText("Release date")).toBeInTheDocument();
-    expect(within(dated).queryByText("confirmed")).not.toBeInTheDocument();
+    expect(within(dated).queryByText("unconfirmed")).not.toBeInTheDocument();
   });
 
   it("keeps both pills on a card under In the news", async () => {
     renderSection(
       {
-        items: [card("IN_TRADES", "2026-09-20T09:00:00Z", { news_backed: true })],
+        items: [
+          card("IN_TRADES", "2026-09-20T09:00:00Z", { news_backed: true, confidence: "rumored" }),
+        ],
         next_cursor: null,
       },
       "company",
@@ -351,7 +358,7 @@ describe("EntityActivitySection", () => {
 
     const [covered] = await screen.findAllByRole("listitem");
     expect(within(covered).getByText("Casting")).toBeInTheDocument();
-    expect(within(covered).getByText("confirmed")).toBeInTheDocument();
+    expect(within(covered).getByText("unconfirmed")).toBeInTheDocument();
     // No update-type headings over In the news.
     expect(headings(5)).toEqual([]);
   });
