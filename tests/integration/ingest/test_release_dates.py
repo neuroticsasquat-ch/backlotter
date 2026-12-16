@@ -317,4 +317,4 @@ async def test_the_next_sweep_cards_the_home_release_date(
     assert event.occurred_at == change.changed_at
     summary = await session.get(EventSummary, event.id)
     assert summary is not None
-    assert summary.summary == "US digital release date set to 14 March 2036."
+    assert summary.summary == "US: digital release date set to 14 March 2036."

@@ -1407,11 +1407,18 @@ def slate_marker(changes: Iterable[str]) -> SlateMarker | None:
 
 def change_from_summary(summary: str | None, bucket: str) -> str:
     """The fallback for a card whose change is not persisted (DC-9): the deterministic body's
-    own verb for this market — "US wide release date set to …" is a `set`, and anything else
+    own verb for this market — "US: wide release date set to …" is a `set`, and anything else
     ("moved from", "slipped from", or a body an admin rewrote) is read as `moved`, the spec's
-    "moved otherwise"."""
-    if summary is not None and f"{PRIMARY_REGION} {bucket} release date set to" in summary:
-        return RELEASE_DATE_SET
+    "moved otherwise".
+
+    Both spellings of the market count: "US: wide" since NEU-3067 put a colon after it, and
+    the older "US wide", which cards written before that deploy still carry inside the marker
+    window."""
+    if summary is None:
+        return RELEASE_DATE_MOVED
+    for market in (f"{PRIMARY_REGION}: {bucket}", f"{PRIMARY_REGION} {bucket}"):
+        if f"{market} release date set to" in summary:
+            return RELEASE_DATE_SET
     return RELEASE_DATE_MOVED
 
 

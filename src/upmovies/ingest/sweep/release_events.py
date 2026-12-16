@@ -50,13 +50,14 @@ from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.catalog.models import FilmReleaseDateChange
-from upmovies.catalog.release_grade import RELEASE_TYPE_BUCKETS, release_bucket
+from upmovies.catalog.models import FilmReleaseDateChange, ProductionCountry
+from upmovies.catalog.release_grade import PRIMARY_REGION, RELEASE_TYPE_BUCKETS, release_bucket
 from upmovies.ingest.runs import record_progress
 from upmovies.ingest.sweep.phase import AbortGuard, Heartbeat, owned_session
 from upmovies.ingest.sweep.seeds import SessionFactory
 from upmovies.ingest.tmdb.release_date_history import RELEASE_DATE_MOVED
 from upmovies.news.models import Event
+from upmovies.public.country import country_display_name
 from upmovies.synthesize.deterministic import (
     ReleaseDateChanged,
     ReleaseDatesChanged,
@@ -79,6 +80,9 @@ class ReleaseDateMove:
     new_date: date
     change: str
     changed_at: datetime
+    country_name: str | None = None
+    """`catalog.production_country.name` for `iso_3166_1`, or None when the catalog has no row
+    for the code. Read only to name the market in the body (NEU-3067)."""
 
 
 @dataclass(frozen=True)
@@ -154,6 +158,11 @@ async def load_release_change_backlog(
             FilmReleaseDateChange.new_date,
             FilmReleaseDateChange.change,
             FilmReleaseDateChange.changed_at,
+            ProductionCountry.name,
+        )
+        # Outer: a code the catalog has no name for still cards, under its code (NEU-3067).
+        .outerjoin(
+            ProductionCountry, ProductionCountry.iso_3166_1 == FilmReleaseDateChange.iso_3166_1
         )
         .where(
             FilmReleaseDateChange.changed_at >= since,
@@ -170,6 +179,7 @@ async def load_release_change_backlog(
             new_date=row.new_date,
             change=row.change,
             changed_at=row.changed_at,
+            country_name=row.name,
         )
         for row in await session.execute(stmt)
     ]
@@ -206,10 +216,24 @@ def without_past_moves(group: ReleaseDateGroup) -> ReleaseDateGroup | None:
     return group if len(upcoming) == len(group.moves) else replace(group, moves=upcoming)
 
 
+def market_name(iso_3166_1: str, catalog_name: str | None) -> str:
+    """The market as a release-date body names it (NEU-3067). Pure.
+
+    The US stays `US`. `country_display_name` answers "USA" for it, which is right in a title's
+    parenthetical and wrong at the head of this sentence, so the exception lives here rather
+    than in its map. Any other code takes its display name, and the code itself when the
+    catalog has no name for it.
+    """
+    if iso_3166_1 == PRIMARY_REGION:
+        return PRIMARY_REGION
+    return country_display_name(iso_3166_1, catalog_name)
+
+
 def render_change(move: ReleaseDateMove) -> ReleaseDateChanged:
     """One stored row in the form the deterministic writer renders."""
     return ReleaseDateChanged(
         region=move.iso_3166_1,
+        market_name=market_name(move.iso_3166_1, move.country_name),
         label=release_bucket(move.release_type) or str(move.release_type),
         new_date=move.new_date,
         previous_date=move.previous_date if move.change == RELEASE_DATE_MOVED else None,
