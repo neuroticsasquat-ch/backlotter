@@ -160,7 +160,8 @@ describe("EventTimeline", () => {
           makeEvent({
             summary: "Release date set.",
             event_type: "release_date",
-            confidence: "confirmed",
+            // Rumored, so a badge would show if the section allowed one (NEU-3074).
+            confidence: "rumored",
             provenance: "catalog",
             created_at: "2026-06-01T12:00:00Z",
           }),
@@ -172,7 +173,6 @@ describe("EventTimeline", () => {
       name: "Not yet reported",
     });
     const tmdbSection = tmdbHeading.parentElement!;
-    expect(within(tmdbSection).queryByText("confirmed")).toBeNull();
     expect(within(tmdbSection).queryByText("unconfirmed")).toBeNull();
     const newsSection = screen.getByText("In the news").parentElement!;
     expect(within(newsSection).getByText("unconfirmed")).toBeInTheDocument();

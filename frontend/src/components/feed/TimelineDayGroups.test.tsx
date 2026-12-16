@@ -310,14 +310,19 @@ describe("entity rows", () => {
         "rama",
         "Rendezvous with Rama",
         villeneuve,
-        [evt("rama-crew", "crew_attached", "Villeneuve will direct.", { provenance: "story" })],
+        [
+          evt("rama-crew", "crew_attached", "Villeneuve will direct.", {
+            provenance: "story",
+            confidence: "rumored",
+          }),
+        ],
         { news_backed: true },
       ),
     ]);
 
     const people = block("People");
     expect(within(people).getByText("Crew attached")).toBeInTheDocument();
-    expect(within(people).getByText("confirmed")).toBeInTheDocument();
+    expect(within(people).getByText("unconfirmed")).toBeInTheDocument();
   });
 
   it("lays Not yet reported out as Attached, Detached, Canceled, dropping the pills", () => {
