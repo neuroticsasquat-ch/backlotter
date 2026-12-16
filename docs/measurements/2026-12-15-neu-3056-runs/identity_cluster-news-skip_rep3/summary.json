@@ -1,0 +1,153 @@
+{
+  "arrangement": {
+    "name": "identity>cluster-news-skip",
+    "link_provider": "deepinfra",
+    "link_model": "deepseek-ai/DeepSeek-V4-Flash",
+    "cluster_provider": "anthropic",
+    "cluster_model": "claude-opus-5-5",
+    "batch_size": 10,
+    "floor": 0.7,
+    "threshold": 0.5,
+    "limit": 47,
+    "attach_limit": 25,
+    "cluster_max_tokens": 8192,
+    "dedup_days": 14,
+    "release_change_window_days": 14,
+    "story_confirm_days": 14,
+    "recency_days": 4,
+    "rule_reject": "as-production",
+    "split": "identity>cluster-news",
+    "candidate_set": "ranker",
+    "ranker_k": 2,
+    "reject_no_span": false,
+    "news_cutoff": 0.05117,
+    "gate_provider": null,
+    "gate_model": null,
+    "untracked_hint": false,
+    "identity_cutoff": null,
+    "people_source": false,
+    "cluster_arm": "skip"
+  },
+  "window": {
+    "from": "2026-11-30",
+    "to": "2026-12-07"
+  },
+  "hold_out": false,
+  "rep": 3,
+  "link_only": false,
+  "service": null,
+  "service_models": null,
+  "pre_model_only": false,
+  "stories": 1794,
+  "published_events": 62,
+  "events_created_in_replay": 53,
+  "tally": {
+    "link_batches": 182,
+    "link_batches_failed": 0,
+    "zero_candidate": 0,
+    "rule_rejected": 0,
+    "pre_model_rejected": {
+      "news-classifier": 861
+    },
+    "gate_rejected": 0,
+    "gate_calls_failed": 0,
+    "identity_decided": 0,
+    "stories_offered": 933,
+    "candidates_offered": 1862,
+    "cluster_films": 92,
+    "cluster_films_failed": 0,
+    "service_scored": 0,
+    "service_rejected": 0,
+    "service_cpu_seconds": 0.0,
+    "service_rejection_diffs": 0,
+    "service_top_k_compared": 0,
+    "service_top_k_diffs": 0,
+    "pre_model_only_kept": 0,
+    "extract_skipped_no_kept": 0,
+    "extract_parse_failed": 0
+  },
+  "credits_rewound_films": 179,
+  "calls": {
+    "cluster": 92
+  },
+  "cached_calls": {},
+  "cost_usd": {
+    "cluster": 1.7796
+  },
+  "cost_usd_uncached": {
+    "link": 0.0565,
+    "cluster": 1.7796
+  },
+  "cost_usd_uncached_exact": {
+    "link": 0.05649904289285695,
+    "cluster": 1.7795855999999994
+  },
+  "usage_uncached": {
+    "link": {
+      "input_tokens": 481164,
+      "output_tokens": 54568,
+      "cache_read_input_tokens": 182116,
+      "cache_creation_input_tokens": 0
+    },
+    "cluster": {
+      "input_tokens": 105025,
+      "output_tokens": 63412,
+      "cache_read_input_tokens": 357903,
+      "cache_creation_input_tokens": 3933
+    }
+  },
+  "thinking_tokens": {
+    "cluster": 20941
+  },
+  "thinking_unknown_calls": {},
+  "cost_parts_uncached": {
+    "cluster": {
+      "input": 0.511346,
+      "thinking": 0.41882,
+      "groups": 0.173868,
+      "extraction_kept": 0.675552,
+      "extraction_dropped": 0.0,
+      "unparsed": 0.0,
+      "output_thinking_unknown": 0.0
+    }
+  },
+  "stored_names": {
+    "company": 71,
+    "person": 214,
+    "collection": 17
+  },
+  "cluster_rejections": {
+    "stale-stage:casting": 11,
+    "off-topic": 84,
+    "stale-stage:production_wrap": 2,
+    "stale-stage:company_attached": 1,
+    "release-date-unchanged": 1
+  },
+  "verdict_check": {
+    "compared": 1765,
+    "matched": 1700,
+    "outcomes": {
+      "both reject": 1546,
+      "production rejects, replay links": 33,
+      "same film": 154,
+      "production links, replay rejects": 30,
+      "different films": 2
+    },
+    "not_compared": {
+      "production: stale-stage:*": 8,
+      "production: off-topic": 19,
+      "production: casting-recorded": 1,
+      "production: release-date-unchanged": 1
+    }
+  },
+  "source_row_counts": {
+    "before": {
+      "news.event": 7676,
+      "news.story": 39560
+    },
+    "after": {
+      "news.event": 7676,
+      "news.story": 39560
+    }
+  }
+}

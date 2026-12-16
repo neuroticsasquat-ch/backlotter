@@ -34,6 +34,18 @@ ruling stops it with exit 1: an unruled story never counts silently as wrong. `-
 checks each run's arrangement block against the exploration run of the same name, on stderr;
 it never changes `result.json`.
 
+**`extraction`** (NEU-3056, spec D-3056.6, D-3056.7) scores the cheaper-extraction arms: three
+runs each of control (`identity>cluster-news`), `skip` and `split` in one directory, against the
+same labels and events as `replay`:
+
+    python scripts/spike_score.py extraction --runs docs/measurements/<date>-neu-3056-runs \
+        --rows spike-data/training.jsonl --labels spike-data/training.labels.3039.jsonl \
+        --events spike-data/training.events.3039.jsonl
+
+It prints control's cluster cost by part, each run's event score and cost, the four name scores
+of D-3056.6 with control's floor, the three averages of D-3056.7, and each arm's verdict. An arm
+that passes goes on to the casting test (D-3056.8), which this does not run.
+
 **`cadence`** (NEU-3040, `docs/specs/NEU-3040-hourly-link-cadence.md` § *What is reported*)
 scores one cadence's replay beside `daily`'s over the same window: event precision, recall and
 F1 pooled and by week, projected monthly cost by stage, cluster calls, fetch-to-publish
@@ -55,12 +67,14 @@ import statistics
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from upmovies.link.metrics import PublishedEvent, TrueEvent, compute_event_metrics
+from upmovies.news.subject_key import normalize_name
 
 # Production's 30-day cost of each stage on today's pair, from NEU-3012's projection
 # (`docs/measurements/2026-12-12-neu-3012-claude-benchmark.md` § *Projection*): link on
@@ -671,6 +685,343 @@ def check_reference(runs: Path, reference: Path) -> list[str]:
     return out
 
 
+# --- Cheaper extraction (NEU-3056, spec D-3056.6, D-3056.7) ---------------------------------
+
+CONTROL = "identity>cluster-news"
+EXTRACTION_ARMS = {"skip": f"{CONTROL}-skip", "split": f"{CONTROL}-split"}
+EXTRACTION_REPS = 3
+NAME_SCORES = ("people", "organisations", "casting", "joining")
+NAMES_SLACK = 0.05
+EVENTS_LOST = 1
+F1_SLACK = 0.015
+COST_SAVING = 0.10
+# Production's projected month (`2026-12-14-neu-3038-end-to-end.md`): the cluster call, and
+# everything else (D-3056's *What is reported*).
+CLUSTER_MONTH = 15.25
+OTHER_MONTH = 0.18
+ORG_BEATS = frozenset(
+    {"company_attached", "company_removed", "collection_attached", "collection_removed"}
+)
+
+
+def read_run_rows(run: Path, name: str) -> list[dict[str, Any]]:
+    """A run's `<name>.jsonl`, plain or gzipped (the committed copies are gzipped)."""
+    plain, packed = run / f"{name}.jsonl", run / f"{name}.jsonl.gz"
+    text = plain.read_text() if plain.exists() else gzip.decompress(packed.read_bytes()).decode()
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
+
+
+def clustered_on(events: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Each window story a run clustered, and the film it clustered it on."""
+    return {u: e["film_id"] for e in events for u in e["story_urls"]}
+
+
+def name_sets(mentions: Sequence[Mapping[str, Any]], urls: set[str]) -> dict[str, set[tuple]]:
+    """The four sets D-3056.6 scores, over the stories in `urls`: people named, as (story,
+    normalised name); organisations, as (story, kind, normalised name); people tied to a
+    `casting` beat; people marked `joining: true`."""
+    out: dict[str, set[tuple]] = {name: set() for name in NAME_SCORES}
+    for m in mentions:
+        if m["url"] not in urls:
+            continue
+        name = normalize_name(m["name_as_written"])
+        if not name:
+            continue
+        if m["kind"] == "person":
+            out["people"].add((m["url"], name))
+            if m.get("event_type") == "casting":
+                out["casting"].add((m["url"], name))
+            if m.get("joining") is True:
+                out["joining"].add((m["url"], name))
+        else:
+            out["organisations"].add((m["url"], m["kind"], name))
+    return out
+
+
+def set_f1(a: set[tuple], b: set[tuple]) -> float:
+    """F1 of one set against the other, symmetric. Two empty sets agree: 1.0."""
+    if not a and not b:
+        return 1.0
+    return 2 * len(a & b) / (len(a) + len(b))
+
+
+@dataclass(frozen=True)
+class ExtractionRun:
+    """What one run stored: the film it clustered each story on, and its names."""
+
+    name: str
+    clustered: Mapping[str, str]
+    mentions: Sequence[Mapping[str, Any]]
+
+
+def common_stories(a: ExtractionRun, b: ExtractionRun) -> set[str]:
+    """Stories both runs clustered on the same film: the only ones whose names compare."""
+    return {u for u, film in a.clustered.items() if b.clustered.get(u) == film}
+
+
+def pair_scores(a: ExtractionRun, b: ExtractionRun) -> dict[str, float]:
+    urls = common_stories(a, b)
+    sa, sb = name_sets(a.mentions, urls), name_sets(b.mentions, urls)
+    return {name: set_f1(sa[name], sb[name]) for name in NAME_SCORES}
+
+
+def mean_scores(pairs: Sequence[Mapping[str, float]]) -> dict[str, float]:
+    return {name: sum(p[name] for p in pairs) / len(pairs) for name in NAME_SCORES}
+
+
+def names_floor(control: Sequence[ExtractionRun]) -> dict[str, float]:
+    """How well control agrees with itself: the average over its pairs of runs."""
+    pairs = [pair_scores(a, b) for i, a in enumerate(control) for b in control[i + 1 :]]
+    return mean_scores(pairs)
+
+
+def arm_names(arm: Sequence[ExtractionRun], control: Sequence[ExtractionRun]) -> dict[str, float]:
+    """An arm's agreement with control: the average over every (arm run, control run) pair."""
+    return mean_scores([pair_scores(a, c) for a in arm for c in control])
+
+
+def names_bar(floor: Mapping[str, float], scores: Mapping[str, float]) -> dict[str, Any]:
+    """D-3056.6: each score at most 0.05 under the floor. Decided unrounded."""
+    each = {name: scores[name] >= floor[name] - NAMES_SLACK for name in NAME_SCORES}
+    return {"each": each, "passes": all(each.values())}
+
+
+def ship_rule(control: Mapping[str, float], arm: Mapping[str, float]) -> dict[str, Any]:
+    """D-3056.7 on averages: at most one fewer true event found, event F1 at most 0.015 lower,
+    and an uncached cluster cost at least 10% lower. Decided unrounded."""
+    found = arm["found"] >= control["found"] - EVENTS_LOST
+    f1 = arm["f1"] >= control["f1"] - F1_SLACK
+    cost = arm["cost"] <= control["cost"] * (1 - COST_SAVING)
+    return {"found": found, "f1": f1, "cost": cost, "passes": found and f1 and cost}
+
+
+def field_agreement(a: ExtractionRun, b: ExtractionRun) -> dict[str, float | None]:
+    """Reported, not judged (D-3056.6): over people both runs name on a common story, the share
+    whose role, department and other title agree, case aside."""
+    urls = common_stories(a, b)
+
+    def people(run: ExtractionRun) -> dict[tuple[str, str], Mapping[str, Any]]:
+        out: dict[tuple[str, str], Mapping[str, Any]] = {}
+        for m in run.mentions:
+            if m["kind"] == "person" and m["url"] in urls:
+                out.setdefault((m["url"], normalize_name(m["name_as_written"])), m)
+        return out
+
+    pa, pb = people(a), people(b)
+    both = sorted(set(pa) & set(pb))
+
+    def same(x: object, y: object) -> bool:
+        fx = x.casefold().strip() if isinstance(x, str) else x
+        fy = y.casefold().strip() if isinstance(y, str) else y
+        return fx == fy
+
+    return {
+        f: (sum(same(pa[k].get(f), pb[k].get(f)) for k in both) / len(both) if both else None)
+        for f in ("role", "department", "title_mentioned")
+    }
+
+
+def span_rate(run: ExtractionRun) -> float | None:
+    """Reported, not judged: the share of stored names whose evidence span is in the story."""
+    checked = [
+        m["evidence_in_story"] for m in run.mentions if m.get("evidence_in_story") is not None
+    ]
+    return sum(checked) / len(checked) if checked else None
+
+
+def org_beat_differences(
+    arm: Sequence[ExtractionRun], control: Sequence[ExtractionRun]
+) -> list[dict[str, Any]]:
+    """Every organisation tied to an attach or remove beat in any run on which the arm and
+    control differ (D-3056.6: too few to score). A story counts only where every run clustered
+    it on the same film; an organisation a run does not name reads as no beat."""
+    runs = [*control, *arm]
+    films = [r.clustered for r in runs]
+    urls = {u for u, f in films[0].items() if all(c.get(u) == f for c in films[1:])}
+
+    def beats(run: ExtractionRun) -> dict[tuple[str, str, str], str | None]:
+        out: dict[tuple[str, str, str], str | None] = {}
+        for m in run.mentions:
+            if m["kind"] != "person" and m["url"] in urls:
+                out.setdefault(
+                    (m["url"], m["kind"], normalize_name(m["name_as_written"])), m.get("event_type")
+                )
+        return out
+
+    per_run = [beats(r) for r in runs]
+    keys = {k for b in per_run for k, t in b.items() if t in ORG_BEATS}
+    out = []
+    for key in sorted(keys):
+        c = [b.get(key) for b in per_run[: len(control)]]
+        a = [b.get(key) for b in per_run[len(control) :]]
+        if sorted(map(str, c)) != sorted(map(str, a)):
+            out.append({"url": key[0], "kind": key[1], "name": key[2], "control": c, "arm": a})
+    return out
+
+
+def cluster_cost(summary: Mapping[str, Any]) -> float:
+    """A run's uncached cluster cost with both of `split`'s calls counted, unrounded where the
+    replay wrote it so (D-3056.7 is decided on unrounded figures)."""
+    costs = summary.get("cost_usd_uncached_exact") or summary["cost_usd_uncached"]
+    return costs.get("cluster", 0.0) + costs.get("extract", 0.0)
+
+
+def cost_split(summaries: Sequence[Mapping[str, Any]], stage: str = "cluster") -> dict[str, Any]:
+    """The cluster stage's cost by part, summed over runs, with each part's share."""
+    totals: dict[str, float] = defaultdict(float)
+    for s in summaries:
+        for part, cost in s.get("cost_parts_uncached", {}).get(stage, {}).items():
+            totals[part] += cost
+    whole = sum(totals.values())
+    return {
+        part: {"usd": round(cost, 4), "share": round(cost / whole, 4) if whole else None}
+        for part, cost in sorted(totals.items())
+        if cost
+    }
+
+
+def extraction_run_report(
+    summary: Mapping[str, Any],
+    events: Sequence[Mapping[str, Any]],
+    truth: Sequence[TrueEvent],
+    labels: Mapping[str, Mapping[str, Any]],
+    window: set[str],
+) -> dict[str, Any]:
+    published = published_events(events)
+    metrics = compute_event_metrics(published, truth)
+    assert metrics is not None  # truth is not empty
+    tally = summary["tally"]
+    calls = summary.get("calls", {})
+    cached = summary.get("cached_calls", {})
+    return {
+        "rep": summary.get("rep"),
+        "event": event_score(metrics),
+        "f1_exact": metrics.f1,
+        "story": story_scores(published, labels, window),
+        "stories_kept": len(clustered_on(events)),
+        "stories_dropped": summary.get("cluster_rejections", {}),
+        "calls": {
+            stage: calls.get(stage, 0) + cached.get(stage, 0) for stage in ("cluster", "extract")
+        },
+        # Every film whose cluster step raised: a parse failure or a failed call.
+        "films_failed": tally.get("cluster_films_failed", 0),
+        "extract_parse_failed": tally.get("extract_parse_failed", 0),
+        "extract_skipped_no_kept": tally.get("extract_skipped_no_kept", 0),
+        "cost_uncached": {
+            stage: summary["cost_usd_uncached"].get(stage, 0.0) for stage in ("cluster", "extract")
+        },
+        "cluster_cost_exact": cluster_cost(summary),
+        "thinking_tokens": summary.get("thinking_tokens", {}),
+        "thinking_unknown_calls": summary.get("thinking_unknown_calls", {}),
+    }
+
+
+def extraction(args: argparse.Namespace) -> dict[str, Any]:
+    run_dirs = sorted(p for p in args.runs.iterdir() if (p / "summary.json").exists())
+    by_name: dict[str, list[Path]] = defaultdict(list)
+    summaries = {p: json.loads((p / "summary.json").read_text()) for p in run_dirs}
+    for p, summary in summaries.items():
+        if summary.get("hold_out"):
+            raise SystemExit(f"{p.name} is a hold-out run: this scores the training week")
+        by_name[summary["arrangement"]["name"]].append(p)
+    wanted = [CONTROL, *EXTRACTION_ARMS.values()]
+    for name in wanted:
+        if len(by_name.get(name, ())) != EXTRACTION_REPS:
+            raise SystemExit(f"{EXTRACTION_REPS} runs of {name} are needed under {args.runs}")
+    windows = {json.dumps(s["window"], sort_keys=True) for s in summaries.values()}
+    if len(windows) != 1:
+        raise SystemExit("every run must cover the same window")
+    window = summaries[run_dirs[0]]["window"]
+    start, end = date.fromisoformat(window["from"]), date.fromisoformat(window["to"])
+    rows = [r for r in read_jsonl(args.rows) if in_window(r, start, end)]
+    window_urls = {r["url"] for r in rows}
+    labels = {r["url"]: r for r in read_jsonl(args.labels)}
+    truth = true_events(read_jsonl(args.events), window_urls)
+    if not truth:
+        raise SystemExit("no true event in the window")
+
+    reports: dict[str, list[dict[str, Any]]] = {}
+    runs: dict[str, list[ExtractionRun]] = {}
+    for name in wanted:
+        paths = sorted(by_name[name], key=lambda p: (summaries[p].get("rep") or 0, p.name))
+        reports[name], runs[name] = [], []
+        for p in paths:
+            events = read_run_rows(p, "events")
+            reports[name].append(
+                {
+                    "run": p.name,
+                    **extraction_run_report(summaries[p], events, truth, labels, window_urls),
+                }
+            )
+            runs[name].append(
+                ExtractionRun(p.name, clustered_on(events), read_run_rows(p, "mentions"))
+            )
+
+    def averages(name: str) -> dict[str, float]:
+        rs = reports[name]
+        return {
+            "found": sum(r["event"]["found"] for r in rs) / len(rs),
+            "f1": sum(r["f1_exact"] for r in rs) / len(rs),
+            "precision": sum(r["event"]["precision"] for r in rs) / len(rs),
+            "recall": sum(r["event"]["recall"] for r in rs) / len(rs),
+            "cost": sum(r["cluster_cost_exact"] for r in rs) / len(rs),
+        }
+
+    control = averages(CONTROL)
+    floor = names_floor(runs[CONTROL])
+    arms_out: dict[str, Any] = {}
+    for arm, name in EXTRACTION_ARMS.items():
+        mine = averages(name)
+        scores = arm_names(runs[name], runs[CONTROL])
+        bar = names_bar(floor, scores)
+        rule = ship_rule(control, mine)
+        arms_out[arm] = {
+            "averages": {k: round(v, 4) for k, v in mine.items()},
+            "names": {k: round(v, 4) for k, v in scores.items()},
+            "names_bar": bar,
+            "ship_rule": rule,
+            "verdict": "casting test" if bar["passes"] and rule["passes"] else "no",
+            "saving": round(1 - mine["cost"] / control["cost"], 4) if control["cost"] else None,
+            "month": round(CLUSTER_MONTH * mine["cost"] / control["cost"] + OTHER_MONTH, 2)
+            if control["cost"]
+            else None,
+            "field_agreement": [field_agreement(a, c) for a in runs[name] for c in runs[CONTROL]],
+            "evidence_in_story": [span_rate(r) for r in runs[name]],
+            "org_beat_differences": org_beat_differences(runs[name], runs[CONTROL]),
+            "thinking_cluster_mean": _mean_thinking(reports[name]),
+        }
+    for report in reports.values():
+        for r in report:
+            r.pop("f1_exact")
+            r["cluster_cost_exact"] = round(r["cluster_cost_exact"], 4)
+    return {
+        "window": window,
+        "true_events": len(truth),
+        "cost_split": cost_split([summaries[p] for p in by_name[CONTROL]]),
+        "runs": reports,
+        "control": {
+            "averages": {k: round(v, 4) for k, v in control.items()},
+            "names_floor": {k: round(v, 4) for k, v in floor.items()},
+            "field_agreement": [
+                field_agreement(a, b)
+                for i, a in enumerate(runs[CONTROL])
+                for b in runs[CONTROL][i + 1 :]
+            ],
+            "evidence_in_story": [span_rate(r) for r in runs[CONTROL]],
+            "thinking_cluster_mean": _mean_thinking(reports[CONTROL]),
+            "month": round(CLUSTER_MONTH + OTHER_MONTH, 2),
+        },
+        "arms": arms_out,
+    }
+
+
+def _mean_thinking(reports: Sequence[Mapping[str, Any]]) -> float | None:
+    """The cluster call's mean thinking tokens per run, None if any reply's count is unknown."""
+    if any(r["thinking_unknown_calls"].get("cluster") for r in reports):
+        return None
+    return sum(r["thinking_tokens"].get("cluster", 0) for r in reports) / len(reports)
+
+
 # --- The link cadence (NEU-3040, spec D-3040.3, § *What is reported*) ---------------------
 
 # `identity>cluster-news`'s monthly projection by stage, $15.43 in all
@@ -1035,6 +1386,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ho.add_argument(
         "--reference", type=Path, default=None, help="replays/3039: check arrangement blocks"
     )
+    ex = sub.add_parser("extraction")
+    ex.add_argument("--runs", type=Path, required=True, help="three runs each of control and arms")
+    ex.add_argument("--rows", type=Path, required=True)
+    ex.add_argument("--labels", type=Path, required=True)
+    ex.add_argument("--events", type=Path, required=True)
     cad = sub.add_parser("cadence")
     cad.add_argument("--run", type=Path, required=True, help="a cadence's replay")
     cad.add_argument("--daily", type=Path, required=True, help="daily's replay, same window")
@@ -1070,6 +1426,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "steps": steps,
         "identity": identity,
         "pools": pools,
+        "extraction": extraction,
         "cadence": score_cadence,
         "cadence-rule": cadence_rule,
     }

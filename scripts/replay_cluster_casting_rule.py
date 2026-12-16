@@ -41,6 +41,17 @@ model is a number about a model nobody runs (`upmovies.llm.offline`).
 in the decisions CSV instead of exiting: Section E, run today, also returns decisions made after
 the hand reading. The first line on stdout is the arm, each `--raw` row carries the call's
 fields (`upmovies.llm.offline.call_row`), and each run ends with its call summary.
+
+**A cheaper-extraction arm** (NEU-3056, D-3056.8). `--arm skip` or `--arm split` builds `new` as
+that arm's edit of `_INSTRUCTIONS` (`cluster_extraction_arms.py`) in place of a candidate. Under
+`split` each grouping reply that keeps a story is followed by the extraction call on
+`--extract-model` (Haiku 5.5), and the reply kept and written is the two merged, which
+`score_cluster_casting_reroute.py --wording new --joining` reads unchanged. Each `--raw` row then
+also carries the second call's fields under `extract`:
+
+    python scripts/replay_cluster_casting_rule.py --arm split --wordings new --labelled-only \
+        --provider anthropic --model claude-opus-5-5 --raw split.jsonl.gz --out split.csv \
+        < payloads.jsonl
 """
 
 # ruff: noqa: E501  -- long print lines in a localdev diagnostic
@@ -53,13 +64,18 @@ import json
 import re
 import sys
 from collections import Counter
-from dataclasses import dataclass
-from typing import TextIO
+from dataclasses import dataclass, replace
+from typing import Any, Protocol, TextIO
 
 from upmovies.config import get_settings
 from upmovies.link.cluster import _INSTRUCTIONS, ClusterGroup, parse_cluster_groups
 from upmovies.llm import CallLog, CallResult, Gateway, Prompt
 from upmovies.llm.offline import Arm, call_row, resolve_arm, summarize_calls
+
+try:
+    from scripts import cluster_extraction_arms as arms
+except ModuleNotFoundError:  # run by path: `scripts/` is sys.path[0]
+    import cluster_extraction_arms as arms  # pyright: ignore[reportMissingImports]
 
 DECISIONS = "docs/measurements/2026-12-03-neu-2741-decisions.csv"
 
@@ -86,7 +102,7 @@ _JOINING_FIELD = (
     "THIS person newly joining THIS film on that beat: cast, signed, set to star, added to the "
     "cast. false for anyone else that casting story names: a performer announced earlier, a lead "
     "the story recaps, a person reacting to or criticising the casting, a relative, an earlier "
-    "holder of the role, a person leaving it. null for every mention whose \"event_type\" is not "
+    'holder of the role, a person leaving it. null for every mention whose "event_type" is not '
     '"casting". Like the rest of "mentions", report what the story says, whatever the events say.\n'
 )
 # The person contract's "evidence_span" bullet, which the field goes before; the organisation
@@ -95,7 +111,9 @@ _PERSON_EVIDENCE_BULLET = (
     '- "evidence_span": a SHORT verbatim quote from the story — the sentence or clause that names '
     "the person."
 )
-_PERSON_SHAPE = '"title_mentioned": <other title or null>, "event_type": <type or null>, "evidence_span"'
+_PERSON_SHAPE = (
+    '"title_mentioned": <other title or null>, "event_type": <type or null>, "evidence_span"'
+)
 _JOINING_SHAPE = (
     '"title_mentioned": <other title or null>, "event_type": <type or null>, '
     '"joining": true | false | null, "evidence_span"'
@@ -257,13 +275,61 @@ def _open_text(path: str, *, write: bool) -> TextIO:
     return open(path, "w" if write else "r")
 
 
+class _Completer(Protocol):
+    async def complete_call(self, *, model: str, prompt: Prompt, calls: CallLog) -> CallResult: ...
+
+
+async def split_reply(
+    completer: _Completer,
+    *,
+    grouping: CallResult,
+    payload: dict[str, Any],
+    extract_model: str,
+    max_tokens: int,
+) -> tuple[CallResult, CallResult | None]:
+    """`split`'s second call for one grouping reply, and the grouping result with the merged
+    text (NEU-3056, D-3056.3). A grouping reply that failed or does not parse is returned as it
+    is, and one keeping no story makes no second call. A second reply that does not parse, or a
+    failed second call, leaves the grouping text unmerged and its `parse_ok` False, so the
+    scorer reads the decision as production would: nothing applied."""
+    n = len(payload["new_stories"])
+    kept = arms.grouping_kept(grouping.text, n) if grouping.ok else None
+    if kept is None:
+        return grouping, None
+    if not kept:
+        return replace(grouping, text=arms.merged_reply(grouping.text, None)), None
+    calls = CallLog()
+    prompt = arms.extraction_prompt(json.dumps(payload), kept, max_tokens)
+    try:
+        extract = await completer.complete_call(model=extract_model, prompt=prompt, calls=calls)
+    except Exception as exc:
+        print(f"error: extraction: {exc!r}", file=sys.stderr)
+        failed = calls.results[-1] if calls.results else CallResult(ok=False)
+        return replace(grouping, text="", parse_ok=False), failed
+    try:
+        data = arms.parse_extraction(extract.text)
+    except arms.ExtractionParseError:
+        calls.set_parse_ok(False)
+        return replace(grouping, text="", parse_ok=False), calls.results[-1]
+    calls.set_parse_ok(True)
+    return replace(grouping, text=arms.merged_reply(grouping.text, data)), calls.results[-1]
+
+
 async def _call_model(
-    args: argparse.Namespace, arm: Arm, cases: list[Case], wordings: dict[str, str]
+    args: argparse.Namespace,
+    arm: Arm,
+    cases: list[Case],
+    wordings: dict[str, str],
+    extracts: dict[ReplyKey, CallResult] | None = None,
 ) -> dict[ReplyKey, CallResult]:
     """Send every (case, wording, run) once. A failed call is kept as its failed `CallResult`,
-    so one error does not discard a paid run. `parse_ok` is stamped as production stamps it."""
+    so one error does not discard a paid run. `parse_ok` is stamped as production stamps it.
+
+    Under `--arm split` each `new` reply is merged with its extraction call (`split_reply`),
+    whose result goes into `extracts` under the same key."""
     settings = get_settings()
     sem = asyncio.Semaphore(args.concurrency)
+    split = getattr(args, "arm", None) == "split"
 
     async with Gateway(settings, overrides={"cluster": arm.provider}) as gw:
         completer = gw.for_stage("cluster")
@@ -281,9 +347,20 @@ async def _call_model(
                 except Exception as exc:
                     print(f"error: {case.film} {case.run_day} {wording}: {exc!r}", file=sys.stderr)
                     return calls.results[-1] if calls.results else CallResult(ok=False)
-            n = len(case.payload["new_stories"])
-            calls.set_parse_ok(parse_cluster_groups(res.text, n_stories=n) is not None)
-            return calls.results[-1]
+                n = len(case.payload["new_stories"])
+                calls.set_parse_ok(parse_cluster_groups(res.text, n_stories=n) is not None)
+                result = calls.results[-1]
+                if split and wording == "new":
+                    result, extract = await split_reply(
+                        completer,
+                        grouping=result,
+                        payload=case.payload,
+                        extract_model=args.extract_model,
+                        max_tokens=settings.link_cluster_max_tokens,
+                    )
+                    if extract is not None and extracts is not None:
+                        extracts[_reply_key(case, wording, rep)] = extract
+            return result
 
         jobs = [
             (case, wording, rep)
@@ -300,13 +377,23 @@ async def _call_model(
 _KEY_FIELDS = ("set", "film", "run_day", "event", "wording", "rep")
 
 
-def _write_raw(path: str, arm: Arm, results: dict[ReplyKey, CallResult]) -> None:
+def _write_raw(
+    path: str,
+    arm: Arm,
+    results: dict[ReplyKey, CallResult],
+    extracts: dict[ReplyKey, CallResult] | None = None,
+    extract_arm: Arm | None = None,
+) -> None:
     """One row per call, failed ones included with `text: null`, which `_read_raw` reads back
-    as an `error` landing."""
+    as an `error` landing. Under `--arm split` a row also carries its extraction call's fields
+    under `extract`, null where none was made."""
     rates = arm.rates
     with _open_text(path, write=True) as fh:
         for key, res in results.items():
             row = {**dict(zip(_KEY_FIELDS, key, strict=True)), **call_row(res, rates)}
+            if extracts is not None and extract_arm is not None:
+                extract = extracts.get(key)
+                row["extract"] = None if extract is None else call_row(extract, extract_arm.rates)
             fh.write(json.dumps(row) + "\n")
 
 
@@ -400,10 +487,17 @@ def _report(cases, wordings, repeats, got, summaries: dict[int, str] | None = No
             print(f"  calls:\n{summaries[rep]}")
 
 
-def _build_wordings(candidate: str, wordings: list[str]) -> dict[str, str]:
+def _build_wordings(candidate: str, wordings: list[str], arm: str | None = None) -> dict[str, str]:
     """Only the wordings asked for: a candidate that has shipped refuses to build, and a run
-    of `old` alone must not need it."""
-    every = {"old": lambda: _INSTRUCTIONS, "new": lambda: _candidate_instructions(candidate)}
+    of `old` alone must not need it. With a NEU-3056 `arm`, `new` is that arm's edit of
+    `_INSTRUCTIONS` in place of the candidate."""
+
+    def new() -> str:
+        if arm is not None:
+            return arms.arm_instructions(arm, _INSTRUCTIONS)
+        return _candidate_instructions(candidate)
+
+    every = {"old": lambda: _INSTRUCTIONS, "new": new}
     return {w: every[w]() for w in wordings}
 
 
@@ -419,13 +513,23 @@ async def main(args: argparse.Namespace) -> None:
         replies = _read_raw(args.rescore)
         repeats = max(key[-1] for key in replies)
     else:
-        built = _build_wordings(args.candidate, wordings)
+        built = _build_wordings(args.candidate, wordings, args.arm)
         arm = resolve_arm(get_settings(), "cluster", args.provider, args.model)
         print(arm.label())
-        results = await _call_model(args, arm, cases, built)
+        extracts: dict[ReplyKey, CallResult] | None = None
+        extract_arm: Arm | None = None
+        if args.arm == "split":
+            if arm.provider != "anthropic":
+                raise SystemExit("--arm split rides the extraction call on Anthropic: --provider")
+            extract_arm = resolve_arm(get_settings(), "cluster", arm.provider, args.extract_model)
+            extracts = {}
+        results = await _call_model(args, arm, cases, built, extracts)
         repeats = args.repeats
+        if extracts is not None and extract_arm is not None:
+            cost = summarize_calls(extracts.values(), extract_arm.rates).cost_usd
+            print(f"extraction cost: ${cost:.4f} over {len(extracts)} calls", file=sys.stderr)
         if args.raw:
-            _write_raw(args.raw, arm, results)
+            _write_raw(args.raw, arm, results, extracts, extract_arm)
         replies = {k: (r.text if r.ok else None) for k, r in results.items()}
         summaries = {
             rep: summarize_calls(
@@ -459,6 +563,17 @@ if __name__ == "__main__":
         help="drop payloads with no row in the decisions CSV instead of exiting",
     )
     p.add_argument("--candidate", choices=sorted(CANDIDATES), default="casting-rule")
+    p.add_argument(
+        "--arm",
+        choices=("skip", "split"),
+        default=None,
+        help="build `new` as a NEU-3056 cheaper-extraction arm instead of --candidate",
+    )
+    p.add_argument(
+        "--extract-model",
+        default="claude-haiku-5-5",
+        help="--arm split: the extraction call's model (D-3056.2)",
+    )
     p.add_argument(
         "--wordings",
         nargs="+",
