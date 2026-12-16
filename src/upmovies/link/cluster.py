@@ -281,7 +281,11 @@ So the JSON object returned has three top-level keys, the third being:
 "organisations": [{"n": <story number n>, "name_as_written": <name>, \
 "kind": "company" | "collection", "title_mentioned": <other title or null>, \
 "event_type": <type or null>, "evidence_span": <short quote>}]
-Return [] for it when the new stories name no studio or franchise at all."""
+Return [] for it when the new stories name no studio or franchise at all.
+
+One exception to both "mentions" and "organisations": a story you put in a group with \
+"type": "off_topic" is dropped, so it contributes no entry to either list. List the people \
+and organisations of the stories in every other group only."""
 
 # The version of `_INSTRUCTIONS` above, stamped onto every `story_person` and `story_entity`
 # row the extraction pass writes. Bumped to 2 by NEU-1360, which added the "mentions"
@@ -293,15 +297,19 @@ Return [] for it when the new stories name no studio or franchise at all."""
 # (unlike `SUMMARY_PROMPT_VERSION`, which exists so an operator can force a re-render):
 # the version describes the text directly above it, so the two cannot drift apart. Bumped to 4
 # by NEU-2778, which added "joining" to the person contract: a casting mention stamped 3 or
-# earlier says nothing either way about whether its person joined.
-CLUSTER_PROMPT_VERSION = "4"
+# earlier says nothing either way about whether its person joined. Bumped to 5 by NEU-3058,
+# which added the off-topic skip (NEU-3056's `skip` arm, word for word): a call stamped 4 or
+# earlier listed the names of the stories it dropped too, a 5 lists none.
+CLUSTER_PROMPT_VERSION = "5"
 
 # The cluster-news prompt (NEU-3047, D-3047.9, D-3047.10): production's cluster prompt plus a
 # news-value paragraph, used for a film when any of its new stories is an identity link
 # (`news.story.link_basis = 'identity'`), whose news value no call has judged yet. A new story
 # with none goes in an `off_topic` group, which `apply_cluster_decisions` already drops with
 # `link_note = off-topic`. Moved here unchanged from the NEU-3031 harness, which imports it; a
-# unit test pins its checksum to the hold-out's (`6422b1ea9afed28d`).
+# unit test pins its checksum (`fdfd9fe577d1a904`): the hold-out's (`6422b1ea9afed28d`) plus
+# the off-topic skip NEU-3058 added to `_INSTRUCTIONS`, which this prompt carries in the same
+# place.
 CLUSTER_NEWS_INSTRUCTIONS = (
     _INSTRUCTIONS
     + """
@@ -317,8 +325,8 @@ Several outlets reporting the SAME new beat in the same days are all news: group
 as usual."""
 )
 # Its own prompt version, stamped on the mention and organisation rows a cluster-news call
-# writes, so a row says which prompt produced it. The same contracts as version 4.
-CLUSTER_NEWS_PROMPT_VERSION = "4+news"
+# writes, so a row says which prompt produced it. The same contracts as version 5.
+CLUSTER_NEWS_PROMPT_VERSION = "5+news"
 
 
 @dataclass

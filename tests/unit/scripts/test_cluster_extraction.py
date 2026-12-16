@@ -6,6 +6,7 @@ reads the nine runs (`scripts/spike_score.py extraction`). The runs themselves c
 are run by hand.
 """
 
+import hashlib
 import importlib
 import io
 import json
@@ -60,9 +61,34 @@ ORG_TYPES = ("company_attached", "company_removed", "collection_attached", "coll
 
 @pytest.mark.parametrize("base", BASES, ids=["instructions", "cluster-news"])
 def test_skip_adds_one_instruction_and_changes_nothing_else(base: str) -> None:
+    control = arms.arm_instructions("control", base)
     edited = arms.arm_instructions("skip", base)
-    assert edited.replace(arms.SKIP_INSTRUCTION, "", 1) == base
+    assert edited.replace(arms.SKIP_INSTRUCTION, "", 1) == control
     assert edited.count(arms.SKIP_INSTRUCTION) == 1
+
+
+@pytest.mark.parametrize("base", BASES, ids=["instructions", "cluster-news"])
+def test_production_is_the_skip_arm_word_for_word(base: str) -> None:
+    """NEU-3058 shipped `skip`: production's prompt is that arm's text, sentence and place."""
+    assert arms.arm_instructions("skip", base) == base
+    assert "at all." + arms.SKIP_INSTRUCTION in base
+
+
+@pytest.mark.parametrize(
+    ("base", "digest"),
+    [(_INSTRUCTIONS, "db12fabb6c9f7c35"), (CLUSTER_NEWS_INSTRUCTIONS, "6422b1ea9afed28d")],
+    ids=["instructions", "cluster-news"],
+)
+def test_control_is_still_the_prompt_the_spike_replayed(base: str, digest: str) -> None:
+    """Without the shipped skip, each prompt is the hold-out's again (D-3047.10), so the
+    spike's control arm and its cached replies still stand."""
+    control = arms.arm_instructions("control", base)
+    assert hashlib.sha256(control.encode()).hexdigest()[:16] == digest
+
+
+def test_control_refuses_a_prompt_without_the_shipped_skip() -> None:
+    with pytest.raises(arms.ArmEditError):
+        arms.control_instructions(arms.control_instructions(_INSTRUCTIONS))
 
 
 @pytest.mark.parametrize("base", BASES, ids=["instructions", "cluster-news"])
@@ -136,7 +162,9 @@ def test_every_split_anchor_is_required_once(anchor: str) -> None:
 def test_an_arm_edits_only_a_production_prompt() -> None:
     with pytest.raises(arms.ArmEditError):
         arms.arm_instructions("skip", "some other prompt")
-    assert arms.arm_instructions("control", _INSTRUCTIONS) == _INSTRUCTIONS
+    assert arms.arm_instructions("control", _INSTRUCTIONS) == arms.control_instructions(
+        _INSTRUCTIONS
+    )
 
 
 # --- The merged reply ------------------------------------------------------------------------

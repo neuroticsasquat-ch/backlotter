@@ -139,15 +139,17 @@ def test_model_checksums_read_the_services_health():
 
 
 # --- The prompts are the hold-out's (D-3047.10) --------------------------------------------
+# The two cluster prompts are the hold-out's plus NEU-3056's off-topic skip, shipped by NEU-3058;
+# `test_cluster_extraction.py` pins that taking the skip out again gives the hold-out's digests.
 
 
 @pytest.mark.parametrize(
     ("text", "digest"),
     [
         (IDENTITY_LINK_INSTRUCTIONS, "0e61878b2b44d675"),
-        (CLUSTER_NEWS_INSTRUCTIONS, "6422b1ea9afed28d"),
+        (CLUSTER_NEWS_INSTRUCTIONS, "fdfd9fe577d1a904"),
         (_RETRIEVAL_INSTRUCTIONS, "15440b7f89dbcc7a"),
-        (_INSTRUCTIONS, "db12fabb6c9f7c35"),
+        (_INSTRUCTIONS, "e22c9dbcd2d93952"),
     ],
     ids=["identity-link", "cluster-news", "production-link", "production-cluster"],
 )
