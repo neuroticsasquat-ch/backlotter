@@ -51,6 +51,21 @@ projection is over `--cap`. `events --labels` also reads the pass-1 page's downl
 `ml/` taggers are compared with (spec D-3031.8). Asked only of the stories title recall is
 measured on: the fixture's hand-labelled `about` rows, and the training weeks' should-publish
 stories (`--labels` names the training labels).
+
+**`types`** (NEU-3046, `docs/specs/NEU-3046-story-type-classifier.md` D-3046.2, D-3046.3).
+Haiku 5.5 reads each story's headline, dek and day, with no candidates, and answers its news
+value and its story type. One line per story, `{"url", "production_news", "type"}`. A reply
+with an unknown type, or one leaving a story out, gives that story no line, and the next run
+asks again. Every story is asked, rule-rejected ones included. **`types-check`** scores the
+fixture's labels against its hand labels: news value on the 499 `about` stories with one, which
+must agree on at least 0.80, and type, reported only:
+
+    python scripts/spike_label.py types --rows spike-data/fixture.jsonl \
+        --out spike-data/types/fixture.types.jsonl --cap 0.5
+    python scripts/spike_label.py types-check --rows spike-data/fixture.jsonl \
+        --labels spike-data/types/fixture.types.jsonl
+    python scripts/spike_label.py types --rows spike-data/archive.jsonl \
+        --out spike-data/types/archive.types.jsonl --project-after 1000 --cap 4
 """
 
 import argparse
@@ -64,6 +79,7 @@ from pathlib import Path
 from typing import Any
 
 from upmovies.config import get_settings
+from upmovies.link.cluster import _VALID_TYPES
 from upmovies.link.linker import _CLASSIFICATION_RULES, _RETRIEVAL_TERMS
 from upmovies.llm import CallLog, Completer, Gateway, Prompt
 from upmovies.llm.pricing import price, rates_for
@@ -74,6 +90,14 @@ TITLE_MODEL = "claude-haiku-5-5"
 BATCH = 10
 CONCURRENCY = 4
 NOT_NEWS_CATEGORIES = ("reaction", "roundup", "streaming-move", "interview-quote", "downstream")
+# The story types (NEU-3046, D-3046.2): the cluster call's event types for a story with news
+# value, and production's five not-news categories and three more for one without.
+TYPE_MODEL = "claude-haiku-5-5"
+TYPE_BATCH = 20
+NEWS_TYPES = tuple(sorted(_VALID_TYPES))
+NO_NEWS_TYPES = (*NOT_NEWS_CATEGORIES, "coverage", "not-film", "other-no-news")
+STORY_TYPES = (*NEWS_TYPES, *NO_NEWS_TYPES)
+TYPE_CHECK_BAR = 0.80
 
 # --- The labelling prompt, built from the link prompt's own parts -----------------------
 # The production rules fuse identity and news value ("about" means about the film AND new);
@@ -159,6 +183,61 @@ once. A story naming no film gets an empty list.
 The input is a JSON array of stories, each with an `id`, `title` and `summary`. Return ONLY a \
 JSON array — no prose, no markdown — one object per input story:
 [{"id": "<story id>", "titles": ["<title as written>", ...]}]"""
+
+TYPE_INSTRUCTIONS = f"""You label news stories for an upcoming-movies tracker. You see each \
+story's headline, summary and the day it was fetched, and nothing else. Answer TWO questions \
+for every story.
+
+QUESTION 1 — PRODUCTION NEWS. Is the story primarily about a FILM (a movie, released or \
+upcoming)? If it is not (TV, games, music, books, people, sports, or several films in a list), \
+answer null. If it is, does it announce or confirm something NEW about that film's production \
+— casting, a filming start, wrap or status change, a trailer or teaser released, a release \
+date set or moved, a major creative or production change (director, studio, format), or a \
+release-affecting distribution deal? Answer true or false.
+
+What is NOT production news. {_NEWS_TEST}
+
+A trailer, teaser, clip, poster or first-look image released at or near the story's day is a \
+new production fact. A story whose subject is that release is production news even when it \
+leads with commentary on it or with how fans reacted; it is a "reaction" only when the \
+release it reacts to was reported earlier and the story adds nothing to it. A trade or outlet \
+report that a performer is cast, in talks or rumoured for a role is production news; a \
+performer saying they WANT a role is not.
+
+QUESTION 2 — STORY TYPE. Exactly one of these, by the story's dominant, headline beat.
+
+When "production_news" is true, the beat:
+- "announced": a new film is announced, greenlit or set up.
+- "casting": a named performer is cast, joins, is in talks or leaves.
+- "company_attached" / "company_removed": a studio, distributor or other company boards or \
+leaves the film.
+- "collection_attached" / "collection_removed": the film is filed under, or taken out of, a \
+franchise.
+- "production_start" / "production_wrap": filming starts, or wraps.
+- "release_date": a new or changed release date for the film itself.
+- "trailer": a trailer or teaser video released for the public to watch now.
+- "first_look": any other visual reveal: a poster, first-look photo, still, concept art, or \
+footage screened at an event.
+- "other": another new production fact, such as a director or crew change, a cancellation \
+or a trailer announced but not yet released.
+
+When "production_news" is false or null:
+- "reaction": cast, crew or fan reactions, praise or enthusiasm about the film.
+- "roundup": "everything we know", a release-calendar listicle, or any list of several films.
+- "streaming-move": a film already released moves to, or leaves, a streaming service or \
+catalogue.
+- "interview-quote": interview colour, teases, or talent saying what they hope or want.
+- "downstream": an earlier beat re-reported with nothing new.
+- "coverage": a review, box office, awards, a festival line-up or a premiere report.
+- "not-film": the story is not about a film: TV, games, music, books, people, sports.
+- "other-no-news": about a film, with no production news, and none of the above.
+
+A story with "production_news" true takes one of the first list; false or null, the second.
+
+The input is a JSON array of stories, each with an `id`, `day` (YYYY-MM-DD, treat it as \
+"today"), `title` and `summary`. Return ONLY a JSON array, no prose and no markdown, one object \
+per input story:
+[{{"id": "<story id>", "production_news": true | false | null, "type": "<type>"}}]"""
 
 
 def render_compact(candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -645,6 +724,148 @@ async def titles(
         )
 
 
+# --- Story types (NEU-3046) -------------------------------------------------------------
+
+
+def type_request(rows: Sequence[Mapping[str, Any]]) -> Prompt:
+    stories = [
+        {"id": f"s{i}", "day": r["day"], "title": r["title"], "summary": r.get("dek") or ""}
+        for i, r in enumerate(rows, start=1)
+    ]
+    return Prompt(
+        stable_prefix=TYPE_INSTRUCTIONS,
+        user=json.dumps(stories, ensure_ascii=False),
+        max_tokens=4096,
+    )
+
+
+def parse_types(raw: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One line per row the reply answers with a known type and a news value of true, false
+    or null. Any other row gets no line, and the next run asks again."""
+    decisions = {str(d.get("id")): d for d in json_array(raw) if isinstance(d, dict)}
+    out = []
+    for i, row in enumerate(rows, start=1):
+        d = decisions.get(f"s{i}")
+        if d is None or d.get("type") not in STORY_TYPES:
+            continue
+        news = d.get("production_news")
+        if news is not None and not isinstance(news, bool):
+            continue
+        out.append({"url": row["url"], "production_news": news, "type": d["type"]})
+    return out
+
+
+def type_todo(rows: Sequence[Mapping[str, Any]], out: Path) -> list[Mapping[str, Any]]:
+    """The rows `out` has no line for yet, each once."""
+    done = {r["url"] for r in read_jsonl(out)}
+    todo, seen = [], set()
+    for r in rows:
+        if r["url"] not in done and r["url"] not in seen:
+            seen.add(r["url"])
+            todo.append(r)
+    return todo
+
+
+def hand_type(hand: Mapping[str, Any]) -> str | None:
+    """A fixture story's hand-labelled type: its event type when it is production news, its
+    exclusion category when it is not ("other" read as `other-no-news`). None for a story with
+    no hand-labelled news value, or a type outside the list."""
+    if hand.get("relation") != "about" or hand.get("is_production_news") is None:
+        return None
+    if hand["is_production_news"]:
+        kind = hand.get("event_type")
+        return kind if kind in NEWS_TYPES else None
+    kind = hand.get("exclusion_category")
+    kind = "other-no-news" if kind == "other" else kind
+    return kind if kind in NO_NEWS_TYPES else None
+
+
+def types_check(rows: Sequence[Mapping[str, Any]], labels: Sequence[Mapping[str, Any]]) -> dict:
+    """D-3046.3's check: on the fixture's `about` stories with a hand-labelled news value,
+    the share whose news value the labeller matches, which must be at least 0.80; and the
+    share whose type it matches, reported only."""
+    by_url = {lab["url"]: lab for lab in labels}
+    news = Counter[str]()
+    kinds = Counter[str]()
+    confusion = Counter[str]()
+    for row in rows:
+        hand = row["labels"]
+        if hand.get("relation") != "about" or hand.get("is_production_news") is None:
+            continue
+        lab = by_url.get(row["url"])
+        if lab is None:
+            news["unlabelled"] += 1
+            continue
+        news["agree" if lab["production_news"] is hand["is_production_news"] else "disagree"] += 1
+        want = hand_type(hand)
+        if want is not None:
+            kinds["agree" if lab["type"] == want else "disagree"] += 1
+            if lab["type"] != want:
+                confusion[f"{want} -> {lab['type']}"] += 1
+    scored = news["agree"] + news["disagree"] + news["unlabelled"]
+    news_agreement = news["agree"] / scored if scored else 0.0
+    typed = kinds["agree"] + kinds["disagree"]
+    return {
+        "stories": scored,
+        "news_value": {**news, "agreement": round(news_agreement, 4)},
+        "type": {**kinds, "agreement": round(kinds["agree"] / typed, 4) if typed else None},
+        "type_confusion": dict(confusion.most_common(15)),
+        "passes": news_agreement >= TYPE_CHECK_BAR,
+    }
+
+
+async def types(
+    rows: list[dict[str, Any]], out: Path, *, cap: float, project_after: int | None = None
+) -> None:
+    """Every row's news value and story type from Haiku 5.5, `TYPE_BATCH` stories a call.
+    `project_after` projects the whole run's spend after that many stories and stops when the
+    projection is over `cap` (D-3046.12)."""
+    todo = type_todo(rows, out)
+    batches = [todo[i : i + TYPE_BATCH] for i in range(0, len(todo), TYPE_BATCH)]
+    print(f"{len(todo)} stories to type in {len(batches)} calls", file=sys.stderr)
+    spend = Spend(calls_path(out), "anthropic", TYPE_MODEL)
+    prior = spent(out)
+    gate = asyncio.Semaphore(CONCURRENCY)
+    settings = get_settings().model_copy(update={"link_effort": None})
+    async with Gateway(settings, overrides={"link": "anthropic"}) as gateway:
+        client = gateway.for_stage("link")
+
+        async def one(batch: Sequence[Mapping[str, Any]]) -> None:
+            if prior + spend.cost > cap:
+                return
+            raw = await _ask(
+                client, spend, gate, prompt=type_request(batch), context={"n": len(batch)}
+            )
+            if raw is None:
+                return
+            try:
+                append_jsonl(out, parse_types(raw, batch))
+            except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+                print(f"unparseable reply: {exc}", file=sys.stderr)
+
+        first = first_batches(batches, project_after)
+        await asyncio.gather(*(one(b) for b in batches[:first]))
+        if first:
+            asked = sum(len(b) for b in batches[:first])
+            projected = projected_spend(prior, spend.cost, asked, len(todo))
+            print(
+                f"  {asked} stories for ${spend.cost:.2f}: projected ${projected:.2f} in all",
+                file=sys.stderr,
+            )
+            if projected > cap:
+                print(f"stopped: the projection is over the ${cap:.2f} cap", file=sys.stderr)
+                return
+        for i in range(first, len(batches), 40):
+            await asyncio.gather(*(one(b) for b in batches[i : i + 40]))
+            print(
+                f"  {min(i + 40, len(batches))}/{len(batches)} calls, ${spend.cost:.2f} this run",
+                file=sys.stderr,
+            )
+    if prior + spend.cost > cap:
+        print(f"stopped at the ${cap:.2f} cap for this command", file=sys.stderr)
+    print(f"spent ${spend.cost:.4f} this run, ${prior + spend.cost:.4f} in all", file=sys.stderr)
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -689,6 +910,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             p.add_argument(
                 "--cap", type=float, default=40.0, help="stop asking past this spend (USD)"
             )
+    ty = sub.add_parser("types", help="Haiku 5.5's news value and story type (NEU-3046)")
+    ty.add_argument("--rows", type=Path, required=True)
+    ty.add_argument("--out", type=Path, required=True)
+    ty.add_argument("--cap", type=float, required=True, help="stop asking past this spend (USD)")
+    ty.add_argument(
+        "--project-after", type=int, help="project the spend after this many, stop if over --cap"
+    )
+    tc = sub.add_parser("types-check", help="the type labels against the fixture's hand labels")
+    tc.add_argument("--rows", type=Path, required=True, help="the fixture")
+    tc.add_argument("--labels", type=Path, required=True)
     return parser.parse_args(argv)
 
 
@@ -714,6 +945,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             "labeller_behind_the_rule": check(rows, labels, with_rule=True),
         }
         print(json.dumps(report, indent=2))
+    elif args.command == "types":
+        asyncio.run(types(rows, args.out, cap=args.cap, project_after=args.project_after))
+    elif args.command == "types-check":
+        print(json.dumps(types_check(rows, read_jsonl(args.labels)), indent=2))
     elif args.command == "events":
         asyncio.run(
             events(rows, read_labels(args.labels), args.out, cap=args.cap, model=args.model)

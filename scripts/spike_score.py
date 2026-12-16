@@ -46,6 +46,15 @@ It prints control's cluster cost by part, each run's event score and cost, the f
 of D-3056.6 with control's floor, the three averages of D-3056.7, and each arm's verdict. An arm
 that passes goes on to the casting test (D-3056.8), which this does not run.
 
+**`filter`** (NEU-3046, `docs/specs/NEU-3046-story-type-classifier.md` D-3046.10, D-3046.11)
+scores the two replays of `identity>cluster-news-skip`, without the no-news filter and with it,
+and applies the ship rule: event precision, recall and F1, true events found, stories and
+cluster calls removed, uncached cluster cost and projected month:
+
+    python scripts/spike_score.py filter --without replays/3046/without --with replays/3046/with \
+        --rows spike-data/training.jsonl --labels spike-data/training.labels.3039.jsonl \
+        --events spike-data/training.events.3039.jsonl
+
 **`cadence`** (NEU-3040, `docs/specs/NEU-3040-hourly-link-cadence.md` § *What is reported*)
 scores one cadence's replay beside `daily`'s over the same window: event precision, recall and
 F1 pooled and by week, projected monthly cost by stage, cluster calls, fetch-to-publish
@@ -1346,6 +1355,92 @@ def cadence_rule(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+# --- The no-news filter (NEU-3046, spec D-3046.10, D-3046.11) ------------------------------
+
+# `skip`'s projected cluster month (NEU-3056: $12.97 in all, less the other stages' $0.18).
+SKIP_CLUSTER_MONTH = 12.79
+FILTER_ARRANGEMENT = f"{CONTROL}-skip"
+
+
+def filter_run_report(
+    summary: Mapping[str, Any],
+    events: Sequence[Mapping[str, Any]],
+    truth: Sequence[TrueEvent],
+    labels: Mapping[str, Mapping[str, Any]],
+    window: set[str],
+) -> dict[str, Any]:
+    published = published_events(events)
+    metrics = compute_event_metrics(published, truth)
+    assert metrics is not None  # truth is not empty
+    kept = len(clustered_on(events))
+    calls = summary.get("calls", {}).get("cluster", 0)
+    calls += summary.get("cached_calls", {}).get("cluster", 0)
+    return {
+        "event": event_score(metrics),
+        "f1_exact": metrics.f1,
+        "story": story_scores(published, labels, window),
+        "pre_model_rejected": summary["tally"].get("pre_model_rejected", {}),
+        "stories_to_cluster": kept + sum(summary.get("cluster_rejections", {}).values()),
+        "stories_kept": kept,
+        "cluster_calls": calls,
+        "cluster_cost_exact": cluster_cost(summary),
+    }
+
+
+def score_filter(args: argparse.Namespace) -> dict[str, Any]:
+    """D-3046.10's two replays of `skip`, without the filter and with it, and D-3046.11's ship
+    rule on them: at most one fewer true event, event F1 at most 0.015 lower and an uncached
+    cluster cost at least 10% lower, decided unrounded."""
+    runs = {"without": args.without, "with": args.with_}
+    summaries = {k: json.loads((p / "summary.json").read_text()) for k, p in runs.items()}
+    for key, summary in summaries.items():
+        if summary.get("hold_out"):
+            raise SystemExit(f"the {key} run is a hold-out run: this scores the training week")
+        if summary["arrangement"]["name"] != FILTER_ARRANGEMENT:
+            raise SystemExit(f"the {key} run is not {FILTER_ARRANGEMENT}")
+    if summaries["without"]["window"] != summaries["with"]["window"]:
+        raise SystemExit("both runs must cover the same window")
+    window = summaries["without"]["window"]
+    start, end = date.fromisoformat(window["from"]), date.fromisoformat(window["to"])
+    rows = [r for r in read_jsonl(args.rows) if in_window(r, start, end)]
+    window_urls = {r["url"] for r in rows}
+    labels = {r["url"]: r for r in read_jsonl(args.labels)}
+    truth = true_events(read_jsonl(args.events), window_urls)
+    if not truth:
+        raise SystemExit("no true event in the window")
+    reports = {
+        k: filter_run_report(summaries[k], read_run_rows(p, "events"), truth, labels, window_urls)
+        for k, p in runs.items()
+    }
+
+    def figures(r: Mapping[str, Any]) -> dict[str, float]:
+        return {"found": r["event"]["found"], "f1": r["f1_exact"], "cost": r["cluster_cost_exact"]}
+
+    without, with_ = figures(reports["without"]), figures(reports["with"])
+    rule = ship_rule(without, with_)
+    ratio = with_["cost"] / without["cost"] if without["cost"] else None
+    for r in reports.values():
+        r.pop("f1_exact")
+        r["cluster_cost_exact"] = round(r["cluster_cost_exact"], 4)
+    return {
+        "window": window,
+        "true_events": len(truth),
+        "runs": reports,
+        "removed": {
+            "stories_to_cluster": reports["without"]["stories_to_cluster"]
+            - reports["with"]["stories_to_cluster"],
+            "cluster_calls": reports["without"]["cluster_calls"] - reports["with"]["cluster_calls"],
+        },
+        "saving": None if ratio is None else round(1 - ratio, 4),
+        "month": {
+            "without": round(SKIP_CLUSTER_MONTH + OTHER_MONTH, 2),
+            "with": None if ratio is None else round(SKIP_CLUSTER_MONTH * ratio + OTHER_MONTH, 2),
+        },
+        "ship_rule": rule,
+        "verdict": "ship" if rule["passes"] else "no",
+    }
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1400,6 +1495,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     cad.add_argument("--out", type=Path, default=None, help="also write the report here")
     rule = sub.add_parser("cadence-rule")
     rule.add_argument("--reports", type=Path, nargs="+", required=True, help="cadence reports")
+    flt = sub.add_parser("filter")
+    flt.add_argument("--without", type=Path, required=True, help="the replay with today's scores")
+    flt.add_argument("--with", dest="with_", type=Path, required=True, help="… with the winner's")
+    flt.add_argument("--rows", type=Path, required=True)
+    flt.add_argument("--labels", type=Path, required=True)
+    flt.add_argument("--events", type=Path, required=True)
+    flt.add_argument("--out", type=Path, default=None, help="also write the report here")
     return parser.parse_args(argv)
 
 
@@ -1429,6 +1531,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "extraction": extraction,
         "cadence": score_cadence,
         "cadence-rule": cadence_rule,
+        "filter": score_filter,
     }
     report = commands[args.command](args)
     text = json.dumps(report, indent=2)
