@@ -74,6 +74,19 @@ are read. The production path's check is one replay:
 
 **Sanity check, reported and not gated:** how many of the replay's link verdicts match the
 verdict production stored, over the stories production's model decided.
+
+**Cheaper extraction (NEU-3056).** `identity>cluster-news-skip` and
+`identity>cluster-news-split` are the shipped arrangement with the cluster call of an arm in
+`cluster_extraction_arms.py`; `split`'s second call is written as stage `extract`. `--rep <n>`
+joins the cluster cache key and nothing else, so three repeats share every link verdict and
+ask the cluster call three times:
+
+    python scripts/replay_arrangement.py --arrangement 'identity>cluster-news-split' --rep 1 \
+        --from 2026-11-30 --to 2026-12-07 --spans … --news-scores … --ranks …
+
+Every run also writes `mentions.jsonl`, one row per person and organisation it stored, with the
+evidence span reduced to whether it appears in the story, and `summary.json` carries the API's
+own thinking count and the cluster-stage cost by part (`cost_parts_uncached`).
 """
 
 import argparse
@@ -142,6 +155,11 @@ from upmovies.llm.pricing import price, rates_for
 from upmovies.llm.types import CallResult, Usage
 from upmovies.news.models import Event, EventStory, Story, StoryEntity, StoryPerson
 
+try:
+    from scripts import cluster_extraction_arms as arms
+except ModuleNotFoundError:  # run by path: `scripts/` is sys.path[0]
+    import cluster_extraction_arms as arms  # pyright: ignore[reportMissingImports]
+
 log = logging.getLogger("replay")
 
 # --- Arrangements (spec § *The replay*) ----------------------------------------------------
@@ -203,6 +221,12 @@ class Arrangement:
     # The candidate source keyed on people (NEU-3039, D-3039.7, D-3039.8): its films are added
     # after a story's retrieved candidates, before the ranker (`--people`).
     people_source: bool = False
+    # NEU-3056's cluster-call arms (D-3056.1): `control` is production's call; `skip` asks it to
+    # extract nothing for a dropped story; `split` asks it for the groups only, then asks
+    # `extract_model` for the kept stories' names (`cluster_extraction_arms`).
+    cluster_arm: arms.ClusterArm = "control"
+    extract_provider: str | None = None
+    extract_model: str | None = None
 
     @property
     def needs_spans(self) -> bool:
@@ -294,7 +318,35 @@ EXPLORED_3039 = (
     ),
 )
 
-ARRANGEMENTS: dict[str, Arrangement] = {a.name: a for a in (TODAY, *EXPLORED, *EXPLORED_3039)}
+# NEU-3056's arms: the shipped arrangement with a cheaper cluster call (spec D-3056.1, D-3056.2).
+_SHIPPED = next(a for a in EXPLORED if a.name == "identity>cluster-news")
+EXPLORED_3056 = (
+    replace(_SHIPPED, name="identity>cluster-news-skip", cluster_arm="skip"),
+    replace(
+        _SHIPPED,
+        name="identity>cluster-news-split",
+        cluster_arm="split",
+        extract_provider="anthropic",
+        extract_model=HAIKU,
+    ),
+)
+
+ARRANGEMENTS: dict[str, Arrangement] = {
+    a.name: a for a in (TODAY, *EXPLORED, *EXPLORED_3039, *EXPLORED_3056)
+}
+
+# The fields NEU-3056 added, left out of a summary's arrangement block while they hold their
+# defaults, so a block written before them still compares equal (`spike_score.py hold-out`).
+_ARM_FIELDS = {"cluster_arm": "control", "extract_provider": None, "extract_model": None}
+
+
+def arrangement_block(arrangement: Arrangement) -> dict[str, Any]:
+    block = asdict(arrangement)
+    for name, default in _ARM_FIELDS.items():
+        if block[name] == default:
+            del block[name]
+    return block
+
 
 # --- The window and the hold-out guard (spec D-3031.3, D-3031.11) --------------------------
 
@@ -674,6 +726,48 @@ async def row_counts(url: URL) -> dict[str, int]:
 
 # --- The replies file -----------------------------------------------------------------------
 
+COST_PARTS = (
+    "input",
+    "thinking",
+    "groups",
+    "extraction_kept",
+    "extraction_dropped",
+    "unparsed",
+    "output_thinking_unknown",
+)
+
+
+def cost_parts(
+    result: CallResult, rates: Any, *, n_stories: int, extraction_only: bool = False
+) -> dict[str, float]:
+    """One call's cost by part (NEU-3056, spec § *What is built*): the input as billed; the
+    thinking, the output's share the API counted as thinking; and the rest of the output, the
+    visible reply, divided between the event groups and the extraction for kept and for dropped
+    stories by characters (`cluster_extraction_arms.reply_parts`). With no thinking count the
+    whole output is `output_thinking_unknown`: dividing thinking by the reply's characters is
+    the error the ticket's first estimate made."""
+    total = price(result.usage, rates, batch=False)
+    input_cost = price(replace(result.usage, output_tokens=0), rates, batch=False)
+    output_cost = total - input_cost
+    out: dict[str, float] = dict.fromkeys(COST_PARTS, 0.0)
+    out["input"] = input_cost
+    tokens = result.usage.output_tokens
+    if result.thinking_tokens is None:
+        out["output_thinking_unknown"] = output_cost
+        return out
+    thinking = output_cost * min(result.thinking_tokens, tokens) / tokens if tokens else 0.0
+    out["thinking"] = thinking
+    chars = arms.reply_parts(result.text, n_stories, extraction_only=extraction_only)
+    visible = output_cost - thinking
+    size = sum(chars.values())
+    for name, n in chars.items():
+        out[name] += visible * n / size if size else 0.0
+    if not size:
+        # A reply with no part to divide by (no group, no name): its few characters are the
+        # call's own, extraction for `split`'s second call and groups otherwise.
+        out["extraction_kept" if extraction_only else "groups"] += visible
+    return out
+
 
 class Replies:
     """Appends every model call to `replies.jsonl` as it returns, so a crash keeps them.
@@ -690,11 +784,28 @@ class Replies:
         self.calls = Counter[str]()
         self.cached_calls = Counter[str]()
         self.usage: dict[str, Usage] = {}
+        # NEU-3056: the API's own thinking count, summed by stage over the replies that carry
+        # one; a reply without one (a cache row written before it was kept) is counted unknown.
+        self.thinking: dict[str, int] = {}
+        self.thinking_unknown = Counter[str]()
+        # NEU-3056: the uncached cost by part, by stage (`cost_parts`).
+        self.parts: dict[str, dict[str, float]] = {}
 
     def add_cached(self, stage: str, cost: float, usage: Usage) -> None:
         """A reused answer's share of the call that first produced it."""
         self.uncached[stage] = self.uncached.get(stage, 0.0) + cost
         self.usage[stage] = self.usage.get(stage, Usage()) + usage
+
+    def _add_parts(
+        self, stage: str, result: CallResult, rates: Any, n_stories: int, extraction_only: bool
+    ) -> None:
+        """Split one cluster-stage call's cost into input, thinking and the visible reply's
+        parts (`cost_parts`)."""
+        parts = self.parts.setdefault(stage, {})
+        for name, cost in cost_parts(
+            result, rates, n_stories=n_stories, extraction_only=extraction_only
+        ).items():
+            parts[name] = parts.get(name, 0.0) + cost
 
     def write(
         self,
@@ -705,16 +816,27 @@ class Replies:
         provider: str,
         model: str,
         cached: bool = False,
+        n_stories: int | None = None,
+        extraction_only: bool = False,
         **context: object,
     ) -> None:
+        """`n_stories`, given for a cluster-stage call, splits its cost by part; with
+        `extraction_only` it is `split`'s second call, whose every story is kept."""
         for result in results:
-            cost = price(result.usage, self._rates[provider, model], batch=False)
+            rates = self._rates[provider, model]
+            cost = price(result.usage, rates, batch=False)
             if cached:
                 self.cached_calls[stage] += 1
             else:
                 self.cost[stage] = self.cost.get(stage, 0.0) + cost
                 self.calls[stage] += 1
             self.add_cached(stage, cost, result.usage)
+            if result.thinking_tokens is None:
+                self.thinking_unknown[stage] += 1
+            else:
+                self.thinking[stage] = self.thinking.get(stage, 0) + result.thinking_tokens
+            if n_stories is not None and result.ok:
+                self._add_parts(stage, result, rates, n_stories, extraction_only)
             row = {
                 "day": day.isoformat(),
                 "stage": stage,
@@ -729,6 +851,7 @@ class Replies:
                 "attempts": result.attempts,
                 "latency_ms": result.latency_ms,
                 "usage": asdict(result.usage),
+                "thinking_tokens": result.thinking_tokens,
                 "cost_usd": round(cost, 6),
                 "text": result.text,
             }
@@ -982,25 +1105,43 @@ def _digest(*parts: object) -> str:
 
 class CallCache:
     """Whole replies by request, for the cluster call: the same film, day, events and new
-    stories under the same prompt and model is the same question."""
+    stories under the same prompt and model is the same question.
+
+    `rep` (NEU-3056, D-3056.5) makes the same question a different one per repeat, so three
+    runs of one arrangement are three samples rather than one reply read three times, and a
+    crashed run resumes from its own. Unset, the key is the one it always was."""
 
     def __init__(self, path: Path):
         self._path = path
         self._rows = {r["key"]: r for r in read_jsonl(path)} if path.exists() else {}
 
-    def key(self, provider: str, model: str, prompt: Prompt) -> str:
-        return _digest(provider, model, prompt.stable_prefix, prompt.user, prompt.max_tokens)
+    def key(self, provider: str, model: str, prompt: Prompt, rep: int | None = None) -> str:
+        parts: list[object] = [provider, model, prompt.stable_prefix, prompt.user]
+        parts.append(prompt.max_tokens)
+        if rep is not None:
+            parts.append(f"rep:{rep}")
+        return _digest(*parts)
 
     def get(self, key: str) -> CallResult | None:
+        """The cached reply. A row written before thinking was kept reads as unknown, never 0."""
         row = self._rows.get(key)
         if row is None:
             return None
-        return CallResult(text=row["text"], usage=Usage(**row["usage"]))
+        return CallResult(
+            text=row["text"],
+            usage=Usage(**row["usage"]),
+            thinking_tokens=row.get("thinking_tokens"),
+        )
 
     def put(self, key: str, result: CallResult) -> None:
         if not result.ok or key in self._rows:
             return
-        row = {"key": key, "text": result.text, "usage": asdict(result.usage)}
+        row = {
+            "key": key,
+            "text": result.text,
+            "usage": asdict(result.usage),
+            "thinking_tokens": result.thinking_tokens,
+        }
         self._rows[key] = row
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._path.open("a") as f:
@@ -1136,6 +1277,10 @@ class Tally:
     service_top_k_compared: int = 0
     service_top_k_diffs: int = 0
     pre_model_only_kept: int = 0
+    # `split` (NEU-3056, D-3056.3): films whose grouping kept no story, so no second call was
+    # made, and films failed because the second reply did not parse.
+    extract_skipped_no_kept: int = 0
+    extract_parse_failed: int = 0
 
     def as_json(self) -> dict[str, Any]:
         """`asdict` rebuilds a Counter from its (key, count) pairs, keying it by the pairs."""
@@ -1179,6 +1324,8 @@ class Run:
     service: ServiceSource | None = None
     cut: datetime | None = None
     pre_model_only: bool = False
+    # `--rep` (NEU-3056): joins the cluster cache key and nothing else.
+    rep: int | None = None
 
 
 async def replay_day(
@@ -1251,10 +1398,16 @@ async def _cluster_film(
 ) -> None:
     """One film's cluster call, as `cluster_film_events` makes it, with the news-value
     instructions where the split moves news value there, and the reply reused from the cache
-    when an earlier run asked the same question."""
+    when an earlier run asked the same question.
+
+    Under a NEU-3056 arm the instructions are the arm's (`cluster_extraction_arms`). Under
+    `split` the kept stories' names come from a second call, merged into the grouping reply
+    before the groups are applied, so `joining_names` reads the second call's answer
+    (D-3056.3)."""
     arrangement = run.arrangement
-    calls = CallLog()
-    cached = False
+    calls, extract_calls = CallLog(), CallLog()
+    cached = extract_cached = False
+    n_stories: int | None = None
     run.tally.cluster_films += 1
     try:
         async with factory() as s:
@@ -1268,28 +1421,29 @@ async def _cluster_film(
             if built is None:
                 return
             prompt, plan = built
+            n_stories = len(plan.unclustered_story_ids)
             # The cluster-news prompt is production's choice since NEU-3047: it reads the new
             # stories' `link_basis`, which the identity link call below wrote `identity`.
-            key = (
-                run.cluster_cache.key(
-                    arrangement.cluster_provider, arrangement.cluster_model, prompt
-                )
-                if run.cluster_cache
-                else ""
+            prompt = arms.arm_prompt(arrangement.cluster_arm, prompt)
+            result, cached, key = await _ask(
+                run,
+                calls,
+                provider=arrangement.cluster_provider,
+                model=arrangement.cluster_model,
+                prompt=prompt,
             )
-            hit = run.cluster_cache.get(key) if run.cluster_cache else None
-            if hit is not None:
-                cached = True
-                result = calls.record(hit)
-            else:
-                result = await run.gateway.for_stage("cluster").complete_call(
-                    model=arrangement.cluster_model, prompt=prompt, calls=calls
+            raw = result.text
+            extract: tuple[CallResult, bool, str] | None = None
+            if arrangement.cluster_arm == "split":
+                raw, extract = await _split_extraction(
+                    run, extract_calls, prompt, result, n_stories
                 )
+                extract_cached = extract is not None and extract[1]
             try:
                 await apply_cluster_decisions(
                     s,
                     plan=plan,
-                    raw=result.text,
+                    raw=raw,
                     dedup_days=arrangement.dedup_days,
                     release_change_window_days=arrangement.release_change_window_days,
                     story_confirm_days=arrangement.story_confirm_days,
@@ -1299,8 +1453,11 @@ async def _cluster_film(
                 raise
             calls.set_parse_ok(True)
             await s.commit()
-            if run.cluster_cache and not cached:
-                run.cluster_cache.put(key, result)
+            if run.cluster_cache:
+                if not cached:
+                    run.cluster_cache.put(key, result)
+                if extract is not None and not extract_cached:
+                    run.cluster_cache.put(extract[2], extract[0])
     except Exception:
         log.exception("%s: clustering failed for film %s", day, film_id)
         run.tally.cluster_films_failed += 1
@@ -1312,8 +1469,78 @@ async def _cluster_film(
             provider=arrangement.cluster_provider,
             model=arrangement.cluster_model,
             cached=cached,
+            n_stories=n_stories,
             film_id=str(film_id),
         )
+        if extract_calls.results:
+            assert arrangement.extract_provider and arrangement.extract_model
+            run.replies.write(
+                extract_calls.results,
+                day=day,
+                stage=EXTRACT_STAGE,
+                provider=arrangement.extract_provider,
+                model=arrangement.extract_model,
+                cached=extract_cached,
+                n_stories=n_stories,
+                extraction_only=True,
+                film_id=str(film_id),
+            )
+
+
+# `split`'s second call's stage name in `replies.jsonl` and `summary.json` (NEU-3056): the
+# harness's, not a member of the production stage set, which is closed.
+EXTRACT_STAGE = "extract"
+
+
+async def _ask(
+    run: Run, calls: CallLog, *, provider: str, model: str, prompt: Prompt
+) -> tuple[CallResult, bool, str]:
+    """A cluster-stage call, from the cache when this run's repeat asked it before: the
+    result, whether it was cached, and its cache key."""
+    cache = run.cluster_cache
+    key = cache.key(provider, model, prompt, run.rep) if cache else ""
+    hit = cache.get(key) if cache else None
+    if hit is not None:
+        return calls.record(hit), True, key
+    result = await run.gateway.for_stage("cluster").complete_call(
+        model=model, prompt=prompt, calls=calls
+    )
+    return result, False, key
+
+
+async def _split_extraction(
+    run: Run, calls: CallLog, prompt: Prompt, grouping: CallResult, n_stories: int
+) -> tuple[str, tuple[CallResult, bool, str] | None]:
+    """`split`'s second call and the merged reply (D-3056.3). A grouping reply that does not
+    parse is returned as it is, for `apply_cluster_decisions` to refuse; one that keeps no
+    story makes no second call. A second reply that does not parse raises, and the film fails
+    as a cluster parse failure does: nothing applied, its stories left unclustered."""
+    arrangement = run.arrangement
+    assert arrangement.extract_provider == arrangement.cluster_provider, (
+        "the second call rides on the cluster stage's provider"
+    )
+    assert arrangement.extract_provider and arrangement.extract_model
+    kept = arms.grouping_kept(grouping.text, n_stories)
+    if kept is None:
+        return grouping.text, None
+    if not kept:
+        run.tally.extract_skipped_no_kept += 1
+        return arms.merged_reply(grouping.text, None), None
+    asked = await _ask(
+        run,
+        calls,
+        provider=arrangement.extract_provider,
+        model=arrangement.extract_model,
+        prompt=arms.extraction_prompt(prompt.user, kept, prompt.max_tokens),
+    )
+    try:
+        data = arms.parse_extraction(asked[0].text)
+    except arms.ExtractionParseError:
+        calls.set_parse_ok(False)
+        run.tally.extract_parse_failed += 1
+        raise
+    calls.set_parse_ok(True)
+    return arms.merged_reply(grouping.text, data), asked
 
 
 async def _service_inputs(
@@ -1711,6 +1938,95 @@ async def published_events(
     ]
 
 
+# --- Stored names (NEU-3056, spec § *What is built*) ---------------------------------------
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def span_in_story(span: str | None, title: str, summary: str) -> bool | None:
+    """Whether an evidence span appears in what the cluster call was shown of its story, case
+    and whitespace aside. None when there is no span. The span itself is not kept: it quotes
+    the story."""
+    if not span:
+        return None
+    return _squash(span) in _squash(f"{title}\n{summary}")
+
+
+def _story_summary(story: Story) -> str:
+    return str(story.raw.get("summary", "")) if isinstance(story.raw, dict) else ""
+
+
+async def stored_names(session: AsyncSession, start: datetime, end: datetime) -> list[dict]:
+    """One row per person and organisation the replay stored for a window story: what the
+    resolve stage and follows read, with the evidence span reduced to whether it is in the
+    story."""
+    out: list[dict[str, Any]] = []
+    people = await session.execute(
+        select(StoryPerson, Story)
+        .join(Story, Story.id == StoryPerson.story_id)
+        .where(Story.fetched_at >= start, Story.fetched_at < end)
+    )
+    for person, story in people.all():
+        features = person.features or {}
+        out.append(
+            {
+                "kind": "person",
+                "url": story.url,
+                "film_id": str(story.film_id) if story.film_id else None,
+                "name_as_written": person.name_as_written,
+                "role": person.role,
+                "department": person.department,
+                "title_mentioned": features.get("title_mentioned"),
+                "event_type": features.get("event_type"),
+                "joining": features.get("joining"),
+                "evidence_in_story": span_in_story(
+                    person.evidence_span, story.title, _story_summary(story)
+                ),
+                "prompt_version": person.prompt_version,
+            }
+        )
+    entities = await session.execute(
+        select(StoryEntity, Story)
+        .join(Story, Story.id == StoryEntity.story_id)
+        .where(Story.fetched_at >= start, Story.fetched_at < end)
+    )
+    for entity, story in entities.all():
+        features = entity.features or {}
+        out.append(
+            {
+                "kind": entity.kind,
+                "url": story.url,
+                "film_id": str(story.film_id) if story.film_id else None,
+                "name_as_written": entity.name_as_written,
+                "title_mentioned": features.get("title_mentioned"),
+                "event_type": features.get("event_type"),
+                "evidence_in_story": span_in_story(
+                    entity.evidence_span, story.title, _story_summary(story)
+                ),
+                "prompt_version": entity.prompt_version,
+            }
+        )
+    return sorted(out, key=lambda r: (r["url"], r["kind"], r["name_as_written"]))
+
+
+# The notes `apply_cluster_decisions` rejects a story with (`_reject_group`).
+CLUSTER_REJECT_NOTES = frozenset(
+    {
+        "off-topic",
+        "casting-recorded",
+        "release-date-uncorroborated",
+        "release-date-restated",
+        "release-date-unchanged",
+    }
+)
+
+
+def _is_cluster_note(note: str | None) -> bool:
+    return note is not None and (note in CLUSTER_REJECT_NOTES or note.startswith("stale-stage:"))
+
+
 # --- Entry point ----------------------------------------------------------------------
 
 
@@ -1753,6 +2069,8 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
     ]
     if arrangement.gate_provider and arrangement.gate_model:
         pairs.append((arrangement.gate_provider, arrangement.gate_model))
+    if arrangement.extract_provider and arrangement.extract_model:
+        pairs.append((arrangement.extract_provider, arrangement.extract_model))
     rates = {pair: rates_for(*pair) for pair in pairs}
     inputs = load_step_inputs(
         arrangement,
@@ -1814,6 +2132,7 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
                     gate_cache=VerdictCache(cache_dir / "gate.jsonl") if cache_dir else None,
                     cluster_cache=CallCache(cache_dir / "cluster.jsonl") if cache_dir else None,
                     pre_model_only=args.pre_model_only,
+                    rep=args.rep,
                 )
                 if args.service is not None:
                     client = await stack.enter_async_context(MLServiceClient(args.service))
@@ -1870,8 +2189,12 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         async with factory() as s:
             events = await published_events(s, start, end)
             outcomes = await story_outcomes(s, start, end)
+            names = await stored_names(s, start, end)
         with (args.out / "events.jsonl").open("w") as out:
             for row in events:
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+        with (args.out / "mentions.jsonl").open("w") as out:
+            for row in names:
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
         with (args.out / "stories.jsonl").open("w") as out:
             for row in outcomes:
@@ -1889,9 +2212,11 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
             "%s changed during the replay: %s → %s", source.database, counts_before, counts_after
         )
     summary = {
-        "arrangement": asdict(arrangement),
+        "arrangement": arrangement_block(arrangement),
         "window": {"from": args.start.isoformat(), "to": args.end.isoformat()},
         "hold_out": args.hold_out,
+        # NEU-3056: which repeat this run is, if any (`--rep`).
+        "rep": args.rep,
         "link_only": args.link_only,
         # `--service` and `--pre-model-only` (NEU-3047, D-3047.13): the service, the models it
         # reported, and with the frozen files as reference, how many answers differ.
@@ -1909,7 +2234,26 @@ async def replay(args: argparse.Namespace) -> dict[str, Any]:
         "cost_usd": {stage: round(cost, 4) for stage, cost in replies.cost.items()},
         # What the run would have cost with no cache: the monthly projection reads this.
         "cost_usd_uncached": {stage: round(c, 4) for stage, c in replies.uncached.items()},
+        # NEU-3056: the same, unrounded, which `spike_score.py extraction` decides on.
+        "cost_usd_uncached_exact": dict(replies.uncached),
         "usage_uncached": {stage: asdict(u) for stage, u in replies.usage.items()},
+        # NEU-3056: the API's own thinking count by stage, the replies that had none, and the
+        # cluster-stage cost by part (`cost_parts`), all uncached.
+        "thinking_tokens": dict(replies.thinking),
+        "thinking_unknown_calls": dict(replies.thinking_unknown),
+        "cost_parts_uncached": {
+            stage: {name: round(cost, 6) for name, cost in parts.items()}
+            for stage, parts in replies.parts.items()
+        },
+        "stored_names": dict(Counter(r["kind"] for r in names)),
+        # NEU-3056: window stories the cluster call dropped, by note (`off-topic` and the rest).
+        "cluster_rejections": dict(
+            Counter(
+                o["link_note"]
+                for o in outcomes
+                if o["link_status"] == "rejected" and _is_cluster_note(o["link_note"])
+            )
+        ),
         "verdict_check": {
             "compared": check.compared,
             "matched": check.matched,
@@ -1975,6 +2319,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--no-cache", dest="cache", action="store_const", const=None)
     parser.add_argument(
+        "--rep",
+        type=int,
+        default=None,
+        help="which repeat this run is: joins the cluster cache key and nothing else, so each "
+        "repeat asks the cluster call afresh and a crashed one resumes from its own (NEU-3056)",
+    )
+    parser.add_argument(
         "--service",
         default=None,
         help="the inference service's URL: it answers the news scores, spans and ranks through "
@@ -1993,7 +2344,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     if args.end is None:
         args.end = args.start + timedelta(days=1)
     if args.out is None:
-        args.out = Path("replays") / f"{args.arrangement}_{args.start}_{args.end}"
+        rep = f"_rep{args.rep}" if args.rep is not None else ""
+        args.out = Path("replays") / f"{args.arrangement}_{args.start}_{args.end}{rep}"
     return args
 
 
