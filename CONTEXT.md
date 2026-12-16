@@ -506,6 +506,16 @@ Unlike the **headline release** it is always the *first* date, never the next on
 _Avoid_: release (covers home and premiere dates too), premiere, US release date (an own-country
 date can be the opening).
 
+**Film stage**:
+How far along a film is, as one of five: **In development**, **Shooting**, **Wrapped**, **Released**
+or **Canceled**. The first four are steps in order. Canceled is not a step: it replaces them. The
+stage comes from TMDB's status and the film's **opening** alone, never from news, so an update can
+say something the stage does not show yet. In development covers everything before the shoot,
+whether TMDB calls the film rumored or planned, and any film whose status is unknown. "Announced"
+is a kind of update, not a stage.
+_Avoid_: stage on its own (that is the pipeline **stage**), status (TMDB's stored word, which the
+stage is worked out from), announced, rumored or planned as a stage.
+
 **Slip**:
 A release-date move whose new date is strictly later than the previous one, judged per
 `(region, bucket)` clause — never per card, since one observation can slip US wide while

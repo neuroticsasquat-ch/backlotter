@@ -120,11 +120,11 @@ describe("FilmHeader", () => {
 
   it("omits the parenthetical entirely when the film is undated", () => {
     // No arc-stage fallback here: the ArcStepper directly below already states production
-    // status, so "(Announced)" beside the title is duplication (NEU-1215). Assert absence,
+    // status, so "(In development)" beside the title is duplication (NEU-1215). Assert absence,
     // not an empty string — an empty "()" is the failure this guards against.
-    render(<FilmHeader film={{ ...film, release_year: null, arc_stage: "announced" }} />);
+    render(<FilmHeader film={{ ...film, release_year: null, arc_stage: "in_development" }} />);
     expect(screen.queryByText("(2026)")).toBeNull();
-    expect(screen.queryByText("(Announced)")).toBeNull();
+    expect(screen.queryByText("(In development)")).toBeNull();
     expect(screen.queryByText("()")).toBeNull();
   });
 
@@ -134,7 +134,7 @@ describe("FilmHeader", () => {
     expect(screen.getByText("Canceled")).toBeInTheDocument();
     expect(screen.queryByLabelText("Production status")).toBeNull();
     expect(document.querySelector('[aria-current="step"]')).toBeNull();
-    for (const label of ["Announced", "Shooting", "Wrapped", "Released"]) {
+    for (const label of ["In development", "Shooting", "Wrapped", "Released"]) {
       expect(screen.queryByText(label)).toBeNull();
     }
   });
@@ -165,10 +165,10 @@ describe("FilmHeader", () => {
 
   it("renders a stage this build does not know without failing", () => {
     // The API can deploy ahead of the Worker (UX-6): an unknown stage draws the steps with
-    // none current rather than throwing.
-    render(<FilmHeader film={{ ...film, arc_stage: "in_development" as ArcStage }} />);
+    // the first one current, as its label reads it (NEU-3083), rather than throwing.
+    render(<FilmHeader film={{ ...film, arc_stage: "in_limbo" as ArcStage }} />);
     expect(screen.getByLabelText("Production status")).toBeInTheDocument();
-    expect(document.querySelector('[aria-current="step"]')).toBeNull();
+    expect(document.querySelector('[aria-current="step"]')?.textContent).toBe("In development");
   });
 
   it("keeps the year and omits the arc-stage label for a dated film", () => {

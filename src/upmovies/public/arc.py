@@ -2,6 +2,14 @@ from collections.abc import Iterable
 from datetime import date
 
 ARC_STAGES: tuple[str, ...] = (
+    # A film's stage before it shoots, whether TMDB calls it rumored or planned, or gives no
+    # status this map knows (NEU-3083). No event type maps here, so no update group reads as it.
+    "in_development",
+    # Every value from here on is an event rank: it orders a day's beats along the arc
+    # (`event_stage_rank`). Only `in_development`, `shooting`, `wrapped`, `released` and
+    # `canceled` are also film stages. `announced`, `cast`, `dated` and `trailer` are ranks
+    # only: `announced` is the "this is real now" beat, an update a reader sees as Announced,
+    # and never a film's stage (NEU-3083).
     "announced",
     "cast",
     "shooting",
@@ -13,15 +21,15 @@ ARC_STAGES: tuple[str, ...] = (
     # being called off outranks having been called off, so a day that carries the cancellation
     # and anything else reads as the cancellation. A film TMDB marks `Canceled` is in this
     # stage (UX-8, NEU-3063). Every reader in this repo knows the value; a frontend built
-    # before it reads the value as Announced (UX-6).
+    # before it reads the value as its first step (UX-6).
     "canceled",
 )
 
 _RANK: dict[str, int] = {stage: index for index, stage in enumerate(ARC_STAGES)}
 
 _STATUS_BASELINE: dict[str, str] = {
-    "Rumored": "announced",
-    "Planned": "announced",
+    "Rumored": "in_development",
+    "Planned": "in_development",
     "In Production": "shooting",
     "Post Production": "wrapped",
     "Released": "released",
@@ -70,7 +78,9 @@ def derive_arc_stage(status: str | None, *, opening: date | None, today: date) -
        stop refreshing a film once it opens and a status that had not turned by then is frozen;
     3. an opening ahead and status `Released` → `wrapped`, because TMDB marks a film Released
        after a premiere or an opening abroad;
-    4. anything else, a film with no opening included, → the status mapping.
+    4. anything else, a film with no opening included, → the status mapping, where `Rumored`,
+       `Planned` and a missing or unknown status all give `in_development` (NEU-3083): the
+       weakest stage claims the least.
 
     `today` is `catalog.opening.opening_today()`, the US Eastern day. Both keyword arguments
     are required so a call site that forgets the opening fails the typecheck.
@@ -85,7 +95,7 @@ def derive_arc_stage(status: str | None, *, opening: date | None, today: date) -
             return "released"
         if status == "Released":
             return "wrapped"
-    return ARC_STAGES[_RANK[_STATUS_BASELINE.get(status or "", "announced")]]
+    return ARC_STAGES[_RANK[_STATUS_BASELINE.get(status or "", "in_development")]]
 
 
 def event_stage_rank(event_type: str) -> int:
@@ -93,7 +103,7 @@ def event_stage_rank(event_type: str) -> int:
     `ordered_event_types` both sort by, exposed so a caller can order *rows* by the same
     scale rather than reimplementing it.
 
-    A type with no arc stage (`other`, `first_look`) ranks below `announced` at -1, which is
+    A type with no arc stage (`other`, `first_look`) ranks below every stage at -1, which is
     what keeps an other-only group from outranking a real beat.
     """
     return _RANK[_EVENT_STAGE[event_type]] if event_type in _EVENT_STAGE else -1

@@ -268,9 +268,9 @@ describe("filmParentheticalIfSent", () => {
         production_countries: [],
         directors: [],
         release_year: null,
-        arc_stage: "announced",
+        arc_stage: "in_development",
       }),
-    ).toBe("Announced");
+    ).toBe("In development");
   });
 
   it("is null for a payload that carries none of the parts", () => {
@@ -285,7 +285,7 @@ describe("filmParenthetical", () => {
     production_countries: [],
     directors: [],
     release_year: null,
-    arc_stage: "announced" as const,
+    arc_stage: "in_development" as const,
     ...over,
   });
 

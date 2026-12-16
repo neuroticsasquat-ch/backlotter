@@ -80,13 +80,13 @@ describe("useDebouncedSearch", () => {
   it("labels an undated film with its arc stage where a dated one shows the year", async () => {
     server.use(
       ...headerSearchHandlers({
-        films: [{ ...film, release_year: null, arc_stage: "announced" }],
+        films: [{ ...film, release_year: null, arc_stage: "in_development" }],
       }),
     );
     const { result } = renderHook(() => useDebouncedSearch("ma", BACKEND));
     await waitFor(() => expect(result.current.groups).not.toBeNull(), { timeout: 1000 });
 
-    expect(result.current.groups?.[0].items[0].detail).toBe("Announced");
+    expect(result.current.groups?.[0].items[0].detail).toBe("In development");
   });
 
   it("labels an undated canceled film Canceled", async () => {

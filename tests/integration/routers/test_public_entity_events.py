@@ -157,7 +157,7 @@ async def test_each_card_carries_its_films_title_parenthetical_parts(
     assert cards["Bare"]["production_countries"] == []
     assert cards["Bare"]["directors"] == []
     assert cards["Bare"]["release_year"] is None
-    assert cards["Bare"]["arc_stage"] == "announced"
+    assert cards["Bare"]["arc_stage"] == "in_development"
 
 
 async def test_the_parenthetical_parts_are_batched_over_the_pages_cards(

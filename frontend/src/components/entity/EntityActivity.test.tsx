@@ -163,7 +163,7 @@ describe("EntityActivitySection", () => {
             production_countries: [],
             directors: [],
             release_year: null,
-            arc_stage: "announced",
+            arc_stage: "in_development",
           }),
         ],
         next_cursor: null,
@@ -178,7 +178,9 @@ describe("EntityActivitySection", () => {
         name: "The Favourite (Ireland/UK/USA +1, Dir: Yorgos Lanthimos, 2027)",
       }),
     ).toHaveAttribute("href", "/film/375262-the-favourite");
-    expect(within(bare).getByRole("link", { name: "Untitled (Announced)" })).toBeInTheDocument();
+    expect(
+      within(bare).getByRole("link", { name: "Untitled (In development)" }),
+    ).toBeInTheDocument();
   });
 
   it("writes the title alone for a card that carries no parenthetical parts", async () => {

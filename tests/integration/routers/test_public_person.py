@@ -132,7 +132,7 @@ async def test_a_row_carries_its_own_title_parenthetical_parts(
     assert upcoming["production_countries"] == []
     assert upcoming["directors"] == []
     assert upcoming["release_year"] is None
-    assert upcoming["arc_stage"] == "announced"
+    assert upcoming["arc_stage"] == "in_development"
 
 
 async def test_the_parenthetical_parts_are_batched_over_the_pages_films(
