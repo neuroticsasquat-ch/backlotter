@@ -1,0 +1,15 @@
+{
+  "ticket": "NEU-3061",
+  "unit": "events",
+  "winner": "after-link.tuned.news",
+  "position": "after-link",
+  "model": "tuned",
+  "target": "news",
+  "cutoff": 0.012811,
+  "news_cutoff": 0.05117,
+  "bar": 0.1,
+  "saving": 0.151,
+  "rulings_kept": 71,
+  "model_sha256": "cfe62047faa4415e89effb72f0b104fbfa64f5696d177ffc22530dd85f920e74",
+  "extra_events": 1
+}
