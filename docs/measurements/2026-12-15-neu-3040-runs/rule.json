@@ -1,0 +1,48 @@
+{
+  "cadences": {
+    "hourly": {
+      "window": {
+        "from": "2026-11-30",
+        "to": "2026-12-07"
+      },
+      "qualifies": false,
+      "tests": {
+        "f1": false,
+        "recall": false,
+        "cost": true,
+        "latency": true
+      },
+      "last_week_recall": 0.5072463768115942
+    },
+    "hourly-recheck": {
+      "window": {
+        "from": "2026-11-09",
+        "to": "2026-12-07"
+      },
+      "qualifies": true,
+      "tests": {
+        "f1": true,
+        "recall": true,
+        "cost": true,
+        "latency": true
+      },
+      "last_week_recall": 0.6521739130434783
+    },
+    "link-hourly": {
+      "window": {
+        "from": "2026-11-30",
+        "to": "2026-12-07"
+      },
+      "qualifies": false,
+      "tests": {
+        "f1": false,
+        "recall": false,
+        "cost": true,
+        "latency": false
+      },
+      "last_week_recall": 0.4927536231884058
+    }
+  },
+  "switch_to": "hourly-recheck",
+  "decision": "switch to hourly-recheck"
+}

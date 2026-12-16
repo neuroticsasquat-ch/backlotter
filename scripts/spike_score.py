@@ -45,16 +45,30 @@ same labels and events as `replay`:
 It prints control's cluster cost by part, each run's event score and cost, the four name scores
 of D-3056.6 with control's floor, the three averages of D-3056.7, and each arm's verdict. An arm
 that passes goes on to the casting test (D-3056.8), which this does not run.
+
+**`cadence`** (NEU-3040, `docs/specs/NEU-3040-hourly-link-cadence.md` § *What is reported*)
+scores one cadence's replay beside `daily`'s over the same window: event precision, recall and
+F1 pooled and by week, projected monthly cost by stage, cluster calls, fetch-to-publish
+latency, late films, the share of events that gain a story after their creating step, and the
+switch rule's tests (D-3040.3). **`cadence-rule`** reads the `cadence` reports and names the
+cadence to switch to, or none:
+
+    python scripts/spike_score.py cadence --run replays/3040/<run> --daily replays/3040/<daily> \
+        --rows spike-data/training.jsonl --labels spike-data/training.labels.3039.jsonl \
+        --events spike-data/training.events.3039.jsonl --out replays/3040/<run>.cadence.json
+    python scripts/spike_score.py cadence-rule --reports replays/3040/*.cadence.json
 """
 
 import argparse
 import gzip
 import json
+import math
+import statistics
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -531,9 +545,10 @@ def opus_agreement(stories: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def read_run_events(run: Path) -> list[dict[str, Any]]:
-    """A run's published events, plain or gzipped (the committed copies are gzipped)."""
-    plain, packed = run / "events.jsonl", run / "events.jsonl.gz"
+def read_run_events(run: Path, name: str = "events.jsonl") -> list[dict[str, Any]]:
+    """A run's published events (or another of its JSONL files), plain or gzipped (the
+    committed copies are gzipped)."""
+    plain, packed = run / name, run / f"{name}.gz"
     text = plain.read_text() if plain.exists() else gzip.decompress(packed.read_bytes()).decode()
     return [json.loads(line) for line in text.split("\n") if line.strip()]
 
@@ -1007,6 +1022,330 @@ def _mean_thinking(reports: Sequence[Mapping[str, Any]]) -> float | None:
     return sum(r["thinking_tokens"].get("cluster", 0) for r in reports) / len(reports)
 
 
+# --- The link cadence (NEU-3040, spec D-3040.3, § *What is reported*) ---------------------
+
+# `identity>cluster-news`'s monthly projection by stage, $15.43 in all
+# (`docs/measurements/2026-12-14-neu-3038-end-to-end.md`). A cadence's figure is this times
+# its uncached cost over `daily`'s on the same window; summarize scales with events created.
+ARRANGEMENT_MONTH = {"link": 0.11, "cluster": 15.25, "summarize": 0.07}
+# Production's mean link and synthesize run time: an event is published when its step's runs
+# end, not when they start.
+RUN_MINUTES = 5.5
+CADENCE_SLACK = 0.03
+CADENCE_COST_CAP = 30.0
+CADENCE_LATENCY_HOURS = 2.0
+# Which cadence wins a tie on last-week recall: the simpler to ship.
+SIMPLER = ("hourly", "link-hourly", "hourly-recheck")
+WEEK_DAYS = 7
+# Float slack for the rule's limits, so a score exactly at a limit passes it.
+_EPS = 1e-9
+
+
+def _at(raw: str) -> datetime:
+    return datetime.fromisoformat(raw)
+
+
+def cadence_month(summary: Mapping[str, Any], daily: Mapping[str, Any]) -> dict[str, float]:
+    """Projected monthly cost by stage, unrounded, and the total. Link and cluster scale by
+    uncached spend over `daily`'s; summarize by events created, one summary each."""
+    mine, base = summary["cost_usd_uncached"], daily["cost_usd_uncached"]
+    month: dict[str, float] = {}
+    for stage in ("link", "cluster"):
+        ratio = mine.get(stage, 0.0) / base[stage] if base.get(stage) else 1.0
+        month[stage] = ARRANGEMENT_MONTH[stage] * ratio
+    created, base_created = summary["events_created_in_replay"], daily["events_created_in_replay"]
+    month["summarize"] = ARRANGEMENT_MONTH["summarize"] * (
+        created / base_created if base_created else 1.0
+    )
+    month["total"] = month["link"] + month["cluster"] + month["summarize"]
+    return month
+
+
+def _created(event: Mapping[str, Any]) -> datetime | None:
+    step = event.get("created_step")
+    return _at(step) if event.get("created_in_replay") and step else None
+
+
+def latency_hours(
+    events: Sequence[Mapping[str, Any]], fetched: Mapping[str, datetime], last_day: datetime
+) -> list[float]:
+    """Fetch-to-publish latency per event the replay created: from the earliest fetch among
+    the stories it was created with to its creating step, plus `RUN_MINUTES`. An event whose
+    stories were all fetched on the window's last day is left out: the window's end cuts
+    those off differently in each cadence."""
+    out = []
+    for e in events:
+        created = _created(e)
+        if created is None:
+            continue
+        founding = [u for u, s in e.get("story_steps", {}).items() if _at(s) == created]
+        if not founding:
+            continue
+        first = min(fetched[u] for u in founding)
+        if first >= last_day:
+            continue
+        out.append((created - first).total_seconds() / 3600 + RUN_MINUTES / 60)
+    return out
+
+
+def nearest_rank(values: Sequence[float], q: float) -> float:
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(q * len(ordered)) - 1)]
+
+
+def latency_figures(hours: Sequence[float]) -> dict[str, Any]:
+    if not hours:
+        return {"events": 0, "median_hours": None, "p90_hours": None}
+    return {
+        "events": len(hours),
+        "median_hours": statistics.median(hours),
+        "p90_hours": nearest_rank(hours, 0.9),
+    }
+
+
+def summary_share(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Of the events the replay created, how many gained a story at a later step: a summary
+    is written once (D-3040.6), so these are the ones whose summary would miss a story."""
+    created = [(e, at) for e in events if (at := _created(e)) is not None]
+    later = sum(1 for e, at in created if any(_at(s) > at for s in e["story_steps"].values()))
+    return {
+        "events_created": len(created),
+        "gain_a_story_later": later,
+        "share": round(later / len(created), 4) if created else None,
+    }
+
+
+def _rejection_kind(verdict: Mapping[str, Any]) -> str:
+    if verdict["note"] == "no-candidates":
+        return "rejected_no_candidates"
+    return {"classifier": "rejected_classifier", "model": "rejected_link_call"}.get(
+        verdict["decided_by"], "rejected_other"
+    )
+
+
+def late_films(
+    stories: Sequence[Mapping[str, Any]],
+    labels: Mapping[str, Mapping[str, Any]],
+    films_added: Mapping[str, str],
+) -> dict[str, Any]:
+    """Should-publish stories whose film entered the catalog after their fetch, and those
+    judged before it entered: how their first verdict went, and how they ended. A film added
+    at or after a verdict's instant was not offered at it (`without_films_ingested_after`)."""
+    fetched_before = 0
+    first: Counter[str] = Counter()
+    end: Counter[str] = Counter()
+    rechecked = 0
+    for s in stories:
+        label = labels.get(s["url"], {})
+        added_raw = films_added.get(label.get("film_id") or "")
+        if not label.get("should_publish") or added_raw is None:
+            continue
+        added = _at(added_raw)
+        fetched_before += added > _at(s["fetched_at"])
+        if s.get("first_verdict_at") is None or added < _at(s["first_verdict_at"]):
+            continue
+        verdict = s["first_verdict"]
+        first[
+            "linked_to_another_film" if verdict["status"] == "linked" else _rejection_kind(verdict)
+        ] += 1
+        rechecked += bool(s.get("rechecked"))
+        on_film = s["link_status"] == "linked" and s["film_id"] == label["film_id"]
+        if on_film:
+            end["recovered_by_recheck" if s.get("rechecked") else "on_its_film"] += 1
+        elif s["link_status"] == "linked":
+            end["linked_to_another_film"] += 1
+        else:
+            end["lost"] += 1
+    return {
+        "fetched_before_film": fetched_before,
+        "judged_before_film": sum(first.values()),
+        "first_verdict": dict(sorted(first.items())),
+        "rechecked": rechecked,
+        "end": dict(sorted(end.items())),
+    }
+
+
+def week_windows(start: date, end: date) -> list[tuple[date, date]]:
+    """The window's weeks from its start; none for a window of a week or less."""
+    if (end - start).days <= WEEK_DAYS:
+        return []
+    out = []
+    day = start
+    while day < end:
+        out.append((day, min(day + timedelta(days=WEEK_DAYS), end)))
+        day += timedelta(days=WEEK_DAYS)
+    return out
+
+
+def cut_score(
+    published: Sequence[PublishedEvent],
+    events: Sequence[Mapping[str, Any]],
+    urls: set[str],
+) -> dict[str, Any] | None:
+    """The event score over `urls` alone, true and published events cut to them, with the
+    unrounded F1 and recall the rule reads. None when `urls` hold no true event."""
+    cut = [
+        PublishedEvent(key=p.key, film_id=p.film_id, created_at=p.created_at, story_urls=kept)
+        for p in published
+        if (kept := p.story_urls & urls)
+    ]
+    metrics = compute_event_metrics(cut, true_events(events, urls))
+    if metrics is None:
+        return None
+    return {**event_score(metrics), "f1_exact": metrics.f1, "recall_exact": metrics.recall}
+
+
+def qualifies(
+    mine: Mapping[str, float],
+    daily: Mapping[str, float],
+    month_total: float,
+    median_latency: float | None,
+) -> dict[str, Any]:
+    """D-3040.3's four tests on unrounded figures: event F1 and recall each no more than 0.03
+    below `daily`'s, projected cost at most $30 a month, median latency at most 2 hours."""
+    f1_below = daily["f1"] - mine["f1"]
+    recall_below = daily["recall"] - mine["recall"]
+    tests = {
+        "f1": f1_below <= CADENCE_SLACK + _EPS,
+        "recall": recall_below <= CADENCE_SLACK + _EPS,
+        "cost": month_total <= CADENCE_COST_CAP + _EPS,
+        "latency": median_latency is not None and median_latency <= CADENCE_LATENCY_HOURS + _EPS,
+    }
+    return {
+        "f1_below_daily": round(f1_below, 4),
+        "recall_below_daily": round(recall_below, 4),
+        "month_total": round(month_total, 2),
+        "median_latency_hours": None if median_latency is None else round(median_latency, 2),
+        "tests": tests,
+        "qualifies": all(tests.values()),
+    }
+
+
+def choose_cadence(reports: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """The cadence to switch to (D-3040.3): among those that qualify, the higher event recall
+    on the last week, and on a tie the simpler. None keeps `daily`."""
+    qualified = [c for c, r in reports.items() if c != "daily" and r["qualifies"]]
+    if not qualified:
+        return None
+    return max(qualified, key=lambda c: (reports[c]["last_week_recall"], -SIMPLER.index(c)))
+
+
+def run_scores(
+    rows: Sequence[Mapping[str, Any]],
+    events: Sequence[Mapping[str, Any]],
+    window: set[str],
+    weeks: Mapping[tuple[date, date], set[str]],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """A run's pooled event score over the window, and its score week by week."""
+    published = published_events(rows)
+    by_week = [
+        {"from": a.isoformat(), "to": b.isoformat(), "event": cut_score(published, events, urls)}
+        for (a, b), urls in weeks.items()
+    ]
+    return cut_score(published, events, window), by_week
+
+
+def score_cadence(args: argparse.Namespace) -> dict[str, Any]:
+    summary = json.loads((args.run / "summary.json").read_text())
+    daily = json.loads((args.daily / "summary.json").read_text())
+    if summary["window"] != daily["window"]:
+        raise SystemExit("the daily replay must cover the same window")
+    if daily.get("cadence", "daily") != "daily":
+        raise SystemExit(f"{args.daily} is not a daily replay")
+    if summary["arrangement"] != daily["arrangement"]:
+        raise SystemExit("the daily replay must replay the same arrangement")
+    if summary.get("service") or daily.get("service"):
+        raise SystemExit("a cadence is scored on the saved scores and ranks, not --service")
+    if summary.get("hold_out") or daily.get("hold_out"):
+        raise SystemExit("this scores the training weeks; a hold-out run is NEU-3038's")
+    start = date.fromisoformat(summary["window"]["from"])
+    end = date.fromisoformat(summary["window"]["to"])
+    rows = [r for r in read_jsonl(args.rows) if in_window(r, start, end)]
+    window = {r["url"] for r in rows}
+    fetched = {r["url"]: _at(r["fetched_at"]) for r in rows}
+    weeks = {
+        (a, b): {r["url"] for r in rows if in_window(r, a, b)} for a, b in week_windows(start, end)
+    }
+    labels = {r["url"]: r for r in read_jsonl(args.labels)}
+    events = read_jsonl(args.events)
+
+    mine_rows = read_run_events(args.run)
+    mine, mine_weeks = run_scores(mine_rows, events, window, weeks)
+    base, base_weeks = run_scores(read_run_events(args.daily), events, window, weeks)
+    if mine is None or base is None:
+        raise SystemExit("the window holds no true event: the score is undefined")
+    month = cadence_month(summary, daily)
+    last_day = datetime.combine(end - timedelta(days=1), time(), tzinfo=UTC)
+    latency = latency_figures(latency_hours(mine_rows, fetched, last_day))
+    stories = read_run_events(args.run, "stories.jsonl")
+    films_added = json.loads((args.run / "films_added.json").read_text())
+    rule = qualifies(
+        {"f1": mine["f1_exact"], "recall": mine["recall_exact"]},
+        {"f1": base["f1_exact"], "recall": base["recall_exact"]},
+        month["total"],
+        latency["median_hours"],
+    )
+    last_week = mine_weeks[-1]["event"] if mine_weeks else mine
+    return {
+        "cadence": summary.get("cadence", "daily"),
+        "arrangement": summary["arrangement"]["name"],
+        "window": summary["window"],
+        "stories": len(window),
+        "steps": summary.get("steps"),
+        "event": _public(mine),
+        "event_by_week": [{**w, "event": _public(w["event"])} for w in mine_weeks],
+        "daily_event": _public(base),
+        "daily_event_by_week": [{**w, "event": _public(w["event"])} for w in base_weeks],
+        "last_week_recall": last_week["recall_exact"] if last_week else None,
+        "month": {k: round(v, 2) for k, v in month.items()},
+        "cluster_calls": {
+            "cadence": summary.get("cluster_calls"),
+            "daily": daily.get("cluster_calls"),
+        },
+        "latency": {k: round(v, 2) if isinstance(v, float) else v for k, v in latency.items()},
+        "late_films": late_films(stories, labels, films_added),
+        "recheck": summary.get("recheck"),
+        "summaries": summary_share(mine_rows),
+        "spend": {
+            "spent": round(sum(summary["cost_usd"].values()), 4),
+            "uncached": round(sum(summary["cost_usd_uncached"].values()), 4),
+            "by_stage_uncached": summary["cost_usd_uncached"],
+        },
+        "ranking_gaps": summary["tally"].get("ranking_gaps"),
+        "rule": rule,
+        "qualifies": rule["qualifies"],
+    }
+
+
+def _public(score: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A score without its unrounded figures, which only the rule reads."""
+    return None if score is None else {k: v for k, v in score.items() if "exact" not in k}
+
+
+def cadence_rule(args: argparse.Namespace) -> dict[str, Any]:
+    reports = [json.loads(p.read_text()) for p in args.reports]
+    by_cadence: dict[str, dict[str, Any]] = {}
+    for r in reports:
+        if r["cadence"] in by_cadence and r["cadence"] != "daily":
+            raise SystemExit(f"two reports for {r['cadence']}")
+        by_cadence[r["cadence"]] = r
+    chosen = choose_cadence(by_cadence)
+    return {
+        "cadences": {
+            c: {
+                "window": r["window"],
+                "qualifies": r["qualifies"],
+                "tests": r["rule"]["tests"],
+                "last_week_recall": r["last_week_recall"],
+            }
+            for c, r in sorted(by_cadence.items())
+            if c != "daily"
+        },
+        "switch_to": chosen,
+        "decision": f"switch to {chosen}" if chosen else "keep the daily cadence",
+    }
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1052,6 +1391,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ex.add_argument("--rows", type=Path, required=True)
     ex.add_argument("--labels", type=Path, required=True)
     ex.add_argument("--events", type=Path, required=True)
+    cad = sub.add_parser("cadence")
+    cad.add_argument("--run", type=Path, required=True, help="a cadence's replay")
+    cad.add_argument("--daily", type=Path, required=True, help="daily's replay, same window")
+    cad.add_argument("--rows", type=Path, required=True)
+    cad.add_argument("--labels", type=Path, required=True)
+    cad.add_argument("--events", type=Path, required=True)
+    cad.add_argument("--out", type=Path, default=None, help="also write the report here")
+    rule = sub.add_parser("cadence-rule")
+    rule.add_argument("--reports", type=Path, nargs="+", required=True, help="cadence reports")
     return parser.parse_args(argv)
 
 
@@ -1079,9 +1427,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "identity": identity,
         "pools": pools,
         "extraction": extraction,
+        "cadence": score_cadence,
+        "cadence-rule": cadence_rule,
     }
     report = commands[args.command](args)
-    print(json.dumps(report, indent=2))
+    text = json.dumps(report, indent=2)
+    if getattr(args, "out", None):
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text + "\n")
+    print(text)
     return 0
 
 
