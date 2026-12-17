@@ -1,6 +1,7 @@
 import type { FeedDayItem } from "@/api/types";
 import {
   type FeedUpdateGroup,
+  type FilmGroupLayout,
   groupByDay,
   layoutFeedDay,
   rowKey,
@@ -11,6 +12,8 @@ import { FEED_ROW, FeedDayCard, FeedEvents, FeedRowTitle } from "@/components/fe
 import { FeedDayPosters } from "@/components/feed/FeedDayPosters";
 import { UpdateGroupList } from "@/components/feed/UpdateGroupList";
 import { JustWatchAttribution } from "@/components/film/JustWatchAttribution";
+import { ShowAllButton } from "@/components/fold/ShowAllButton";
+import { useFold } from "@/components/fold/use-fold";
 
 /**
  * The day-by-day body of a grouped feed: one section per day, its update groups under a strip
@@ -22,6 +25,10 @@ import { JustWatchAttribution } from "@/components/film/JustWatchAttribution";
  * (NEU-1533). The global feed's alone: the signed-in timeline renders the same DTO but lays each
  * day out by follow block, through `TimelineDayGroups` (FB-8); it borrows `FilmGroupRows` from
  * here.
+ *
+ * Each group but In the news **folds** to its first five films (NEU-3084): `FeedUpdateGroupFold`
+ * holds one group's fold, keyed under its day and its group, so an open group stays open when
+ * "View more" adds days.
  */
 export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
   const groups = groupByDay(items);
@@ -44,9 +51,11 @@ export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
                     placeholder line (NEU-1467). */}
                 {day.blocks.flatMap((block) =>
                   block.groups.map((updateGroup) => (
-                    <UpdateGroupList key={updateGroup.key} group={updateGroup} headingAs="h3">
-                      <FilmGroupRows group={updateGroup} />
-                    </UpdateGroupList>
+                    <FeedUpdateGroupFold
+                      key={updateGroup.key}
+                      group={updateGroup}
+                      dayHeading={group.heading}
+                    />
                   )),
                 )}
               </div>
@@ -59,33 +68,86 @@ export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
 }
 
 /**
- * One update group's film rows. Under In the news, the whole `FeedDayCard`: both pills on every
+ * One update group of an All updates day, folded to the rows its layout shows (`shown`, NEU-3084
+ * D-1). Every row is rendered and the folded ones are marked `hidden` (D-5), so the server
+ * render holds them all and the first client paint matches it. Its button names the group and
+ * the day to screen readers (D-8): a page of three days can hold six of them.
+ */
+function FeedUpdateGroupFold({
+  group,
+  dayHeading,
+}: {
+  group: FilmGroupLayout;
+  dayHeading: string;
+}) {
+  const total = group.rows.length;
+  const fold = useFold(total, group.shown);
+  return (
+    <UpdateGroupList group={group} headingAs="h3">
+      <FilmGroupRows group={group} id={fold.listId} isFolded={fold.isFolded} />
+      {fold.folds && (
+        <ShowAllButton
+          total={total}
+          open={fold.open}
+          controls={fold.listId}
+          onToggle={fold.toggle}
+          listName={`${group.label}, ${dayHeading}`}
+        />
+      )}
+    </UpdateGroupList>
+  );
+}
+
+/**
+ * One update group's film rows, in an element of their own: it is what a fold's button names in
+ * `aria-controls`, and it starts the zebra stripe at the first row whatever sits above it. Under
+ * In the news, the whole `FeedDayCard`: both pills on every
  * line, and its own JustWatch credit. Elsewhere, a `FeedDayCard` header without its badges, then
  * only this group's lines, with no confidence badge and no beat pill except under Other updates,
  * whose heading names nothing (D-6). A row whose lines name providers (`now_available`) credits
  * JustWatch on the row itself, where the reader sees the providers (D-8); a no-events fallback
  * row names none, so it carries no credit.
+ *
+ * `isFolded(i)` hides row `i`. In the news never folds, so its cards take none.
  */
-export function FilmGroupRows({ group }: { group: FeedUpdateGroup }) {
+export function FilmGroupRows({
+  group,
+  id,
+  isFolded = () => false,
+}: {
+  group: FeedUpdateGroup;
+  id?: string;
+  isFolded?: (index: number) => boolean;
+}) {
   if (group.key === "news") {
-    return group.rows.map(({ item }) => <FeedDayCard key={rowKey(item)} item={item} />);
+    return (
+      <div id={id}>
+        {group.rows.map(({ item }) => (
+          <FeedDayCard key={rowKey(item)} item={item} />
+        ))}
+      </div>
+    );
   }
-  return group.rows.map(({ item, events }) => (
-    <div key={rowKey(item)} className={FEED_ROW}>
-      <FeedRowTitle item={item} />
-      <FeedEvents
-        events={events}
-        filmRef={item.film_ref}
-        showBeat={showsBeat(group.key)}
-        showConfidence={showsConfidence(group.key)}
-      />
-      {events.some((event) => event.event_type === "now_available") && (
-        <div className="mt-1 pl-3">
-          <JustWatchAttribution />
+  return (
+    <div id={id}>
+      {group.rows.map(({ item, events }, i) => (
+        <div key={rowKey(item)} className={FEED_ROW} hidden={isFolded(i)}>
+          <FeedRowTitle item={item} />
+          <FeedEvents
+            events={events}
+            filmRef={item.film_ref}
+            showBeat={showsBeat(group.key)}
+            showConfidence={showsConfidence(group.key)}
+          />
+          {events.some((event) => event.event_type === "now_available") && (
+            <div className="mt-1 pl-3">
+              <JustWatchAttribution />
+            </div>
+          )}
         </div>
-      )}
+      ))}
     </div>
-  ));
+  );
 }
 
 /** The "View more" control both paginated feeds share. Manual by design — never an infinite

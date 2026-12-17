@@ -213,6 +213,19 @@ describe("timeline day by follow block", () => {
 describe("timeline poster strip (NEU-1533)", () => {
   const poster = (film_ref: string) => ({ poster_path: `/${film_ref}.jpg` });
 
+  it("never folds a group: eight films show whole, all in the strip (NEU-3084 D-4)", () => {
+    const refs = Array.from({ length: 8 }, (_, i) => `film-${i}`);
+    renderDays(
+      refs.map((ref) => row(ref, ref, null, [evt(`${ref}-c`, "casting", "Joins.")], poster(ref))),
+    );
+    const day = screen.getByText(/June 23, 2026/).closest("section")!;
+
+    expect(within(day).queryByRole("button")).toBeNull();
+    const { strip, body } = dayFilmLinks(day);
+    expect(body).toEqual(refs.map((ref) => `/film/${ref}`));
+    expect(strip).toEqual(body);
+  });
+
   it("orders the strip as the day reads, block by block, and the body agrees", () => {
     renderDays([
       // Films: Film updates, then Cast and crew changes — not by title.

@@ -594,6 +594,25 @@ describe("layoutFeedDay", () => {
     expect(day.blocks[0].groups.map((group) => group.key)).toEqual(["cast_crew"]);
     expect(layoutFeedDay([])).toEqual({ blocks: [] });
   });
+
+  it("folds every group but In the news to five films, when that hides three (NEU-3084)", () => {
+    const films = (n: number, type: string, extra: Partial<FeedDayItem> = {}) =>
+      Array.from({ length: n }, (_, i) =>
+        reached(`${type}-${i}`, null, [typedEvent(`${type}-${i}-e`, type)], extra),
+      );
+    const day = layoutFeedDay([
+      ...films(13, "trailer", { news_backed: true }),
+      ...films(8, "release_date"),
+      ...films(7, "casting"),
+      ...films(5, "company_attached"),
+    ]);
+    expect(day.blocks[0].groups.map((g) => [g.key, g.rows.length, g.shown])).toEqual([
+      ["news", 13, 13],
+      ["film", 8, 5],
+      ["cast_crew", 7, 7],
+      ["studio_franchise", 5, 5],
+    ]);
+  });
 });
 
 describe("layoutTimelineDay", () => {
@@ -636,6 +655,12 @@ describe("layoutTimelineDay", () => {
     ]);
   });
 
+  it("never folds: My feed holds only what the reader follows (NEU-3084 D-4)", () => {
+    const day = layoutTimelineDay(Array.from({ length: 8 }, (_, i) => reached(`film-${i}`, null)));
+    const [cast] = day.blocks[0].groups;
+    expect(cast).toMatchObject({ kind: "films", shown: 8 });
+  });
+
   it("leaves out an entity block whose rows carry no lines", () => {
     // A no-events fallback row has nothing for `groupByEntity` to draw.
     const day = layoutTimelineDay([reached("rama", via("person", "1"), [])]);
@@ -667,6 +692,25 @@ describe("filmsInReadingOrder", () => {
       reached("catalog", null),
     ]);
     expect(refs(filmsInReadingOrder(day))).toEqual(["catalog", "news"]);
+  });
+
+  it("with `folded`, lists only the rows each group shows while folded", () => {
+    const day = layoutFeedDay([
+      ...Array.from({ length: 8 }, (_, i) =>
+        reached(`date-${i}`, null, [typedEvent(`d${i}`, "release_date")]),
+      ),
+      reached("cast", null, [typedEvent("c", "casting")]),
+    ]);
+    expect(refs(filmsInReadingOrder(day, true))).toEqual([
+      "date-0",
+      "date-1",
+      "date-2",
+      "date-3",
+      "date-4",
+      "cast",
+    ]);
+    // Without it, every rendered row, folded or not.
+    expect(filmsInReadingOrder(day)).toHaveLength(9);
   });
 
   it("reads an entity row line by line, in film-title order", () => {
@@ -711,10 +755,21 @@ describe("dayPosterLeads", () => {
         event_types: ["release_date", "casting"],
       }),
     );
-    expect(leads(layoutFeedDay(many))).toHaveLength(MAX_DAY_POSTERS);
-    expect(new Set(leads(layoutFeedDay(many))).size).toBe(MAX_DAY_POSTERS);
+    // The timeline's layout, which never folds, so only the cap stops the strip.
+    expect(leads(layoutTimelineDay(many))).toHaveLength(MAX_DAY_POSTERS);
+    expect(new Set(leads(layoutTimelineDay(many))).size).toBe(MAX_DAY_POSTERS);
     // In the order the API sent (NEU-3069), not "film-10" after "film-1" as a title sort had it.
-    expect(leads(layoutFeedDay(many), 3)).toEqual(["film-0", "film-1", "film-2"]);
+    expect(leads(layoutTimelineDay(many), 3)).toEqual(["film-0", "film-1", "film-2"]);
+  });
+
+  it("skips films behind a fold and goes on to the next group (NEU-3084 D-6)", () => {
+    const day = layoutFeedDay([
+      ...Array.from({ length: 8 }, (_, i) =>
+        poster(`date-${i}`, { events: [typedEvent(`d${i}`, "release_date")] }),
+      ),
+      poster("cast", { events: [typedEvent("c", "casting")] }),
+    ]);
+    expect(leads(day)).toEqual(["date-0", "date-1", "date-2", "date-3", "date-4", "cast"]);
   });
 
   it("returns nothing for a day whose films all lack posters", () => {
