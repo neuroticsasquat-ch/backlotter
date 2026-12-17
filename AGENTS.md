@@ -627,7 +627,8 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   minus 48). The
   attachment hold has no queue table — the rolling lookback *is* the queue — so a hold that
   reaches the window means every attachment ages out before it is eligible and the credit half
-  quietly stops carding. The ceiling sits 48h below the window rather than 1h below it because the
+  quietly stops carding. The same setting holds production starts (NEU-3077), so "Shooting has
+  started" would stop too. The ceiling sits 48h below the window rather than 1h below it because the
   hold is only ever *observed* at a sweep pass: eligibility falling just after a pass waits for the
   next one, so the **effective hold** runs up to a sweep period past the number configured (48h =
   one daily pass plus one skipped or shifted one; NEU-1372 measured a nominal 72h holding for

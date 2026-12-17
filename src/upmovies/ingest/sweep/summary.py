@@ -183,7 +183,12 @@ def sweep_detail(
     collections: CollectionEventResult,
     confirmed: ConfirmEventResult,
 ) -> str:
-    """One line reporting all phases distinctly, for `finalize_run(detail=...)`."""
+    """One line reporting all phases distinctly, for `finalize_run(detail=...)`.
+
+    The `events` clause counts the production starts the hold withheld (`held`, NEU-3077).
+    Without it, a pass that read starts and carded none would look like one that found nothing
+    to card.
+    """
     # Only when non-zero, so an ordinary run's line is unchanged and a resumed one reads as
     # what it is on `/admin/runs` (NEU-2651).
     reused = f" ({enumerated.people_reused} reused)" if enumerated.people_reused else ""
@@ -200,7 +205,7 @@ def sweep_detail(
         f"({refreshed.dormant_selected} dormant), {refreshed.missing} missing, "
         f"{refreshed.failures} failed",
         f"events: {carded.events_created} carded from {carded.changes_read} changes, "
-        f"{carded.skipped} already carded, {carded.failures} failed",
+        f"{carded.skipped} already carded, {carded.held} held, {carded.failures} failed",
         f"credits: {attached.events_created} carded from "
         f"{attached.attachments_read} attachments, "
         f"{attached.skipped} already carded, {attached.held} held, "

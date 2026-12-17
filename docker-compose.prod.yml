@@ -210,6 +210,8 @@ services:
       # above: an added credit cards only once it has survived this window and is still in
       # `catalog.film_credit`, so a TMDB edit that was never true publishes nothing rather
       # than publishing and needing a correction. 0 disables and reverts to immediate carding.
+      # It also holds production starts: "Shooting has started" publishes only once the move
+      # to In Production has stood this long (NEU-3077).
       # The fallback repeats the code default deliberately: unset would pass an empty string
       # and fail to boot. Must fit inside SWEEP_EVENT_LOOKBACK_DAYS *with room for the sweep
       # pass that observes it* — the hold rounds up to the next pass, so the ceiling is the

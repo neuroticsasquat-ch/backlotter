@@ -335,6 +335,16 @@ this needs no special path.
 > The reason to retire the name is that it promised a story, and 1.3% of these events ever got one.
 > NEU-1205's transient-invariant argument still holds: a briefly stale "attached" card sits after
 > trade news, under a note that says it is not verified. See `docs/specs/NEU-3082-update-groups.md`.
+>
+> **Amendment — 2026-12-16 (NEU-3077).** The 2026-08-11 refinement says a status change is not a
+> claim awaiting corroboration, and EF-6 drew from it that a status is never held. The first half
+> stands: status events are still `confirmed`. The second now has **one exception**. A move to
+> `In Production` waits out the quarantine of ADR-0017 (`SWEEP_CREDIT_QUARANTINE_HOURS`) and cards
+> only if it is still the film's latest status change. The reason is measured, not a change of
+> principle: 29 of 276 such moves were undone within 14 days, against 7 of 704 wraps and none of 91
+> cancellations, which still card at once. A move to `In Production` **from** `Post Production` or
+> `Released` never cards as a start, because it corrects a status and no shooting began. See
+> `docs/specs/NEU-3077-hold-shooting-has-started.md`.
 
 ## Considered alternatives
 

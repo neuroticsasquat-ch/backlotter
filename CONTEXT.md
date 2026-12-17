@@ -655,6 +655,7 @@ and franchise changes), and the group's **trust note** says how far to rely on i
 **follower-only** one is on neither the feed nor the film page. Confidence follows the field: a release-date or
 status change is `confirmed`, because ADR-0002 already makes TMDB the system of record for its
 own scalar fields, while a credit — which any editor can add — sits below a trade-sourced beat.
+Confirmed does not mean immediate: a production start waits out **quarantine** (NEU-3077).
 When a trade story later clusters onto it, the LLM summary supersedes the deterministic one and
 real sources appear — the card upgrades in place. It exists because story supply is fixed at 8
 trade feeds while the catalog is about to multiply: without it, most admitted films would be
@@ -855,6 +856,12 @@ catalog publishes at once and is a rumor; the change row TMDB later writes is st
 immediately, and only once that row has cleared this same window — and the attachment is still
 standing — does the card become `confirmed`. One setting, one meaning, for all three kinds: the
 question is always "has this survived long enough to be believed".
+It also holds **one status change**, a film's move to `In Production` (NEU-3077), because TMDB often
+takes that one back. It publishes "Shooting has started" only if the move is still the film's latest
+status change when the window ends. Wraps and cancellations are rarely undone and are not held, and a
+move back from `Post Production` or `Released` is a correction that never publishes as a start.
+Held starts are counted as **held** in the detail line's `events` clause, in the sweep's field
+phase rather than its credit phase.
 _Avoid_: delay, embargo, dwell (that is the removal-specific gate), review (nobody reviews it),
 moderation.
 

@@ -131,7 +131,7 @@ def test_reports_what_the_field_change_phase_carded():
     detail = sweep_detail(
         EnumerateResult(),
         RefreshResult(refreshed=1200, selected=1200),
-        FieldEventResult(changes_read=31, events_created=4, skipped=27, failures=1),
+        FieldEventResult(changes_read=31, events_created=4, skipped=27, held=2, failures=1),
         CreditEventResult(),
         CreditDetachmentResult(),
         ReleaseEventResult(),
@@ -140,7 +140,8 @@ def test_reports_what_the_field_change_phase_carded():
         ConfirmEventResult(),
     )
 
-    assert "events: 4 carded from 31 changes, 27 already carded, 1 failed" in detail
+    # `held` is the production starts the hold withheld (NEU-3077).
+    assert "events: 4 carded from 31 changes, 27 already carded, 2 held, 1 failed" in detail
 
 
 def test_names_the_field_change_phase_when_it_aborts():

@@ -19,12 +19,13 @@ passes `150 < 168`, but a pass at `T` sees only `changed_at` in `[T-168h, T-150h
 band against a ~24h period, so rows landing in the remaining 6h are eligible at no pass at all
 and age out unread.
 
-Only the *attachment* quarantine is enforced here, not NEU-1205's `SWEEP_CREDIT_DWELL_DAYS`,
+Only the quarantine is enforced here — the attachment hold, which since NEU-3077 also holds
+production starts — not NEU-1205's `SWEEP_CREDIT_DWELL_DAYS`,
 which carries the same documented constraint and rounds up to the next pass in exactly the same
 way. The asymmetry is deliberate, and it is about what recovers from the mistake rather than
 about the arithmetic: a mis-tuned dwell loses removals that the removal backfill
 (`scripts/backfill_credit_removals.py`) can re-read from full history, while nothing re-reads
-an attachment that ages out unheld —
+an attachment or a production start that ages out unheld —
 `_already_carded` never fires for a card that was never written, so the beat is simply gone.
 """
 
@@ -89,16 +90,17 @@ def validate_sweep_configuration(settings: Settings) -> None:
         if ceiling_hours > 0:
             problems.append(
                 f"{preamble} — past the {lookback_hours}h rolling window "
-                f"(SWEEP_EVENT_LOOKBACK_DAYS={lookback_days}). Held attachments would age out "
-                f"unread and never card. The ceiling at this lookback is {ceiling_hours}h; for "
-                f"{quarantine_hours}h, raise SWEEP_EVENT_LOOKBACK_DAYS to "
+                f"(SWEEP_EVENT_LOOKBACK_DAYS={lookback_days}). Held attachments and production "
+                f"starts would age out unread and never card. The ceiling at this lookback is "
+                f"{ceiling_hours}h; for {quarantine_hours}h, raise SWEEP_EVENT_LOOKBACK_DAYS to "
                 f"{minimum_lookback_days}."
             )
         else:
             problems.append(
                 f"{preamble}, and a {lookback_hours}h rolling window "
                 f"(SWEEP_EVENT_LOOKBACK_DAYS={lookback_days}) has no room for any non-zero "
-                f"hold. Held attachments would age out unread and never card. Set "
+                f"hold. Held attachments and production starts would age out unread and never "
+                f"card. Set "
                 f"SWEEP_CREDIT_QUARANTINE_HOURS to 0 to disable the hold, or raise "
                 f"SWEEP_EVENT_LOOKBACK_DAYS to {minimum_lookback_days}."
             )

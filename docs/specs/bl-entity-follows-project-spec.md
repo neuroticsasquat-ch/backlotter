@@ -175,6 +175,8 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   would mislead. `Canceled` stays terminal: `ALERT_WINDOW_DEAD_STATUSES` and `in_play_clause`
   already exclude it, so nothing further cards. *Amends `catalog_events.py`'s "no event type
   in scope" comment; the `Released` transition stays uncarded.*
+  **Amended 2026-12-16 (NEU-3077):** a cancellation is still never held, but a move to
+  `In Production` now waits out the 72-hour quarantine, because TMDB often takes it back.
 
 ### Delivery
 
