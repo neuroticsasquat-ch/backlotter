@@ -1,9 +1,5 @@
 import type { FeedDayItem, FeedVia, FilmEvent } from "@/api/types";
-import {
-  ENTITY_UPDATE_TYPE_LABELS,
-  FOLLOW_BLOCK_LABELS,
-  UPDATE_TYPE_LABELS,
-} from "@/components/film/labels";
+import { FOLLOW_BLOCK_LABELS, TRUST_NOTES, UPDATE_GROUP_LABELS } from "@/components/film/labels";
 import { dayKey, formatDayHeading } from "@/lib/format";
 
 export interface FeedDayGroup {
@@ -35,13 +31,6 @@ export function groupByDay(items: FeedDayItem[]): FeedDayGroup[] {
   return groups;
 }
 
-export interface FeedDaySplit {
-  /** Items a news outlet reported — these lead the day. */
-  newsBacked: FeedDayItem[];
-  /** Items only TMDB has. */
-  tmdbOnly: FeedDayItem[];
-}
-
 /**
  * Natural English sort key for a film title: strips leading "A ", "An ", "The "
  * (case-insensitive) before comparing.
@@ -59,168 +48,141 @@ function compareFilmTitles(a: FeedDayItem, b: FeedDayItem): number {
 }
 
 /**
- * Partition one day's items into the news-backed and TMDB-only sections the feed renders, in that
- * order. Keys off the backend's `news_backed` flag (`EXISTS(event_story)`), never `provenance`: an
- * event born on TMDB that a trade later covers is news-backed from then on, and must move section
- * without moving day.
+ * The update groups every surface lays a day out in, in render order (NEU-3082, D-1). In the
+ * news holds whatever a trade has covered, whatever its type; every other update is in the group
+ * its type picks, never the one its confidence would suggest. Other updates trails, and takes
+ * any type the map below does not know.
  *
- * Partitions only: each bucket keeps the order the backend sent, which is film order (NEU-3069).
- * Sorting nothing here is what makes the server render and the first client render agree.
+ * The digest holds the same list, map, labels and notes (`digest_sender.py`'s `UPDATE_GROUPS`).
+ * `feed-groups.test.ts` and `labels.test.ts` pin this side to a literal copy of D-1's table, as
+ * `test_digest_ranking.py` pins that one, so change the two together.
  */
-export function splitByNewsBacked(items: FeedDayItem[]): FeedDaySplit {
-  const newsBacked: FeedDayItem[] = [];
-  const tmdbOnly: FeedDayItem[] = [];
-  for (const item of items) {
-    (item.news_backed ? newsBacked : tmdbOnly).push(item);
-  }
-  return { newsBacked, tmdbOnly };
-}
+export const UPDATE_GROUPS = ["news", "film", "cast_crew", "studio_franchise", "other"] as const;
 
-/**
- * The update types a grouped section is laid out by, most significant first (NR-3). A
- * hand-written list rather than a derivation from the backend's arc ranking (`_EVENT_STAGE`):
- * Crew, Studios and Franchise tie there, and their order is a product choice (people before
- * organisations); `canceled` ranks highest there, yet a reader looks for a cancellation where a
- * film's status lives. Other updates trails, and takes any type the map below does not know.
- */
-export const UPDATE_TYPES = [
-  "now_available",
-  "trailer",
-  "release_date",
-  "production_status",
-  "cast",
-  "crew",
-  "studios",
-  "franchise",
-  "other",
-] as const;
+export type UpdateGroup = (typeof UPDATE_GROUPS)[number];
 
-export type UpdateType = (typeof UPDATE_TYPES)[number];
-
-/** Which update type each known `event_type` files under. A `Map`, so an `event_type` that
- *  happens to name an `Object.prototype` member falls through to Other updates like any other. */
-const UPDATE_TYPE_OF_EVENT = new Map<string, UpdateType>([
-  ["now_available", "now_available"],
-  ["trailer", "trailer"],
-  ["release_date", "release_date"],
-  ["production_start", "production_status"],
-  ["production_wrap", "production_status"],
-  ["canceled", "production_status"],
-  ["casting", "cast"],
-  ["cast_removed", "cast"],
-  ["crew_attached", "crew"],
-  ["crew_removed", "crew"],
-  ["company_attached", "studios"],
-  ["company_removed", "studios"],
-  ["collection_attached", "franchise"],
-  ["collection_removed", "franchise"],
+/** The group each known `event_type` is in when no story covers it. A `Map`, so an
+ *  `event_type` that happens to name an `Object.prototype` member falls through to Other updates
+ *  like any other. */
+const UPDATE_GROUP_OF_EVENT = new Map<string, UpdateGroup>([
+  ["now_available", "film"],
+  ["trailer", "film"],
+  ["release_date", "film"],
+  ["production_start", "film"],
+  ["production_wrap", "film"],
+  ["canceled", "film"],
+  ["casting", "cast_crew"],
+  ["cast_removed", "cast_crew"],
+  ["crew_attached", "cast_crew"],
+  ["crew_removed", "cast_crew"],
+  ["company_attached", "studio_franchise"],
+  ["company_removed", "studio_franchise"],
+  ["collection_attached", "studio_franchise"],
+  ["collection_removed", "studio_franchise"],
 ]);
 
-/**
- * The update types an entity block's Not yet reported is laid out by (FB-4): the attachment
- * stream an entity follow delivers, joins before leaves. `canceled` is neither — ADR-0019
- * rejected modelling a cancellation as a detachment — so it is its own heading, last before
- * Other updates. A second literal beside `UPDATE_TYPES`, never merged with it: `casting` is Cast
- * under Films and Attached under People.
- */
-export const ENTITY_UPDATE_TYPES = ["attached", "detached", "canceled", "other"] as const;
-
-export type EntityUpdateType = (typeof ENTITY_UPDATE_TYPES)[number];
-
-const ENTITY_UPDATE_TYPE_OF_EVENT = new Map<string, EntityUpdateType>([
-  ["casting", "attached"],
-  ["crew_attached", "attached"],
-  ["company_attached", "attached"],
-  ["collection_attached", "attached"],
-  ["cast_removed", "detached"],
-  ["crew_removed", "detached"],
-  ["company_removed", "detached"],
-  ["collection_removed", "detached"],
-  ["canceled", "canceled"],
-]);
-
-/** One way of laying a section out by update type: its headings in render order, which heading
- *  each known `event_type` files under, the heading for any type it does not know, and what each
- *  heading reads. */
-export interface UpdateTypeMap<K extends string> {
-  order: readonly K[];
-  byEventType: ReadonlyMap<string, K>;
-  fallback: K;
-  labels: Record<K, string>;
+/** The group an update with no story is in: the one its type picks, else Other updates. */
+export function updateGroupOf(eventType: string): UpdateGroup {
+  return UPDATE_GROUP_OF_EVENT.get(eventType) ?? "other";
 }
 
-/** The Films block's layout, and the global feed's (NR-3). */
-export const FILM_UPDATE_TYPE_MAP: UpdateTypeMap<UpdateType> = {
-  order: UPDATE_TYPES,
-  byEventType: UPDATE_TYPE_OF_EVENT,
-  fallback: "other",
-  labels: UPDATE_TYPE_LABELS,
-};
+/** Whether a group's lines carry their beat pill (D-6): In the news, whose heading names no
+ *  kind, and Other updates, whose heading names nothing. Elsewhere the heading names it. */
+export function showsBeat(group: UpdateGroup): boolean {
+  return group === "news" || group === "other";
+}
 
-/** The People, Studios and Franchises blocks' layout (FB-4). */
-export const ENTITY_UPDATE_TYPE_MAP: UpdateTypeMap<EntityUpdateType> = {
-  order: ENTITY_UPDATE_TYPES,
-  byEventType: ENTITY_UPDATE_TYPE_OF_EVENT,
-  fallback: "other",
-  labels: ENTITY_UPDATE_TYPE_LABELS,
-};
+/** Whether a group's lines carry the `unconfirmed` badge (D-6, NEU-3074): In the news only. The
+ *  other groups' trust note speaks for every line under it. */
+export function showsConfidence(group: UpdateGroup): boolean {
+  return group === "news";
+}
 
-export interface UpdateTypeRow {
-  /** The whole feed row, so the film's full header renders under every heading it appears in. */
+/** A group as its heading reads: its label, and its trust note, null under In the news. */
+export interface UpdateGroupHeading {
+  key: UpdateGroup;
+  label: string;
+  note: string | null;
+}
+
+function groupHeading(key: UpdateGroup): UpdateGroupHeading {
+  return { key, label: UPDATE_GROUP_LABELS[key], note: TRUST_NOTES[key] };
+}
+
+export interface UpdateGroupRow {
+  /** The whole feed row, so the film's full header renders in every group it appears in. */
   item: FeedDayItem;
-  /** Only this heading's events, in the backend's order. Empty for a no-events fallback row. */
+  /** Only this group's events, in the backend's order. Empty for a no-events fallback row. */
   events: FilmEvent[];
 }
 
-export interface UpdateTypeGroup<K extends string = UpdateType> {
-  key: K;
-  label: string;
-  rows: UpdateTypeRow[];
+export interface FeedUpdateGroup extends UpdateGroupHeading {
+  rows: UpdateGroupRow[];
 }
 
 /**
- * Lay a day's feed rows out by update type: headings in the map's order, each holding one row
- * per film that changed that way, each row holding only that heading's events (NR-3, NR-4).
- * A film with changes of two types sits under both. Headings with nothing under them are left
- * out, and films keep the order they came in, so the backend's film order survives under every
- * heading (NEU-3069).
+ * Lay a day's feed rows out by update group, in `UPDATE_GROUPS` order: one row per film per
+ * group, holding all of that film's lines for the group (D-1, D-2). A news-backed row goes whole
+ * to In the news, keyed off the backend's `news_backed` (`EXISTS(event_story)`), never
+ * `provenance`: an update a trade later covers moves group without moving day. Any other row's
+ * events are each filed by type, so a film with a date change and a casting sits in two groups.
  *
- * Section-agnostic on purpose (NR-7): it never reads `news_backed` and leaves events, sources
- * included, untouched — `FeedDayGroups` alone decides which section is grouped. Block-agnostic
- * too (FB-4): the caller picks the map, and without one gets the Films block's, which is what
- * the global feed has always laid out. A row that arrives with no events (the NEU-1212
- * fallback) is filed under each of its `event_types`.
+ * Groups with nothing in them are left out, and films keep the order they came in, so the
+ * backend's film order survives in every group (NEU-3069) and the server render and first client
+ * render agree. Events are left untouched, sources included. A row that arrives with no events
+ * (the NEU-1212 fallback) is filed under each group its `event_types` fall in.
  */
-export function groupByUpdateType(items: FeedDayItem[]): UpdateTypeGroup[];
-export function groupByUpdateType<K extends string>(
-  items: FeedDayItem[],
-  map: UpdateTypeMap<K>,
-): UpdateTypeGroup<K>[];
-export function groupByUpdateType(
-  items: FeedDayItem[],
-  map: UpdateTypeMap<string> = FILM_UPDATE_TYPE_MAP,
-): UpdateTypeGroup<string>[] {
-  const typeOf = (eventType: string) => map.byEventType.get(eventType) ?? map.fallback;
-  // Keyed by the row object, not `film_ref`: a caller passing both of a day's sections would
-  // hand in the same film twice, and those are two rows, not one.
-  const byType = new Map<string, Map<FeedDayItem, UpdateTypeRow>>();
-  const rowFor = (type: string, item: FeedDayItem): UpdateTypeRow => {
-    let rows = byType.get(type);
-    if (!rows) byType.set(type, (rows = new Map()));
+export function groupByUpdateGroup(items: FeedDayItem[]): FeedUpdateGroup[] {
+  // Keyed by the row object, not `film_ref`: two reaches of one film are two rows, not one.
+  const byGroup = new Map<UpdateGroup, Map<FeedDayItem, UpdateGroupRow>>();
+  const rowFor = (group: UpdateGroup, item: FeedDayItem): UpdateGroupRow => {
+    let rows = byGroup.get(group);
+    if (!rows) byGroup.set(group, (rows = new Map()));
     let row = rows.get(item);
     if (!row) rows.set(item, (row = { item, events: [] }));
     return row;
   };
   for (const item of items) {
-    if (item.events.length > 0) {
-      for (const event of item.events) rowFor(typeOf(event.event_type), item).events.push(event);
+    if (item.news_backed) {
+      rowFor("news", item).events.push(...item.events);
+    } else if (item.events.length > 0) {
+      for (const event of item.events)
+        rowFor(updateGroupOf(event.event_type), item).events.push(event);
     } else {
-      for (const eventType of item.event_types) rowFor(typeOf(eventType), item);
+      for (const eventType of item.event_types) rowFor(updateGroupOf(eventType), item);
     }
   }
-  return map.order.flatMap((key) => {
-    const rows = byType.get(key);
-    return rows ? [{ key, label: map.labels[key], rows: [...rows.values()] }] : [];
+  return UPDATE_GROUPS.flatMap((key) => {
+    const rows = byGroup.get(key);
+    return rows ? [{ ...groupHeading(key), rows: [...rows.values()] }] : [];
+  });
+}
+
+export interface CardUpdateGroup<E> extends UpdateGroupHeading {
+  /** This group's cards, in the order they came in. */
+  events: E[];
+}
+
+/**
+ * The same grouping over loose cards, for the film page's day and an entity page's day, where
+ * there are no film rows to hold them (D-5): `news` are In the news, and each of `unreported` is
+ * in the group its type picks. Cards keep the order they came in; empty groups are left out.
+ */
+export function groupCardsByUpdateGroup<E extends { event_type: string }>(
+  news: E[],
+  unreported: E[],
+): CardUpdateGroup<E>[] {
+  const byGroup = new Map<UpdateGroup, E[]>();
+  if (news.length > 0) byGroup.set("news", [...news]);
+  for (const event of unreported) {
+    const key = updateGroupOf(event.event_type);
+    const filed = byGroup.get(key);
+    if (filed) filed.push(event);
+    else byGroup.set(key, [event]);
+  }
+  return UPDATE_GROUPS.flatMap((key) => {
+    const events = byGroup.get(key);
+    return events ? [{ ...groupHeading(key), events }] : [];
   });
 }
 
@@ -312,14 +274,14 @@ function compareEntities(a: FeedVia, b: FeedVia): number {
  * card, each tagged with its film. Rows sort by entity name (`compareEntities`), ties on
  * `entity_id`; lines by the film's natural title, then the backend's event order (FB-6).
  *
- * Takes one day's section as feed rows, or one update type's rows of it as `groupByUpdateType`
- * hands them back — those carry only their heading's events, so an entity row under Attached
- * holds only its attachments (NR-4, per entity). Never reads `day` or `news_backed`. Title rows
+ * Takes feed rows, or one update group's rows as `groupByUpdateGroup` hands them back — those
+ * carry only their group's events, so an entity row under Cast and crew changes holds only its
+ * roles (D-4). Never reads `day` or `news_backed`. Title rows
  * (no `via`) are not entity rows and are skipped, and so is an entity left with no lines: the
  * backend that ships `via` always ships events, so only a no-events fallback row has none.
  */
-export function groupByEntity(rows: (FeedDayItem | UpdateTypeRow)[]): EntityRow[] {
-  const byEntity = new Map<string, { via: FeedVia; rows: UpdateTypeRow[] }>();
+export function groupByEntity(rows: (FeedDayItem | UpdateGroupRow)[]): EntityRow[] {
+  const byEntity = new Map<string, { via: FeedVia; rows: UpdateGroupRow[] }>();
   for (const input of rows) {
     const row = "item" in input ? input : { item: input, events: input.events };
     const reach = row.item.via;
@@ -376,66 +338,51 @@ export function groupEventsByDay(events: FilmEvent[]): EventDayGroup[] {
  *  (ADR-0016 notes those run to 70+ rows) from loading dozens of images to clip all but a few. */
 export const MAX_DAY_POSTERS = 8;
 
-/** A day section's rows, as its renderer draws them. The section is In the news or Not yet
- *  reported; the kind is what a row is — a film (`FeedDayCard`, or a film row under an update
- *  type) in the Films block, an entity (`EntityRow`) in People, Studios and Franchises. */
-export type FilmSectionLayout =
-  | { section: "news"; kind: "films"; rows: FeedDayItem[] }
-  | { section: "not_yet_reported"; kind: "films"; groups: UpdateTypeGroup[] };
+/** One update group of a block, as its renderer draws it. The kind is what a row is: a film
+ *  (`FeedDayCard` under In the news, a film row elsewhere) in the Films block, an entity
+ *  (`EntityRow`) in People, Studios and Franchises. */
+export type FilmGroupLayout = FeedUpdateGroup & { kind: "films" };
 
-export interface EntityUpdateTypeGroup {
-  key: EntityUpdateType;
-  label: string;
-  /** This heading's rows merged per entity, as `groupByEntity` hands them back. */
+export type EntityGroupLayout = UpdateGroupHeading & {
+  kind: "entities";
+  /** This group's rows merged per entity, as `groupByEntity` hands them back. */
   rows: EntityRow[];
-}
+};
 
-export type EntitySectionLayout =
-  | { section: "news"; kind: "entities"; rows: EntityRow[] }
-  | { section: "not_yet_reported"; kind: "entities"; groups: EntityUpdateTypeGroup[] };
+export type GroupLayout = FilmGroupLayout | EntityGroupLayout;
 
-export type SectionLayout = FilmSectionLayout | EntitySectionLayout;
-
-export interface BlockLayout<S extends SectionLayout = SectionLayout> {
+export interface BlockLayout<G extends GroupLayout = GroupLayout> {
   key: FollowBlock;
   label: string;
-  /** Only sections with rows (NEU-1467), In the news before Not yet reported. */
-  sections: S[];
+  /** Only groups with rows (NEU-1467), in `UPDATE_GROUPS` order. */
+  groups: G[];
 }
 
 /**
- * One day laid out as it renders, top to bottom: follow blocks, their sections, and each
- * section's rows already grouped and sorted. The renderer draws exactly this and the poster strip
+ * One day laid out as it renders, top to bottom: follow blocks, their update groups, and each
+ * group's rows already grouped and sorted. The renderer draws exactly this and the poster strip
  * walks exactly this (D-1533.2), so the strip cannot drift from the rows under it. Holds only what
- * renders — no empty block, section or heading.
+ * renders — no empty block or group.
  */
-export interface DayLayout<S extends SectionLayout = SectionLayout> {
-  blocks: BlockLayout<S>[];
+export interface DayLayout<G extends GroupLayout = GroupLayout> {
+  blocks: BlockLayout<G>[];
 }
 
-function filmSections(items: FeedDayItem[]): FilmSectionLayout[] {
-  const { newsBacked, tmdbOnly } = splitByNewsBacked(items);
-  const groups = groupByUpdateType(tmdbOnly);
-  return [
-    ...(newsBacked.length > 0
-      ? [{ section: "news", kind: "films", rows: newsBacked } as const]
-      : []),
-    ...(groups.length > 0 ? [{ section: "not_yet_reported", kind: "films", groups } as const] : []),
-  ];
+function filmGroups(items: FeedDayItem[]): FilmGroupLayout[] {
+  return groupByUpdateGroup(items).map((group) => ({ ...group, kind: "films" }));
 }
 
-function entitySections(items: FeedDayItem[]): EntitySectionLayout[] {
-  const { newsBacked, tmdbOnly } = splitByNewsBacked(items);
-  const rows = groupByEntity(newsBacked);
-  const groups = groupByUpdateType(tmdbOnly, ENTITY_UPDATE_TYPE_MAP)
-    .map(({ key, label, rows }) => ({ key, label, rows: groupByEntity(rows) }))
+/** An entity block's groups (D-4): a role in Cast and crew changes, a company or collection in
+ *  Studio and franchise changes, a cancellation in Film updates. An entity with updates in two
+ *  groups has a row in each. */
+function entityGroups(items: FeedDayItem[]): EntityGroupLayout[] {
+  return groupByUpdateGroup(items)
+    .map(({ rows, ...heading }) => ({
+      ...heading,
+      kind: "entities" as const,
+      rows: groupByEntity(rows),
+    }))
     .filter((group) => group.rows.length > 0);
-  return [
-    ...(rows.length > 0 ? [{ section: "news", kind: "entities", rows } as const] : []),
-    ...(groups.length > 0
-      ? [{ section: "not_yet_reported", kind: "entities", groups } as const]
-      : []),
-  ];
 }
 
 /**
@@ -443,55 +390,50 @@ function entitySections(items: FeedDayItem[]): EntitySectionLayout[] {
  * `groupByFollowBlock` — the feed has no follows, so a `via` there (a backend that one day sent
  * one) must not sprout entity blocks on it; every row is a film row whatever it carries.
  */
-export function layoutFeedDay(items: FeedDayItem[]): DayLayout<FilmSectionLayout> {
-  const sections = filmSections(items);
+export function layoutFeedDay(items: FeedDayItem[]): DayLayout<FilmGroupLayout> {
+  const groups = filmGroups(items);
   return {
-    blocks:
-      sections.length > 0 ? [{ key: "films", label: FOLLOW_BLOCK_LABELS.films, sections }] : [],
+    blocks: groups.length > 0 ? [{ key: "films", label: FOLLOW_BLOCK_LABELS.films, groups }] : [],
   };
 }
 
 /**
- * The timeline's day: its rows by follow block (FB-1), each block split into In the news and Not
- * yet reported. Films lays both out as the feed does; People, Studios and Franchises merge rows
- * per entity (FB-3), Not yet reported under the entity map's headings (FB-4).
+ * The timeline's day: its rows by follow block (FB-1), each block in update groups. Films lays
+ * them out as the feed does; People, Studios and Franchises merge rows per entity (FB-3) within
+ * each group (D-4).
  */
 export function layoutTimelineDay(items: FeedDayItem[]): DayLayout {
   return {
     blocks: groupByFollowBlock(items).flatMap(({ key, label, items: blockItems }) => {
-      const sections = key === "films" ? filmSections(blockItems) : entitySections(blockItems);
-      return sections.length > 0 ? [{ key, label, sections }] : [];
+      const groups: GroupLayout[] =
+        key === "films" ? filmGroups(blockItems) : entityGroups(blockItems);
+      return groups.length > 0 ? [{ key, label, groups }] : [];
     }),
   };
 }
 
-function sectionFilms(section: SectionLayout): FeedDayItem[] {
-  if (section.kind === "films") {
-    return section.section === "news"
-      ? section.rows
-      : section.groups.flatMap((group) => group.rows.map((row) => row.item));
-  }
-  const entityRows =
-    section.section === "news" ? section.rows : section.groups.flatMap((group) => group.rows);
-  return entityRows.flatMap((row) => row.lines.map((line) => line.item));
+function groupFilms(group: GroupLayout): FeedDayItem[] {
+  return group.kind === "films"
+    ? group.rows.map((row) => row.item)
+    : group.rows.flatMap((row) => row.lines.map((line) => line.item));
 }
 
 /**
  * Every film row and entity line of a day, in the order the reader meets them: block by block,
- * In the news before Not yet reported, heading by heading, row by row, line by line. A film met
- * twice is listed twice, so this matches the rendered film links one to one.
+ * group by group, row by row, line by line. A film met twice is listed twice, so this matches the
+ * rendered film links one to one.
  */
 export function filmsInReadingOrder(day: DayLayout): FeedDayItem[] {
-  return day.blocks.flatMap((block) => block.sections.flatMap(sectionFilms));
+  return day.blocks.flatMap((block) => block.groups.flatMap(groupFilms));
 }
 
 /**
  * The films the day's poster strip shows: each film with a poster once, at its first appearance
  * in reading order (D-1533.1), at most `limit` of them. The strip has no order of its own —
- * whatever rearranges the sections rearranges it. On the feed, news-backed films lead only
+ * whatever rearranges the groups rearranges it. On the feed, news-backed films lead only
  * because In the news comes first; on the timeline a Films-block film leads a People-block one.
  *
- * De-duplicated by `film_ref`: one film arrives as several rows (two update types, two reaches).
+ * De-duplicated by `film_ref`: one film arrives as several rows (two groups, two reaches).
  * Films without a poster are skipped rather than held as blanks. Pure, so SSR and client agree.
  */
 export function dayPosterLeads(day: DayLayout, limit = MAX_DAY_POSTERS): FeedDayItem[] {

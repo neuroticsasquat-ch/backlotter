@@ -15,7 +15,6 @@ import { AuthProvider, useAuth } from "@/components/AuthContext";
 import { useToggleFollow } from "@/api/me";
 import FeedPage, { loader, meta } from "@/routes/feed";
 import { TimelineOrFeed } from "@/components/feed/TimelineOrFeed";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
 import type { AuthedUser, FeedDayItem } from "@/api/types";
 import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
 
@@ -310,21 +309,20 @@ describe("home route — signed in and entitled", () => {
     expect(screen.queryByRole("link", { name: /get started/i })).toBeNull();
     // An empty timeline is never an empty page, and never the locked panel.
     expect(screen.queryByRole("heading", { name: /not open yet/i })).toBeNull();
-    // No sections to explain: the empty-state card carries its own copy.
-    expect(screen.queryByText(SECTION_SPLIT_EXPLAINER)).toBeNull();
+    // No groups, so no trust note: the empty-state card carries its own copy.
+    expect(screen.queryByText(/TMDB/)).toBeNull();
   });
 
-  it("explains the section split once, under the heading", async () => {
+  it("prints no help paragraph under the heading (D-7): the trust notes do its job", async () => {
     server.use(
       meHandler({ entitled: true }),
-      timelineHandler([
-        dayItem("followed-film", { film_title: "Followed Film", news_backed: true }),
-      ]),
+      timelineHandler([dayItem("followed-film", { film_title: "Followed Film" })]),
     );
     renderHome();
 
     expect(await screen.findByText("Followed Film")).toBeInTheDocument();
-    expect(screen.getAllByText(SECTION_SPLIT_EXPLAINER)).toHaveLength(1);
+    expect(screen.queryByText(/lead with what the trades|no outlet has reported/i)).toBeNull();
+    expect(screen.queryByText(/not yet reported/i)).toBeNull();
   });
 
   /** One news-backed film a day — so every day lands in the same section, and a test asserting
@@ -403,8 +401,8 @@ describe("home route — signed in and entitled", () => {
     // The heading is already up while the days load, so the page does not jump when they land.
     expect(await screen.findByLabelText(/loading your timeline/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "My feed" })).toBeInTheDocument();
-    // So is the explainer under it, for the same reason.
-    expect(screen.getByText(SECTION_SPLIT_EXPLAINER)).toBeInTheDocument();
+    // The skeleton carries no help paragraph either (D-7).
+    expect(screen.queryByText(/not yet reported|no outlet has reported/i)).toBeNull();
     await waitFor(() => expect(screen.queryByLabelText(/loading your timeline/i)).toBeNull());
   });
 });

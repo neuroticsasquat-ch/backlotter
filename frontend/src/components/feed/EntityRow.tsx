@@ -11,10 +11,10 @@ import { filmParenthetical } from "@/lib/format";
  * about. The feed row's shape turned inside out — the subject the reader follows leads, and the
  * film (which they may never have heard of) is named on the line.
  *
- * No image and no parenthetical on the headline. The pills follow the caller: `showBeat` off
- * under a heading that names the type, `showConfidence` off under Not yet reported (NR-5). No
- * JustWatch credit, ever: `now_available` cannot reach an entity follow (EF-3), and one that
- * somehow did reads as any Other update. Zebra-striped on its parent, as `FeedDayCard` is.
+ * No image and no parenthetical on the headline. The pills follow the caller's update group
+ * (D-6): `showBeat` off under a heading that names the kind, `showConfidence` off outside In the
+ * news. No JustWatch credit, ever (D-8): `now_available` cannot reach an entity follow (EF-3).
+ * Zebra-striped on its parent, as `FeedDayCard` is.
  */
 export function EntityRow({
   row,

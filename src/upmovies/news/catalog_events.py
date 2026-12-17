@@ -70,7 +70,7 @@ CREDIT_EVENT_TYPES = frozenset(CREDIT_ROLE_EVENT_TYPES.values())
 # The detachment carding phase's two types (NR-9, NEU-1518), one per role class, mirroring the
 # attachment types: a `cast` credit departing cards as `cast_removed`, a `director`, `writer` or
 # `crew` one as `crew_removed`. They replaced a single all-roles removal type, whose one body
-# could name a writer and two actors and so had no one place on a feed laid out by update type.
+# could name a writer and two actors and so had no one place on a feed then laid out by type.
 # Two types rather than a role column because `uq_event_catalog_change` is `(film_id, event_type,
 # occurred_at)`: one observation detaching an actor and a writer is two cards, and only distinct
 # types let both hold that timestamp. Both are `rumored`, both are absent from

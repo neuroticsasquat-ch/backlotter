@@ -93,7 +93,7 @@ it("badges a confidence it does not know as unconfirmed, never as confirmed", as
 });
 
 it("badges nothing when told not to, even an unconfirmed event", async () => {
-  // Not yet reported carries no confidence badge (NR-5).
+  // Only In the news carries the confidence badge; the other groups have a trust note (D-6).
   server.use(meHandler({ is_admin: false }));
   renderCard({ confidence: "rumored" }, undefined, { showConfidence: false });
   await screen.findByText("Bogus recast.");

@@ -10,6 +10,14 @@ function card(summary: string, at: string, overrides: Parameters<typeof makeEven
 
 const summaries = (events: { summary: string }[]) => events.map((e) => e.summary);
 
+type Day = ReturnType<typeof layoutEntityActivity>[number];
+
+/** The day's In the news cards, or none. */
+const news = (day: Day) => day.groups.find((g) => g.key === "news")?.events ?? [];
+
+/** The day's other groups, the ones a story has not reached. */
+const unreported = (day: Day) => day.groups.filter((g) => g.key !== "news");
+
 describe("isNewsBacked", () => {
   it("reads the story flag, whatever the card's provenance", () => {
     // A TMDB-carded beat a trade covered afterwards keeps `provenance: "catalog"` for ever,
@@ -39,53 +47,63 @@ describe("layoutEntityActivity", () => {
 
     expect(days.map((d) => d.dayKey)).toEqual(["2026-09-20", "2026-09-19"]);
     expect(days[0].heading).toBe("Sunday, September 20, 2026");
-    expect(summaries(days[0].news)).toEqual(["late", "early"]);
-    expect(summaries(days[1].news)).toEqual(["day before"]);
+    expect(summaries(news(days[0]))).toEqual(["late", "early"]);
+    expect(summaries(news(days[1]))).toEqual(["day before"]);
   });
 
-  it("files a day's cards under In the news or Not yet reported by the story flag", () => {
+  it("files a covered card under In the news by the story flag, whatever its type", () => {
     const [day] = layoutEntityActivity([
       card("covered", "2026-09-20T12:00:00Z", { news_backed: true }),
       card("uncovered", "2026-09-20T11:00:00Z", { news_backed: false }),
     ]);
 
-    expect(summaries(day.news)).toEqual(["covered"]);
-    expect(day.notYetReported).toHaveLength(1);
-    expect(summaries(day.notYetReported[0].events)).toEqual(["uncovered"]);
+    expect(summaries(news(day))).toEqual(["covered"]);
+    expect(unreported(day)).toHaveLength(1);
+    expect(summaries(unreported(day)[0].events)).toEqual(["uncovered"]);
   });
 
-  it("heads Not yet reported by the entity update types, in their fixed order", () => {
-    // The timeline's entity-block map (FB-4): every `*_attached` type and `casting` are
-    // Attached, the removals Detached, `canceled` its own heading, anything else Other updates.
-    // Handed over newest first with the headings out of order, as a real day arrives.
+  it("puts each uncovered card in its type's update group, groups in their fixed order", () => {
+    // D-1 and D-5: a role is a cast and crew change, a cancellation a film update, a company a
+    // studio and franchise change, an unknown type Other updates. Handed over newest first with
+    // the groups out of order, as a real day arrives.
     const uncovered = (summary: string, at: string, event_type: string) =>
       card(summary, at, { event_type, news_backed: false });
     const [day] = layoutEntityActivity([
-      uncovered("release date", "2026-09-20T15:00:00Z", "release_date"),
+      uncovered("mystery", "2026-09-20T16:00:00Z", "first_look"),
+      uncovered("studio", "2026-09-20T15:00:00Z", "company_attached"),
       uncovered("canceled", "2026-09-20T14:00:00Z", "canceled"),
       uncovered("crew removed", "2026-09-20T13:00:00Z", "crew_removed"),
       uncovered("crew attached", "2026-09-20T12:00:00Z", "crew_attached"),
       uncovered("casting", "2026-09-20T11:00:00Z", "casting"),
     ]);
 
-    expect(day.news).toEqual([]);
-    expect(day.notYetReported.map((g) => [g.key, g.label, summaries(g.events)])).toEqual([
-      ["attached", "Attached", ["crew attached", "casting"]],
-      ["detached", "Detached", ["crew removed"]],
-      ["canceled", "Canceled", ["canceled"]],
-      ["other", "Other updates", ["release date"]],
+    expect(news(day)).toEqual([]);
+    expect(day.groups.map((g) => [g.key, g.label, g.note, summaries(g.events)])).toEqual([
+      ["film", "Film updates", "From TMDB", ["canceled"]],
+      [
+        "cast_crew",
+        "Cast and crew changes",
+        "Listed on TMDB, not verified",
+        ["crew removed", "crew attached", "casting"],
+      ],
+      [
+        "studio_franchise",
+        "Studio and franchise changes",
+        "Listed on TMDB, not verified",
+        ["studio"],
+      ],
+      ["other", "Other updates", "Listed on TMDB, not verified", ["mystery"]],
     ]);
   });
 
-  it("leaves out a section and an update type with nothing under them", () => {
+  it("leaves out a group with nothing in it", () => {
     const [newsOnly, catalogOnly] = layoutEntityActivity([
       card("covered", "2026-09-20T12:00:00Z", { news_backed: true }),
       card("uncovered", "2026-09-19T12:00:00Z", { news_backed: false, event_type: "canceled" }),
     ]);
 
-    expect(newsOnly.notYetReported).toEqual([]);
-    expect(catalogOnly.news).toEqual([]);
-    expect(catalogOnly.notYetReported.map((g) => g.key)).toEqual(["canceled"]);
+    expect(newsOnly.groups.map((g) => g.key)).toEqual(["news"]);
+    expect(catalogOnly.groups.map((g) => g.key)).toEqual(["film"]);
   });
 
   it("keeps a day that straddles two pages as one day", () => {
@@ -104,7 +122,7 @@ describe("layoutEntityActivity", () => {
     const days = layoutEntityActivity([...pageOne, ...pageTwo]);
 
     expect(days.map((d) => d.dayKey)).toEqual(["2026-09-20", "2026-09-19", "2026-09-18"]);
-    expect(summaries(days[1].news)).toEqual(["c"]);
-    expect(summaries(days[1].notYetReported[0].events)).toEqual(["b", "d"]);
+    expect(summaries(news(days[1]))).toEqual(["c"]);
+    expect(summaries(unreported(days[1])[0].events)).toEqual(["b", "d"]);
   });
 });

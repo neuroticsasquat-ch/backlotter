@@ -23,23 +23,15 @@
 {% for block in blocks %}
 {{ block.label | upper }}
 
-{% for section in block.sections %}
-{{ section.label }}
-
-{% for row in section.rows %}
-{{ digest_row(row) }}
-{%- endfor %}
-{% for update_type in section.update_types %}
--- {{ update_type.label }} --
-
-{% for row in update_type.rows %}
-{{ digest_row(row) }}
-{%- endfor %}
-{% if update_type.credits_justwatch %}
-Availability from JustWatch
-
+{% for group in block.groups %}
+{{ group.label }}
+{% if group.note %}
+{{ group.note }}
 {% endif %}
-{% endfor %}
+
+{% for row in group.rows %}
+{{ digest_row(row) }}
+{%- endfor %}
 {% endfor %}
 {% endfor %}
 {% endmacro %}

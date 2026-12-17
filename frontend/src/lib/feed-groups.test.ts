@@ -1,20 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
-  ENTITY_UPDATE_TYPE_MAP,
-  ENTITY_UPDATE_TYPES,
   MAX_DAY_POSTERS,
+  UPDATE_GROUPS,
   dayPosterLeads,
   filmsInReadingOrder,
   groupByDay,
   groupByEntity,
   groupByFollowBlock,
-  UPDATE_TYPES,
-  groupByUpdateType,
+  groupByUpdateGroup,
+  groupCardsByUpdateGroup,
   groupEventsByDay,
   layoutFeedDay,
   layoutTimelineDay,
   rowKey,
-  splitByNewsBacked,
+  showsBeat,
+  showsConfidence,
+  updateGroupOf,
 } from "@/lib/feed-groups";
 import type { FeedDayItem, FeedVia, FilmEvent } from "@/api/types";
 
@@ -62,50 +63,6 @@ describe("groupByDay", () => {
   });
 });
 
-describe("splitByNewsBacked", () => {
-  it("returns two empty lists for no items", () => {
-    expect(splitByNewsBacked([])).toEqual({ newsBacked: [], tmdbOnly: [] });
-  });
-
-  it("keeps the backend's film order within each bucket, titles out of alphabetical order", () => {
-    // NEU-3069: the backend sends film order (most popular first); the split only partitions.
-    const { newsBacked, tmdbOnly } = splitByNewsBacked([
-      item("2026-06-23", "z-film", { news_backed: true, film_title: "Z Film" }),
-      item("2026-06-23", "b-film", { film_title: "Bravo Film" }),
-      item("2026-06-23", "m-film", { news_backed: true, film_title: "M Film" }),
-      item("2026-06-23", "a-film", { film_title: "Alpha Film" }),
-    ]);
-    expect(newsBacked.map((i) => i.film_ref)).toEqual(["z-film", "m-film"]);
-    expect(tmdbOnly.map((i) => i.film_ref)).toEqual(["b-film", "a-film"]);
-  });
-
-  it("puts every item in one bucket when the day is all news-backed", () => {
-    const { newsBacked, tmdbOnly } = splitByNewsBacked([
-      item("2026-06-23", "a", { news_backed: true }),
-      item("2026-06-23", "b", { news_backed: true }),
-    ]);
-    expect(newsBacked).toHaveLength(2);
-    expect(tmdbOnly).toEqual([]);
-  });
-
-  it("puts every item in one bucket when the day is all TMDB-only", () => {
-    const { newsBacked, tmdbOnly } = splitByNewsBacked([
-      item("2026-06-23", "a"),
-      item("2026-06-23", "b"),
-    ]);
-    expect(newsBacked).toEqual([]);
-    expect(tmdbOnly).toHaveLength(2);
-  });
-
-  it("keeps every input item — the split partitions, it never drops or caps", () => {
-    const items = Array.from({ length: 74 }, (_, n) =>
-      item("2026-08-11", `film-${n}`, { news_backed: n % 3 === 0 }),
-    );
-    const { newsBacked, tmdbOnly } = splitByNewsBacked(items);
-    expect(newsBacked.length + tmdbOnly.length).toBe(74);
-  });
-});
-
 function event(created_at: string, summary: string): FilmEvent {
   return {
     event_id: "evt-default",
@@ -150,7 +107,7 @@ describe("groupEventsByDay", () => {
   });
 });
 
-describe("groupByUpdateType", () => {
+describe("groupByUpdateGroup", () => {
   function typed(event_id: string, event_type: string, overrides: Partial<FilmEvent> = {}) {
     return { ...event("2026-06-23T10:00:00Z", event_id), event_id, event_type, ...overrides };
   }
@@ -162,92 +119,81 @@ describe("groupByUpdateType", () => {
 
   /** `[heading, [film, [event ids]]]` — the shape a reader sees, without the payloads. */
   function outline(items: FeedDayItem[]) {
-    return groupByUpdateType(items).map((group) => [
+    return groupByUpdateGroup(items).map((group) => [
       group.label,
       group.rows.map((r) => [r.item.film_ref, r.events.map((e) => e.event_id)]),
     ]);
   }
 
-  it("pins the heading order as a literal (NR-3)", () => {
-    // Not derivable from the backend's `_EVENT_STAGE`: Crew, Studios and Franchise tie at
-    // `announced`, and `canceled` outranks everything yet files under Production status.
-    expect(UPDATE_TYPES).toEqual([
-      "now_available",
-      "trailer",
-      "release_date",
-      "production_status",
-      "cast",
-      "crew",
-      "studios",
-      "franchise",
-      "other",
-    ]);
+  it("pins the group order as a literal (D-1)", () => {
+    expect(UPDATE_GROUPS).toEqual(["news", "film", "cast_crew", "studio_franchise", "other"]);
   });
 
-  it("files every mapped event_type under its heading, in the fixed order", () => {
+  it("puts each known type in its group, as D-1's table says", () => {
+    // A literal copy of the table, as the digest's `test_digest_ranking.py` holds one (UX-3).
+    const table: Record<string, string> = {
+      now_available: "film",
+      trailer: "film",
+      release_date: "film",
+      production_start: "film",
+      production_wrap: "film",
+      canceled: "film",
+      casting: "cast_crew",
+      cast_removed: "cast_crew",
+      crew_attached: "cast_crew",
+      crew_removed: "cast_crew",
+      company_attached: "studio_franchise",
+      company_removed: "studio_franchise",
+      collection_attached: "studio_franchise",
+      collection_removed: "studio_franchise",
+    };
+    for (const [eventType, group] of Object.entries(table)) {
+      expect(updateGroupOf(eventType)).toBe(group);
+    }
+  });
+
+  it("files every mapped event_type in its group, groups in the fixed order", () => {
     const types = [
       "collection_removed",
-      "collection_attached",
-      "company_removed",
       "company_attached",
       "crew_removed",
-      "crew_attached",
-      "cast_removed",
       "casting",
       "canceled",
       "production_wrap",
-      "production_start",
       "release_date",
-      "trailer",
       "now_available",
     ];
     const items = types.map((t) => row(t, typed(t, t)));
     expect(outline(items)).toEqual([
-      ["Now available", [["now_available", ["now_available"]]]],
-      ["Trailer", [["trailer", ["trailer"]]]],
-      ["Release date", [["release_date", ["release_date"]]]],
       [
-        "Production status",
+        "Film updates",
         [
           ["canceled", ["canceled"]],
           ["production_wrap", ["production_wrap"]],
-          ["production_start", ["production_start"]],
+          ["release_date", ["release_date"]],
+          ["now_available", ["now_available"]],
         ],
       ],
       [
-        "Cast",
+        "Cast and crew changes",
         [
-          ["cast_removed", ["cast_removed"]],
+          ["crew_removed", ["crew_removed"]],
           ["casting", ["casting"]],
         ],
       ],
       [
-        "Crew",
-        [
-          ["crew_removed", ["crew_removed"]],
-          ["crew_attached", ["crew_attached"]],
-        ],
-      ],
-      [
-        "Studios",
-        [
-          ["company_removed", ["company_removed"]],
-          ["company_attached", ["company_attached"]],
-        ],
-      ],
-      [
-        "Franchise",
+        "Studio and franchise changes",
         [
           ["collection_removed", ["collection_removed"]],
-          ["collection_attached", ["collection_attached"]],
+          ["company_attached", ["company_attached"]],
         ],
       ],
     ]);
   });
 
-  it("files any unmapped type under a trailing Other updates heading", () => {
-    // `credit_removed` lands here between a frontend deploy and the backend migration (NR-12),
-    // and the story-only `announced` / `first_look` would if they ever reached this section.
+  it("files any unmapped type under a trailing Other updates", () => {
+    // `credit_removed` would land here from a pre-split backend, and the story-only
+    // `announced` / `first_look` would if they ever reached a catalog row.
     const items = [
       row("old", typed("e1", "credit_removed")),
       row("story", typed("e2", "first_look")),
@@ -256,7 +202,7 @@ describe("groupByUpdateType", () => {
       row("proto", typed("e4", "constructor")),
     ];
     expect(outline(items)).toEqual([
-      ["Cast", [["cast", ["e3"]]]],
+      ["Cast and crew changes", [["cast", ["e3"]]]],
       [
         "Other updates",
         [
@@ -268,66 +214,108 @@ describe("groupByUpdateType", () => {
     ]);
   });
 
-  it("lists a two-type film under both headings, each row holding only that heading's events", () => {
-    const blade = row(
-      "blade",
-      typed("cast-1", "casting"),
-      typed("start", "production_start"),
-      typed("cast-2", "cast_removed"),
-    );
-    expect(outline([blade])).toEqual([
-      ["Production status", [["blade", ["start"]]]],
-      ["Cast", [["blade", ["cast-1", "cast-2"]]]],
+  it("puts a reported row whole in In the news, first, whatever its types", () => {
+    const source = { url: "https://x.test/1", source: "X", title: "One", published_at: null };
+    const reported = {
+      ...row("reported", typed("e1", "trailer", { sources: [source] }), typed("e2", "casting")),
+      news_backed: true,
+    };
+    const groups = groupByUpdateGroup([row("tmdb", typed("t1", "trailer")), reported]);
+    expect(groups.map((g) => [g.key, g.note, g.rows.map((r) => r.item.film_ref)])).toEqual([
+      ["news", null, ["reported"]],
+      ["film", "From TMDB", ["tmdb"]],
     ]);
-    // The row carries the whole item, so it can render the film's full header.
-    expect(groupByUpdateType([blade])[0].rows[0].item).toBe(blade);
+    expect(groups[0].rows[0].events.map((e) => e.event_id)).toEqual(["e1", "e2"]);
+    expect(groups[0].rows[0].events[0].sources).toEqual([source]);
   });
 
-  it("keeps the input order of films under a heading and of events within a row", () => {
-    // The caller hands in the backend's film order, which `splitByNewsBacked` keeps; the grouping
-    // is stable.
+  it("gives a film with a date change and a wrap one row, and a casting a second group", () => {
+    // Acceptance 3: one row per film per group, each holding all its lines for that group.
+    const heat = row(
+      "heat",
+      typed("date", "release_date"),
+      typed("cast", "casting"),
+      typed("wrap", "production_wrap"),
+    );
+    expect(outline([heat])).toEqual([
+      ["Film updates", [["heat", ["date", "wrap"]]]],
+      ["Cast and crew changes", [["heat", ["cast"]]]],
+    ]);
+    // The row carries the whole item, so it can render the film's full header.
+    expect(groupByUpdateGroup([heat])[0].rows[0].item).toBe(heat);
+  });
+
+  it("keeps the backend's film order in a group, titles out of alphabetical order", () => {
+    // NEU-3069: the backend sends film order (most popular first); grouping only partitions.
     const items = [
-      row("a-film", typed("a2", "casting"), typed("a1", "casting")),
-      row("m-film", typed("m1", "casting")),
-      row("z-film", typed("z1", "release_date"), typed("z2", "casting")),
+      { ...row("z-film", typed("z1", "casting")), film_title: "Z Film" },
+      { ...row("b-film", typed("b1", "release_date"), typed("b2", "casting")), news_backed: true },
+      { ...row("a-film", typed("a2", "casting"), typed("a1", "casting")), film_title: "Alpha" },
     ];
     expect(outline(items)).toEqual([
-      ["Release date", [["z-film", ["z1"]]]],
+      ["In the news", [["b-film", ["b1", "b2"]]]],
       [
-        "Cast",
+        "Cast and crew changes",
         [
+          ["z-film", ["z1"]],
           ["a-film", ["a2", "a1"]],
-          ["m-film", ["m1"]],
-          ["z-film", ["z2"]],
         ],
       ],
     ]);
   });
 
-  it("files a no-events fallback row under each of its event_types, with no event lines", () => {
+  it("files a no-events fallback row under each group its event_types fall in", () => {
     const fallback = item("2026-06-23", "old-backend", {
       events: [],
       event_types: ["casting", "cast_removed", "trailer"],
     });
     expect(outline([fallback])).toEqual([
-      ["Trailer", [["old-backend", []]]],
-      ["Cast", [["old-backend", []]]],
+      ["Film updates", [["old-backend", []]]],
+      ["Cast and crew changes", [["old-backend", []]]],
     ]);
   });
 
-  it("never reads news_backed, and keeps an event's sources", () => {
-    const source = { url: "https://x.test/1", source: "X", title: "One", published_at: null };
-    const reported = {
-      ...row("reported", typed("e1", "trailer", { sources: [source] })),
-      news_backed: true,
-    };
-    const [group] = groupByUpdateType([reported]);
-    expect(group.key).toBe("trailer");
-    expect(group.rows[0].events[0].sources).toEqual([source]);
+  it("returns no groups for no items", () => {
+    expect(groupByUpdateGroup([])).toEqual([]);
+  });
+});
+
+describe("groupCardsByUpdateGroup", () => {
+  const card = (event_id: string, event_type: string) => ({ event_id, event_type });
+
+  it("puts the news cards first, then each other card in its type's group, in arrival order", () => {
+    const groups = groupCardsByUpdateGroup(
+      [card("n1", "casting")],
+      [
+        card("c1", "casting"),
+        card("d1", "release_date"),
+        card("x1", "first_look"),
+        card("c2", "crew_removed"),
+      ],
+    );
+    expect(groups.map((g) => [g.key, g.label, g.events.map((e) => e.event_id)])).toEqual([
+      ["news", "In the news", ["n1"]],
+      ["film", "Film updates", ["d1"]],
+      ["cast_crew", "Cast and crew changes", ["c1", "c2"]],
+      ["other", "Other updates", ["x1"]],
+    ]);
   });
 
-  it("returns no headings for no items", () => {
-    expect(groupByUpdateType([])).toEqual([]);
+  it("leaves out empty groups", () => {
+    expect(groupCardsByUpdateGroup([], [])).toEqual([]);
+    expect(groupCardsByUpdateGroup([], [card("s", "company_attached")]).map((g) => g.key)).toEqual([
+      "studio_franchise",
+    ]);
+  });
+});
+
+describe("showsBeat and showsConfidence (D-6)", () => {
+  it("keep the beat pill under In the news and Other updates only", () => {
+    expect(UPDATE_GROUPS.filter(showsBeat)).toEqual(["news", "other"]);
+  });
+
+  it("keep the unconfirmed badge under In the news only", () => {
+    expect(UPDATE_GROUPS.filter(showsConfidence)).toEqual(["news"]);
   });
 });
 
@@ -530,8 +518,8 @@ describe("groupByEntity", () => {
     expect(groupByEntity([reached("t", null), item("2026-06-23", "legacy"), noEvents])).toEqual([]);
   });
 
-  it("groups one update type's rows, each entity holding only that heading's lines", () => {
-    // The entity block's Not yet reported: update type first, then entity rows under it (FB-6).
+  it("groups one update group's rows, each entity holding only that group's lines", () => {
+    // An entity block: update group first, then entity rows in it (D-4).
     const ramsay = via("person", "5602", "Lynne Ramsay");
     const items = [
       reached(
@@ -544,16 +532,17 @@ describe("groupByEntity", () => {
       ),
       reached("a-film", ramsay, [typedEvent("a-join", "crew_attached")], { film_title: "Apple" }),
     ];
-    const byType = groupByUpdateType(items, ENTITY_UPDATE_TYPE_MAP).map((group) => [
+    const byGroup = groupByUpdateGroup(items).map((group) => [
       group.key,
       groupByEntity(group.rows).map((row) => [
         row.key,
         row.lines.map((line) => [line.item.film_ref, line.event.event_id]),
       ]),
     ]);
-    expect(byType).toEqual([
+    expect(byGroup).toEqual([
+      ["film", [["person:5602", [["b-film", "b-end"]]]]],
       [
-        "attached",
+        "cast_crew",
         [
           [
             "person:5602",
@@ -564,90 +553,6 @@ describe("groupByEntity", () => {
           ],
         ],
       ],
-      ["canceled", [["person:5602", [["b-film", "b-end"]]]]],
-    ]);
-  });
-});
-
-describe("groupByUpdateType with the entity map", () => {
-  function outline(items: FeedDayItem[]) {
-    return groupByUpdateType(items, ENTITY_UPDATE_TYPE_MAP).map((group) => [
-      group.label,
-      group.rows.map((r) => [r.item.film_ref, r.events.map((e) => e.event_id)]),
-    ]);
-  }
-
-  it("pins the heading order as a literal (FB-4)", () => {
-    expect(ENTITY_UPDATE_TYPES).toEqual(["attached", "detached", "canceled", "other"]);
-  });
-
-  it("files every mapped event_type under its heading, in the fixed order", () => {
-    const types = [
-      "canceled",
-      "collection_removed",
-      "company_removed",
-      "crew_removed",
-      "cast_removed",
-      "collection_attached",
-      "company_attached",
-      "crew_attached",
-      "casting",
-    ];
-    const reach = via("person", "1");
-    const items = types.map((t) => reached(t, reach, [typedEvent(t, t)]));
-    expect(outline(items)).toEqual([
-      [
-        "Attached",
-        [
-          ["collection_attached", ["collection_attached"]],
-          ["company_attached", ["company_attached"]],
-          ["crew_attached", ["crew_attached"]],
-          ["casting", ["casting"]],
-        ],
-      ],
-      [
-        "Detached",
-        [
-          ["collection_removed", ["collection_removed"]],
-          ["company_removed", ["company_removed"]],
-          ["crew_removed", ["crew_removed"]],
-          ["cast_removed", ["cast_removed"]],
-        ],
-      ],
-      ["Canceled", [["canceled", ["canceled"]]]],
-    ]);
-  });
-
-  it("files any other type — the film map's included — under a trailing Other updates", () => {
-    const reach = via("company", "1");
-    const items = [
-      reached("trailer", reach, [typedEvent("e1", "trailer")]),
-      reached("start", reach, [typedEvent("e2", "production_start")]),
-      reached("joins", reach, [typedEvent("e3", "company_attached")]),
-      reached("proto", reach, [typedEvent("e4", "constructor")]),
-    ];
-    expect(outline(items)).toEqual([
-      ["Attached", [["joins", ["e3"]]]],
-      [
-        "Other updates",
-        [
-          ["trailer", ["e1"]],
-          ["start", ["e2"]],
-          ["proto", ["e4"]],
-        ],
-      ],
-    ]);
-  });
-
-  it("splits one film's events between the entity headings", () => {
-    const row = reached("cleopatra", via("person", "1"), [
-      typedEvent("join", "crew_attached"),
-      typedEvent("end", "canceled"),
-    ]);
-    const groups = groupByUpdateType([row], ENTITY_UPDATE_TYPE_MAP);
-    expect(groups.map((g) => [g.key, g.rows[0].events.map((e) => e.event_id)])).toEqual([
-      ["attached", ["join"]],
-      ["canceled", ["end"]],
     ]);
   });
 });
@@ -662,16 +567,20 @@ describe("rowKey", () => {
 });
 
 describe("layoutFeedDay", () => {
-  it("lays every row out in one Films block, In the news before Not yet reported", () => {
+  it("lays every row out in one Films block, In the news before the other groups", () => {
     const day = layoutFeedDay([
       item("2026-06-23", "tmdb"),
       item("2026-06-23", "reported", { news_backed: true }),
     ]);
     expect(day.blocks.map((block) => [block.key, block.label])).toEqual([["films", "Films"]]);
-    const [news, notYetReported] = day.blocks[0].sections;
-    expect(news).toEqual({ section: "news", kind: "films", rows: [expect.anything()] });
-    expect(news.section === "news" && news.rows[0].film_ref).toBe("reported");
-    expect(notYetReported.section).toBe("not_yet_reported");
+    const [news, cast] = day.blocks[0].groups;
+    expect(news).toMatchObject({ key: "news", kind: "films", label: "In the news", note: null });
+    expect(news.rows.map((row) => row.item.film_ref)).toEqual(["reported"]);
+    expect(cast).toMatchObject({
+      key: "cast_crew",
+      label: "Cast and crew changes",
+      note: "Listed on TMDB, not verified",
+    });
   });
 
   it("ignores `via`: the feed has no follows, so no row sprouts an entity block", () => {
@@ -680,9 +589,9 @@ describe("layoutFeedDay", () => {
     expect(filmsInReadingOrder(day).map((i) => i.film_ref)).toEqual(["dune", "rama"]);
   });
 
-  it("holds no empty section, and no block for no rows", () => {
+  it("holds no empty group, and no block for no rows", () => {
     const day = layoutFeedDay([item("2026-06-23", "tmdb")]);
-    expect(day.blocks[0].sections.map((section) => section.section)).toEqual(["not_yet_reported"]);
+    expect(day.blocks[0].groups.map((group) => group.key)).toEqual(["cast_crew"]);
     expect(layoutFeedDay([])).toEqual({ blocks: [] });
   });
 });
@@ -696,13 +605,35 @@ describe("layoutTimelineDay", () => {
       reached("arrival", studio, [typedEvent("a1", "company_attached")], { news_backed: true }),
     ]);
     expect(day.blocks.map((block) => block.key)).toEqual(["films", "studios"]);
-    const [news, notYetReported] = day.blocks[1].sections;
-    expect(news).toMatchObject({ section: "news", kind: "entities" });
-    expect(notYetReported).toMatchObject({
-      section: "not_yet_reported",
+    const [news, companies] = day.blocks[1].groups;
+    expect(news).toMatchObject({ key: "news", kind: "entities" });
+    expect(companies).toMatchObject({
+      key: "studio_franchise",
       kind: "entities",
-      groups: [{ key: "attached", label: "Attached", rows: [{ key: "company:923" }] }],
+      label: "Studio and franchise changes",
+      rows: [{ key: "company:923" }],
     });
+  });
+
+  it("puts a followed person's role and cancellation in two groups (D-4)", () => {
+    const person = via("person", "1");
+    const day = layoutTimelineDay([
+      reached("cleopatra", person, [
+        typedEvent("join", "crew_attached"),
+        typedEvent("end", "canceled"),
+        typedEvent("odd", "constructor"),
+      ]),
+    ]);
+    expect(
+      day.blocks[0].groups.map((group) => [
+        group.label,
+        group.kind === "entities" && group.rows[0].lines.map((line) => line.event.event_id),
+      ]),
+    ).toEqual([
+      ["Film updates", ["end"]],
+      ["Cast and crew changes", ["join"]],
+      ["Other updates", ["odd"]],
+    ]);
   });
 
   it("leaves out an entity block whose rows carry no lines", () => {
@@ -715,7 +646,7 @@ describe("layoutTimelineDay", () => {
 describe("filmsInReadingOrder", () => {
   const refs = (items: FeedDayItem[]) => items.map((i) => i.film_ref);
 
-  it("reads Not yet reported update type by update type, not by title", () => {
+  it("reads group by group, not by title", () => {
     const day = layoutFeedDay([
       reached("aardvark", null, [typedEvent("a", "casting")]),
       reached("zebra", null, [typedEvent("z", "release_date")]),
@@ -723,7 +654,7 @@ describe("filmsInReadingOrder", () => {
     expect(refs(filmsInReadingOrder(day))).toEqual(["zebra", "aardvark"]);
   });
 
-  it("lists a film once per appearance: under two update types, twice", () => {
+  it("lists a film once per appearance: in two groups, twice", () => {
     const day = layoutFeedDay([
       reached("heat", null, [typedEvent("h1", "release_date"), typedEvent("h2", "casting")]),
     ]);
@@ -762,7 +693,7 @@ describe("dayPosterLeads", () => {
     expect(leads(day)).toEqual(["dune", "news"]);
   });
 
-  it("leads with In the news on the feed, because that section comes first", () => {
+  it("leads with In the news on the feed, because that group comes first", () => {
     const day = layoutFeedDay([poster("primetime"), poster("animals", { news_backed: true })]);
     expect(leads(day)).toEqual(["animals", "primetime"]);
   });
@@ -775,7 +706,7 @@ describe("dayPosterLeads", () => {
   it("caps the strip, after de-duplicating, so a backfill day does not load dozens of images", () => {
     const many = Array.from({ length: 20 }, (_, i) =>
       poster(`film-${i}`, {
-        // Two update types each: every film is met twice.
+        // Two groups each: every film is met twice.
         events: [typedEvent(`${i}-d`, "release_date"), typedEvent(`${i}-c`, "casting")],
         event_types: ["release_date", "casting"],
       }),

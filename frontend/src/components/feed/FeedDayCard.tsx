@@ -27,8 +27,8 @@ const UNCONFIRMED_PILL = "bg-amber-100 text-amber-800";
  *  ships catalog rows empty). Those badges need `indent-0`: the link's `-indent-3` hanging
  *  indent inherits into them, and an inline-block re-applies it to its own first line, which
  *  paints the label outside its own pill (NEU-1214).
- *  Zebra-striped within its section — a day that carries both news-backed and TMDB-only
- *  updates renders them as two lists, and the stripe restarts under each. */
+ *  Drawn whole under In the news; the other update groups draw its header and their own lines
+ *  (`FilmGroupRows`). Zebra-striped within its group — the stripe restarts under each heading. */
 export function FeedDayCard({ item }: { item: FeedDayItem }) {
   // A now_available beat's body names the providers a poll found the film on (D-28), so this row
   // is a surface where provider names render and TMDB's terms want JustWatch credited on it.
@@ -85,9 +85,9 @@ export function FeedRowTitle({
   );
 }
 
-/** A feed row's event lines, or nothing for a row with none. `showBeat` is off under an
- *  update-type heading, which already names the beat (NR-5); `showConfidence` is off under Not
- *  yet reported, which carries no confidence pill. */
+/** A feed row's event lines, or nothing for a row with none. `showBeat` is off under an update
+ *  group's heading that already names the kind; `showConfidence` is off outside In the news, whose
+ *  trust note speaks for the lines instead (D-6). */
 export function FeedEvents({
   events,
   filmRef,

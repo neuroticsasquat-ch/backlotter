@@ -319,6 +319,22 @@ this needs no special path.
 > run over the released half of the poll set, which writes `film_release_date_change` rows and
 > nothing else, so no other card can come of it. See
 > `docs/specs/NEU-1532-released-films-card-home-release-beats-only.md`.
+>
+> **Amendment — 2026-12-16 (NEU-3082).** The "Not yet reported" heading and the update types under
+> it are replaced by **update groups** that say what an event is: Film updates, Cast and crew
+> changes, Studio and franchise changes, and Other updates, after In the news. In the news still
+> keys on `news_backed`. An event without a story is grouped by its **type**.
+>
+> This reverses NEU-1406's rule that the heading carries provenance only and never truth. That rule
+> existed because one heading covered confirmed dates and unverified credits together, so any trust
+> claim on it was wrong for part of what it held. Split by kind, each group is uniform: over 30
+> production days all 609 film updates were `confirmed` and all 652 cast and crew updates
+> `rumored`. So each group now carries a **trust note**, "From TMDB" or "Listed on TMDB, not
+> verified". The confidence badge stays on In the news alone (NEU-3074).
+>
+> The reason to retire the name is that it promised a story, and 1.3% of these events ever got one.
+> NEU-1205's transient-invariant argument still holds: a briefly stale "attached" card sits after
+> trade news, under a note that says it is not verified. See `docs/specs/NEU-3082-update-groups.md`.
 
 ## Considered alternatives
 

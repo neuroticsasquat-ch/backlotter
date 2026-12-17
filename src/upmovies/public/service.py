@@ -777,7 +777,8 @@ def _entity_events_page(
     query. Columns, not the `Film` entity: that would carry `tmdb_raw` on every row.
 
     `has_story` is the film page's classifier, `has_story()`, one correlated EXISTS per card
-    (NEU-3051): the entity page files each card under In the news or Not yet reported on it."""
+    (NEU-3051): the entity page files each card under In the news, or else in its type's update
+    group, on it (NEU-3082)."""
     filters: list[ColumnElement[bool]] = [
         Event.id.in_(entity_event_statement(entity_type)),
         *feed_visible(),

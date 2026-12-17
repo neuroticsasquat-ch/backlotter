@@ -5,7 +5,6 @@ import { Link, RouterProvider, createMemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "@/components/AuthContext";
 import { EventTimeline } from "@/components/film/EventTimeline";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
 import type { FilmDayGroup, FilmEvent } from "@/api/types";
 
 function makeEvent(overrides: Partial<FilmEvent>): FilmEvent {
@@ -132,7 +131,7 @@ describe("EventTimeline", () => {
     });
   });
 
-  it("renders news and tmdb sections when both present", async () => {
+  it("renders In the news and the uncovered card's update group when both are present", async () => {
     renderTimeline([
       {
         day: "2026-06-01",
@@ -142,30 +141,86 @@ describe("EventTimeline", () => {
       },
     ]);
     expect(await screen.findByText(/In the news/i)).toBeInTheDocument();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
+    expect(screen.getByText("Cast and crew changes")).toBeInTheDocument();
     expect(screen.getByText(/TMDB event/)).toBeInTheDocument();
+    expect(screen.queryByText(/not yet reported/i)).toBeNull();
   });
 
-  it("renders tmdb events inline without collapse on a tmdb-only day", async () => {
+  it("puts each uncovered card in its type's group, in D-1's order, each with its note", async () => {
+    renderTimeline([
+      {
+        day: "2026-06-01",
+        heading: "Monday, June 1, 2026",
+        news_events: [
+          makeEvent({ summary: "Covered casting.", created_at: "2026-06-01T07:00:00Z" }),
+        ],
+        tmdb_events: [
+          makeEvent({ summary: "Joins the cast.", created_at: "2026-06-01T08:00:00Z" }),
+          makeEvent({
+            summary: "Now streaming.",
+            event_type: "now_available",
+            created_at: "2026-06-01T09:00:00Z",
+          }),
+          makeEvent({
+            summary: "Studio joins.",
+            event_type: "company_attached",
+            created_at: "2026-06-01T10:00:00Z",
+          }),
+          makeEvent({
+            summary: "Something new.",
+            event_type: "first_look",
+            created_at: "2026-06-01T11:00:00Z",
+          }),
+        ],
+      },
+    ]);
+    const headings = (await screen.findAllByRole("heading", { level: 4 })).map(
+      (h) => h.textContent,
+    );
+    expect(headings).toEqual([
+      "In the news",
+      "Film updates",
+      "Cast and crew changes",
+      "Studio and franchise changes",
+      "Other updates",
+    ]);
+    const noteUnder = (label: string) =>
+      screen.getByRole("heading", { level: 4, name: label }).nextElementSibling?.textContent;
+    expect(noteUnder("Film updates")).toBe("From TMDB");
+    expect(noteUnder("Cast and crew changes")).toBe("Listed on TMDB, not verified");
+    expect(noteUnder("Studio and franchise changes")).toBe("Listed on TMDB, not verified");
+    expect(noteUnder("Other updates")).toBe("Listed on TMDB, not verified");
+    // In the news has no note: each line names its outlet.
+    expect(noteUnder("In the news")).not.toMatch(/TMDB/);
+  });
+
+  it("shows a now_available card under Film updates, credited, with no warning and no type label", async () => {
+    // Acceptance 4, D-6 and D-8: the film page loses the type label on uncovered updates, and the
+    // card that names providers credits JustWatch.
     renderTimeline([
       {
         day: "2026-06-01",
         heading: "Monday, June 1, 2026",
         news_events: [],
         tmdb_events: [
-          makeEvent({ summary: "Only TMDB event.", created_at: "2026-06-01T12:00:00Z" }),
+          makeEvent({
+            summary: "Now streaming on Netflix.",
+            event_type: "now_available",
+            provenance: "catalog",
+            created_at: "2026-06-01T12:00:00Z",
+          }),
         ],
       },
     ]);
-    expect(await screen.findByText(/Only TMDB event/)).toBeInTheDocument();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /not yet reported/i })).not.toBeInTheDocument();
+    const heading = await screen.findByRole("heading", { level: 4, name: "Film updates" });
+    const group = heading.parentElement!;
+    expect(within(group).getByText("From TMDB")).toBeInTheDocument();
+    expect(within(group).queryByText(/not verified/i)).toBeNull();
+    expect(within(group).queryByText("Now available")).toBeNull();
+    expect(within(group).getByText(/Availability from JustWatch/)).toBeInTheDocument();
   });
 
-  it("heads Not yet reported with the bare name and badges only In the news", async () => {
-    // Per-event badges under Not yet reported read as an unexplained mix, and the heading makes
-    // no certainty claim, since many of its events are confirmed (NEU-3065). In the news keeps
-    // its badges.
+  it("badges and labels only In the news, and Other updates keeps its type label", async () => {
     renderTimeline([
       {
         day: "2026-06-01",
@@ -181,29 +236,39 @@ describe("EventTimeline", () => {
           makeEvent({
             summary: "Release date set.",
             event_type: "release_date",
-            // Rumored, so a badge would show if the section allowed one (NEU-3074).
+            // Rumored, so a badge would show if the group allowed one (NEU-3074).
             confidence: "rumored",
             provenance: "catalog",
             created_at: "2026-06-01T12:00:00Z",
           }),
+          makeEvent({
+            summary: "A first look.",
+            event_type: "first_look",
+            provenance: "catalog",
+            created_at: "2026-06-01T13:00:00Z",
+          }),
         ],
       },
     ]);
-    const tmdbHeading = await screen.findByRole("heading", {
+    const filmGroup = (await screen.findByRole("heading", { level: 4, name: "Film updates" }))
+      .parentElement!;
+    expect(within(filmGroup).queryByText("unconfirmed")).toBeNull();
+    expect(within(filmGroup).queryByText("Release date")).toBeNull();
+    const newsGroup = screen.getByRole("heading", { level: 4, name: "In the news" }).parentElement!;
+    expect(within(newsGroup).getByText("unconfirmed")).toBeInTheDocument();
+    expect(within(newsGroup).getByText("Casting")).toBeInTheDocument();
+    const otherGroup = screen.getByRole("heading", {
       level: 4,
-      name: "Not yet reported",
-    });
-    const tmdbSection = tmdbHeading.parentElement!;
-    expect(within(tmdbSection).queryByText("unconfirmed")).toBeNull();
-    const newsSection = screen.getByText("In the news").parentElement!;
-    expect(within(newsSection).getByText("unconfirmed")).toBeInTheDocument();
-    // Same type on both sides: the heading and the order are the whole demotion (NEU-1467).
+      name: "Other updates",
+    }).parentElement!;
+    expect(within(otherGroup).getByText("First look")).toBeInTheDocument();
+    // Same type in every group: the order is the only way the others read as lighter.
     expect(screen.getByText("Release date set.", { exact: false }).className).toBe(
       screen.getByText("Rumored casting.", { exact: false }).className,
     );
   });
 
-  it("renders no In the news heading on a TMDB-only day and no Not yet reported heading on a news-only day", async () => {
+  it("renders only the groups a day has, and no placeholder for the rest", async () => {
     renderTimeline([
       {
         day: "2026-06-02",
@@ -220,31 +285,16 @@ describe("EventTimeline", () => {
     ]);
     await screen.findByText(/Catalog only/);
     expect(screen.getAllByText("In the news")).toHaveLength(1);
-    expect(screen.getAllByText("Not yet reported")).toHaveLength(1);
+    expect(screen.getAllByText("Cast and crew changes")).toHaveLength(1);
     expect(screen.queryByText("None today")).toBeNull();
   });
 
-  it("explains the section split once, above the day groups", async () => {
+  it("prints no help paragraph (D-7)", async () => {
     renderTimeline([
       makeDayGroup("2026-06-02", "Tuesday, June 2, 2026", [makeEvent({ summary: "One." })]),
-      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [makeEvent({ summary: "Two." })]),
     ]);
-    expect(await screen.findAllByText(SECTION_SPLIT_EXPLAINER)).toHaveLength(1);
-  });
-
-  it("renders both subgroups visible on initial render", async () => {
-    renderTimeline([
-      {
-        day: "2026-06-01",
-        heading: "Monday, June 1, 2026",
-        news_events: [makeEvent({ summary: "News event.", created_at: "2026-06-01T08:00:00Z" })],
-        tmdb_events: [makeEvent({ summary: "TMDB event.", created_at: "2026-06-01T12:00:00Z" })],
-      },
-    ]);
-    expect(await screen.findByText(/News event/)).toBeInTheDocument();
-    expect(screen.getByText(/TMDB event/)).toBeInTheDocument();
-    expect(screen.getByText(/In the news/i)).toBeInTheDocument();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
+    await screen.findByText("One.");
+    expect(screen.queryByText(/lead with what the trades|no outlet has reported/i)).toBeNull();
   });
 
   it("hands each card its day, so only a backdated beat discloses first seen", async () => {
@@ -266,7 +316,7 @@ describe("EventTimeline", () => {
     expect(lines[0]).toHaveTextContent("first seen May 25, 2026");
   });
 
-  it("renders section label even when only one subgroup is present", async () => {
+  it("renders the group heading even when the day has only one group", async () => {
     renderTimeline([
       makeDayGroup("2026-06-01", "Monday, June 1, 2026", [
         makeEvent({ summary: "Only news event.", created_at: "2026-06-01T08:00:00Z" }),
@@ -340,13 +390,13 @@ describe("EventTimeline fold", () => {
     expect(screen.getByRole("button", { name: "Show all 9" })).toBeInTheDocument();
   });
 
-  it("hides a day heading and a section bar whose updates are all folded", async () => {
+  it("hides a day heading and a group heading whose updates are all folded", async () => {
     renderTimeline(NINE);
     await screen.findByRole("button", { name: "Show all 9" });
     expect(screen.getByText("Monday, June 1, 2026").closest("[hidden]")).not.toBeNull();
-    // June 2 keeps its In the news half and folds its Not yet reported half.
+    // June 2 keeps its In the news group and folds its Cast and crew changes group.
     expect(screen.getByText("Tuesday, June 2, 2026").closest("[hidden]")).toBeNull();
-    const bars = screen.getAllByText("Not yet reported", { selector: "h4" });
+    const bars = screen.getAllByText("Cast and crew changes", { selector: "h4" });
     expect(bars.map((bar) => bar.closest("[hidden]") === null)).toEqual([true, false]);
   });
 

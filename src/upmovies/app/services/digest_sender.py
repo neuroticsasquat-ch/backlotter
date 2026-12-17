@@ -16,20 +16,19 @@ follows reached it — the title arm a title follow, the entity arms a person, s
 franchise follow — and the card becomes one **line** per reach, exactly as the timeline makes
 it one row per reach (FB-5, FB-13). The lines are then laid out as the timeline lays out a day
 (`group_days`): publication day (UTC `created_at`, ADR-0016) newest first, its poster strip,
-then the follow blocks (Films, People, Studios, Franchises), each split into In the news and
-Not yet reported, the latter by update type — the feed's map (NR-3) under Films, Attached /
-Detached / Canceled / Other updates under the others (FB-4). Under Films a row is a **film
-row** headed by the film (title and parenthetical, linked); under the other three it is an
-**entity row** headed by the followed entity, each line naming its film (FB-20). Film rows
-run in **film order**, most popular first, as the feed's do (NEU-3069); entity rows by the
-entity's name. Nothing is
-cut and nothing leads: every row renders, and every row is marked `sent` (FB-21).
+then the follow blocks (Films, People, Studios, Franchises), each laid out in the feed's
+**update groups** (NEU-3082): In the news, Film updates, Cast and crew changes, Studio and
+franchise changes, Other updates, each under its heading and **trust note**. Under Films a row
+is a **film row** headed by the film (title and parenthetical, linked); under the other three
+it is an **entity row** headed by the followed entity, each line naming its film (FB-20).
+Film rows run in **film order**, most popular first, as the feed's do (NEU-3069); entity rows
+by the entity's name. Nothing is cut and nothing leads: every row renders, and every row is
+marked `sent` (FB-21).
 
-**The weekly reads by entry, not by day (FB-19, `group_week`).** The same blocks, sections and
-update types, but no day headings: one **film entry** per film and one **entity entry** per
-entity across the week, under each section and update type it touched, its lines in
-publication order and each dated; one poster strip over the week's films. A film with cards in
-both sections is an entry in both.
+**The weekly reads by entry, not by day (FB-19, `group_week`).** The same blocks and update
+groups, but no day headings: one **film entry** per film and one **entity entry** per entity
+across the week, in each group it touched, its lines in publication order and each dated; one
+poster strip over the week's films. A film with cards in two groups is an entry in both.
 
 A card no follow reaches any more — the reader unfollowed between the decision pass and this
 one — is not a line: the timeline no longer shows it, so the mail does not either, and its row
@@ -243,63 +242,70 @@ digest is the timeline: the decision pass queues a digest line for every visible
 `digest_beat_label` falls back rather than raising, for the reason `_render_status` does in
 `synthesize.deterministic`: a new type must read plainly in one mail, not fail the batch."""
 
+NEWS_GROUP = "news"
 OTHER_UPDATES = "other"
-"""The update type any `event_type` a map does not know files under, in both maps — and the
-one named heading under which the beat label stays on the line (NR-5)."""
 
-FILM_UPDATE_TYPES: tuple[tuple[str, str], ...] = (
-    ("now_available", "Now available"),
-    ("trailer", "Trailer"),
-    ("release_date", "Release date"),
-    ("production_status", "Production status"),
-    ("cast", "Cast"),
-    ("crew", "Crew"),
-    ("studios", "Studios"),
-    ("franchise", "Franchise"),
-    (OTHER_UPDATES, "Other updates"),
+UPDATE_GROUPS: tuple[str, ...] = (
+    NEWS_GROUP,
+    "film",
+    "cast_crew",
+    "studio_franchise",
+    OTHER_UPDATES,
 )
-"""The Films block's Not yet reported headings, in render order, with their labels — the
-frontend's `UPDATE_TYPES` and `UPDATE_TYPE_LABELS` (NR-3), word for word, because the daily
-is the timeline day reproduced."""
+"""The **update groups** a block is laid out in, in render order (NEU-3082, D-1): In the news
+for any card a story covers, whatever its type, and otherwise the group its type picks
+(`update_group_of`), never the one its confidence would suggest. Other updates takes any type
+the map does not know.
 
-_FILM_UPDATE_TYPE_OF_EVENT: dict[str, str] = {
-    "now_available": "now_available",
-    "trailer": "trailer",
-    "release_date": "release_date",
-    "production_start": "production_status",
-    "production_wrap": "production_status",
-    "canceled": "production_status",
-    "casting": "cast",
-    "cast_removed": "cast",
-    "crew_attached": "crew",
-    "crew_removed": "crew",
-    "company_attached": "studios",
-    "company_removed": "studios",
-    "collection_attached": "franchise",
-    "collection_removed": "franchise",
+The frontend holds the same list, map, labels and notes (`lib/feed-groups.ts`,
+`components/film/labels.ts`), because the mail and the page show the same groups (UX-3).
+`test_digest_ranking.py` pins this side to a literal copy of D-1's table, as `labels.test.ts`
+and `feed-groups.test.ts` pin the other, so change the two together."""
+
+UPDATE_GROUP_LABELS: dict[str, str] = {
+    NEWS_GROUP: "In the news",
+    "film": "Film updates",
+    "cast_crew": "Cast and crew changes",
+    "studio_franchise": "Studio and franchise changes",
+    OTHER_UPDATES: "Other updates",
+}
+"""Each group's heading — the frontend's `UPDATE_GROUP_LABELS`, word for word."""
+
+TRUST_NOTES: dict[str, str | None] = {
+    NEWS_GROUP: None,
+    "film": "From TMDB",
+    "cast_crew": "Listed on TMDB, not verified",
+    "studio_franchise": "Listed on TMDB, not verified",
+    OTHER_UPDATES: "Listed on TMDB, not verified",
+}
+"""The **trust note** under each group's heading (D-3) — the frontend's `TRUST_NOTES`. None
+under In the news, whose lines each name their outlet."""
+
+_UPDATE_GROUP_OF_EVENT: dict[str, str] = {
+    "now_available": "film",
+    "trailer": "film",
+    "release_date": "film",
+    "production_start": "film",
+    "production_wrap": "film",
+    "canceled": "film",
+    "casting": "cast_crew",
+    "cast_removed": "cast_crew",
+    "crew_attached": "cast_crew",
+    "crew_removed": "cast_crew",
+    "company_attached": "studio_franchise",
+    "company_removed": "studio_franchise",
+    "collection_attached": "studio_franchise",
+    "collection_removed": "studio_franchise",
 }
 
-ENTITY_UPDATE_TYPES: tuple[tuple[str, str], ...] = (
-    ("attached", "Attached"),
-    ("detached", "Detached"),
-    ("canceled", "Canceled"),
-    (OTHER_UPDATES, "Other updates"),
-)
-"""The People, Studios and Franchises blocks' Not yet reported headings (FB-4) — the
-frontend's `ENTITY_UPDATE_TYPES`. A second map beside `FILM_UPDATE_TYPES`, never merged with
-it: `casting` is Cast under Films and Attached under People."""
 
-_ENTITY_UPDATE_TYPE_OF_EVENT: dict[str, str] = {
-    "casting": "attached",
-    "crew_attached": "attached",
-    "company_attached": "attached",
-    "collection_attached": "attached",
-    "cast_removed": "detached",
-    "crew_removed": "detached",
-    "company_removed": "detached",
-    "collection_removed": "detached",
-    "canceled": "canceled",
-}
+def update_group_of(event_type: str, *, news_backed: bool) -> str:
+    """The group a card is in: In the news when a story covers it, else its type's, else Other
+    updates."""
+    if news_backed:
+        return NEWS_GROUP
+    return _UPDATE_GROUP_OF_EVENT.get(event_type, OTHER_UPDATES)
+
 
 FILMS_BLOCK = "films"
 FOLLOW_BLOCKS: tuple[tuple[str, str], ...] = (
@@ -324,11 +330,6 @@ ENTITY_FALLBACK_NAMES: dict[str, str] = {
 }
 """An entity row's headline when the catalog can no longer name the entity (FB-10) — the
 frontend's `ENTITY_FALLBACK_NAMES`. Rendered unlinked: there is no ref to link."""
-
-IN_THE_NEWS_LABEL = "In the news"
-NOT_YET_REPORTED_LABEL = "Not yet reported"
-"""The section headings, as the feed spells them (`components/film/labels.ts`). Not yet
-reported's lines carry no Unconfirmed marker (NR-5)."""
 
 
 def digest_beat_label(event_type: str) -> str:
@@ -475,8 +476,8 @@ def short_date(d: date, *, today: date) -> str:
 @dataclass(frozen=True)
 class DigestSource:
     """Where a beat came from, as one line under it (DC-5): the first story's outlet, linked.
-    A card no story covers has none — under Not yet reported the section heading says where it
-    came from, and "via TMDB" is not repeated on every line (FB-20)."""
+    A card no story covers has none — its group's trust note says where it came from, and
+    "via TMDB" is not repeated on every line (FB-20)."""
 
     name: str
     url: str | None
@@ -546,12 +547,12 @@ class DigestBeat:
     created_at: datetime
     occurred_at: datetime
     confidence: str
-    """`confirmed` or `rumored`; a rumored beat carries the Unconfirmed marker where the
-    section shows markers at all."""
+    """`confirmed` or `rumored`; a rumored beat carries the Unconfirmed marker under In the
+    news, the one group that shows markers at all (D-6)."""
     summary: str
     source: DigestSource | None
     news_backed: bool
-    """Whether a story covers the card — the feed's section split (`EXISTS(event_story)`),
+    """Whether a story covers the card, which puts it in In the news (`EXISTS(event_story)`),
     deliberately not `provenance`."""
     film: DigestFilm
 
@@ -563,6 +564,10 @@ class DigestBeat:
     @property
     def label(self) -> str:
         return digest_beat_label(self.event_type)
+
+    @property
+    def group(self) -> str:
+        return update_group_of(self.event_type, news_backed=self.news_backed)
 
 
 @dataclass(frozen=True)
@@ -606,7 +611,7 @@ BeatKey = Callable[[DigestBeat], tuple[Any, ...]]
 @dataclass(frozen=True)
 class LineOrder:
     """How the lines under a row run — a film row's and an entity row's. The one thing a
-    daily row and a weekly entry lay out differently below the update type."""
+    daily row and a weekly entry lay out differently below the update group."""
 
     film_row: BeatKey
     entity_row: BeatKey
@@ -623,8 +628,7 @@ ENTRY_LINE_ORDER = LineOrder(film_row=beat_order_key, entity_row=beat_order_key)
 @dataclass(frozen=True)
 class DigestRow:
     """A **film row** (`reach` None: one film, headed by it) or an **entity row** (one
-    followed entity, headed by it, each beat naming its own film) under one section or update
-    type."""
+    followed entity, headed by it, each beat naming its own film) in one update group."""
 
     reach: DigestReach | None
     beats: tuple[DigestBeat, ...]
@@ -644,9 +648,9 @@ class DigestRow:
 
 
 def film_row_key(row: DigestRow) -> tuple[bool, float, str, str, int]:
-    """Film rows under a section or update type, and the weekly's film entries: **film
-    order**, the timeline day's own order for its title rows (NEU-3069). What the row holds
-    plays no part, so a film has one place under every heading."""
+    """Film rows in an update group, and the weekly's film entries: **film order**, the
+    timeline day's own order for its title rows (NEU-3069). What the row holds plays no part,
+    so a film has one place in every group."""
     return row.film.order_key
 
 
@@ -656,29 +660,21 @@ def entity_row_key(row: DigestRow) -> tuple[bool, str, str]:
 
 
 @dataclass(frozen=True)
-class DigestUpdateType:
-    """One update-type heading under a Not yet reported section, holding only its own beats."""
+class DigestGroup:
+    """One update group of a block (NEU-3082): its heading, its trust note, and one row per
+    film or entity holding only this group's beats."""
 
     key: str
     label: str
+    note: str | None
     rows: tuple[DigestRow, ...]
-
-
-@dataclass(frozen=True)
-class DigestSection:
-    """In the news (`news_backed`), laid out by row, or Not yet reported, laid out by update
-    type. Exactly one of `rows` and `update_types` is filled."""
-
-    news_backed: bool
-    rows: tuple[DigestRow, ...] = ()
-    update_types: tuple[DigestUpdateType, ...] = ()
 
 
 @dataclass(frozen=True)
 class DigestBlock:
     key: str
     label: str
-    sections: tuple[DigestSection, ...]
+    groups: tuple[DigestGroup, ...]
 
 
 @dataclass(frozen=True)
@@ -694,15 +690,15 @@ class DigestDay:
 @dataclass(frozen=True)
 class DigestWeek:
     """The weekly's timeline (FB-19): no day, one poster strip over the week's films, and the
-    blocks, whose rows are **entries** — one film or entity across the whole week under each
-    section and update type it touched."""
+    blocks, whose rows are **entries** — one film or entity across the whole week in each
+    update group it touched."""
 
     posters: tuple[DigestFilm, ...]
     blocks: tuple[DigestBlock, ...]
 
 
 def group_rows(lines: Iterable[DigestLine], *, order: LineOrder) -> tuple[DigestRow, ...]:
-    """One block's lines (of one section) as its rows. Title lines make one film row per film,
+    """One block's lines (of one update group) as its rows. Title lines make one film row per film,
     ordered by `film_row_key`, beats by `order.film_row`; entity lines one entity row per
     entity, ordered by name (`entity_row_key`), beats by `order.entity_row` (FB-6). A block
     holds one kind or the other, never both. Over one day's lines a row is a timeline row;
@@ -731,61 +727,32 @@ def _row_key(rows: Sequence[DigestRow]) -> Callable[[DigestRow], tuple[Any, ...]
     return film_row_key
 
 
-def group_update_types(rows: Sequence[DigestRow], *, block: str) -> tuple[DigestUpdateType, ...]:
-    """A Not yet reported section's rows laid out by update type: the block's headings in
-    their order, each holding one row per film or entity that changed that way, each row only
-    that heading's beats (NR-4, per entity). A row with beats of two types sits under both;
-    headings with nothing under them are left out. Rows keep their own order under each
-    heading: film order for film rows, the entity's name for entity rows."""
-    types, of_event = (
-        (FILM_UPDATE_TYPES, _FILM_UPDATE_TYPE_OF_EVENT)
-        if block == FILMS_BLOCK
-        else (ENTITY_UPDATE_TYPES, _ENTITY_UPDATE_TYPE_OF_EVENT)
-    )
-    split: dict[str, list[DigestRow]] = {}
-    for row in rows:
-        by_type: dict[str, list[DigestBeat]] = {}
-        for beat in row.beats:
-            by_type.setdefault(of_event.get(beat.event_type, OTHER_UPDATES), []).append(beat)
-        for key, beats in by_type.items():
-            split.setdefault(key, []).append(DigestRow(reach=row.reach, beats=tuple(beats)))
-    return tuple(
-        DigestUpdateType(
-            key=key, label=label, rows=tuple(sorted(split[key], key=_row_key(split[key])))
-        )
-        for key, label in types
-        if key in split
-    )
-
-
 def group_blocks(lines: Iterable[DigestLine], *, order: LineOrder) -> tuple[DigestBlock, ...]:
-    """One day's (or the week's) lines as follow blocks in `FOLLOW_BLOCKS` order, each split
-    into In the news and Not yet reported (FB-1). A block or a section with nothing in it is
-    left out."""
-    by_block: dict[str, list[DigestLine]] = {}
+    """One day's (or the week's) lines as follow blocks in `FOLLOW_BLOCKS` order (FB-1), each
+    laid out in update groups in `UPDATE_GROUPS` order (NEU-3082). A block's lines are split by
+    group **before** they form rows, so a daily row and a weekly entry form inside a group: a
+    film with a date change and a casting is a row in Film updates and a row in Cast and crew
+    changes, each holding only that group's beats (D-2, D-4). A block or a group with nothing in
+    it is left out."""
+    by_block: dict[str, dict[str, list[DigestLine]]] = {}
     for line in lines:
-        by_block.setdefault(line.block, []).append(line)
+        by_block.setdefault(line.block, {}).setdefault(line.beat.group, []).append(line)
     blocks: list[DigestBlock] = []
     for key, label in FOLLOW_BLOCKS:
-        if key not in by_block:
+        by_group = by_block.get(key)
+        if not by_group:
             continue
-        sections: list[DigestSection] = []
-        for news_backed in (True, False):
-            rows = group_rows(
-                (line for line in by_block[key] if line.beat.news_backed is news_backed),
-                order=order,
+        groups = tuple(
+            DigestGroup(
+                key=group,
+                label=UPDATE_GROUP_LABELS[group],
+                note=TRUST_NOTES[group],
+                rows=group_rows(by_group[group], order=order),
             )
-            if not rows:
-                continue
-            if news_backed:
-                sections.append(DigestSection(news_backed=True, rows=rows))
-            else:
-                sections.append(
-                    DigestSection(
-                        news_backed=False, update_types=group_update_types(rows, block=key)
-                    )
-                )
-        blocks.append(DigestBlock(key=key, label=label, sections=tuple(sections)))
+            for group in UPDATE_GROUPS
+            if group in by_group
+        )
+        blocks.append(DigestBlock(key=key, label=label, groups=groups))
     return tuple(blocks)
 
 
@@ -793,17 +760,14 @@ def day_posters(blocks: Iterable[DigestBlock]) -> tuple[DigestFilm, ...]:
     """The poster strip over every block of a day (FB-7) — or of the week (FB-19): each film
     with a poster once, at its first appearance in reading order (NEU-1533), at most
     `MAX_DAY_POSTERS` — the feed's `dayPosterLeads`. Reading order is the template's: block by
-    block, In the news before Not yet reported, update type by update type, row by row, and an
-    entity row beat by beat, each beat naming its own film. The strip has no order of its own,
-    so whatever reorders the blocks reorders it; a film reached twice, or on two days of the
-    week, is one poster where it is first met."""
+    block, update group by update group, row by row, and an entity row beat by beat, each beat
+    naming its own film. The strip has no order of its own, so whatever reorders the blocks
+    reorders it; a film reached twice, or on two days of the week, is one poster where it is
+    first met."""
     posters: dict[UUID, DigestFilm] = {}
     for block in blocks:
-        for section in block.sections:
-            rows = section.rows or tuple(
-                row for update_type in section.update_types for row in update_type.rows
-            )
-            for row in rows:
+        for group in block.groups:
+            for row in group.rows:
                 for beat in row.beats:
                     if beat.film.poster_url is not None:
                         posters.setdefault(beat.film.film_id, beat.film)
@@ -826,14 +790,13 @@ def group_days(lines: Iterable[DigestLine]) -> tuple[DigestDay, ...]:
 
 
 def group_week(lines: Sequence[DigestLine]) -> DigestWeek:
-    """The weekly's timeline (FB-19): the daily's blocks, sections and update types, but read
-    by entry rather than by day — one film entry per film under Films and one entity entry per
-    entity under the other three, across every day the batch spans, under each section and
-    update type it touched. A film with cards in both sections is an entry in both, as it
-    would be on two feed days. Film entries run in film order (NEU-3069, `film_row_key`);
-    entity entries by name (FB-6). An entry's lines run in publication
-    order (`ENTRY_LINE_ORDER`), and the template dates each one. One poster strip, over the
-    week's films, each at its first entry."""
+    """The weekly's timeline (FB-19): the daily's blocks and update groups, but read by entry
+    rather than by day — one film entry per film under Films and one entity entry per entity
+    under the other three, across every day the batch spans, in each update group it touched.
+    A film with cards in two groups is an entry in both. Film entries run in film order
+    (NEU-3069, `film_row_key`); entity entries by name (FB-6). An entry's lines run in
+    publication order (`ENTRY_LINE_ORDER`), and the template dates each one. One poster strip,
+    over the week's films, each at its first entry."""
     blocks = group_blocks(lines, order=ENTRY_LINE_ORDER)
     return DigestWeek(posters=day_posters(blocks), blocks=blocks)
 
@@ -1177,7 +1140,7 @@ async def load_lines(
     can never be sent.
 
     The join is the mail's beat half — the film, the event's type, confidence, summary and
-    whether a story covers it (the feed's section split, `has_story`) — and the event's status
+    whether a story covers it (what puts it in In the news, `has_story`) — and the event's status
     and summary are re-read rather than trusted from the queue, because the queue outlives the
     run that wrote it. `EventSummary` is the one outer join so a missing summary comes back as
     a row to fail rather than a row that quietly disappears.
@@ -1613,20 +1576,19 @@ def _line_context(
     }
 
 
-def _row_context(
-    row: DigestRow, *, news_backed: bool, show_label: bool, with_dates: bool, today: date
-) -> dict[str, object]:
+def _row_context(row: DigestRow, *, group: str, with_dates: bool, today: date) -> dict[str, object]:
     """A film row (headed by the film, linked) or an entity row (headed by the entity, linked
-    when it has a page). Under In the news a film row credits JustWatch after its lines when
-    one of them is `now_available` (DC-17); under Not yet reported the Now available heading
-    does, once (NR-8), and an entity row never does (FB-3)."""
+    when it has a page). Its lines carry the beat label in In the news and Other updates only,
+    and the Unconfirmed marker in In the news only (D-6). A film row credits JustWatch after its
+    lines when one of them is `now_available` (DC-17, D-8), in whichever group it sits; an
+    entity row never does (FB-3)."""
     lines = [
         _line_context(
             beat,
             names_film=row.reach is not None,
-            show_label=show_label,
-            # Not yet reported's lines carry no Unconfirmed marker (NR-5).
-            show_marker=news_backed,
+            # A named heading says the kind; In the news and Other updates name none.
+            show_label=group in (NEWS_GROUP, OTHER_UPDATES),
+            show_marker=group == NEWS_GROUP,
             with_dates=with_dates,
             today=today,
         )
@@ -1637,7 +1599,7 @@ def _row_context(
             "film": _film_context(row.film),
             "entity": None,
             "lines": lines,
-            "credits_justwatch": news_backed and row.credits_justwatch,
+            "credits_justwatch": row.credits_justwatch,
         }
     return {
         "film": None,
@@ -1647,40 +1609,13 @@ def _row_context(
     }
 
 
-def _section_context(
-    section: DigestSection, *, block: str, with_dates: bool, today: date
-) -> dict[str, object]:
-    if section.news_backed:
-        return {
-            "label": IN_THE_NEWS_LABEL,
-            "rows": [
-                _row_context(
-                    row, news_backed=True, show_label=True, with_dates=with_dates, today=today
-                )
-                for row in section.rows
-            ],
-            "update_types": [],
-        }
+def _group_context(group: DigestGroup, *, with_dates: bool, today: date) -> dict[str, object]:
     return {
-        "label": NOT_YET_REPORTED_LABEL,
-        "rows": [],
-        "update_types": [
-            {
-                "label": update_type.label,
-                "rows": [
-                    _row_context(
-                        row,
-                        news_backed=False,
-                        # A named heading says the type; Other updates names nothing (NR-5).
-                        show_label=update_type.key == OTHER_UPDATES,
-                        with_dates=with_dates,
-                        today=today,
-                    )
-                    for row in update_type.rows
-                ],
-                "credits_justwatch": block == FILMS_BLOCK and update_type.key == "now_available",
-            }
-            for update_type in section.update_types
+        "label": group.label,
+        "note": group.note,
+        "rows": [
+            _row_context(row, group=group.key, with_dates=with_dates, today=today)
+            for row in group.rows
         ],
     }
 
@@ -1698,9 +1633,8 @@ def _blocks_context(
     return [
         {
             "label": block.label,
-            "sections": [
-                _section_context(section, block=block.key, with_dates=with_dates, today=today)
-                for section in block.sections
+            "groups": [
+                _group_context(group, with_dates=with_dates, today=today) for group in block.groups
             ],
         }
         for block in blocks
