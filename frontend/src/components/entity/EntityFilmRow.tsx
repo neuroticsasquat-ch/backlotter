@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { FilmRow } from "@/api/types";
 import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
+import { ShowAllButton } from "@/components/fold/ShowAllButton";
+import { useFold } from "@/components/fold/use-fold";
+import { arcStageLabel } from "@/components/film/labels";
 import { formatHeadlineRelease } from "@/lib/format";
 import { posterSrcSet, posterUrl } from "@/lib/poster";
 
@@ -14,13 +17,26 @@ import { posterSrcSet, posterUrl } from "@/lib/poster";
  * between the three pages — the same split the backend made when it pulled `FilmRowOut` out
  * from under `PersonFilmOut` (NEU-1428). Keeping the poster, the link and the date here means a
  * film cannot render differently depending on whose page it is cited on.
+ *
+ * A film with no date gives its stage where the date would be (NEU-3070 D-2): "Wrapped",
+ * "Shooting", "In development", or "Released" for one that came out with no date we list. A row
+ * from an API older than the stage says "No date yet", as every row with no date used to.
  */
-export function EntityFilmRow({ film, children }: { film: FilmRow; children?: ReactNode }) {
+export function EntityFilmRow({
+  film,
+  hidden,
+  children,
+}: {
+  film: FilmRow;
+  /** Folded away (NEU-3070 D-1). The row stays in the HTML. */
+  hidden?: boolean;
+  children?: ReactNode;
+}) {
   const poster = posterUrl(film.poster_path, "w92");
   const href = `/film/${film.ref}`;
 
   return (
-    <li className="flex gap-3 py-3">
+    <li className="flex gap-3 py-3" hidden={hidden}>
       <Link to={href} className="flex-none" tabIndex={-1} aria-hidden="true">
         {poster ? (
           <img
@@ -39,7 +55,9 @@ export function EntityFilmRow({ film, children }: { film: FilmRow; children?: Re
       <div className="min-w-0 flex-1">
         <FilmTitleLink filmRef={film.ref} title={film.title} parts={film} />
         <p className="mt-0.5 text-xs text-muted-foreground">
-          {formatHeadlineRelease(film.headline_release)}
+          {film.headline_release === null && film.arc_stage
+            ? arcStageLabel(film.arc_stage)
+            : formatHeadlineRelease(film.headline_release)}
         </p>
         {children}
       </div>
@@ -47,33 +65,42 @@ export function EntityFilmRow({ film, children }: { film: FilmRow; children?: Re
   );
 }
 
-/** One of an entity page's two lists, or the line that says why it is empty. The empty state is
- *  a sentence rather than a hidden section: "no upcoming films" is real information about a
- *  thing the reader is deciding whether to follow.
+/** One of an entity page's film lists (NEU-3070): its heading with a count, its rows, folded to
+ *  `limit` when that hides three or more (`foldShown`), and a {@link ShowAllButton} when it folds.
+ *  Folded rows stay in the HTML, marked `hidden`. An empty list renders nothing (D-9): the page
+ *  says so once, when it has nothing at all.
  *
- *  Takes the rows as `children` rather than mapping them itself, because the three pages hang
- *  different rows off the same section — bare for a studio and a franchise, credit-bearing for
- *  a person — and `count` is what the heading needs. */
-export function EntityFilmSection({
+ *  Takes the items and a `renderRow` rather than mapping them itself, because the three pages
+ *  hang different rows off the same section — bare for a studio and a franchise, credit-bearing
+ *  for a person. `renderRow` sets each row's key. */
+export function EntityFilmSection<T>({
   heading,
-  count,
-  empty,
-  children,
+  items,
+  limit,
+  renderRow,
 }: {
   heading: string;
-  count: number;
-  empty: string;
-  children: ReactNode;
+  items: T[];
+  limit?: number;
+  renderRow: (item: T, hidden: boolean) => ReactNode;
 }) {
+  const fold = useFold(items.length, limit);
+  if (items.length === 0) return null;
   return (
     <section className="mt-8">
       <h2 className="text-sm font-semibold text-foreground">
-        {heading} <span className="font-normal text-muted-foreground">({count})</span>
+        {heading} <span className="font-normal text-muted-foreground">({items.length})</span>
       </h2>
-      {count === 0 ? (
-        <p className="mt-1 text-sm text-muted-foreground">{empty}</p>
-      ) : (
-        <ul className="mt-1 divide-y divide-border">{children}</ul>
+      <ul id={fold.listId} className="mt-1 divide-y divide-border">
+        {items.map((item, i) => renderRow(item, fold.isFolded(i)))}
+      </ul>
+      {fold.folds && (
+        <ShowAllButton
+          total={items.length}
+          open={fold.open}
+          controls={fold.listId}
+          onToggle={fold.toggle}
+        />
       )}
     </section>
   );

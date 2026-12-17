@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef } from "react";
-import { useLocation } from "react-router";
+import { useId } from "react";
 import type { FilmDayGroup, FilmEvent } from "@/api/types";
 import { UpdateGroupList } from "@/components/feed/UpdateGroupList";
 import { ShowAllButton } from "@/components/fold/ShowAllButton";
 import { useFold } from "@/components/fold/use-fold";
+import { useUnfoldToHash } from "@/components/fold/use-unfold-to-hash";
 import {
   type UpdateGroupHeading,
   groupCardsByUpdateGroup,
@@ -74,16 +74,6 @@ function EventList({
   );
 }
 
-/** The element id a URL hash names, or null. A hash that is not valid percent-encoding names
- *  nothing, rather than throwing out of the effect and taking the page down with it. */
-function anchorOf(hash: string): string | null {
-  try {
-    return decodeURIComponent(hash.slice(1)) || null;
-  } catch {
-    return null;
-  }
-}
-
 /** A heading over updates that are all folded is folded with them. */
 const allFolded = (events: Placed[], isFolded: (i: number) => boolean) =>
   events.every(({ index }) => isFolded(index));
@@ -97,42 +87,21 @@ const allFolded = (events: Placed[], isFolded: (i: number) => boolean) =>
  *
  *  **A link to one update opens the fold** (D-8). Any `#event-<id>` that names a folded update
  *  opens the list, then scrolls to it: on a first load, on a move from the feed, and from a
- *  "later retracted" marker on this page. The fold is never worked out from the hash during
- *  render: the server never sees the hash, so the first paint would not match it (UX-5). And
- *  React Router's own scroll to the hash cannot reach a hidden row, so the scroll is done here,
- *  once the row is shown. It runs on every navigation, not only when the hash changes, so the
- *  same link followed again after "Show fewer" opens the list again. A hash for an update that
- *  is shown, or that is not on the page, leaves the fold alone.
+ *  "later retracted" marker on this page ({@link useUnfoldToHash}, which the entity pages'
+ *  Recent activity shares).
  *
  *  The page keys this on the film, so a move to another film starts folded. */
 export function EventTimeline({ dayGroups }: { dayGroups: FilmDayGroup[] }) {
   const headingId = useId();
-  const location = useLocation();
   const { days, total } = placeUpdates(dayGroups);
   const fold = useFold(total);
-  // The update to land on once the fold has opened and its row is shown.
-  const scrollTo = useRef<string | null>(null);
-
-  const { beyondFold, open, setOpen } = fold;
-  // `location` is the trigger: each navigation is a new object, the same hash included.
-  useEffect(() => {
-    const anchor = anchorOf(location.hash);
-    if (!anchor || open) return;
-    const target = days
-      .flatMap((d) => d.groups.flatMap((g) => g.events))
-      .find(({ event }) => eventAnchorId(event.event_id) === anchor);
-    if (!target || !beyondFold(target.index)) return;
-    scrollTo.current = anchor;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing the fold to the URL's hash, which only the browser knows
-    setOpen(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per navigation; the rest is read as it stands then
-  }, [location]);
-
-  useEffect(() => {
-    if (!open || !scrollTo.current) return;
-    document.getElementById(scrollTo.current)?.scrollIntoView();
-    scrollTo.current = null;
-  }, [open]);
+  useUnfoldToHash(
+    fold,
+    (anchor) =>
+      days
+        .flatMap((d) => d.groups.flatMap((g) => g.events))
+        .find(({ event }) => eventAnchorId(event.event_id) === anchor)?.index,
+  );
 
   if (total === 0) return null;
 

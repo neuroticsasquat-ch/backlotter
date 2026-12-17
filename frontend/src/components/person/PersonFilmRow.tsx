@@ -23,11 +23,11 @@ function creditLabel(credit: PersonCredit): string {
  * billing — rather than re-sorted here, so "Director · Writer" reads the same way on both
  * sides of the wire.
  */
-export function PersonFilmRow({ row }: { row: PersonFilm }) {
+export function PersonFilmRow({ row, hidden }: { row: PersonFilm; hidden?: boolean }) {
   const { film, credits } = row;
 
   return (
-    <EntityFilmRow film={film}>
+    <EntityFilmRow film={film} hidden={hidden}>
       {credits.length > 0 && (
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
           {credits.map(creditLabel).join(" · ")}

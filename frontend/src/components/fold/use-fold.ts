@@ -24,3 +24,6 @@ export function useFold(total: number, limit: number = FOLD_LIMIT) {
     isFolded: (i: number) => !open && i >= shown,
   };
 }
+
+/** What {@link useFold} returns. */
+export type Fold = ReturnType<typeof useFold>;

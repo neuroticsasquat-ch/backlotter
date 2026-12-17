@@ -534,8 +534,8 @@ The bracketed run after a film's title on a public surface. Composed of up to th
 join with `"/"`, never a comma, so the comma always means "next element" (NEU-1215). Its shape is
 per-surface and deliberately so: the feed row carries all three, while the film page carries the
 year alone because the director is already listed in a labelled row beside its poster (NEU-3071). An
-entity page carries all three too, on its Upcoming and Recently released rows and on the film title
-above each Recent activity card (NEU-3050): it names the films the feed names, so it names them the
+entity page carries all three too, on every film row and on the film title above each Recent
+activity card (NEU-3050): it names the films the feed names, so it names them the
 same way. That includes `Dir: ` on that director's own person page, as on the timeline's **entity
 row**. It is no longer the *year* parenthetical, though `catalog.release_grade` and
 `ingest.sweep.field_events` still describe the **primary release date** that way — accurately, since
@@ -1057,7 +1057,8 @@ How long a film stays *interesting* after release: from announcement until
 `PROVIDER_POLL_MAX_AGE_DAYS` after its primary release date, in any TMDB status but
 `Canceled` (D-46; `catalog.queries.ALERT_WINDOW_DEAD_STATUSES`). It no longer governs what an
 entity follow covers — nothing does, an entity follow covers events, not films (EF-3). It
-still bounds the provider poll, an entity page's "recently released" list and which films an
+still bounds the provider poll, which films an entity page lists (its **Upcoming, Recently
+released, No release date yet** lists file them, NEU-3070) and which films an
 **import** may propose (EF-21; a film outside it is declined before it is fetched, NEU-1505). A **title** follow ignores it entirely — the user asked for
 that film, in any state, at any age. The name outlived the alerts it once bounded (ADR-0021):
 it is kept because the poll, the entity page and the import all key on it.
@@ -1299,6 +1300,16 @@ shortens by position alone and says nothing about a row's worth, so it is not **
 _Avoid_: collapse (a closed section, such as Crew, hides everything under its heading), truncate
 (the plot's "More" cuts text, not rows), load more (that fetches rows the page does not have yet),
 pagination.
+
+**Upcoming, Recently released, No release date yet**:
+The three lists of films on a person, studio or franchise page. A film is in exactly one, by the
+single date its row shows, its **headline release**: today or later is Upcoming, earlier is Recently
+released, none is No release date yet. The exception is a film with no date whose **film stage** is
+Released, which is Recently released. The lists sort the films a page reaches and don't decide which
+those are; the **alert window** and **in play** do that. So a film already open abroad, with its US
+date still ahead, is Upcoming here though it is no longer in play (NEU-3070).
+_Avoid_: coming soon (the list runs years ahead), in development (a film stage, and a film with no
+date may be shooting or wrapped), undated as an on-screen word.
 
 ### Web: the timeline
 

@@ -273,6 +273,9 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   cross-type ranking). Sitemap: person, studio and franchise pages join it. Each film row
   carries the **title parenthetical**'s parts, `production_countries`, `directors`,
   `release_year` and `arc_stage` (NEU-3050), and the page writes the title as the feed does.
+  *(Amended by NEU-3070, 2026-12-16: the two lists hold the same films between them, but each
+  film is filed by the date its row shows, not by in play. Films with no date get a section of
+  their own on the page.)*
 - **EF-18 An entity page shows what a follow delivers.** Beside the follow button and the
   film list (no tier badges), each entity page lists the entity's own recent attach, detach
   and `canceled` cards, newest first, from `GET /people/{ref}/events`,
@@ -288,6 +291,8 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   `news_backed` at all, which is one from an API older than NEU-3051, in the minutes between
   the API's deploy and the Worker's. The grouping is done in the browser over the cards loaded
   so far, because the list is keyset-paged and a day can straddle two pages.
+  *(Amended by NEU-3070, 2026-12-16: the cards come first, above the film lists, and every list
+  folds. An empty list does not show. See `NEU-3070-entity-page-order.md`.)*
 - **EF-19 Vocabulary on screen:** a `company` is a **Studio**, a `franchise` (a TMDB
   collection) is a **Franchise**, a `title` is a **Film**. Code keeps `company` / `franchise`
   / `title`.

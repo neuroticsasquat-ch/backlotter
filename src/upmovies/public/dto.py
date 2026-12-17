@@ -251,9 +251,9 @@ class PersonFilmOut(BaseModel):
 class CompanyDetailResponse(BaseModel):
     """A studio's page (EF-17): who they are, and the films a follow could reach.
 
-    Same two lists as `PersonDetailResponse` and for the same reason — `upcoming` is the
-    in-play set, `recent` is the alert window less it, and the back catalogue is absent by
-    design. The rows are bare `FilmRowOut`s: a studio credit has no job to name, so the person
+    Same two lists as `PersonDetailResponse` and for the same reason — between them the alert
+    window, each film filed by the date its row shows, and the back catalogue absent by design.
+    The rows are bare `FilmRowOut`s: a studio credit has no job to name, so the person
     row's `credits` would be empty ceremony on every row.
 
     `id` is the TMDB company id; stringified, it is the `entity_id` a `company` follow is keyed
@@ -287,11 +287,13 @@ class CollectionDetailResponse(BaseModel):
 class PersonDetailResponse(BaseModel):
     """A person's page (D-1416.6): who they are, and the films a follow could reach.
 
-    **Upcoming and recently released only.** `upcoming` is the in-play set and `recent` is the
-    alert window less the in-play set, which between them are exactly what a follow can reach
-    (D-46) — so the page shows the user what following this person would get them and nothing
-    else. A film is in one list or the other, never both, and their back catalogue is absent by
-    design rather than by pagination.
+    **Upcoming and recently released only.** Between them the two lists are the alert window,
+    exactly what a follow can reach (D-46) — so the page shows the user what following this
+    person would get them and nothing else. A film is in one list or the other, never both,
+    filed by the date its row shows (NEU-3070): `upcoming` holds today or later, soonest first,
+    then the films with no date, furthest along first; `recent` holds the rest, newest first,
+    then any undated film whose stage is Released. Their back catalogue is absent by design
+    rather than by pagination.
 
     `id` is the TMDB person id; stringified, it is the `entity_id` a `person` follow is keyed
     on. `ref` is canonical — the client redirects when the one it asked with differs, as the

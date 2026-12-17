@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
-import { createRoutesStub } from "react-router";
+import { Link, createRoutesStub } from "react-router";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/components/AuthContext";
 import { server } from "@/test/msw/server";
 import { entityEventsHandler, makeEvent } from "@/test/msw/entity-events";
 import type { EntityEvent, EntityEventsPage } from "@/api/types";
-import { ACTIVITY_EMPTY, EntityActivitySection } from "@/components/entity/EntityActivity";
+import { EntityActivitySection } from "@/components/entity/EntityActivity";
 
 /** The parenthetical every card built by `makeEvent` carries unless a test overrides its
  *  parts: the fixture's country, director and year, as the feed would write them. */
@@ -80,6 +80,7 @@ function renderSection(
   initial: EntityEventsPage,
   kind: SectionProps["kind"],
   entityRef = "525-christopher-nolan",
+  { path = "/e", linkHash }: { path?: string; linkHash?: string } = {},
 ) {
   // The setter is published from an effect rather than assigned during render: writing to an
   // outer binding mid-render is the side effect oxlint's react(globals) rule refuses, and the
@@ -90,14 +91,19 @@ function renderSection(
     useEffect(() => {
       handle.update = setProps;
     }, []);
-    return <EntityActivitySection {...props} />;
+    return (
+      <>
+        {linkHash && <Link to={{ hash: linkHash }}>Go to update</Link>}
+        <EntityActivitySection {...props} />
+      </>
+    );
   }
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Stub = createRoutesStub([{ path: "/e", Component: Harness }]);
   render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
-        <Stub initialEntries={["/e"]} />
+        <Stub initialEntries={[path]} />
       </AuthProvider>
     </QueryClientProvider>,
   );
@@ -113,7 +119,7 @@ describe("EntityActivitySection", () => {
     const events = stream(2);
     renderSection(firstPage(events, 2), "person");
 
-    const section = (await screen.findByRole("heading", { name: "Recent activity" }))
+    const section = (await screen.findByRole("heading", { name: /^Recent activity/ }))
       .parentElement as HTMLElement;
     const cards = within(section).getAllByRole("listitem");
     expect(cards).toHaveLength(2);
@@ -425,7 +431,7 @@ describe("EntityActivitySection", () => {
 
   it("offers no Load more when the first page is the last one", async () => {
     renderSection(firstPage(stream(1), 1), "person");
-    await screen.findByRole("heading", { name: "Recent activity" });
+    await screen.findByRole("heading", { name: /^Recent activity/ });
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
@@ -450,7 +456,7 @@ describe("EntityActivitySection", () => {
 
   it("re-offers Load more when the new entity has a next page and the old one did not", async () => {
     const view = renderSection({ items: [makeEvent()], next_cursor: null }, "person");
-    await screen.findByRole("heading", { name: "Recent activity" });
+    await screen.findByRole("heading", { name: /^Recent activity/ });
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
 
     view.navigateTo(
@@ -464,14 +470,139 @@ describe("EntityActivitySection", () => {
     expect(await screen.findByRole("button", { name: "Load more" })).toBeInTheDocument();
   });
 
-  it("says nothing has happened yet rather than hiding the section", async () => {
-    // The section is an argument for the button above it, so an entity with no cards still
-    // gets a sentence: "we have nothing on them yet" is real information to someone deciding
-    // whether to follow.
-    renderSection({ items: [], next_cursor: null }, "franchise");
-    expect(await screen.findByText(ACTIVITY_EMPTY)).toBeInTheDocument();
-    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
-    // No group, so no trust note either.
-    expect(screen.queryByText(/TMDB/)).not.toBeInTheDocument();
+  it("renders nothing for an entity with no cards", async () => {
+    // NEU-3070 D-9: an empty section does not show. The page says so once, when it has nothing
+    // at all (`EntityPageBody`).
+    // The link renders beside the section, so finding it proves the route has rendered.
+    renderSection({ items: [], next_cursor: null }, "franchise", undefined, { linkHash: "x" });
+    await screen.findByRole("link", { name: "Go to update" });
+    expect(document.querySelector("section")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Recent activity/ })).not.toBeInTheDocument();
+  });
+
+  describe("the fold (NEU-3070 D-6 to D-8)", () => {
+    /** The cards a reader can see, told by their summaries. */
+    const shownCards = () =>
+      screen.getAllByRole("listitem").map((li) => li.textContent?.match(/Card \d+/)?.[0]);
+
+    it("counts the cards in its heading when it has them all", async () => {
+      renderSection(firstPage(stream(3), 3), "person");
+      expect(
+        await screen.findByRole("heading", { name: "Recent activity (3)" }),
+      ).toBeInTheDocument();
+    });
+
+    it("does not fold 7 cards, and folds 8 to the five newest", async () => {
+      renderSection(firstPage(stream(7), 7), "person");
+      await screen.findByRole("heading", { name: /^Recent activity/ });
+      expect(screen.getAllByRole("listitem")).toHaveLength(7);
+      expect(screen.queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
+    });
+
+    it("shows the five newest of 8, then all of them on Show all", async () => {
+      renderSection(firstPage(stream(8), 8), "person");
+      await screen.findByRole("heading", { name: "Recent activity (8)" });
+      expect(shownCards()).toEqual(["Card 0", "Card 1", "Card 2", "Card 3", "Card 4"]);
+
+      const button = screen.getByRole("button", { name: "Show all 8" });
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      await userEvent.click(button);
+
+      expect(screen.getAllByRole("listitem")).toHaveLength(8);
+      expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    });
+
+    it("keeps every folded card in the HTML, hidden", async () => {
+      renderSection(firstPage(stream(8), 8), "person");
+      await screen.findByRole("heading", { name: /^Recent activity/ });
+      const items = document.querySelectorAll("li");
+      expect(items).toHaveLength(8);
+      expect([...items].filter((li) => li.hidden)).toHaveLength(3);
+    });
+
+    it("hides a day heading whose cards are all folded", async () => {
+      // `stream` puts each card on a day of its own, so the sixth day onward is all folded.
+      renderSection(firstPage(stream(8), 8), "person");
+      await screen.findByRole("heading", { name: /^Recent activity/ });
+      expect(headings(3)).toEqual([
+        "Sunday, September 20, 2026",
+        "Saturday, September 19, 2026",
+        "Friday, September 18, 2026",
+        "Thursday, September 17, 2026",
+        "Wednesday, September 16, 2026",
+      ]);
+    });
+
+    it("folds by card, not by day, hiding a group whose cards are all folded", async () => {
+      // One day: five In the news cards, then three uncovered ones. The fold cuts after the
+      // fifth card, so the whole second group, heading and all, is folded.
+      const at = "2026-09-20T12:00:00Z";
+      const events = [
+        ...[0, 1, 2, 3, 4].map((i) => card(`Card ${i}`, at)),
+        ...[5, 6, 7].map((i) => card(`Card ${i}`, at, { news_backed: false })),
+      ];
+      renderSection({ items: events, next_cursor: null }, "company");
+      await screen.findByRole("heading", { name: /^Recent activity/ });
+      expect(headings(4)).toEqual(["In the news"]);
+      expect(shownCards()).toHaveLength(5);
+
+      await userEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+      expect(headings(4)).toEqual(["In the news", "Cast and crew changes"]);
+    });
+
+    /** `stream`'s card `i` as a URL hash names it. */
+    const anchor = (i: number) => `event-e${i}111111-1111-4111-8111-111111111111`;
+
+    it("opens the fold and lands on a folded card named in the URL on load", async () => {
+      const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+      renderSection(firstPage(stream(8), 8), "person", undefined, { path: `/e#${anchor(7)}` });
+      await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(8));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(scroll.mock.contexts[0]).toBe(document.getElementById(anchor(7)));
+    });
+
+    it("opens the fold from a link on the page, and again after Show fewer", async () => {
+      const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+      renderSection(firstPage(stream(8), 8), "person", undefined, { linkHash: anchor(6) });
+      const link = await screen.findByRole("link", { name: "Go to update" });
+
+      await userEvent.click(link);
+      await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(8));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+
+      await userEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(screen.getAllByRole("listitem")).toHaveLength(5);
+
+      await userEvent.click(link);
+      await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(8));
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    });
+
+    it("leaves the fold alone for a card already shown", async () => {
+      const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+      renderSection(firstPage(stream(8), 8), "person", undefined, { path: `/e#${anchor(1)}` });
+      await screen.findByRole("button", { name: "Show all 8" });
+      expect(screen.getAllByRole("listitem")).toHaveLength(5);
+      expect(scroll).not.toHaveBeenCalled();
+    });
+
+    it("gives no count past a full page, and offers Load more only while open", async () => {
+      const events = stream(12);
+      server.use(entityEventsHandler("person", events));
+      renderSection({ items: events.slice(0, 10), next_cursor: "10" }, "person");
+
+      expect(await screen.findByRole("heading", { name: "Recent activity" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+      await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+      expect(await screen.findByText(/Card 11/)).toBeInTheDocument();
+      expect(screen.getAllByRole("listitem")).toHaveLength(12);
+      expect(screen.getByRole("heading", { name: "Recent activity (12)" })).toBeInTheDocument();
+    });
   });
 });

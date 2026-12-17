@@ -79,3 +79,13 @@ describe("the fold", () => {
     expect(visibleRows()).toBe(5);
   });
 });
+
+describe("ShowAllButton with no total", () => {
+  it("reads Show all with no number, for a list whose length is not known yet", () => {
+    render(<ShowAllButton open={false} controls="rows" onToggle={() => {}} />);
+    expect(screen.getByRole("button", { name: "Show all" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+});

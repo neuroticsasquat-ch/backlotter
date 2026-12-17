@@ -374,7 +374,7 @@ These points are settled, and `/planit` should not ask about them again. Everyth
 | NEU-3086 | The printed explanation goes from all four places, behind an "i" button that works by tap, mouse and keyboard and never by hover alone. The sentence under Follow shows only to people who have never followed anything | |
 | NEU-3069 | Films in a group are ranked by TMDB popularity, with the title only breaking ties. All updates, My feed's Films block and the digest agree. The intro becomes "The day's biggest film news and updates." **Planned 2026-12-16** in `NEU-3069-films-by-popularity.md`, which drops kind of update as a second step | |
 | NEU-3084 | On All updates, five films per group per day, one row per film, then "Show N more" in place. In the news is never limited. Open: whether My feed and the digest are limited too | NR-4 and NR-6 of `bl-not-yet-reported-by-type` |
-| NEU-3070 | Studio, franchise and people pages lead with recent activity, and long lists fold | EF-18 of `bl-entity-follows` |
+| NEU-3070 | Studio, franchise and people pages lead with recent activity, and long lists fold. **Planned 2026-12-16** in `NEU-3070-entity-page-order.md`, which also files each film by the date its row shows | EF-17 and EF-18 of `bl-entity-follows` |
 | NEU-3071 | On film pages the plot and latest updates come before cast, crew and companies. **Planned 2026-12-16** in `NEU-3071-film-page-order.md`, which also settles the "Show all" fold for NEU-3070 | Glossary |
 | NEU-3085 | Those pages show updates as one flat dated list | |
 | NEU-3079 | Navigation and search are reachable from anywhere on a phone | |

@@ -353,7 +353,7 @@ describe("getEntityEvents", () => {
     await expect(getEntityEvents(BACKEND, kind, "525-nolan")).resolves.toEqual(page);
   });
 
-  it("asks for the backend's own page size and omits the cursor on the first page", async () => {
+  it("asks for 100, the API's maximum, and omits the cursor on the first page", async () => {
     let url: URL | undefined;
     server.use(
       http.get(`${BACKEND}/people/525-nolan/events`, ({ request }) => {
@@ -362,7 +362,8 @@ describe("getEntityEvents", () => {
       }),
     );
     await getEntityEvents(BACKEND, "person", "525-nolan");
-    expect(url?.searchParams.get("limit")).toBe("20");
+    // NEU-3070 D-6: a page holds everything "Show all" opens on all but the busiest pages.
+    expect(url?.searchParams.get("limit")).toBe("100");
     expect(url?.searchParams.has("cursor")).toBe(false);
   });
 
