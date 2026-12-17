@@ -2535,3 +2535,199 @@ async def test_two_crew_jobs_in_one_edit_name_the_person_once(
     (event,) = await _events(session, film)
     assert event.subject_key == ["a sparks"]
     assert (await _summary(session, event)).summary == "A Sparks is now listed in the crew."
+
+
+# ── Billing moves (NEU-3078) ─────────────────────────────────────────────────
+
+DWELL_DAYS = 3
+FIRST_SIGHT = NOW - timedelta(days=60)
+
+
+def _credit_id(created: datetime, person_id: int) -> str:
+    """A TMDB-shaped credit id: eight hex digits of Unix seconds, then sixteen more (D-3078.6)."""
+    return f"{int(created.timestamp()):08x}{person_id:016x}"
+
+
+BEFORE_FIRST_SIGHT = FIRST_SIGHT - timedelta(days=30)
+
+
+async def _in_cast(session, film, person, *, order: int, created: datetime = BEFORE_FIRST_SIGHT):
+    """The person in the live cast, at billing `order` (0-based), under a credit created at
+    `created`: by default, in the cast before we first saw the film."""
+    session.add(
+        FilmCredit(
+            credit_id=_credit_id(created, person.id),
+            film_id=film.id,
+            person_id=person.id,
+            credit_type="cast",
+            department="Acting",
+            credit_order=order,
+        )
+    )
+    await session.flush()
+
+
+async def _card(session, film, event_type: str, name: str, occurred_at: datetime) -> Event:
+    event = Event(
+        film_id=film.id,
+        event_type=event_type,
+        confidence="rumored",
+        provenance="catalog",
+        occurred_at=occurred_at,
+        subject_key=[name],
+    )
+    session.add(event)
+    await session.flush()
+    return event
+
+
+async def _observed_film(session, tmdb_id: int = 1):
+    return await add_film(
+        session, tmdb_id, release_date=None, status="Planned", credits_observed_at=FIRST_SIGHT
+    )
+
+
+async def test_a_slip_from_fifth_to_sixth_publishes_no_departure(session, session_factory, run_id):
+    """Still in the cast at sixth: the `removed` row is a billing move, never a departure, on
+    every pass for as long as the row is in the window (D-3078.2)."""
+    film = await _observed_film(session)
+    person = await _person(session, 100, "Jason Schwartzman")
+    await _card(session, film, "casting", "jason schwartzman", NOW - timedelta(days=20))
+    slipped_at = NOW - timedelta(days=DWELL_DAYS + 1)
+    await _cast(session, film, person, change=CREDIT_REMOVED, changed_at=slipped_at)
+    await _in_cast(session, film, person, order=5)
+    await session.commit()
+
+    for day in range(3):
+        result = await _run_detachment(
+            session_factory, run_id, dwell_days=DWELL_DAYS, now=NOW + timedelta(days=day)
+        )
+        assert result.events_created == 0
+
+    assert [e.event_type for e in await _events(session, film)] == ["casting"]
+    (casting,) = await _events(session, film)
+    assert casting.status == "published"
+
+
+async def test_a_slip_then_an_exit_publishes_one_departure_dated_by_the_exit(
+    session, session_factory, run_id
+):
+    """The exit from below the top five is the departure (D-3078.3, D-3078.4): one card, dated
+    by the exit and held for the exit's own dwell. The slip, by then past its dwell and with
+    the person gone, would otherwise card the same morning the exit happened."""
+    film = await _observed_film(session)
+    person = await _person(session, 100, "Jake Johnson")
+    await _card(session, film, "casting", "jake johnson", NOW - timedelta(days=20))
+    slipped_at = NOW - timedelta(days=6)
+    left_at = NOW - timedelta(days=1)
+    await _cast(session, film, person, change=CREDIT_REMOVED, changed_at=slipped_at)
+    await _cast(session, film, person, change=CREDIT_REMOVED, changed_at=left_at)
+    await session.commit()
+
+    inside_dwell = await _run_detachment(session_factory, run_id, dwell_days=DWELL_DAYS)
+    assert inside_dwell.events_created == 0
+
+    after_dwell = await _run_detachment(
+        session_factory, run_id, dwell_days=DWELL_DAYS, now=left_at + timedelta(days=DWELL_DAYS)
+    )
+
+    assert after_dwell.events_created == 1
+    (removal,) = await _by_type(session, film, CAST_REMOVED_EVENT_TYPE)
+    assert removal.occurred_at == left_at
+    assert (await _summary(session, removal)).summary == (
+        "Jake Johnson is no longer listed in the cast."
+    )
+
+
+async def test_leaving_returning_below_the_top_five_and_leaving_again_is_one_departure(
+    session, session_factory, run_id
+):
+    """The second exit's latest card is the first departure, and a departure needs an
+    attachment to correct (D-3078.4)."""
+    film = await _observed_film(session)
+    person = await _person(session, 100, "Issa Rae")
+    await _card(session, film, "casting", "issa rae", NOW - timedelta(days=30))
+    first_exit = NOW - timedelta(days=20)
+    await _cast(session, film, person, change=CREDIT_REMOVED, changed_at=first_exit)
+    await session.commit()
+    first = await _run_detachment(
+        session_factory, run_id, dwell_days=DWELL_DAYS, now=first_exit + timedelta(days=DWELL_DAYS)
+    )
+    assert first.events_created == 1
+
+    second_exit = NOW - timedelta(days=DWELL_DAYS + 1)
+    await _cast(session, film, person, change=CREDIT_REMOVED, changed_at=second_exit)
+    await session.commit()
+    second = await _run_detachment(session_factory, run_id, dwell_days=DWELL_DAYS)
+
+    assert second.events_created == 0
+    assert len(await _by_type(session, film, CAST_REMOVED_EVENT_TYPE)) == 1
+
+
+async def test_a_rise_by_somebody_in_the_cast_at_first_sight_publishes_nothing(
+    session, session_factory, run_id
+):
+    """Sixth when we first saw the film, fifth today: they were there all along (D-3078.5)."""
+    film = await _observed_film(session)
+    person = await _person(session, 100, "Daniel Kaluuya")
+    await _cast(session, film, person, changed_at=AGED)
+    await _in_cast(session, film, person, order=4)
+    await session.commit()
+
+    result = await _quarantined(session_factory, run_id)
+
+    assert result.events_created == 0
+    assert await _events(session, film) == []
+
+
+async def test_a_rise_by_somebody_who_joined_since_first_sight_publishes_one_casting(
+    session, session_factory, run_id
+):
+    """Added at twelfth after we first saw the film and moved to second: a casting, told once."""
+    film = await _observed_film(session)
+    person = await _person(session, 100, "Oscar Isaac")
+    await _cast(session, film, person, changed_at=AGED)
+    await _in_cast(session, film, person, order=1, created=FIRST_SIGHT + timedelta(days=30))
+    await session.commit()
+
+    result = await _quarantined(session_factory, run_id)
+
+    assert result.events_created == 1
+    (casting,) = await _events(session, film)
+    assert (casting.event_type, casting.subject_key) == ("casting", ["oscar isaac"])
+
+
+async def test_a_followed_persons_admission_row_still_publishes(session, session_factory, run_id):
+    """EF-4 publishes a followed person's existing credit on purpose: an admission row is dated
+    by the film's first observation, and the rise rule leaves it alone."""
+    film = await add_film(session, 1, release_date=None, status="Planned", credits_observed_at=AGED)
+    person = await _person(session, 100, "Mahershala Ali")
+    await _cast(session, film, person, changed_at=AGED)
+    await _in_cast(session, film, person, order=3, created=AGED - timedelta(days=400))
+    await session.commit()
+
+    result = await _quarantined(session_factory, run_id)
+
+    assert result.events_created == 1
+
+
+async def test_a_return_after_a_published_departure_publishes_a_casting(
+    session, session_factory, run_id
+):
+    """A published departure is the latest card, so the return is news even under the old
+    credit id: the film's latest card has to match its cast."""
+    film = await _observed_film(session)
+    person = await _person(session, 100, "Hailee Steinfeld")
+    await _card(session, film, "casting", "hailee steinfeld", NOW - timedelta(days=40))
+    await _card(
+        session, film, CAST_REMOVED_EVENT_TYPE, "hailee steinfeld", NOW - timedelta(days=20)
+    )
+    await _cast(session, film, person, changed_at=AGED)
+    await _in_cast(session, film, person, order=2)
+    await session.commit()
+
+    result = await _quarantined(session_factory, run_id)
+
+    assert result.events_created == 1
+    castings = await _by_type(session, film, "casting")
+    assert sorted(c.occurred_at for c in castings) == [NOW - timedelta(days=40), AGED]

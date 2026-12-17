@@ -636,7 +636,10 @@ plus every credit of a person somebody follows, and — the one exception to "fi
 is a baseline" — the credits, studio rows and collection a followed entity already holds on a
 film the moment it is first observed (EF-4). Seed grade is a property of the credit; recorded
 grade is seed grade *or* a property of who is watching. Both sides of a film's diff are judged
-by the same rule at the same moment, so a new follow never fabricates an attachment.
+by the same rule at the same moment, so a new follow never fabricates an attachment. One row
+falls outside the rule (NEU-3078): a cast member the history already names who leaves the cast
+from below the top five, after a **billing move** took them out of it, gets a `removed` row for
+the exit, so a real departure after a slip can still be told.
 _Avoid_: followed grade, tracked credit, widened seed grade (seed grade does not widen).
 
 **Seed grade**:
@@ -676,7 +679,10 @@ exists for. A re-attachment after a **credit detachment event** is carded rather
 the timeline on the next attachment. It is held by **quarantine** before it cards at all
 (`SWEEP_CREDIT_QUARANTINE_HOURS`, NEU-1368): the attachment-side mirror of the forward-dwell
 gate on the detachment event, and the reason a reverted edit now publishes nothing rather than
-publishing and being superseded.
+publishing and being superseded. A cast **billing move** into the top five is not one: a rise
+cards only for somebody who joined the cast after the film was first observed, read from the
+TMDB credit id's creation time with 48 hours' allowance for TMDB's caching (NEU-3078). It cards anyway for an admission (EF-4), and for
+somebody whose latest card is a departure.
 _Avoid_: casting event (that is one of the two types, not the pair), crew change, credit diff
 (that is the history row it reads).
 
@@ -694,7 +700,12 @@ tell a user the attachment they were told about is gone. It is gated on a **prio
 attachment card** of the matching role class (`casting` for `cast_removed`, `crew_attached` for
 `crew_removed`; any provenance, `occurred_at` before the
 detachment): a first-observation baseline credit that was never carded has no published beat to
-correct, so its departure emits no card. **Forward-dwell gate (NEU-1205):** a removal also cards
+correct, so its departure emits no card. The gate reads the person's *latest* card of the pair
+before the detachment, which must be the attachment, so leaving, returning below the top five
+and leaving again is one departure (NEU-3078). A `cast_removed` card names only somebody out of
+the cast at any billing: a slip out of the top five is a **billing move**, not a departure. A
+removal row with a later removal row for the same credit is skipped, so a slip followed by the
+exit cards once, dated by the exit. **Forward-dwell gate (NEU-1205):** a removal also cards
 only if the person does *not* re-attach within `SWEEP_CREDIT_DWELL_DAYS` (default 3, 0 disables)
 *after* it, so a **credit oscillation** flap (removed then rapidly re-added) is suppressed rather
 than carded as a real departure; the removal is held until it is ≥ N days old so the forward
@@ -732,6 +743,17 @@ and self-correcting. On both the feed and the film page it sits under Cast and c
 **trust note** says it is not verified, and after In the news.
 _Avoid_: flicker, churn (too vague — a credit changing departments is churn but not a flap),
 vandalism (that is the *cause*, not the observable pattern), bounce.
+
+**Billing move**:
+A cast member changing position in a film's billing while staying in its cast. It is a **slip**
+when it takes them out of the top five and a **rise** when it brings them in. Because **seed grade**
+for cast is top-five billing, the credit history records both, as a removal and an addition, but
+neither says that anyone left or joined. A slip is never news (NEU-3078). A rise is news only for
+somebody who joined the cast after the film was first observed, and whom nothing has announced yet.
+One real change commonly causes a billing move by somebody else: a new third-billed name pushes the
+fifth out of the top five.
+_Avoid_: credit removal or departure (nobody left), demotion (a retired name for how a feed section read),
+**credit oscillation** (that is one credit really coming and going), reorder.
 
 **Double-carding**:
 The failure mode where the story path and the catalog path both raise an event for one TMDB

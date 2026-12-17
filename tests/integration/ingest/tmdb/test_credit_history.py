@@ -215,10 +215,10 @@ async def test_the_observation_marker_is_written_once_and_never_reset(session):
 
 
 async def test_a_cast_member_falling_out_of_the_top_five_is_recorded(session):
-    """Pinning a boundary the spec leaves open rather than leaving it to be discovered. Seed
-    grade for cast *is* top-5 billing (§3.2), so a 5th-billed actor demoted to 6th leaves the
-    seed set and that is what the history records. Whether such a pair should ever card is
-    NEU-1083's call — this test exists so that call is made against a known behaviour."""
+    """Seed grade for cast *is* top-5 billing (§3.2), so a 5th-billed actor moved to 6th leaves
+    the seed set, and that is what the history records. The log keeps every crossing because
+    `link.premodel.credits_at` reads it (NEU-3078, D-3078.1); the sweep is what declines to
+    publish this **billing move** as a departure."""
     await upsert_film(session, _details(9012, cast=[_cast(1, 0), _cast(2, 4)]))
     await session.commit()
     await upsert_film(session, _details(9012, cast=[_cast(1, 0), _cast(2, 5)]))
@@ -226,6 +226,44 @@ async def test_a_cast_member_falling_out_of_the_top_five_is_recorded(session):
 
     changes = await _changes(session, 9012)
     assert [(c.person_id, c.change) for c in changes] == [(2, "removed")]
+
+
+async def test_a_cast_member_rising_into_the_top_five_is_recorded(session):
+    """The other half of D-3078.1: a rise is logged `added`, and the sweep decides."""
+    await upsert_film(session, _details(9013, cast=[_cast(1, 0), _cast(2, 6)]))
+    await session.commit()
+    await upsert_film(session, _details(9013, cast=[_cast(1, 0), _cast(2, 4)]))
+    await session.commit()
+
+    changes = await _changes(session, 9013)
+    assert [(c.person_id, c.change) for c in changes] == [(2, "added")]
+
+
+async def test_an_exit_from_below_the_top_five_is_recorded_for_somebody_in_the_log(session):
+    """Slip to sixth, slip to eighth, leave (D-3078.3). The diff sees only the first; the exit
+    is its own row, because the sweep tells only a departure from the cast."""
+    await upsert_film(session, _details(9014, cast=[_cast(1, 0), _cast(2, 4)]))
+    await session.commit()
+    for billing in ([_cast(1, 0), _cast(2, 5)], [_cast(1, 0), _cast(2, 7)], [_cast(1, 0)]):
+        await upsert_film(session, _details(9014, cast=billing))
+        await session.commit()
+
+    changes = await _changes(session, 9014)
+    assert [(c.person_id, c.credit_type, c.change) for c in changes] == [
+        (2, "cast", "removed"),
+        (2, "cast", "removed"),
+    ]
+
+
+async def test_an_exit_from_below_the_top_five_is_silent_for_somebody_never_logged(session):
+    """Nothing was ever published about an eighth-billed actor the log never named, so their
+    leaving writes nothing either."""
+    await upsert_film(session, _details(9015, cast=[_cast(1, 0), _cast(2, 7)]))
+    await session.commit()
+    await upsert_film(session, _details(9015, cast=[_cast(1, 0)]))
+    await session.commit()
+
+    assert await _changes(session, 9015) == []
 
 
 async def test_history_accumulates_across_ingests(session):
