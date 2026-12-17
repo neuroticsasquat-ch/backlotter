@@ -20,7 +20,9 @@ then the follow blocks (Films, People, Studios, Franchises), each split into In 
 Not yet reported, the latter by update type — the feed's map (NR-3) under Films, Attached /
 Detached / Canceled / Other updates under the others (FB-4). Under Films a row is a **film
 row** headed by the film (title and parenthetical, linked); under the other three it is an
-**entity row** headed by the followed entity, each line naming its film (FB-20). Nothing is
+**entity row** headed by the followed entity, each line naming its film (FB-20). Film rows
+run in **film order**, most popular first, as the feed's do (NEU-3069); entity rows by the
+entity's name. Nothing is
 cut and nothing leads: every row renders, and every row is marked `sent` (FB-21).
 
 **The weekly reads by entry, not by day (FB-19, `group_week`).** The same blocks, sections and
@@ -35,7 +37,8 @@ is failed with the reason rather than left `queued` (see below).
 
 The subject and preheader (DC-7, DC-10) are computed over every line of every reach: the
 **lead film** is the film carrying the most significant beat in the mail (a film reached
-only through a studio can lead), and it is not rendered differently anywhere (FB-22).
+only through a studio can lead), film order breaking ties. It is not rendered differently
+anywhere (FB-22), and need not be the mail's first row.
 
 **One render path (D-1460.1).** `render_batch` turns a batch into an `Envelope`; `send_batch`
 hands that to `Mailer.deliver`, and `render_digest` — what the admin preview and test-send
@@ -97,7 +100,6 @@ turns the digest off for a year and back on will get a tall first digest.
 """
 
 import logging
-import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -149,6 +151,7 @@ from upmovies.news.models import Event, EventSummary
 from upmovies.news.visibility import has_story
 from upmovies.public.arc import event_stage_rank, most_significant_event_type
 from upmovies.public.dto import CalendarItem, CalendarKind
+from upmovies.public.film_order import film_order_key, natural_title
 from upmovies.public.release import RELEASE_BUCKET_LABELS
 from upmovies.public.service import (
     _CALENDAR_BUCKET_ORDER,
@@ -418,15 +421,6 @@ _ENTITY_ROUTES: dict[str, str] = {
 """Follow `entity_type` → the frontend route segment its page lives under. The follow graph's
 words (`company`, `franchise`) are not the reader's (EF-19)."""
 
-_LEADING_ARTICLE = re.compile(r"^(a|an|the)\s+", re.IGNORECASE)
-
-
-def natural_title(title: str) -> str:
-    """The feed's natural sort key for a title or an organisation's name: leading "A", "An",
-    "The" stripped, casefolded (`public.service._natural_title_col`, the frontend's
-    `naturalSortKey`)."""
-    return _LEADING_ARTICLE.sub("", title).casefold()
-
 
 def arc_stage_label(stage: str) -> str:
     """The reader's word for an arc stage; an unknown one reads as "In development", the first
@@ -499,12 +493,20 @@ class DigestFilm:
     poster_url: str | None
     """The poster strip's (`w154`); None for a film with no poster, which the strip skips."""
     parenthetical: str
+    popularity: float | None
+    """TMDB's popularity as stored when the mail is built; it decides **film order**."""
 
     @property
     def sort_key(self) -> tuple[str, str, int]:
         """Natural title, then the raw title casefolded, then `tmdb_id` — so two films equal
-        under the natural key still sort the same way twice."""
+        under the natural key still sort the same way twice. An entity row's lines, which run
+        film by film, use it (D-5 of NEU-3069); film rows use `order_key`."""
         return natural_title(self.title), self.title.casefold(), self.tmdb_id
+
+    @property
+    def order_key(self) -> tuple[bool, float, str, str, int]:
+        """**Film order** (NEU-3069): the feed's own order for a day's films."""
+        return film_order_key(self.popularity, self.title, self.tmdb_id)
 
 
 @dataclass(frozen=True)
@@ -641,10 +643,11 @@ class DigestRow:
         return any(beat.event_type == JUSTWATCH_EVENT_TYPE for beat in self.beats)
 
 
-def film_row_key(row: DigestRow) -> tuple[int, str, str, int]:
-    """Film rows under a section or update type: the more significant beat first, then the
-    film's natural title — the timeline day's own order for its title rows."""
-    return (-event_stage_rank(row.lead_type), *row.film.sort_key)
+def film_row_key(row: DigestRow) -> tuple[bool, float, str, str, int]:
+    """Film rows under a section or update type, and the weekly's film entries: **film
+    order**, the timeline day's own order for its title rows (NEU-3069). What the row holds
+    plays no part, so a film has one place under every heading."""
+    return row.film.order_key
 
 
 def entity_row_key(row: DigestRow) -> tuple[bool, str, str]:
@@ -732,8 +735,8 @@ def group_update_types(rows: Sequence[DigestRow], *, block: str) -> tuple[Digest
     """A Not yet reported section's rows laid out by update type: the block's headings in
     their order, each holding one row per film or entity that changed that way, each row only
     that heading's beats (NR-4, per entity). A row with beats of two types sits under both;
-    headings with nothing under them are left out. Rows are re-ordered under each heading by
-    their own beats, so a film's significance there is the significance of what is listed."""
+    headings with nothing under them are left out. Rows keep their own order under each
+    heading: film order for film rows, the entity's name for entity rows."""
     types, of_event = (
         (FILM_UPDATE_TYPES, _FILM_UPDATE_TYPE_OF_EVENT)
         if block == FILMS_BLOCK
@@ -827,8 +830,8 @@ def group_week(lines: Sequence[DigestLine]) -> DigestWeek:
     by entry rather than by day — one film entry per film under Films and one entity entry per
     entity under the other three, across every day the batch spans, under each section and
     update type it touched. A film with cards in both sections is an entry in both, as it
-    would be on two feed days. Film entries rank by their most significant beat, then title
-    (DC-3, `film_row_key`); entity entries by name (FB-6). An entry's lines run in publication
+    would be on two feed days. Film entries run in film order (NEU-3069, `film_row_key`);
+    entity entries by name (FB-6). An entry's lines run in publication
     order (`ENTRY_LINE_ORDER`), and the template dates each one. One poster strip, over the
     week's films, each at its first entry."""
     blocks = group_blocks(lines, order=ENTRY_LINE_ORDER)
@@ -846,9 +849,10 @@ class RankedFilm:
 
 
 def rank_films(beats: Iterable[DigestBeat]) -> tuple[RankedFilm, ...]:
-    """Every distinct film in the mail, by its most significant beat on the film arc, then
-    casefolded title, then `tmdb_id` (DC-7, FB-22). Over every beat of every reach, so a film
-    reached only through a studio can lead. The first is the **lead film**."""
+    """Every distinct film in the mail, by its most significant beat on the film arc, then film
+    order (DC-7, FB-22, D-7 of NEU-3069). Over every beat of every reach, so a film reached only
+    through a studio can lead. The first is the **lead film**, which names the subject: it need
+    not be the mail's first row, which film order alone decides."""
     by_film: dict[UUID, tuple[DigestFilm, list[str]]] = {}
     for beat in beats:
         by_film.setdefault(beat.film.film_id, (beat.film, []))[1].append(beat.event_type)
@@ -859,7 +863,7 @@ def rank_films(beats: Iterable[DigestBeat]) -> tuple[RankedFilm, ...]:
     return tuple(
         sorted(
             ranked,
-            key=lambda r: (-event_stage_rank(r.lead_type), r.film.title.casefold(), r.film.tmdb_id),
+            key=lambda r: (-event_stage_rank(r.lead_type), *r.film.order_key),
         )
     )
 
@@ -1199,6 +1203,7 @@ async def load_lines(
             Film.poster_path,
             Film.status.label("film_status"),
             Film.release_date,
+            Film.popularity,
         )
         .join(Event, Event.id == Notification.event_id)
         .join(Film, Film.id == Event.film_id)
@@ -1257,6 +1262,7 @@ async def load_lines(
                         row.film_id, row.film_status, film_openings, today=stage_today
                     ),
                 ),
+                popularity=row.popularity,
             )
         beat = DigestBeat(
             notification_id=row.id,

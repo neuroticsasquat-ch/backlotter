@@ -39,7 +39,6 @@ from upmovies.app.services.digest_sender import (
     group_slate,
     group_update_types,
     group_week,
-    natural_title,
     rank_films,
     short_date,
     slate_films,
@@ -58,9 +57,19 @@ RECIPIENT = DigestRecipient(
 _films: dict[str, DigestFilm] = {}
 
 
-def _film(title: str, *, tmdb_id: int | None = None, poster: bool = True) -> DigestFilm:
-    """One `DigestFilm` per title, so two beats on "Heat 2" are on the same film."""
-    if title not in _films:
+def _film(
+    title: str,
+    *,
+    tmdb_id: int | None = None,
+    poster: bool = True,
+    popularity: float | None = None,
+) -> DigestFilm:
+    """One `DigestFilm` per title, so two beats on "Heat 2" are on the same film. A test that
+    needs a popularity calls this first, before any `_beat` on the title; asking for another
+    popularity once the film exists fails rather than being ignored."""
+    if title in _films:
+        assert popularity is None or _films[title].popularity == popularity, title
+    else:
         n = tmdb_id if tmdb_id is not None else len(_films) + 1
         _films[title] = DigestFilm(
             film_id=uuid4(),
@@ -69,6 +78,7 @@ def _film(title: str, *, tmdb_id: int | None = None, poster: bool = True) -> Dig
             film_url=f"https://app.example.test/film/{n}",
             poster_url=f"https://image.test/w154/{n}.jpg" if poster else None,
             parenthetical="2026",
+            popularity=popularity,
         )
     return _films[title]
 
@@ -222,9 +232,12 @@ def test_a_film_with_cards_in_both_sections_is_an_entry_in_both():
     assert _titles(release_date.rows) == ["Heat 2"]
 
 
-def test_film_entries_rank_by_significance_then_title_and_entity_entries_by_name():
-    """DC-3 kept within the Films block; FB-6's name order for the entity blocks — across
-    every day of the week."""
+def test_film_entries_run_in_film_order_and_entity_entries_by_name():
+    """NEU-3069 within the Films block, whatever the beat; FB-6's name order for the entity
+    blocks — across every day of the week."""
+    _film("Arrival", popularity=4.0)
+    _film("Zodiac", popularity=1.0)
+    _film("Cobra", popularity=9.0)
     week = group_week(
         [
             _title(_beat("Arrival", "casting", news=True, created_at=T0)),
@@ -239,7 +252,7 @@ def test_film_entries_rank_by_significance_then_title_and_entity_entries_by_name
     )
 
     films, people = week.blocks
-    assert _titles(films.sections[0].rows) == ["Zodiac", "Arrival", "Cobra"]
+    assert _titles(films.sections[0].rows) == ["Cobra", "Arrival", "Zodiac"]
     assert _titles(people.sections[0].rows) == ["Bea", "Zed"]
 
 
@@ -319,18 +332,45 @@ def test_a_card_two_follows_reached_is_a_line_in_each_of_their_blocks():
 # --- rows (FB-3, FB-6) -------------------------------------------------------------------
 
 
-def test_film_rows_rank_by_significance_then_natural_title():
-    """The release date outranks two castings; between those, "The Abyss" sorts as "Abyss"."""
+def test_film_rows_run_in_film_order_whatever_the_beat():
+    """Popularity first: a popular film's casting outranks a lesser film's release date, and
+    a film with none comes last, where "The Abyss" sorts as "Abyss", ahead of "Cobra"."""
+    _film("Popular", popularity=30.0)
+    _film("Zed", popularity=2.0)
     rows = group_rows(
         [
             _title(_beat("Cobra", "casting")),
             _title(_beat("The Abyss", "casting")),
             _title(_beat("Zed", "release_date")),
+            _title(_beat("Popular", "casting")),
         ],
         order=DAY_LINE_ORDER,
     )
 
-    assert _titles(rows) == ["Zed", "The Abyss", "Cobra"]
+    assert _titles(rows) == ["Popular", "Zed", "The Abyss", "Cobra"]
+
+
+def test_a_film_keeps_its_place_under_every_update_type():
+    """One film, one place in a day: the order under Release date and under Cast is the same,
+    though the rows under each hold different beats."""
+    _film("Big", popularity=40.0)
+    _film("Small", popularity=1.0)
+    rows = group_rows(
+        [
+            _title(_beat("Small", "release_date")),
+            _title(_beat("Small", "casting")),
+            _title(_beat("Big", "casting")),
+            _title(_beat("Big", "release_date")),
+        ],
+        order=DAY_LINE_ORDER,
+    )
+
+    types = group_update_types(rows, block="films")
+
+    assert [(t.key, _titles(t.rows)) for t in types] == [
+        ("release_date", ["Big", "Small"]),
+        ("cast", ["Big", "Small"]),
+    ]
 
 
 def test_a_film_row_holds_every_beat_of_its_film_in_the_feeds_event_order():
@@ -368,6 +408,20 @@ def test_entity_rows_merge_their_films_and_sort_by_name():
     assert _titles(studios) == ["Universal", "The Weinstein Company"]
 
 
+def test_an_entity_rows_lines_stay_in_title_order_whatever_the_films_popularity():
+    """D-5 of NEU-3069: film order is for film rows. An entity row's lines run film by film in
+    title order, so the popular film does not jump ahead of the lesser one."""
+    _film("Aardvark", popularity=0.5)
+    _film("Zeppelin", popularity=90.0)
+    ada = _reach("person", "Ada")
+    (row,) = group_rows(
+        [_via(ada, _beat("Zeppelin", "crew_attached")), _via(ada, _beat("Aardvark", "casting"))],
+        order=DAY_LINE_ORDER,
+    )
+
+    assert [b.film.title for b in row.beats] == ["Aardvark", "Zeppelin"]
+
+
 def test_an_entity_the_catalog_cannot_name_trails_under_its_fallback_headline():
     rows = group_rows(
         [
@@ -379,12 +433,6 @@ def test_an_entity_the_catalog_cannot_name_trails_under_its_fallback_headline():
 
     assert _titles(rows) == ["Zed", "A person you follow"]
     assert rows[1].reach is not None and rows[1].reach.url is None
-
-
-def test_natural_title_strips_a_leading_article_and_casefolds():
-    assert natural_title("The Batman") == "batman"
-    assert natural_title("An Affair") == "affair"
-    assert natural_title("Theater") == "theater"
 
 
 # --- update types (NR-3, FB-4) -----------------------------------------------------------
@@ -481,7 +529,17 @@ def test_films_rank_by_their_most_significant_beat_on_the_arc():
     assert ranked[0].lead_type == "release_date"
 
 
-def test_a_stage_tie_is_broken_by_casefolded_title_then_by_tmdb_id():
+def test_a_stage_tie_is_broken_by_film_order():
+    """D-7: significance names the lead film; popularity, not the title, breaks its ties."""
+    _film("Aardvark", popularity=0.5)
+    _film("Zeppelin", popularity=12.0)
+
+    ranked = rank_films([_beat("Aardvark"), _beat("Zeppelin")])
+
+    assert [r.film.title for r in ranked] == ["Zeppelin", "Aardvark"]
+
+
+def test_with_no_popularity_a_stage_tie_falls_to_the_title_then_tmdb_id():
     _film("beta", tmdb_id=5)
     _film("Alpha", tmdb_id=9)
     _film("alpha", tmdb_id=2)
@@ -569,7 +627,7 @@ def test_the_subject_counts_the_other_films_singular_and_plural():
     one_more = _batch(_title(_beat("Heat 2")), _title(_beat("Dune")))
     two_more = _batch(_title(_beat("Heat 2")), _title(_beat("Dune")), _title(_beat("Ran")))
 
-    # A stage tie, so the casefolded title leads.
+    # A stage tie and no popularity, so film order falls to the title.
     assert digest_subject(one_more) == "Dune — casting, + 1 more film"
     assert digest_subject(two_more) == "Dune — casting, + 2 more films"
 
@@ -586,6 +644,20 @@ def test_the_subject_counts_films_not_rows():
 
     assert digest_subject(batch) == "Cleopatra — canceled, + 1 more film"
     assert len(batch.item_ids) == 2
+
+
+def test_the_lead_film_need_not_be_the_first_row():
+    """D-7: the subject names the most significant beat; film order alone decides the rows."""
+    _film("Blockbuster", popularity=80.0)
+    _film("Sleeper", popularity=0.4)
+    batch = _batch(
+        _title(_beat("Blockbuster", "casting", news=True)),
+        _title(_beat("Sleeper", "release_date", news=True)),
+    )
+    (day,) = group_days(batch.lines)
+
+    assert _titles(day.blocks[0].sections[0].rows) == ["Blockbuster", "Sleeper"]
+    assert digest_subject(batch) == "Sleeper — release date, + 1 more film"
 
 
 def test_a_film_reached_only_through_a_studio_can_lead():

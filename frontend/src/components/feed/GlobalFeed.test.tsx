@@ -56,9 +56,7 @@ describe("global feed render", () => {
 
   it("carries the standfirst that replaced the old SEO heading", async () => {
     renderFeed(feed);
-    expect(
-      await screen.findByText(/every casting change, trailer and release date/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/the day's biggest film news and updates/i)).toBeInTheDocument();
   });
 
   it("gives each day a poster strip and links every poster to its film", async () => {
@@ -179,7 +177,8 @@ describe("feed day sections", () => {
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
 
-  it("sort items alphabetically within each section", async () => {
+  it("lists films in the order the API sent within each section, not by title", async () => {
+    // NEU-3069: the backend sends film order (most popular first); the page sorts nothing.
     renderFeed(
       oneDay(
         dayItem("z-movie", { news_backed: true, film_title: "Z Movie" }),
@@ -194,13 +193,13 @@ describe("feed day sections", () => {
     const newsLinks = [...newsSection.querySelectorAll("a[href^='/film/']")].map((a) =>
       a.getAttribute("href"),
     );
-    expect(newsLinks).toEqual(["/film/a-movie", "/film/z-movie"]);
+    expect(newsLinks).toEqual(["/film/z-movie", "/film/a-movie"]);
 
     const tmdbSection = screen.getByText("Not yet reported").closest("div")!;
     const tmdbLinks = [...tmdbSection.querySelectorAll("a[href^='/film/']")].map((a) =>
       a.getAttribute("href"),
     );
-    expect(tmdbLinks).toEqual(["/film/b-movie", "/film/m-movie"]);
+    expect(tmdbLinks).toEqual(["/film/m-movie", "/film/b-movie"]);
   });
 
   it("renders events within a card with a summary line and source chips", async () => {
@@ -271,8 +270,7 @@ describe("feed day sections", () => {
       "In the news",
       "Not yet reported",
     ]);
-    // Within each section, items are alphabetically sorted. News section renders first (reported-monday),
-    // then "Not yet reported" section (monday-tmdb).
+    // News section renders first (reported-monday), then "Not yet reported" section (monday-tmdb).
     const mondayLinks = [...monday.querySelectorAll("a[href^='/film/']")].map((a) =>
       a.getAttribute("href"),
     );
@@ -470,10 +468,10 @@ describe("Not yet reported by update type", () => {
     expect(headings(4)).toEqual(["Release date", "Production status", "Cast"]);
     expect(filmsUnder("Release date")).toEqual([expect.stringMatching(/^Heat 2/)]);
     expect(filmsUnder("Production status")).toEqual([expect.stringMatching(/^Blade/)]);
-    // A film with changes of two types appears under both, natural-title sorted.
+    // A film with changes of two types appears under both, in the order the API sent.
     expect(filmsUnder("Cast")).toEqual([
-      expect.stringMatching(/^Blade/),
       expect.stringMatching(/^Heat 2/),
+      expect.stringMatching(/^Blade/),
     ]);
     const cast = screen.getByRole("heading", { level: 4, name: "Cast" }).parentElement!;
     expect(within(cast).getByText(/Adam Driver joins/)).toBeInTheDocument();

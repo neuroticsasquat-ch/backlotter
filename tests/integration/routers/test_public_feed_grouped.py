@@ -76,38 +76,44 @@ async def test_grouped_newest_day_first_across_films(client, make_film, add_even
     assert [i["film_ref"] for i in body["items"]] == [ref(b), ref(a)]
 
 
-async def test_grouped_within_day_orders_alphabetically(client, make_film, add_event):
-    # Same UTC day. Sorts by title ascending, slug as tiebreaker.
-    z = await make_film(slug="zzz-last", popularity=90.0)
-    a = await make_film(slug="aaa-first", popularity=5.0)
+# NEU-3069 — film order: within a day, the most popular film first, the title breaking ties.
+
+
+async def test_grouped_within_day_most_popular_first(client, make_film, add_event):
+    """Popularity leads, whatever the titles or the time of the event."""
+    z = await make_film(slug="zzz-last", title="Zzz Film", popularity=90.0)
+    a = await make_film(slug="aaa-first", title="Aaa Film", popularity=5.0)
     await add_event(film=z, summary="z", created_at=datetime(2026, 6, 5, 8, tzinfo=UTC))
     await add_event(film=a, summary="a", created_at=datetime(2026, 6, 5, 22, tzinfo=UTC))
 
     items = (await client.get("/feed/grouped")).json()["items"]
-    assert [i["film_ref"] for i in items] == [ref(a), ref(z)]
+    assert [i["film_ref"] for i in items] == [ref(z), ref(a)]
 
 
-async def test_grouped_within_day_alphabetical_ignores_popularity(client, make_film, add_event):
-    # Alphabetical order, regardless of popularity: aaa-first precedes zzz-last even with lower pop.
-    nopop = await make_film(slug="aaa-first", popularity=None)
-    haspop = await make_film(slug="zzz-last", popularity=10.0)
+async def test_grouped_within_day_a_film_with_no_popularity_comes_last(
+    client, make_film, add_event
+):
+    nopop = await make_film(slug="aaa-first", title="Aaa Film", popularity=None)
+    zero = await make_film(slug="zzz-last", title="Zzz Film", popularity=0.0)
     await add_event(film=nopop, summary="nopop", created_at=datetime(2026, 6, 5, tzinfo=UTC))
-    await add_event(film=haspop, summary="haspop", created_at=datetime(2026, 6, 5, tzinfo=UTC))
+    await add_event(film=zero, summary="zero", created_at=datetime(2026, 6, 5, tzinfo=UTC))
 
     items = (await client.get("/feed/grouped")).json()["items"]
-    assert [i["film_ref"] for i in items] == [ref(nopop), ref(haspop)]
+    assert [i["film_ref"] for i in items] == [ref(zero), ref(nopop)]
 
 
-async def test_grouped_within_day_equal_popularity_ties_break_by_slug(client, make_film, add_event):
-    # Equal popularity falls back to slug ascending (NOT event time):
-    # aaa-2026 wins on slug even though bbb-2026 has the later event.
-    a = await make_film(slug="aaa-2026", popularity=10.0)
-    b = await make_film(slug="bbb-2026", popularity=10.0)
-    await add_event(film=a, summary="a", created_at=datetime(2026, 6, 5, 8, tzinfo=UTC))
-    await add_event(film=b, summary="b", created_at=datetime(2026, 6, 5, 22, tzinfo=UTC))
+async def test_grouped_within_day_equal_popularity_ties_break_by_natural_title(
+    client, make_film, add_event
+):
+    """Equal popularity falls back to the title, a leading "The" ignored — not the event time:
+    "The Batman" sorts as "Batman", ahead of "Cobra", though Cobra's event is earlier."""
+    cobra = await make_film(slug="cobra-2026", title="Cobra", popularity=10.0)
+    batman = await make_film(slug="the-batman-2026", title="The Batman", popularity=10.0)
+    await add_event(film=cobra, summary="c", created_at=datetime(2026, 6, 5, 8, tzinfo=UTC))
+    await add_event(film=batman, summary="b", created_at=datetime(2026, 6, 5, 22, tzinfo=UTC))
 
     items = (await client.get("/feed/grouped")).json()["items"]
-    assert [i["film_ref"] for i in items] == [ref(a), ref(b)]
+    assert [i["film_ref"] for i in items] == [ref(batman), ref(cobra)]
 
 
 async def test_grouped_only_counts_summarized_events(client, make_film, add_event):
@@ -265,7 +271,7 @@ async def test_grouped_first_look_is_visible_with_its_top_type(client, make_film
 async def test_grouped_carries_arc_stage_derived_from_status(client, make_film, add_event):
     # The feed renders the arc-stage label where an undated film's release year would go
     # (NEU-1085), so the row has to carry the stage — it is not inferable from release_year.
-    # Within-day order is alphabetical by title.
+    # Within-day order is film order: the more popular film first.
     shooting = await make_film(
         slug="shooting-film", status="In Production", release_date=None, popularity=5.0
     )
@@ -277,8 +283,8 @@ async def test_grouped_carries_arc_stage_derived_from_status(client, make_film, 
 
     body = (await client.get("/feed/grouped")).json()
     assert [(i["film_ref"], i["release_year"], i["arc_stage"]) for i in body["items"]] == [
-        (ref(shooting), None, "shooting"),
         (ref(undated), None, "in_development"),
+        (ref(shooting), None, "shooting"),
     ]
 
 
@@ -296,7 +302,7 @@ async def test_grouped_arc_stage_covers_wrapped_and_the_unknown_status_fallback(
 ):
     # `derive_arc_stage` defaults an absent/unmapped status to "in_development". That fallback
     # reaches a third surface, so pin it here rather than inferring it from the other two.
-    # Within-day order is alphabetical by title.
+    # Within-day order is film order: the more popular film first.
     unknown = await make_film(slug="unknown-film", status=None, release_date=None, popularity=5.0)
     wrapped = await make_film(
         slug="wrapped-film", status="Post Production", release_date=None, popularity=90.0
@@ -306,8 +312,8 @@ async def test_grouped_arc_stage_covers_wrapped_and_the_unknown_status_fallback(
 
     body = (await client.get("/feed/grouped")).json()
     assert [(i["film_ref"], i["arc_stage"]) for i in body["items"]] == [
-        (ref(unknown), "in_development"),
         (ref(wrapped), "wrapped"),
+        (ref(unknown), "in_development"),
     ]
 
 
@@ -449,7 +455,7 @@ async def test_grouped_news_backed_is_per_day_not_per_film(client, make_film, ad
 
 async def test_grouped_news_backed_is_per_film_not_per_day(client, make_film, add_event):
     # Two films sharing a day are classified independently; the flag must not spread across
-    # the day's rows. Within-day order is alphabetical by title.
+    # the day's rows. Within-day order is film order: the more popular film first.
     reported = await make_film(slug="reported-film", popularity=5.0)
     tmdb_only = await make_film(slug="tmdb-film", popularity=90.0)
     day = datetime(2026, 6, 1, tzinfo=UTC)
@@ -463,8 +469,8 @@ async def test_grouped_news_backed_is_per_film_not_per_day(client, make_film, ad
 
     items = (await client.get("/feed/grouped")).json()["items"]
     assert [(i["film_ref"], i["news_backed"]) for i in items] == [
-        (ref(reported), True),
         (ref(tmdb_only), False),
+        (ref(reported), True),
     ]
 
 
@@ -816,58 +822,26 @@ async def test_feed_grouped_within_day_tiebreak_created_at_then_id(client, make_
     assert item["events"][1]["event_id"] == str(second.id)
 
 
-async def test_feed_grouped_film_row_order_unchanged(client, make_film, add_event):
-    """(film, day) rows of equal significance still order by day.desc(), title.asc()."""
-    z = await make_film(slug="zzz-last", title="Zzz Film")
-    a = await make_film(slug="aaa-first", title="Aaa Film")
-    day = datetime(2026, 6, 1, tzinfo=UTC)
-    await add_event(film=z, summary="z", created_at=day, occurred_at=day)
-    await add_event(film=a, summary="a", created_at=day, occurred_at=day)
-
-    items = (await client.get("/feed/grouped")).json()["items"]
-    assert [i["film_ref"] for i in items] == [ref(a), ref(z)]
-
-
-# NEU-1369 — intra-day ordering by significance (D-7). The day axis is untouched; within a
-# day the bigger beat leads, and title only breaks ties between equal beats.
-
-
-async def test_feed_grouped_within_day_orders_by_significance_then_title(
+async def test_feed_grouped_a_popular_films_casting_beats_a_lesser_films_trailer(
     client, make_film, add_event
 ):
-    """A trailer outranks a casting beat outranks an announcement, whatever the titles say —
-    the same `_EVENT_STAGE` ranking the film arc and `top_event_type` already use."""
-    announced = await make_film(slug="aaa-announced", title="Aaa Announced")
-    cast = await make_film(slug="mmm-cast", title="Mmm Cast")
-    trailer = await make_film(slug="zzz-trailer", title="Zzz Trailer")
+    """What happened plays no part in film order (D-1): the beat no longer ranks a film."""
+    trailer = await make_film(slug="aaa-trailer", title="Aaa Trailer", popularity=1.0)
+    cast = await make_film(slug="zzz-cast", title="Zzz Cast", popularity=20.0)
     day = datetime(2026, 6, 1, tzinfo=UTC)
-    await add_event(film=announced, event_type="announced", summary="a", created_at=day)
-    await add_event(film=cast, event_type="casting", summary="c", created_at=day)
     await add_event(film=trailer, event_type="trailer", summary="t", created_at=day)
+    await add_event(film=cast, event_type="casting", summary="c", created_at=day)
 
     items = (await client.get("/feed/grouped")).json()["items"]
-    assert [i["film_ref"] for i in items] == [ref(trailer), ref(cast), ref(announced)]
-    assert [i["top_event_type"] for i in items] == ["trailer", "casting", "announced"]
+    assert [i["film_ref"] for i in items] == [ref(cast), ref(trailer)]
+    assert [i["top_event_type"] for i in items] == ["casting", "trailer"]
 
 
-async def test_feed_grouped_equal_significance_still_orders_by_title(client, make_film, add_event):
-    """Significance ranks first, but it is not a tiebreak of its own: two casting beats on
-    one day fall back to the title order the rows arrived in."""
-    z = await make_film(slug="zzz-film", title="Zzz Film")
-    a = await make_film(slug="aaa-film", title="Aaa Film")
-    day = datetime(2026, 6, 1, tzinfo=UTC)
-    await add_event(film=z, event_type="casting", summary="z", created_at=day)
-    await add_event(film=a, event_type="casting", summary="a", created_at=day)
-
-    items = (await client.get("/feed/grouped")).json()["items"]
-    assert [i["film_ref"] for i in items] == [ref(a), ref(z)]
-
-
-async def test_feed_grouped_significance_never_reorders_the_day_axis(client, make_film, add_event):
-    """The day axis is the publication log and D-7 does not touch it: yesterday's trailer
-    still sits under yesterday's heading, below today's announcement."""
-    today_small = await make_film(slug="today-announced", title="Today Announced")
-    yesterday_big = await make_film(slug="yesterday-trailer", title="Yesterday Trailer")
+async def test_feed_grouped_film_order_never_reorders_the_day_axis(client, make_film, add_event):
+    """The day axis is the publication log: yesterday's popular film still sits under
+    yesterday's heading, below today's lesser one."""
+    today_small = await make_film(slug="today-small", title="Today Small", popularity=0.5)
+    yesterday_big = await make_film(slug="yesterday-big", title="Yesterday Big", popularity=80.0)
     await add_event(
         film=today_small,
         event_type="announced",
@@ -884,6 +858,37 @@ async def test_feed_grouped_significance_never_reorders_the_day_axis(client, mak
     items = (await client.get("/feed/grouped")).json()["items"]
     assert [i["day"] for i in items] == ["2026-06-02", "2026-06-01"]
     assert [i["film_ref"] for i in items] == [ref(today_small), ref(yesterday_big)]
+
+
+async def test_feed_grouped_a_film_in_both_sections_keeps_its_place_in_each(
+    client, make_film, add_event
+):
+    """One film, one place in a day: the same order under In the news and under the rest."""
+    big = await make_film(slug="zzz-big", title="Zzz Big", popularity=30.0)
+    small = await make_film(slug="aaa-small", title="Aaa Small", popularity=2.0)
+    day = datetime(2026, 6, 1, tzinfo=UTC)
+    for film in (small, big):
+        await add_event(
+            film=film,
+            event_type="casting",
+            summary="reported",
+            created_at=day,
+            sources=({"url": f"https://variety.com/{film.slug}"},),
+        )
+        await add_event(
+            film=film,
+            event_type="release_date",
+            summary="tmdb",
+            created_at=day,
+            provenance="catalog",
+        )
+
+    items = (await client.get("/feed/grouped")).json()["items"]
+    for news_backed in (True, False):
+        assert [i["film_ref"] for i in items if i["news_backed"] is news_backed] == [
+            ref(big),
+            ref(small),
+        ]
 
 
 # ---------------------------------------------------------------------------

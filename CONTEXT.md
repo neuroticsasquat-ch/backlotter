@@ -1172,9 +1172,10 @@ send day, and the daily cadence's one slate-bearing morning. Thursday.
 _Avoid_: digest day, send day.
 
 **Lead film** (of a digest):
-The film carrying the most significant beat in the mail, by the feed's beat significance,
-title breaking ties. It names the subject line and the preheader, and nothing else: it is
-not rendered differently from any other film, and the mail has no lead card.
+The film carrying the most significant beat in the mail, by beat significance, **film order**
+breaking ties. It names the subject line and the preheader, and nothing else: it is
+not rendered differently from any other film, and the mail has no lead card. It need not be the
+mail's first row, which film order alone decides.
 _Avoid_: hero, headline (that is a release date), top story, lead card (retired).
 
 **Film entry** (in a digest):
@@ -1287,6 +1288,15 @@ one, since that heading names nothing.
 _Avoid_: category, event type (that is the beat's own classification, one level finer), beat
 (a beat is one development; an update type is a heading over many), section (that is the
 provenance split, In the news / Not yet reported, one level coarser), subgroup.
+
+**Film order**:
+The one order a day's films come in: most popular first, by TMDB's popularity today, the title
+breaking ties. It holds under every heading of All updates, in the timeline's Films block and
+among the digest's film entries, so a film has one place in a day wherever the day is read. What
+happened to a film, and how many outlets covered it, play no part. Popularity moves daily, so a
+past day may reorder. Entity rows are outside it: they run by the followed entity's name.
+_Avoid_: significance (that ranks a film's beats, not films), importance, ranking, trending, sort
+order.
 
 **Poster strip**:
 The row of posters under a day heading on the grouped feed and the timeline, and over a day

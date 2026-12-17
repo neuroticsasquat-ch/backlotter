@@ -173,9 +173,7 @@ describe("home route — anonymous", () => {
     server.use(unauthMeHandler());
     renderHome();
 
-    expect(
-      await screen.findByText(/every casting change, trailer and release date/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/the day's biggest film news and updates/i)).toBeInTheDocument();
   });
 
   it("shows no loading state while /me is still in flight", async () => {
