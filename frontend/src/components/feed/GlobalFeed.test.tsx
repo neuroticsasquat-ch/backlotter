@@ -429,6 +429,13 @@ describe("update groups", () => {
     evt("blade-cast", "cast_removed", "Mahershala Ali departs the cast."),
   );
 
+  /** The rows under one group's heading: its heading, its trust note, then the element holding
+   *  the rows. */
+  function rowsUnder(label: string) {
+    const block = screen.getByRole("heading", { level: 3, name: label }).parentElement!;
+    return [...block.children[2].children];
+  }
+
   /** The film links under one group's heading, in render order. */
   function filmsUnder(label: string) {
     const block = screen.getByRole("heading", { level: 3, name: label }).parentElement!;
@@ -549,8 +556,9 @@ describe("update groups", () => {
     for (const label of ["Film updates", "Cast and crew changes"]) {
       const block = screen.getByRole("heading", { level: 3, name: label }).parentElement!;
       expect(block.firstElementChild!.tagName).toBe("H3");
-      // The trust note, then the rows.
-      const rows = [...block.children].slice(2);
+      // The rows sit in an element of their own, so the stripe starts at the first.
+      const rows = rowsUnder(label);
+      expect(rows.length).toBeGreaterThan(0);
       expect(rows.every((r) => r.className.includes("odd:bg-muted/40"))).toBe(true);
     }
   });
@@ -572,7 +580,7 @@ describe("update groups", () => {
     const credits = screen.getAllByText(/Availability from JustWatch/);
     expect(credits).toHaveLength(2);
     const block = screen.getByRole("heading", { level: 3, name: "Film updates" }).parentElement!;
-    const rows = [...block.children].slice(2);
+    const rows = rowsUnder("Film updates");
     expect(rows).toHaveLength(2);
     rows.forEach((row, i) => expect(row).toContainElement(credits[i]));
     // Under Film updates with "From TMDB" and no warning (acceptance 4).
@@ -625,9 +633,10 @@ describe("update groups", () => {
   });
 });
 
-describe("within-day cap removal", () => {
+describe("a tall day", () => {
   // Backend ADR-0016: the first directors sweep published 74 updates under one date heading,
-  // and future tranches will do the same by design. That day must now render in full.
+  // and future tranches will do the same by design. In the news shows whole; every other group
+  // folds to five films, its rest still in the page (NEU-3084).
   const tallDay: FeedDayResponse = {
     items: Array.from({ length: 74 }, (_, n) => dayItem(`film-${n}`, { news_backed: n % 3 === 0 })),
     total: 1,
@@ -635,13 +644,41 @@ describe("within-day cap removal", () => {
     offset: 0,
   };
 
-  it("renders every update in a tall day with no additional disclosure controls", async () => {
+  it("shows In the news whole and folds the rest, keeping every row in the page", async () => {
     renderFeed(tallDay);
-    await screen.findByText(/June 23, 2026/);
+    // The day's heading, not the button, whose hidden text names the day too.
+    await screen.findByRole("heading", { level: 2, name: /June 23, 2026/ });
 
-    expect(screen.getAllByRole("link").length).toBeGreaterThanOrEqual(74);
-    expect(screen.queryByText(/Show all/i)).toBeNull();
-    expect(screen.queryByText(/Show fewer/i)).toBeNull();
+    // 25 news-backed films and 49 casting changes, every row rendered.
+    expect(screen.getAllByRole("link", { hidden: true }).length).toBeGreaterThanOrEqual(74);
+    expect(screen.getAllByRole("link").length).toBeGreaterThanOrEqual(25 + 5);
+    expect(screen.getByRole("button", { name: /^Show all 49,/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Show all/ })).toHaveLength(1);
+  });
+
+  it("keeps an open group open when View more adds days", async () => {
+    const june23 = Array.from({ length: 8 }, (_, n) => dayItem(`film-${n}`));
+    server.use(
+      http.get(`${env.apiBaseUrl}/feed/grouped`, () =>
+        HttpResponse.json({
+          items: [dayItem("older", { day: "2026-06-22" })],
+          total: 2,
+          limit: 1,
+          offset: 1,
+        }),
+      ),
+    );
+    renderFeed({ items: june23, total: 2, limit: 1, offset: 0 });
+    await userEvent.click(await screen.findByRole("button", { name: /^Show all 8,/ }));
+    expect(screen.getByText("FILM-7")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: /view more/i }));
+    await screen.findByText(/June 22, 2026/);
+    expect(screen.getByRole("button", { name: /^Show fewer,/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByText("FILM-7")).toBeVisible();
   });
 
   it("keeps day-level pagination untouched", async () => {

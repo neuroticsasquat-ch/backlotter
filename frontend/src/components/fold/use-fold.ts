@@ -6,6 +6,9 @@ import { FOLD_LIMIT, foldShown } from "@/lib/fold";
  *  {@link ShowAllButton}; `listId` is for the element holding the rows, which the button names
  *  in `aria-controls`.
  *
+ *  `limit` may be a count worked out ahead, such as a feed group's `shown` (NEU-3084): any value
+ *  `foldShown` gave back is given back unchanged, so the list folds exactly where that said.
+ *
  *  Starts folded on the server and on the first client paint alike, so the two agree. A page
  *  that moves between entities without remounting keys the list on the entity, so the next one
  *  starts folded too. */

@@ -391,3 +391,6 @@ Linear project: https://linear.app/neuroticsasquatch/project/bl-not-yet-reported
   Now available), and NR-6 in part: headings still carry no count, but they are now the **update
   groups**. A film has one row per group, not one per type. The removal split (NR-9 to NR-12) and
   the beat labels (NR-13, NR-14) stand. See `docs/specs/NEU-3082-update-groups.md`.
+- **2026-12-16, NEU-3084.** NR-6 is now fully superseded: a count is back, on the "Show all 34"
+  button under a folded group on All updates. The headings themselves stay bare. See
+  `docs/specs/NEU-3084-five-films-per-group.md`.

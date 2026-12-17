@@ -1284,8 +1284,10 @@ The row of posters under a day heading on the grouped feed and the timeline, and
 (or the week) of the digest: one poster per film that has one, at most eight, each linking to
 its film. Its order is the day's **reading order**: a film's poster sits where the film first
 appears when the day is read top to bottom, follow block by follow block, **update group** by
-update group, row by row, and line by line within an entity row. A film that appears twice has one poster, at its first appearance. The strip has no order
-of its own: whatever rearranges the rows rearranges the strip.
+update group, row by row, and line by line within an entity row. A film that appears twice has one
+poster, at its first appearance. On All updates it passes over films behind a **fold**, and opening
+one does not change it. The strip has no order of its own: whatever rearranges the rows rearranges
+the strip.
 _Avoid_: lead posters, day leads (the code's old name for a rule the strip no longer has),
 news-first (true on the grouped feed only as a consequence of group order, and not on the
 timeline), thumbnail row, carousel (it clips; it does not scroll).
@@ -1295,8 +1297,10 @@ A long list cut to its first few rows, with a **Show all** button under them tha
 place and then reads "Show fewer". A list folds to five rows unless its page says otherwise, and
 only when that hides at least three: a button that reveals one name is not worth its height. The
 folded rows are still on the page, only hidden, so search engines see them and a link to one opens
-the fold and lands on it. One rule for film, person, studio and franchise pages (NEU-3071). It
-shortens by position alone and says nothing about a row's worth, so it is not **demotion**.
+the fold and lands on it. One rule for film, person, studio and franchise pages (NEU-3071) and for
+All updates, where each **update group** of a day is a list of its own (NEU-3084). **In the news**
+never folds on All updates, and nothing folds on the timeline or in the digest, which hold only what
+the reader follows. It shortens by position alone and says nothing about a row's worth.
 _Avoid_: collapse (a closed section, such as Crew, hides everything under its heading), truncate
 (the plot's "More" cuts text, not rows), load more (that fetches rows the page does not have yet),
 pagination.

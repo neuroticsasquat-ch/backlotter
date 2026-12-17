@@ -79,17 +79,22 @@ function FollowBlock({ block }: { block: BlockLayout }) {
   );
 }
 
-/** A group's rows. Films render as the feed's do; an entity block renders one `EntityRow` per
- *  entity, its pills by the same rule (D-6): both under In the news, the beat pill alone under
- *  Other updates, neither elsewhere. */
+/** A group's rows, whole: My feed never folds (NEU-3084 D-4). Films render as the feed's do;
+ *  an entity block renders one `EntityRow` per entity, its pills by the same rule (D-6): both
+ *  under In the news, the beat pill alone under Other updates, neither elsewhere. Both sit in an
+ *  element of their own, as the feed's do, so the two stripe alike. */
 function GroupRows({ group }: { group: GroupLayout }) {
   if (group.kind === "films") return <FilmGroupRows group={group} />;
-  return group.rows.map((row) => (
-    <EntityRow
-      key={row.key}
-      row={row}
-      showBeat={showsBeat(group.key)}
-      showConfidence={showsConfidence(group.key)}
-    />
-  ));
+  return (
+    <div>
+      {group.rows.map((row) => (
+        <EntityRow
+          key={row.key}
+          row={row}
+          showBeat={showsBeat(group.key)}
+          showConfidence={showsConfidence(group.key)}
+        />
+      ))}
+    </div>
+  );
 }

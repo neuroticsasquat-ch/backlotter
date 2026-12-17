@@ -1,5 +1,6 @@
 import type { FeedDayItem, FeedVia, FilmEvent } from "@/api/types";
 import { FOLLOW_BLOCK_LABELS, TRUST_NOTES, UPDATE_GROUP_LABELS } from "@/components/film/labels";
+import { foldShown } from "@/lib/fold";
 import { dayKey, formatDayHeading } from "@/lib/format";
 
 export interface FeedDayGroup {
@@ -341,7 +342,13 @@ export const MAX_DAY_POSTERS = 8;
 /** One update group of a block, as its renderer draws it. The kind is what a row is: a film
  *  (`FeedDayCard` under In the news, a film row elsewhere) in the Films block, an entity
  *  (`EntityRow`) in People, Studios and Franchises. */
-export type FilmGroupLayout = FeedUpdateGroup & { kind: "films" };
+export type FilmGroupLayout = FeedUpdateGroup & {
+  kind: "films";
+  /** How many of `rows` show while the group is folded (NEU-3084 D-1): its **fold** on All
+   *  updates, every row anywhere else. The renderer passes it to `useFold` as the limit, which
+   *  gives it back unchanged, so the poster strip and the rows read the one number. */
+  shown: number;
+};
 
 export type EntityGroupLayout = UpdateGroupHeading & {
   kind: "entities";
@@ -368,8 +375,14 @@ export interface DayLayout<G extends GroupLayout = GroupLayout> {
   blocks: BlockLayout<G>[];
 }
 
-function filmGroups(items: FeedDayItem[]): FilmGroupLayout[] {
-  return groupByUpdateGroup(items).map((group) => ({ ...group, kind: "films" }));
+/** A day's film groups. `fold` says whether they fold, as All updates' do: then each shows its
+ *  first rows by the shipped rule (`foldShown`), except In the news, which never folds. */
+function filmGroups(items: FeedDayItem[], fold: boolean): FilmGroupLayout[] {
+  return groupByUpdateGroup(items).map((group) => ({
+    ...group,
+    kind: "films",
+    shown: fold && group.key !== "news" ? foldShown(group.rows.length) : group.rows.length,
+  }));
 }
 
 /** An entity block's groups (D-4): a role in Cast and crew changes, a company or collection in
@@ -389,9 +402,12 @@ function entityGroups(items: FeedDayItem[]): EntityGroupLayout[] {
  * The global feed's day: one Films block over every row. Never routed through
  * `groupByFollowBlock` — the feed has no follows, so a `via` there (a backend that one day sent
  * one) must not sprout entity blocks on it; every row is a film row whatever it carries.
+ *
+ * Every group but In the news folds to its first five films (NEU-3084 D-1): the five the API
+ * sent first, so the fold never picks its own.
  */
 export function layoutFeedDay(items: FeedDayItem[]): DayLayout<FilmGroupLayout> {
-  const groups = filmGroups(items);
+  const groups = filmGroups(items, true);
   return {
     blocks: groups.length > 0 ? [{ key: "films", label: FOLLOW_BLOCK_LABELS.films, groups }] : [],
   };
@@ -400,31 +416,35 @@ export function layoutFeedDay(items: FeedDayItem[]): DayLayout<FilmGroupLayout> 
 /**
  * The timeline's day: its rows by follow block (FB-1), each block in update groups. Films lays
  * them out as the feed does; People, Studios and Franchises merge rows per entity (FB-3) within
- * each group (D-4).
+ * each group (D-4). Nothing folds: My feed holds only what the reader follows (NEU-3084 D-4).
  */
 export function layoutTimelineDay(items: FeedDayItem[]): DayLayout {
   return {
     blocks: groupByFollowBlock(items).flatMap(({ key, label, items: blockItems }) => {
       const groups: GroupLayout[] =
-        key === "films" ? filmGroups(blockItems) : entityGroups(blockItems);
+        key === "films" ? filmGroups(blockItems, false) : entityGroups(blockItems);
       return groups.length > 0 ? [{ key, label, groups }] : [];
     }),
   };
 }
 
-function groupFilms(group: GroupLayout): FeedDayItem[] {
-  return group.kind === "films"
-    ? group.rows.map((row) => row.item)
-    : group.rows.flatMap((row) => row.lines.map((line) => line.item));
+function groupFilms(group: GroupLayout, folded: boolean): FeedDayItem[] {
+  if (group.kind === "entities") return group.rows.flatMap((row) => row.lines.map((l) => l.item));
+  const rows = folded ? group.rows.slice(0, group.shown) : group.rows;
+  return rows.map((row) => row.item);
 }
 
 /**
  * Every film row and entity line of a day, in the order the reader meets them: block by block,
  * group by group, row by row, line by line. A film met twice is listed twice, so this matches the
  * rendered film links one to one.
+ *
+ * With `folded`, only the rows each group shows while folded (NEU-3084 D-6): what a reader sees
+ * before opening anything. The rows behind a fold are still rendered, only hidden, so without it
+ * this still matches every film link in the page.
  */
-export function filmsInReadingOrder(day: DayLayout): FeedDayItem[] {
-  return day.blocks.flatMap((block) => block.groups.flatMap(groupFilms));
+export function filmsInReadingOrder(day: DayLayout, folded = false): FeedDayItem[] {
+  return day.blocks.flatMap((block) => block.groups.flatMap((g) => groupFilms(g, folded)));
 }
 
 /**
@@ -435,11 +455,16 @@ export function filmsInReadingOrder(day: DayLayout): FeedDayItem[] {
  *
  * De-duplicated by `film_ref`: one film arrives as several rows (two groups, two reaches).
  * Films without a poster are skipped rather than held as blanks. Pure, so SSR and client agree.
+ *
+ * Only films that show while folded count (NEU-3084 D-6): a poster for a film behind a "Show
+ * all" button would link to a row the reader cannot see. The strip never reads whether a group
+ * is open, so opening one does not change it, and the server render and first client paint
+ * agree (UX-5).
  */
 export function dayPosterLeads(day: DayLayout, limit = MAX_DAY_POSTERS): FeedDayItem[] {
   const seen = new Set<string>();
   const leads: FeedDayItem[] = [];
-  for (const item of filmsInReadingOrder(day)) {
+  for (const item of filmsInReadingOrder(day, true)) {
     if (leads.length === limit) break;
     if (!item.poster_path || seen.has(item.film_ref)) continue;
     seen.add(item.film_ref);

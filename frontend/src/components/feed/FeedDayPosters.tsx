@@ -8,7 +8,9 @@ import { type DayLayout, dayPosterLeads } from "@/lib/feed-groups";
  *  Takes the day's layout, the one its renderer draws, and shows each film at its first
  *  appearance in it (`dayPosterLeads`): the strip reads in the order the rows below it do, and
  *  has no order of its own to drift from them. Its first poster is the first film the reader
- *  meets.
+ *  meets. On All updates it passes over films behind a fold, and opening one does not change it
+ *  (NEU-3084 D-6): it never reads whether a group is open, so the server render and the first
+ *  client paint agree.
  *
  *  Posters are a fixed width and the row is clipped, so the number on screen is however many fit:
  *  about four on a phone, more on a wide viewport. The gradient mask fades the clipped edge rather
