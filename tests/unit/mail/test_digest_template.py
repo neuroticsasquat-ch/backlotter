@@ -141,6 +141,7 @@ def _film(title: str, n: int, *, poster: bool = True) -> DigestFilm:
         film_url=f"{BASE}/film/{n}",
         poster_url=f"https://image.tmdb.org/t/p/w154/{n}.jpg" if poster else None,
         parenthetical="US, 2026",
+        popularity=None,
     )
 
 

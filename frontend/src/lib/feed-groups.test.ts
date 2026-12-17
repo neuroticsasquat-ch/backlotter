@@ -67,16 +67,16 @@ describe("splitByNewsBacked", () => {
     expect(splitByNewsBacked([])).toEqual({ newsBacked: [], tmdbOnly: [] });
   });
 
-  it("sorts alphabetically within each bucket", () => {
-    // Interleaved on input: the split sorts by title (case-insensitive) within each bucket.
+  it("keeps the backend's film order within each bucket, titles out of alphabetical order", () => {
+    // NEU-3069: the backend sends film order (most popular first); the split only partitions.
     const { newsBacked, tmdbOnly } = splitByNewsBacked([
       item("2026-06-23", "z-film", { news_backed: true, film_title: "Z Film" }),
-      item("2026-06-23", "a-film", { film_title: "Alpha Film" }),
-      item("2026-06-23", "m-film", { news_backed: true, film_title: "M Film" }),
       item("2026-06-23", "b-film", { film_title: "Bravo Film" }),
+      item("2026-06-23", "m-film", { news_backed: true, film_title: "M Film" }),
+      item("2026-06-23", "a-film", { film_title: "Alpha Film" }),
     ]);
-    expect(newsBacked.map((i) => i.film_ref)).toEqual(["m-film", "z-film"]);
-    expect(tmdbOnly.map((i) => i.film_ref)).toEqual(["a-film", "b-film"]);
+    expect(newsBacked.map((i) => i.film_ref)).toEqual(["z-film", "m-film"]);
+    expect(tmdbOnly.map((i) => i.film_ref)).toEqual(["b-film", "a-film"]);
   });
 
   it("puts every item in one bucket when the day is all news-backed", () => {
@@ -95,30 +95,6 @@ describe("splitByNewsBacked", () => {
     ]);
     expect(newsBacked).toEqual([]);
     expect(tmdbOnly).toHaveLength(2);
-  });
-
-  it("sorts by natural English title ignoring leading A, An, The", () => {
-    const items = [
-      item("2026-06-23", "the-batman", { news_backed: true, film_title: "The Batman" }),
-      item("2026-06-23", "an-american", { news_backed: true, film_title: "An American in Paris" }),
-      item("2026-06-23", "a-clockwork", { news_backed: true, film_title: "A Clockwork Orange" }),
-      item("2026-06-23", "batman", { news_backed: true, film_title: "Batman" }),
-      item("2026-06-23", "avengers", { news_backed: true, film_title: "Avengers" }),
-    ];
-    const { newsBacked } = splitByNewsBacked(items);
-    // Natural sort keys:
-    //   "An American in Paris" → "american in paris"
-    //   "Avengers"            → "avengers"
-    //   "Batman"              → "batman"
-    //   "The Batman"          → "batman" (tie with "Batman" → localeCompare original: B < T)
-    //   "A Clockwork Orange"  → "clockwork orange"
-    expect(newsBacked.map((i) => i.film_ref)).toEqual([
-      "an-american",
-      "avengers",
-      "batman",
-      "the-batman",
-      "a-clockwork",
-    ]);
   });
 
   it("keeps every input item — the split partitions, it never drops or caps", () => {
@@ -308,7 +284,8 @@ describe("groupByUpdateType", () => {
   });
 
   it("keeps the input order of films under a heading and of events within a row", () => {
-    // The caller hands in `splitByNewsBacked`'s natural-title order; the grouping is stable.
+    // The caller hands in the backend's film order, which `splitByNewsBacked` keeps; the grouping
+    // is stable.
     const items = [
       row("a-film", typed("a2", "casting"), typed("a1", "casting")),
       row("m-film", typed("m1", "casting")),
@@ -805,7 +782,8 @@ describe("dayPosterLeads", () => {
     );
     expect(leads(layoutFeedDay(many))).toHaveLength(MAX_DAY_POSTERS);
     expect(new Set(leads(layoutFeedDay(many))).size).toBe(MAX_DAY_POSTERS);
-    expect(leads(layoutFeedDay(many), 3)).toEqual(["film-0", "film-1", "film-10"]);
+    // In the order the API sent (NEU-3069), not "film-10" after "film-1" as a title sort had it.
+    expect(leads(layoutFeedDay(many), 3)).toEqual(["film-0", "film-1", "film-2"]);
   });
 
   it("returns nothing for a day whose films all lack posters", () => {

@@ -619,16 +619,16 @@ async def test_only_a_published_us_release_date_card_marks_a_slate_row(
 # --- the timeline in mail (NEU-1528) -------------------------------------------
 
 
-async def test_films_rank_for_the_subject_by_their_lead_beat_then_title(
+async def test_the_subject_ranks_by_lead_beat_and_the_body_by_film_order(
     session, subscriber, make_film, add_event, queue_digest, send
 ):
-    """DC-7: the release date outranks two castings, and the tie between those is the
-    casefolded title's. In the body each sits under its own update type, in the feed's
-    heading order."""
+    """DC-7, D-7 of NEU-3069: the release date names the subject, though Zed is the least
+    popular film. In the body each sits under its own update type, in the feed's heading
+    order, and under Cast the more popular Cobra leads, whatever the titles say."""
     user = await subscriber()
-    cobra = await make_film(slug="cobra", title="Cobra")
-    alpha = await make_film(slug="alpha", title="alpha")
-    zed = await make_film(slug="zed", title="Zed")
+    cobra = await make_film(slug="cobra", title="Cobra", popularity=9.0)
+    alpha = await make_film(slug="alpha", title="alpha", popularity=1.0)
+    zed = await make_film(slug="zed", title="Zed", popularity=0.5)
     for film, event_type in ((cobra, "casting"), (alpha, "casting"), (zed, "release_date")):
         event = await add_event(film=film, event_type=event_type, created_at=NEWER_DAY)
         await queue_digest(user_id=user.id, event_id=event.id)
@@ -637,11 +637,10 @@ async def test_films_rank_for_the_subject_by_their_lead_beat_then_title(
 
     (envelope,) = mailbox.sent
     assert envelope.subject == "Zed — release date, + 2 more films"
-    # The HTML from the Films heading on: the poster strip above it names films in its own
-    # (natural title) order.
+    # The HTML from the Films heading on: the poster strip above it names films too.
     html = envelope.html[envelope.html.index(">Films</h4>") :]
     for part in (_timeline(envelope.text), html):
-        assert part.index("Zed") < part.index("alpha") < part.index("Cobra")
+        assert part.index("Zed") < part.index("Cobra") < part.index("alpha")
 
 
 async def test_the_daily_is_one_timeline_day_per_publication_day_newest_first(

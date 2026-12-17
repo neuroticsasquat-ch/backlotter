@@ -143,6 +143,33 @@ describe("timeline day by follow block", () => {
     expect(within(films).getByRole("heading", { level: 4, name: "In the news" })).toBeTruthy();
   });
 
+  it("lists the Films block's films in the order the API sent, not by title", () => {
+    // NEU-3069: the backend sends film order (most popular first), the feed's own; the page
+    // sorts nothing, under In the news and under each update type alike.
+    renderDays([
+      row("zodiac", "Zodiac", null, [evt("z-news", "trailer", "Z trailer.")], {
+        news_backed: true,
+      }),
+      row("arrival", "Arrival", null, [evt("a-news", "trailer", "A trailer.")], {
+        news_backed: true,
+      }),
+      row("zodiac", "Zodiac", null, [evt("z-date", "release_date", "Z moved.")]),
+      row("arrival", "Arrival", null, [evt("a-date", "release_date", "A moved.")]),
+    ]);
+
+    const films = block("Films");
+    const filmLinks = (heading: HTMLElement) =>
+      [...heading.parentElement!.querySelectorAll("a[href^='/film/']")].map((a) =>
+        a.getAttribute("href"),
+      );
+    expect(
+      filmLinks(within(films).getByRole("heading", { level: 4, name: "In the news" })),
+    ).toEqual(["/film/zodiac", "/film/arrival"]);
+    expect(
+      filmLinks(within(films).getByRole("heading", { level: 5, name: "Release date" })),
+    ).toEqual(["/film/zodiac", "/film/arrival"]);
+  });
+
   it("keeps a film reached only through an entity out of the Films block", () => {
     renderDays([
       row("heat-2", "Heat 2", null, [evt("heat-date", "release_date", "Slipped.")]),

@@ -80,7 +80,6 @@ from upmovies.news.visibility import feed_visible, region_visible, visible_event
 from upmovies.pagination import decode_cursor, encode_cursor
 from upmovies.public.arc import (
     derive_arc_stage,
-    event_stage_rank,
     most_significant_event_type,
     ordered_event_types,
 )
@@ -122,6 +121,7 @@ from upmovies.public.dto import (
     ReleaseDateOut,
     SourceOut,
 )
+from upmovies.public.film_order import film_order_key
 from upmovies.public.ical import CalendarFeedEvent
 from upmovies.public.release import release_label_for_tmdb_type
 from upmovies.public.sources import cap_sources, outlet_label, source_url
@@ -186,14 +186,6 @@ def _crew_sort_key(row: Any) -> tuple:
         0 if row.credit_order is None else row.credit_order,
         row.name,
     )
-
-
-def _natural_title_col() -> ColumnElement[str]:
-    """SQL expression for natural English title sort: strip leading 'A ', 'An ', 'The ' (case-
-    insensitive) before comparing. Non-matching titles sort unchanged, so 'Batman' sorts
-    before 'The Batman' as 'Batman' vs 'Batman' — the second word decides."""
-    title = func.lower(Film.title)
-    return func.regexp_replace(title, r"^(a|an|the)\s+", "", "i")
 
 
 def _has_story() -> ColumnElement[bool]:
@@ -1530,6 +1522,7 @@ async def _film_day_items(
                 Film.release_date.label("release_date"),
                 Film.poster_path.label("poster_path"),
                 Film.status.label("film_status"),
+                Film.popularity.label("popularity"),
                 day.label("day"),
             )
             .select_from(Event)
@@ -1537,12 +1530,18 @@ async def _film_day_items(
             .join(Film, Film.id == Event.film_id)
             .where(*visible, *scope, day.in_(days))
             .group_by(Film.id, Film.tmdb_id, Film.title, Film.release_date, Film.poster_path, day)
-            .order_by(day.desc(), _natural_title_col().asc(), Film.slug.asc())
         )
     ).all()
 
     if not rows:
         return []
+
+    # Within a day, **film order** (NEU-3069): most popular first, the title breaking ties —
+    # the digest's `film_row_key`, so the page and the mail list a day's films alike. Sorted
+    # here rather than in SQL so the rule has one copy, `film_order_key`. Two stable sorts:
+    # film order, then the day, newest first. A film's two section rows share its place.
+    rows = sorted(rows, key=lambda r: film_order_key(r.popularity, r.title, r.tmdb_id))
+    rows.sort(key=lambda r: r.day, reverse=True)
 
     # Fetch full events (with summaries and sources) for each (film_id, day) group.
     event_rows = (
@@ -1597,14 +1596,6 @@ async def _film_day_items(
                         stage_today=stage_today,
                     )
                 )
-
-    # Within a day, the bigger beat leads (D-7): a casting burst outranks a status change,
-    # and a trailer outranks both. Sorted here rather than in SQL because the ranking is
-    # `_EVENT_STAGE`'s, and a CASE expression restating it is a second copy to keep in step.
-    # A *stable* sort over rows SQL already returned in title order, so significance ranks
-    # first and title still breaks its ties — the day axis is untouched, it is only re-keyed
-    # here because every row of every windowed day is already in hand.
-    items.sort(key=lambda item: (item.day, event_stage_rank(item.top_event_type)), reverse=True)
     return items
 
 

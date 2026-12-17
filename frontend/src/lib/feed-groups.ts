@@ -15,9 +15,10 @@ export interface FeedDayGroup {
 }
 
 /**
- * Bucket a backend-ordered grouped feed (`day DESC`, then significance, then natural title) into
- * per-day sections. Each item is already one (film, day) row carrying a "YYYY-MM-DD" `day`, so we
- * bucket on that string directly. Preserving the backend order means groups come out
+ * Bucket a backend-ordered grouped feed (`day DESC`, then **film order**: most popular first,
+ * title breaking ties, NEU-3069) into per-day sections. Each item is already one (film, day) row
+ * carrying a "YYYY-MM-DD" `day`, so we bucket on that string directly. Preserving the backend
+ * order means groups come out
  * newest-day-first with a deterministic within-day order — no sorting, no `Date.now()`, so SSR and
  * client output match.
  */
@@ -50,7 +51,8 @@ function naturalSortKey(title: string): string {
 }
 
 /** Natural title order, then the raw title, so two titles equal under the natural key still
- *  compare deterministically. */
+ *  compare deterministically. Orders an entity row's lines only: film rows keep the backend's
+ *  film order (NEU-3069). */
 function compareFilmTitles(a: FeedDayItem, b: FeedDayItem): number {
   const cmp = naturalSortKey(a.film_title).localeCompare(naturalSortKey(b.film_title));
   return cmp !== 0 ? cmp : a.film_title.localeCompare(b.film_title);
@@ -62,14 +64,13 @@ function compareFilmTitles(a: FeedDayItem, b: FeedDayItem): number {
  * event born on TMDB that a trade later covers is news-backed from then on, and must move section
  * without moving day.
  *
- * Within each bucket items are sorted by natural English title order (case-insensitive, ignoring
- * leading "A", "An", "The"), so the feed reads predictably regardless of the backend's ordering.
+ * Partitions only: each bucket keeps the order the backend sent, which is film order (NEU-3069).
+ * Sorting nothing here is what makes the server render and the first client render agree.
  */
 export function splitByNewsBacked(items: FeedDayItem[]): FeedDaySplit {
-  const sorted = [...items].sort(compareFilmTitles);
   const newsBacked: FeedDayItem[] = [];
   const tmdbOnly: FeedDayItem[] = [];
-  for (const item of sorted) {
+  for (const item of items) {
     (item.news_backed ? newsBacked : tmdbOnly).push(item);
   }
   return { newsBacked, tmdbOnly };
@@ -181,7 +182,8 @@ export interface UpdateTypeGroup<K extends string = UpdateType> {
  * Lay a day's feed rows out by update type: headings in the map's order, each holding one row
  * per film that changed that way, each row holding only that heading's events (NR-3, NR-4).
  * A film with changes of two types sits under both. Headings with nothing under them are left
- * out, and films keep the order they came in, so the caller's natural-title sort survives.
+ * out, and films keep the order they came in, so the backend's film order survives under every
+ * heading (NEU-3069).
  *
  * Section-agnostic on purpose (NR-7): it never reads `news_backed` and leaves events, sources
  * included, untouched — `FeedDayGroups` alone decides which section is grouped. Block-agnostic

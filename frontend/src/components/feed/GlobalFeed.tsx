@@ -14,13 +14,13 @@ export const GLOBAL_FEED_HEADING = "All updates";
 /**
  * The line under the heading.
  *
- * It carries the phrase the old home-page `<h1>` existed to put in front of a crawler — that
- * heading was "Latest Updates for Upcoming Movies" precisely because only the anonymous render
- * of `/` is indexed. Naming the page after its nav item costs that `<h1>`, so the words move
- * here, where they are still indexable body copy on the same document.
+ * It stands in for the old home-page `<h1>`, "Latest Updates for Upcoming Movies", which existed
+ * to put the page's subject in front of a crawler, because only the anonymous render of `/` is
+ * indexed. Naming the page after its nav item costs that `<h1>`, so this line, indexable body
+ * copy on the same document, says what the page holds. It promises the day's biggest news
+ * (NEU-3069): the feed leads with the most popular films and does not carry every credit change.
  */
-export const GLOBAL_FEED_STANDFIRST =
-  "Every casting change, trailer and release date across every film we track.";
+export const GLOBAL_FEED_STANDFIRST = "The day's biggest film news and updates.";
 
 /**
  * The global grouped feed: every film we track, newest day first.
