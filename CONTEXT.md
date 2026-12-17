@@ -1503,3 +1503,23 @@ another session, or lapses after 30 days. The owner sees their live sessions on 
 page and can end any of them except by ending the one they are using, which is signing out.
 _Avoid_: device (one device can hold several sessions), login (the act, not the thing it
 opens), token.
+
+### Images
+
+**Image host**:
+Where every poster, person photo and studio logo on the site and in the digest is served from:
+ours, not TMDB's. A reader's browser asks it and nobody else. It answers from its **stored
+images**, and gets one it lacks from TMDB on the spot.
+_Avoid_: CDN, image proxy (it keeps what it fetches), image server, mirror (a mirror is meant to
+last, and TMDB's terms do not allow that).
+
+**Stored image**:
+Our own copy of one TMDB image at one of the sizes the site shows, exactly as TMDB made it. It is
+temporary: it is **renewed** from TMDB while the catalog still names it, and otherwise expires
+inside the six months TMDB's terms allow.
+_Avoid_: cached image (a browser's copy is that), asset, thumbnail, mirrored image.
+
+**Image coverage**:
+The share of the images the catalog names, counted once per size, that are **stored images** right
+now. It is what says whether the site would keep its pictures through a TMDB outage.
+_Avoid_: hit rate (that measures requests, not images), completeness.
