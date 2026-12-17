@@ -135,11 +135,22 @@ PERSON_ATTACHMENT_EVENT_TYPES: tuple[str, ...] = tuple(
 COMPANY_ATTACHED_EVENT_TYPE = "company_attached"
 COMPANY_REMOVED_EVENT_TYPE = "company_removed"
 
-# The pair, in the order the sweep cards them: attachments first, so a film that gained one
-# studio and lost another in the same pass reads forwards.
+# A **company swap** (NEU-3076): one TMDB edit that both added and removed production companies
+# on a film, carded as one event, "B replaces A as a production company". Only the sweep raises
+# it. It is absent from `link.cluster._VALID_TYPES`, from `CATALOG_EVENT_TYPES` below and from
+# `news.attachment_confirm`'s card kinds, so a trade story about a swap still reads as one of the
+# two types above. Its `subject_key` carries `company:<id>` for every company on both sides,
+# which is what lets the delivery join reach both studios' followers unchanged, plus a
+# `company_left:<id>` for each company that left (`news.subject_key.swap_sides`).
+COMPANY_REPLACED_EVENT_TYPE = "company_replaced"
+
+# The studio types, in the order the sweep cards them: attachments first, so a film that gained
+# one studio and lost another in separate passes reads forwards. Attached and removed stay at
+# positions 0 and 1, which `app.follow_queries._Organisation.attach_type` and `detach_type` read.
 COMPANY_EVENT_TYPES: tuple[str, ...] = (
     COMPANY_ATTACHED_EVENT_TYPE,
     COMPANY_REMOVED_EVENT_TYPE,
+    COMPANY_REPLACED_EVENT_TYPE,
 )
 
 # The franchise half (EF-5, NEU-1434). A film filed under a TMDB collection, or moved out of
@@ -157,7 +168,8 @@ COMPANY_EVENT_TYPES: tuple[str, ...] = (
 COLLECTION_ATTACHED_EVENT_TYPE = "collection_attached"
 COLLECTION_REMOVED_EVENT_TYPE = "collection_removed"
 
-# The pair, in the order the sweep cards them, matching `COMPANY_EVENT_TYPES`.
+# The pair, in the order the sweep cards them, matching the first two of `COMPANY_EVENT_TYPES`.
+# A franchise move is still two cards: the swap type is the studio half's alone (NEU-3076).
 COLLECTION_EVENT_TYPES: tuple[str, ...] = (
     COLLECTION_ATTACHED_EVENT_TYPE,
     COLLECTION_REMOVED_EVENT_TYPE,

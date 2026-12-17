@@ -285,7 +285,13 @@ async def test_an_entity_follower_gets_every_card_their_follow_delivers(
 
 @pytest.mark.parametrize(
     "event_type",
-    ["company_attached", "company_removed", "collection_attached", "collection_removed"],
+    [
+        "company_attached",
+        "company_removed",
+        "company_replaced",
+        "collection_attached",
+        "collection_removed",
+    ],
 )
 async def test_a_company_follower_gets_the_studio_joining(
     session,
@@ -352,7 +358,13 @@ async def _digest_event_ids(session, user_id: UUID) -> list[UUID]:
 
 @pytest.mark.parametrize(
     "event_type",
-    ["company_attached", "company_removed", "collection_attached", "collection_removed"],
+    [
+        "company_attached",
+        "company_removed",
+        "company_replaced",
+        "collection_attached",
+        "collection_removed",
+    ],
 )
 async def test_a_follower_only_card_skips_a_title_follow(
     session, session_factory, subscriber, make_film, add_event, seed_watermark, run_pass, event_type
@@ -388,6 +400,37 @@ async def test_a_follower_only_card_skips_a_title_follow(
     assert await _digest_event_ids(session, film_only.id) == []
     assert await _digest_event_ids(session, entity_only.id) == [card.id]
     assert await _digest_event_ids(session, both.id) == [card.id]
+
+
+async def test_a_company_swap_reaches_the_followers_of_both_studios(
+    session, session_factory, subscriber, make_film, add_event, seed_watermark, run_pass
+):
+    """NEU-3076 D-5: the swap card names the studio that arrived and the one that left, and
+    each one's followers get it. Someone who follows only the film does not."""
+    await seed_watermark()
+    film = await make_film(slug="dune", title="Dune")
+    arrived = await subscriber(email="arrived@example.com")
+    left = await subscriber(email="left@example.com")
+    film_only = await subscriber(email="film@example.com")
+    session.add(Follow(user_id=arrived.id, entity_type="company", entity_id="33", source="manual"))
+    session.add(Follow(user_id=left.id, entity_type="company", entity_id="44", source="manual"))
+    await _follow_title(session, user_id=film_only.id, film_id=film.id)
+    await session.commit()
+    card = await add_event(
+        film=film,
+        event_type="company_replaced",
+        provenance="catalog",
+        confidence="rumored",
+        subject_key=["company:33", "company:44", "company_left:44"],
+        created_at=NEW,
+    )
+
+    result = await run_pass()
+
+    assert result.digests_queued == 2
+    assert await _digest_event_ids(session, arrived.id) == [card.id]
+    assert await _digest_event_ids(session, left.id) == [card.id]
+    assert await _digest_event_ids(session, film_only.id) == []
 
 
 async def test_a_title_follows_digest_carries_a_reported_studio_joining(

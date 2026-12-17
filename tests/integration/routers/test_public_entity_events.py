@@ -469,3 +469,27 @@ async def test_a_follower_only_card_is_still_listed_on_its_entitys_page(
 
     assert [item["event_id"] for item in body["items"]] == [str(card.id)]
     assert body["items"][0]["news_backed"] is False
+
+
+@pytest.mark.parametrize("side", ("arrived", "left"))
+async def test_a_company_swap_is_listed_on_both_studios_pages(
+    client, make_company, make_film, add_event, side
+):
+    """NEU-3076 D-5: the swap card names both studios, so both pages list it, whichever side the
+    studio was on."""
+    arrived, left = 7001, 7002
+    await make_company(id=arrived, name="Marc Platt Productions")
+    await make_company(id=left, name="New Regency Pictures")
+    film = await make_film(slug="portrait", title="Portrait")
+    card = await add_event(
+        film=film,
+        event_type="company_replaced",
+        provenance="catalog",
+        subject_key=[f"company:{arrived}", f"company:{left}", f"company_left:{left}"],
+        created_at=NOW,
+    )
+
+    company_id = arrived if side == "arrived" else left
+    body = (await client.get(f"/companies/{company_id}/events")).json()
+
+    assert [item["event_id"] for item in body["items"]] == [str(card.id)]

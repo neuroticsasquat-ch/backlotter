@@ -230,6 +230,7 @@ DIGEST_BEAT_LABELS: dict[str, str] = {
     "crew_removed": "Crew departure",
     "company_attached": "Studio attached",
     "company_removed": "Studio removed",
+    "company_replaced": "Studio replaced",
     "collection_attached": "Franchise attached",
     "collection_removed": "Franchise removed",
     "canceled": "Canceled",
@@ -294,6 +295,7 @@ _UPDATE_GROUP_OF_EVENT: dict[str, str] = {
     "crew_removed": "cast_crew",
     "company_attached": "studio_franchise",
     "company_removed": "studio_franchise",
+    "company_replaced": "studio_franchise",
     "collection_attached": "studio_franchise",
     "collection_removed": "studio_franchise",
 }

@@ -13,7 +13,9 @@ from upmovies.link.cluster import (
 from upmovies.news.catalog_events import COLLECTION_EVENT_TYPES, COMPANY_EVENT_TYPES
 from upmovies.news.models import ORGANISATION_KINDS
 
-ORGANISATION_EVENT_TYPES = (*COMPANY_EVENT_TYPES, *COLLECTION_EVENT_TYPES)
+# The attach and detach types of each kind. The studio swap (NEU-3076) is the sweep's alone and
+# is deliberately not in the story vocabulary.
+ORGANISATION_EVENT_TYPES = (*COMPANY_EVENT_TYPES[:2], *COLLECTION_EVENT_TYPES)
 
 
 def reply(*organisations, **extra) -> str:

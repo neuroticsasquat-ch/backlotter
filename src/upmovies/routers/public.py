@@ -237,8 +237,8 @@ async def get_company_events(
     cursor: str | None = _EVENTS_CURSOR,
     session: AsyncSession = Depends(get_session),
 ) -> EntityEventsResponse:
-    """`/people/{ref}/events` over studios: the studio's own `company_attached` and
-    `company_removed` cards, plus `canceled` on a film it produces."""
+    """`/people/{ref}/events` over studios: the studio's own `company_attached`,
+    `company_removed` and `company_replaced` cards, plus `canceled` on a film it produces."""
     return await _entity_events("company", ref, limit, cursor, session)
 
 

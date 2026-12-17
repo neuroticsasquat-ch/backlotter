@@ -12,6 +12,7 @@ from upmovies.synthesize.deterministic import (
     CollectionsDetached,
     CompaniesAttached,
     CompaniesDetached,
+    CompaniesReplaced,
     CompanyAttached,
     CompanyDetached,
     CreditAttached,
@@ -356,11 +357,10 @@ def test_unknown_role_is_rejected_in_a_group_too():
 
 
 def test_template_version_bumped():
-    """Bumped to 12 when the credit and company bodies began saying a name is listed rather
-    than that a deal was made (NEU-3073), after 11 named the release-date market (NEU-3067): a
-    summary has to be traceable back to the phrasing that produced it, so this moves whenever a
-    template does."""
-    assert TEMPLATE_VERSION == "deterministic-12"
+    """Bumped to 13 with the company swap body (NEU-3076), after 12 began saying a name is
+    listed rather than that a deal was made (NEU-3073): a summary has to be traceable back to
+    the phrasing that produced it, so this moves whenever a template does."""
+    assert TEMPLATE_VERSION == "deterministic-13"
 
 
 # ── Detachment summary tests (NEU-1200) ──────────────────────────────────
@@ -621,6 +621,51 @@ def test_no_credit_or_company_body_reports_a_deal(count: int):
         assert "listed" in body
         for word in ("attached", "join", "depart"):
             assert word not in body.lower(), body
+
+
+def _swap(arrived: list[str], left: list[str]) -> CompaniesReplaced:
+    return CompaniesReplaced(
+        arrived=tuple(CompanyAttached(name=n) for n in arrived),
+        left=tuple(CompanyDetached(name=n) for n in left),
+    )
+
+
+@pytest.mark.parametrize(
+    ("arrived", "left", "body"),
+    [
+        (
+            ["Marc Platt Productions"],
+            ["New Regency Pictures"],
+            "Marc Platt Productions replaces New Regency Pictures as a production company.",
+        ),
+        (
+            ["Nord-Ouest Films"],
+            ["Cine Nomine", "Same Player"],
+            "Nord-Ouest Films replaces Cine Nomine and Same Player as a production company.",
+        ),
+        (
+            ["Eagle Vision", "Hero Squared"],
+            ["Lionsgate"],
+            "Eagle Vision and Hero Squared replace Lionsgate as production companies.",
+        ),
+        (
+            ["A Studio", "B Studio"],
+            ["C Studio", "D Studio"],
+            "A Studio and B Studio replace C Studio and D Studio as production companies.",
+        ),
+    ],
+)
+def test_a_company_swap_follows_the_arriving_side(arrived: list[str], left: list[str], body: str):
+    """NEU-3076 D-4: the verb and the noun follow the side that arrives, in every shape."""
+    assert render_summary(_swap(arrived, left)) == body
+
+
+def test_a_company_swap_does_not_name_the_film_or_report_a_deal():
+    body = render_summary(_swap(["Legendary"], ["Warner Bros."]))
+
+    assert "Film" not in body
+    for word in ("attached", "join", "depart"):
+        assert word not in body.lower(), body
 
 
 def test_one_company_renders_as_the_singular_change():

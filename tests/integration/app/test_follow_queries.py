@@ -1318,6 +1318,78 @@ async def test_a_detachment_with_no_attach_card_at_all_is_still_selected(
     assert await _first(session, user) == {card.id}
 
 
+# --- company swaps (NEU-3076) ----------------------------------------------------------------
+
+_OTHER_COMPANY = 990001
+
+
+async def _swap_card(add_event, film, *, arrived: int, left: int, day: int):
+    card = await add_event(
+        film=film,
+        event_type="company_replaced",
+        provenance="catalog",
+        subject_key=[
+            company_subject_token(arrived),
+            company_subject_token(left),
+            f"company_left:{left}",
+        ],
+    )
+    card.created_at = datetime(2026, 9, day, tzinfo=UTC)
+    return card
+
+
+async def test_a_trade_story_about_a_departure_a_swap_already_carded_is_not_selected(
+    session, user, make_film, story_card, add_event
+):
+    """A swap card is a detach card for the studio that left, so a trade story about the same
+    departure days later reaches nobody who already had it through that studio."""
+    film = await make_film(slug="swapped", title="Swapped")
+    await _swap_card(add_event, film, arrived=_OTHER_COMPANY, left=COMPANY, day=3)
+    card = await story_card(film, event_type="company_removed")
+    card.created_at = datetime(2026, 9, 5, tzinfo=UTC)
+    await session.commit()
+    await _org_mention(
+        session, card, kind="company", entity_id=COMPANY, event_type="company_removed"
+    )
+    await _follow(session, user, "company", str(COMPANY))
+
+    assert await _first(session, user) == set()
+
+
+async def test_a_trade_story_about_an_arrival_a_swap_already_carded_is_not_selected(
+    session, user, make_film, story_card, add_event
+):
+    """And an attach card for the studio that arrived."""
+    film = await make_film(slug="swapped", title="Swapped")
+    await _swap_card(add_event, film, arrived=COMPANY, left=_OTHER_COMPANY, day=3)
+    card = await story_card(film, event_type="company_attached")
+    card.created_at = datetime(2026, 9, 5, tzinfo=UTC)
+    await session.commit()
+    await _org_mention(session, card, kind="company", entity_id=COMPANY)
+    await _follow(session, user, "company", str(COMPANY))
+
+    assert await _first(session, user) == set()
+
+
+async def test_a_studio_that_arrived_in_a_swap_leaving_later_is_selected(
+    session, user, make_film, story_card, add_event
+):
+    """The swap is the arriving studio's latest attach card and no detach card follows it, so
+    its later exit is news to its followers. The side marker is what keeps a swap from reading
+    as a detach card for the studio that arrived."""
+    film = await make_film(slug="swapped", title="Swapped")
+    await _swap_card(add_event, film, arrived=COMPANY, left=_OTHER_COMPANY, day=3)
+    card = await story_card(film, event_type="company_removed")
+    card.created_at = datetime(2026, 9, 5, tzinfo=UTC)
+    await session.commit()
+    await _org_mention(
+        session, card, kind="company", entity_id=COMPANY, event_type="company_removed"
+    )
+    await _follow(session, user, "company", str(COMPANY))
+
+    assert await _first(session, user) == {card.id}
+
+
 @pytest.mark.parametrize(("entity_type", "entity_id", "kind"), ORG_ARMS)
 @pytest.mark.parametrize(
     ("path", "resolved_id"),

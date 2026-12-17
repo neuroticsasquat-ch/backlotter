@@ -39,7 +39,7 @@ DETERMINISTIC_MODEL = "deterministic"
 # Written to `event_summary.prompt_version`. Namespaced so it can never be confused with the
 # summarizer's own version counter (`SUMMARY_PROMPT_VERSION`, a bare integer). Bump it whenever
 # a template below changes wording, so a body can be traced back to the phrasing that produced it.
-TEMPLATE_VERSION = "deterministic-12"
+TEMPLATE_VERSION = "deterministic-13"
 
 
 @dataclass(frozen=True)
@@ -193,6 +193,21 @@ class CompaniesDetached:
 
 
 @dataclass(frozen=True)
+class CompaniesReplaced:
+    """A **company swap** (NEU-3076): one observation in which a film gained one or more
+    production companies and lost one or more, as one body.
+
+    Only what survived the swap's grouping reaches here: changes between companies of one
+    **company group** cancel out before a card is formed (`catalog.company_group`), so both
+    sides are non-empty and name companies a reader would tell apart. Uneven sides are the
+    common case, not an edge: two studios replacing one is still one beat.
+    """
+
+    arrived: tuple[CompanyAttached, ...]
+    left: tuple[CompanyDetached, ...]
+
+
+@dataclass(frozen=True)
 class CollectionAttached:
     """A TMDB collection the film is newly filed under (EF-5, NEU-1434).
 
@@ -290,6 +305,7 @@ CatalogChange = (
     | CompaniesAttached
     | CompanyDetached
     | CompaniesDetached
+    | CompaniesReplaced
     | CollectionAttached
     | CollectionsAttached
     | CollectionDetached
@@ -538,6 +554,22 @@ def _render_company_detachments(change: CompaniesDetached) -> str:
     )
 
 
+def _render_company_swap(change: CompaniesReplaced) -> str:
+    """ "Marc Platt Productions replaces New Regency Pictures as a production company." — one
+    clause for a **company swap** (NEU-3076, D-4).
+
+    The verb and the noun follow the side that *arrives*, because that is the sentence's
+    subject: "Eagle Vision and Hero Squared replace Lionsgate as production companies", and
+    "Nord-Ouest Films replaces Cine Nomine and Same Player as a production company". The film
+    is not named, for `_render_companies`' reason."""
+    arrived = len(change.arrived)
+    return (
+        f"{_join_names([c.name for c in change.arrived])} "
+        f"{'replaces' if arrived == 1 else 'replace'} "
+        f"{_join_names([c.name for c in change.left])} {_company_noun(arrived)}."
+    )
+
+
 def _render_collections(change: CollectionsAttached) -> str:
     """ "The film joins the Dune Collection." — one clause, however many franchises.
 
@@ -637,6 +669,8 @@ def render_summary(change: CatalogChange) -> str:
             return _render_company_detachments(CompaniesDetached(companies=(change,)))
         case CompaniesDetached():
             return _render_company_detachments(change)
+        case CompaniesReplaced():
+            return _render_company_swap(change)
         case CollectionAttached():
             return _render_collections(CollectionsAttached(collections=(change,)))
         case CollectionsAttached():
