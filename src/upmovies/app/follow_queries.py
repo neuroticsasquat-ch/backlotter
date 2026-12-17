@@ -11,7 +11,8 @@ what makes them callable from `pipeline_run` as well as from a route.
 whole shape of the module now, and it replaced D-11's "every film any follow reaches":
 
 - `title_follow_film_ids` — the films this user asked for by name, in any state. A title follow
-  delivers every published beat on its film.
+  delivers every published beat on its film except its **follower-only** cards, the storyless
+  studio and franchise changes (NEU-3066), which `title_follow_reach` leaves out.
 - `entity_attachment_event_ids` — the *cards* this user's person, studio and franchise follows
   deliver: the attach and detach cards naming that entity, plus the `canceled` card of a film it
   is attached to. Nothing else about those films. Following a director is an interest in what
@@ -19,7 +20,8 @@ whole shape of the module now, and it replaced D-11's "every film any follow rea
 
 The timeline and the digest both spell the same clause over the two:
 
-    Event.film_id IN title_follow_film_ids(u)  OR  Event.id IN entity_attachment_event_ids(u)
+    (Event.film_id IN title_follow_film_ids(u) AND for_everyone())
+      OR  Event.id IN entity_attachment_event_ids(u)
 
 `get_timeline` takes the two halves apart (`follow_reach`): their OR bounds its day window, and
 each half gives its own rows — a title row per followed film, an entity row per followed entity
@@ -69,6 +71,7 @@ from sqlalchemy import (
     Select,
     String,
     Text,
+    and_,
     any_,
     bindparam,
     case,
@@ -123,7 +126,7 @@ from upmovies.news.subject_key import (
     COMPANY_SUBJECT_PREFIX,
     sql_normalized_name,
 )
-from upmovies.news.visibility import feed_visible
+from upmovies.news.visibility import feed_visible, for_everyone
 
 _INT_ID_PATTERN = r"^[0-9]+$"
 _UUID_PATTERN = r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
@@ -409,11 +412,29 @@ def follow_reach(user_id: UUID) -> tuple[ColumnElement[bool], ColumnElement[bool
     the clause's own, and a reader that took the halves from separate builders could drift.
 
     Returned as a pair rather than as two builders because they are one decomposition and
-    reading one without the other is how the OR silently loses a term."""
+    reading one without the other is how the OR silently loses a term.
+
+    The title half is `title_follow_reach`: a film's beats except its **follower-only** cards
+    (NEU-3066). The entity half carries no such term — those cards are what it delivers."""
     return (
-        Event.film_id.in_(title_follow_film_ids(user_id)),
+        title_follow_reach(user_id),
         Event.id.in_(entity_attachment_event_ids(user_id)),
     )
+
+
+def title_follow_reach(user_id: UUID) -> ColumnElement[bool]:
+    """WHERE predicate over `news.event`: this user's **title** follows deliver this card — it is
+    on a film they follow by title, and it is not **follower-only** (NEU-3066, ADR-0019's
+    amendment). A studio or franchise change no trade reported reaches that entity's followers, not
+    the film's.
+
+    One spelling for the timeline's title rows and day window (`follow_reach`), the notify pass
+    and the digest's title reach (`follow_attribution_pairs`), so the mail and My feed cannot
+    come to different answers about what a title follow delivers.
+
+    `title_follow_film_ids` itself does not narrow: the calendar reads it too, and a film is
+    still followed whatever kind of card it holds."""
+    return and_(Event.film_id.in_(title_follow_film_ids(user_id)), for_everyone())
 
 
 def follow_scope(user_id: UUID) -> ColumnElement[bool]:
@@ -689,8 +710,9 @@ def follow_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
     - `entity_attribution_pairs` — every row `_entity_event_pairs` yields for this user's
       person, studio and franchise follows (all five branches, EF-15's attribution), with
       `created_at` dropped;
-    - a **title** arm, `('title', film_id, event_id)` for every published card whose film is
-      in `title_follow_film_ids` — `status = 'published'` on the entity branches' terms, as in
+    - a **title** arm, `('title', film_id, event_id)` for every published card
+      `title_follow_reach` lets through — a followed film's, unless it is follower-only
+      (NEU-3066) — `status = 'published'` on the entity branches' terms, as in
       `follow_last_activity`. Keyed by the card's own `film_id`, so the id is the canonical
       UUID text whatever case the follow row was stored in.
 
@@ -711,7 +733,7 @@ def follow_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
             cast(Event.film_id, Text).label("entity_id"),
             Event.id.label("event_id"),
         )
-        .where(Event.status == _PUBLISHED, Event.film_id.in_(title_follow_film_ids(user_id)))
+        .where(Event.status == _PUBLISHED, title_follow_reach(user_id))
         .correlate(None)
     )
     attributed = union(entity_attribution_pairs(user_id), title).subquery("attributed")
@@ -1498,8 +1520,9 @@ def follow_last_activity(
     Two arms, because the two kinds of follow reach cards by different grains — the same split
     the timeline spells, read at the other end:
 
-    - a **title** follow's activity is any visible beat on its film (`_title_follows`, EF-3),
-      so this arm is a join from the follow row to `news.event` on `film_id`;
+    - a **title** follow's activity is any visible beat on its film (`_title_follows`, EF-3)
+      that is not follower-only (NEU-3066), so this arm is a join from the follow row to
+      `news.event` on `film_id`;
     - a **person, studio or franchise** follow's activity is the cards
       `entity_attachment_event_ids` would deliver, attributed back to the follow they came
       through (`_entity_event_pairs`).
@@ -1531,7 +1554,9 @@ def follow_last_activity(
             .join(Event, Event.film_id == title_follows.c.key)
             .join(Film, Film.id == Event.film_id)
             .join(EventSummary, EventSummary.event_id == Event.id)
-            .where(Event.status == _PUBLISHED, *feed_visible())
+            # A follower-only card is no activity of a title follow (NEU-3066): it never
+            # reaches the film's follower.
+            .where(Event.status == _PUBLISHED, *feed_visible(), for_everyone())
         )
         if only is not None:
             title = title.where(title_follows.c.entity_id == only[1])

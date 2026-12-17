@@ -272,3 +272,36 @@ async def test_feed_cards_a_crew_attachment(client, make_film, add_event):
     assert item["event_type"] == "crew_attached"
     assert item["summary"] == "Denis Villeneuve attached to direct."
     assert item["sources"] == []
+
+
+async def test_feed_leaves_out_a_follower_only_card(client, make_film, add_event):
+    """NEU-3066, D-2: the flat feed and its `total` skip each follower-only type with no story,
+    keep the same card once a trade reports it, and keep a storyless cancellation and credit."""
+    film = await make_film(slug="film-2026")
+    for event_type in (
+        "company_attached",
+        "company_removed",
+        "collection_attached",
+        "collection_removed",
+    ):
+        await add_event(film=film, event_type=event_type, provenance="catalog", summary="hidden")
+    await add_event(
+        film=film,
+        event_type="company_removed",
+        provenance="catalog",
+        summary="reported",
+        occurred_at=datetime(2025, 3, 2, tzinfo=UTC),
+        sources=({"url": "https://deadline.com/removed"},),
+    )
+    for kept in ("canceled", "casting", "crew_removed"):
+        await add_event(film=film, event_type=kept, provenance="catalog", summary=kept)
+
+    body = (await client.get("/feed")).json()
+
+    assert body["total"] == 4
+    assert sorted(i["summary"] for i in body["items"]) == [
+        "canceled",
+        "casting",
+        "crew_removed",
+        "reported",
+    ]

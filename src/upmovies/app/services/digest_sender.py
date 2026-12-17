@@ -146,6 +146,7 @@ from upmovies.mail import (
 )
 from upmovies.mail.dates import DAY_NAMES, MONTH_NAMES, day_heading
 from upmovies.news.models import Event, EventSummary
+from upmovies.news.visibility import has_story
 from upmovies.public.arc import event_stage_rank, most_significant_event_type
 from upmovies.public.dto import CalendarItem, CalendarKind
 from upmovies.public.release import RELEASE_BUCKET_LABELS
@@ -156,7 +157,6 @@ from upmovies.public.service import (
     _calendar_governing_cte,
     _calendar_page,
     _directors_for_films,
-    _has_story,
     _my_films_visible,
     _production_countries_for_films,
     _release_year,
@@ -1173,7 +1173,7 @@ async def load_lines(
     can never be sent.
 
     The join is the mail's beat half — the film, the event's type, confidence, summary and
-    whether a story covers it (the feed's section split, `_has_story`) — and the event's status
+    whether a story covers it (the feed's section split, `has_story`) — and the event's status
     and summary are re-read rather than trusted from the queue, because the queue outlives the
     run that wrote it. `EventSummary` is the one outer join so a missing summary comes back as
     a row to fail rather than a row that quietly disappears.
@@ -1191,7 +1191,7 @@ async def load_lines(
             Event.confidence,
             Event.created_at,
             Event.occurred_at,
-            _has_story().label("has_story"),
+            has_story().label("has_story"),
             EventSummary.summary,
             Film.id.label("film_id"),
             Film.tmdb_id,

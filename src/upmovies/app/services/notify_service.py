@@ -24,9 +24,13 @@ filters are applied where the *users* are selected, in SQL, through the named ru
 `entitled_user_clause()`, `verified_user_clause()` and `not_pending_deletion_clause()` — rather
 than re-derived here.
 
-**Idempotent by the unique key, not by care.** The window is `created_at` since the last
-*successful* notify run, so a failed run's window is re-read in full, and a run whose window
-overlaps a crash reconsiders events it already decided.
+**Idempotent by the unique key, not by care.** The window is since the last *successful*
+notify run, so a failed run's window is re-read in full, and a run whose window overlaps a crash
+reconsiders events it already decided. It is read on two clocks: an event's `created_at` for
+everything a follow delivers, and — for a **follower-only** card (NEU-3066) — the time its first
+story joined it (`event_story.created_at`), which is when it starts reaching the film's
+followers. That second branch reads title follows only: the entity's followers were told when
+the card was published.
 `uq_notification_user_event_kind_channel` turns that second decision into a conflict to ignore.
 Every count this pass reports is therefore taken from what the insert actually wrote, not from
 what it offered.
@@ -38,21 +42,21 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Select, and_, exists, func, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, union
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.deletion import not_pending_deletion_clause
 from upmovies.app.entitlements import entitled_user_clause
-from upmovies.app.follow_queries import follow_scope
+from upmovies.app.follow_queries import follow_scope, title_follow_reach
 from upmovies.app.models import Follow, Notification, User
 from upmovies.app.verification import verified_user_clause
 from upmovies.catalog.models import Film
 from upmovies.ingest.runs import last_successful_run_started_at, record_progress
 from upmovies.ingest.sweep.phase import AbortGuard, Heartbeat, owned_session
 from upmovies.ingest.sweep.seeds import SessionFactory
-from upmovies.news.models import Event, EventSummary
-from upmovies.news.visibility import region_visible, visible_events
+from upmovies.news.models import Event, EventStory, EventSummary
+from upmovies.news.visibility import FOLLOWER_ONLY_EVENT_TYPES, region_visible, visible_events
 
 log = logging.getLogger(__name__)
 
@@ -145,12 +149,42 @@ def deliverable_events(since: datetime) -> Select[UUID]:
     into select from `news.event` themselves, and the builder's meaning must not depend on the
     one it lands in.
     """
+    return _deliverable(Event.created_at > since)
+
+
+def newly_reported_events(since: datetime) -> Select[UUID]:
+    """`SELECT event.id` for every **follower-only** type card a trade first reported since
+    `since` (NEU-3066, D-4): one of `FOLLOWER_ONLY_EVENT_TYPES` whose *earliest*
+    `event_story.created_at` falls after the watermark.
+
+    The moment a story joins such a card it stops being follower-only, and a title follow starts
+    delivering it — so the film's follower is owed it in the digest even when the card was
+    published days ago. Only the first story counts: a second one joining later finds the card
+    already for everyone, and the earliest join is still before that run's watermark.
+
+    The join time, not `story.linked_at`: linking comes before clustering, sometimes by more
+    than a day, so a story linked before one run and joined after it would be missed for good.
+
+    The same deliverability terms as `deliverable_events`, through the same helper."""
+    first_joined = (
+        select(func.min(EventStory.created_at))
+        .where(EventStory.event_id == Event.id)
+        .correlate(Event)
+        .scalar_subquery()
+    )
+    return _deliverable(and_(Event.event_type.in_(FOLLOWER_ONLY_EVENT_TYPES), first_joined > since))
+
+
+def _deliverable(window: ColumnElement[bool]) -> Select[UUID]:
+    """`SELECT event.id` in `window` under the terms `deliverable_events` gives: published, with
+    a summary, a film with a slug, a visible type and a region its readers are in. One spelling
+    for both of this pass's windows."""
     return (
         select(Event.id)
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
         .where(
-            Event.created_at > since,
+            window,
             Event.status == "published",
             Film.slug.is_not(None),
             visible_events(),
@@ -196,13 +230,21 @@ async def digest_event_ids(
     `follow_scope` and nothing else: a digest that quietly covered less than the timeline it
     summarises would be exactly the drift `app.follow_queries` exists to prevent.
 
+    Plus one branch the window alone would miss (NEU-3066, D-4): a follower-only card a trade
+    first reported since `since` (`newly_reported_events`), when a **title** follow now reaches
+    it. Someone who follows the studio or franchise was owed it when it was published, and
+    `uq_notification_user_event_kind_channel` keeps anyone already mailed it from being mailed
+    again.
+
     No event type and no confidence is excluded here. Everything the timeline shows is digest
     material, including a `rumored` attachment, which the digest marks Unconfirmed (DC-5)."""
     rows = await session.execute(
         select(Event.id)
         .where(
-            Event.id.in_(deliverable_events(since)),
-            follow_scope(user_id),
+            or_(
+                and_(Event.id.in_(deliverable_events(since)), follow_scope(user_id)),
+                and_(Event.id.in_(newly_reported_events(since)), title_follow_reach(user_id)),
+            )
         )
         .order_by(Event.created_at, Event.id)
     )
@@ -291,7 +333,11 @@ async def run_notify_pass(
 
     async with owned_session(session_factory) as s:
         result.events_considered = (
-            await s.execute(select(func.count()).select_from(deliverable_events(since).subquery()))
+            await s.execute(
+                select(func.count()).select_from(
+                    union(deliverable_events(since), newly_reported_events(since)).subquery()
+                )
+            )
         ).scalar_one()
         recipients = await load_recipients(s)
     result.users_considered = len(recipients)

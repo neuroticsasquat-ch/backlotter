@@ -320,11 +320,81 @@ async def test_a_company_follower_gets_the_studio_joining(
     assert [row.kind for row in await _rows(session)] == ["digest"]
 
 
-async def test_a_title_follows_digest_carries_a_studio_joining(
+def _follower_only_card_kind(event_type: str) -> tuple[str, str]:
+    """`(follow entity_type, subject token)` for a follower-only card of `event_type`, on
+    entity 33."""
+    if event_type.startswith("company"):
+        return "company", f"{COMPANY_SUBJECT_PREFIX}33"
+    return "franchise", f"{COLLECTION_SUBJECT_PREFIX}33"
+
+
+async def _report(session, *, event_id: UUID, url: str, at: datetime) -> None:
+    """A trade story joining `event_id` at `at` — `event_story.created_at`, the clock the notify
+    pass reads for a late report (NEU-3066, D-4)."""
+    story = Story(source="Deadline", url=url, title="Story title")
+    session.add(story)
+    await session.flush()
+    session.add(EventStory(event_id=event_id, story_id=story.id, created_at=at))
+    await session.commit()
+
+
+async def _digest_event_ids(session, user_id: UUID) -> list[UUID]:
+    return list(
+        (
+            await session.execute(
+                select(Notification.event_id).where(Notification.user_id == user_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    ["company_attached", "company_removed", "collection_attached", "collection_removed"],
+)
+async def test_a_follower_only_card_skips_a_title_follow(
+    session, session_factory, subscriber, make_film, add_event, seed_watermark, run_pass, event_type
+):
+    """NEU-3066, D-2: a follower-only card reaches the entity's followers and not the film's.
+    Someone who follows only the film gets nothing; someone who follows the studio or franchise
+    gets it; someone who follows both gets it once."""
+    await seed_watermark()
+    film = await make_film(slug="dune", title="Dune")
+    entity_type, token = _follower_only_card_kind(event_type)
+    film_only = await subscriber(email="film@example.com")
+    entity_only = await subscriber(email="entity@example.com")
+    both = await subscriber(email="both@example.com")
+    for user in (film_only, both):
+        await _follow_title(session, user_id=user.id, film_id=film.id)
+    for user in (entity_only, both):
+        session.add(
+            Follow(user_id=user.id, entity_type=entity_type, entity_id="33", source="manual")
+        )
+    await session.commit()
+    card = await add_event(
+        film=film,
+        event_type=event_type,
+        provenance="catalog",
+        confidence="rumored",
+        subject_key=[token],
+        created_at=NEW,
+    )
+
+    result = await run_pass()
+
+    assert result.digests_queued == 2
+    assert await _digest_event_ids(session, film_only.id) == []
+    assert await _digest_event_ids(session, entity_only.id) == [card.id]
+    assert await _digest_event_ids(session, both.id) == [card.id]
+
+
+async def test_a_title_follows_digest_carries_a_reported_studio_joining(
     session, session_factory, subscriber, make_film, add_event, seed_watermark, run_pass
 ):
-    """A title follow delivers every published beat on its film (EF-3), a studio joining
-    included — the digest is the timeline, not a whitelist of it."""
+    """The other side of D-2: once a trade reports a studio joining, it is the film's news and a
+    title follow delivers it (EF-3)."""
     await seed_watermark()
     user = await subscriber()
     film = await make_film(slug="dune", title="Dune")
@@ -332,15 +402,71 @@ async def test_a_title_follows_digest_carries_a_studio_joining(
     await add_event(
         film=film,
         event_type="company_attached",
+        subject_key=[f"{COMPANY_SUBJECT_PREFIX}33"],
+        created_at=NEW,
+        sources=({"url": "https://deadline.example/joins"},),
+    )
+
+    assert (await run_pass()).digests_queued == 1
+
+
+async def test_a_trade_reporting_an_old_studio_card_queues_it_for_the_films_follower(
+    session,
+    session_factory,
+    subscriber,
+    make_film,
+    add_event,
+    seed_watermark,
+    move_watermark,
+    run_pass,
+):
+    """NEU-3066, D-4. A follower-only card published before the watermark, which a story joins
+    after it, is owed to the film's follower on the next run — once. A second story adds
+    nothing; someone already mailed it at publication is not mailed again; and someone who
+    follows only the studio gets nothing new, having been told when it was published."""
+    await seed_watermark()
+    film = await make_film(slug="dune", title="Dune")
+    film_only = await subscriber(email="film@example.com")
+    studio_only = await subscriber(email="studio@example.com")
+    both = await subscriber(email="both@example.com")
+    for user in (film_only, both):
+        await _follow_title(session, user_id=user.id, film_id=film.id)
+    for user in (studio_only, both):
+        session.add(Follow(user_id=user.id, entity_type="company", entity_id="33", source="manual"))
+    await session.commit()
+    card = await add_event(
+        film=film,
+        event_type="company_attached",
         provenance="catalog",
         confidence="rumored",
         subject_key=[f"{COMPANY_SUBJECT_PREFIX}33"],
-        created_at=NEW,
+        created_at=OLD,
     )
+    # Both studio followers were mailed the card when it was published.
+    for user in (studio_only, both):
+        session.add(
+            Notification(
+                user_id=user.id, event_id=card.id, kind="digest", channel="email", status="sent"
+            )
+        )
+    await session.commit()
+    await _report(session, event_id=card.id, url="https://deadline.example/first", at=NEW)
 
-    result = await run_pass()
+    first = await run_pass()
 
-    assert result.digests_queued == 1
+    assert first.events_considered == 1
+    assert first.digests_queued == 1
+    assert await _digest_event_ids(session, film_only.id) == [card.id]
+    assert await _digest_event_ids(session, studio_only.id) == [card.id]
+    assert await _digest_event_ids(session, both.id) == [card.id]
+
+    await move_watermark(BETWEEN)
+    await _report(session, event_id=card.id, url="https://deadline.example/second", at=LATER)
+
+    second = await run_pass()
+
+    assert second.events_considered == 0
+    assert second.digests_queued == 0
 
 
 async def test_unfollowing_the_film_earns_neither_kind(

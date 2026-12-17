@@ -135,3 +135,32 @@ async def test_sitemap_omits_an_entity_whose_films_are_past_the_window(
     await session.commit()
 
     assert "/studio/174" not in (await client.get("/sitemap.xml")).text
+
+
+async def test_sitemap_ignores_follower_only_cards(client, make_film, add_event):
+    """NEU-3066, D-2: a film whose only cards are follower-only is not listed, and such a card
+    does not move another film's `lastmod` — the film page would not show it."""
+    only_studio = await make_film(slug="only-studio-2026")
+    await add_event(film=only_studio, event_type="company_attached", provenance="catalog")
+    dated = await make_film(slug="dated-studio-2026")
+    await add_event(
+        film=dated,
+        event_type="release_date",
+        provenance="catalog",
+        created_at=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    await add_event(
+        film=dated,
+        event_type="collection_attached",
+        provenance="catalog",
+        created_at=datetime(2026, 6, 9, tzinfo=UTC),
+    )
+
+    root = ElementTree.fromstring((await client.get("/sitemap.xml")).text)
+    lastmods = {
+        url.findtext("sm:loc", namespaces=_NS): url.findtext("sm:lastmod", namespaces=_NS)
+        for url in root.findall(".//sm:url", _NS)
+    }
+
+    assert all(ref(only_studio) not in (loc or "") for loc in lastmods)
+    assert lastmods[f"http://localhost:5173/film/{ref(dated)}"] == "2026-06-01"

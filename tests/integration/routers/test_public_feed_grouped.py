@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import pytest
 from sqlalchemy import event
 
 from tests.fixtures.public import ref
@@ -1080,3 +1081,110 @@ async def test_a_news_backed_card_that_is_not_a_trailer_has_no_video_key(
     item = (await client.get("/feed/grouped")).json()["items"][0]
 
     assert [e["video_key"] for e in item["events"]] == [None]
+
+
+# --- follower-only cards (NEU-3066) ---------------------------------------------------------
+
+FOLLOWER_ONLY_TYPES = (
+    "company_attached",
+    "company_removed",
+    "collection_attached",
+    "collection_removed",
+)
+
+
+@pytest.mark.parametrize("event_type", FOLLOWER_ONLY_TYPES)
+async def test_grouped_leaves_out_a_follower_only_card(client, make_film, add_event, event_type):
+    """D-1, D-2: a studio or franchise change no trade reported is for that entity's followers,
+    not All updates. A day holding only such a card is not a day, and `total` does not count
+    it; the same card with a story is under In the news."""
+    film = await make_film(slug="film-2026")
+    await add_event(
+        film=film,
+        event_type=event_type,
+        provenance="catalog",
+        summary="storyless",
+        created_at=datetime(2026, 6, 1, 10, tzinfo=UTC),
+    )
+    await add_event(
+        film=film,
+        event_type=event_type,
+        provenance="catalog",
+        summary="reported",
+        created_at=datetime(2026, 6, 2, 10, tzinfo=UTC),
+        occurred_at=datetime(2026, 6, 2, tzinfo=UTC),
+        sources=({"url": f"https://deadline.com/{event_type}"},),
+    )
+
+    body = (await client.get("/feed/grouped")).json()
+
+    assert body["total"] == 1
+    (item,) = body["items"]
+    assert item["day"] == "2026-06-02"
+    assert item["news_backed"] is True
+    assert [e["summary"] for e in item["events"]] == ["reported"]
+
+
+async def test_grouped_film_day_drops_the_studio_card_and_keeps_the_date(
+    client, make_film, add_event
+):
+    """D-2: on a film day with a follower-only studio card and a release date, the row shows only
+    the date, and counts only it."""
+    film = await make_film(slug="film-2026")
+    day = datetime(2026, 6, 3, 12, tzinfo=UTC)
+    await add_event(film=film, event_type="company_attached", provenance="catalog", created_at=day)
+    await add_event(film=film, event_type="release_date", provenance="catalog", created_at=day)
+
+    (item,) = (await client.get("/feed/grouped")).json()["items"]
+
+    assert item["event_count"] == 1
+    assert item["event_types"] == ["release_date"]
+    assert [e["event_type"] for e in item["events"]] == ["release_date"]
+
+
+@pytest.mark.parametrize("event_type", ["canceled", "casting", "crew_removed"])
+async def test_grouped_keeps_a_storyless_cancellation_or_credit(
+    client, make_film, add_event, event_type
+):
+    """D-1: a cancellation and every credit type are never follower-only."""
+    film = await make_film(slug="film-2026")
+    await add_event(film=film, event_type=event_type, provenance="catalog")
+
+    (item,) = (await client.get("/feed/grouped")).json()["items"]
+
+    assert item["news_backed"] is False
+    assert [e["event_type"] for e in item["events"]] == [event_type]
+
+
+@pytest.mark.parametrize("reported", [False, True])
+async def test_grouped_links_a_retraction_only_when_everyone_can_see_it(
+    client, make_film, add_event, reported
+):
+    """D-5: a reported studio joining that a follower-only removal corrected keeps its "later
+    retracted" mark and loses its link, since the film page would not show the removal. Once
+    the removal is reported, the link is back."""
+    film = await make_film(slug="film-2026")
+    day = datetime(2026, 6, 3, 12, tzinfo=UTC)
+    removal = await add_event(
+        film=film,
+        event_type="company_removed",
+        provenance="catalog",
+        created_at=day,
+        sources=({"url": "https://deadline.com/removal"},) if reported else (),
+    )
+    await add_event(
+        film=film,
+        event_type="company_attached",
+        created_at=day,
+        status="superseded",
+        superseded_by=removal.id,
+        sources=({"url": "https://deadline.com/attachment"},),
+    )
+
+    items = (await client.get("/feed/grouped")).json()["items"]
+    events = {e["event_type"]: e for item in items for e in item["events"]}
+
+    attachment = events["company_attached"]
+    assert attachment["status"] == "superseded"
+    assert attachment["superseded_by"] == (str(removal.id) if reported else None)
+    assert ("company_removed" in events) is reported
