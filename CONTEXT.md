@@ -1267,8 +1267,22 @@ changes, Studio and franchise changes and Other updates. In the news has none, b
 names its outlet. It speaks for the whole group, where the **confidence badge** speaks for one In
 the news card. "Not verified" means anyone can edit that part of TMDB and nobody has checked it.
 "From TMDB" says where a fact came from, not that it is right.
+The **info panel** explains it at more length.
 _Avoid_: unconfirmed (the badge's word), rumored, disclaimer, source (that is an outlet), help text
-(that explains the groups; this is part of the heading).
+(that is the info panel; this is part of the heading).
+
+**Info panel**:
+A short explanation a reader opens from a small "i" beside a title, and which stays closed until they
+do. There are two. "Where updates come from" says how far to trust each kind of update, once per page
+that lists updates. "Which dates we show" says which countries' dates a film page lists. It explains
+what is on the page and never holds the only warning: the **trust note** is always printed.
+_Avoid_: tooltip (that opens by hover, which a phone does not have), help text, legend, popover.
+
+**Follow cue**:
+The sentence under a film's Follow button that says what following gets you. It is for people who
+follow nothing: signed-out visitors, accounts without access, and readers with access whose follow
+list is empty. It goes by what someone follows now, not by what they ever followed.
+_Avoid_: tooltip, locked copy (that says why the button is disabled), call to action.
 
 **Film order**:
 The one order a day's films come in: most popular first, by TMDB's popularity today, the title
@@ -1330,8 +1344,9 @@ A first-party cookie (`timeline_hint=1`) on the site origin that the browser wri
 when the account last resolved entitled, and clears when it resolves anonymous or unentitled,
 or on logout (NEU-1468, ADR-0026). It predicts that `/` will be the reader's timeline so the
 server can render the timeline skeleton, and the nav its two-item form, before `/me` has
-answered. It proves nothing and grants nothing: the API never sees it, and a stale one only
-costs a skeleton-to-feed swap. The session cookie is a different thing on a different origin.
+answered. A film page leaves out the **follow cue** for it. It proves nothing and grants nothing:
+the API never sees it, and a stale one only costs a skeleton-to-feed swap or a late cue. The
+session cookie is a different thing on a different origin.
 _Avoid_: session hint, auth cookie, logged-in flag (it is set only for entitled readers and is
 not evidence of anything), login cookie.
 
@@ -1339,8 +1354,8 @@ not evidence of anything), login cookie.
 What `useFollowAccess()` answers about the viewer: **anonymous** (no account, which is also what
 the server render sees), **locked** (signed in, no grant), **ready** (signed in and entitled),
 and **hinted** (no account yet, the timeline hint is present, and an account read is in
-flight). Hinted is a waiting state, never a resolved one: only the home page and the nav act on
-it; every other surface treats it as anonymous until `/me` answers.
+flight). Hinted is a waiting state, never a resolved one: only the home page, the nav and the
+**follow cue** act on it; every other surface treats it as anonymous until `/me` answers.
 _Avoid_: auth state (that is signed in or not; access is the three-way split plus the wait),
 pending/loading (hinted is not "still loading" in general, it is loading _with_ a prediction),
 entitlement (one of its inputs, not the state).

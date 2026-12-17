@@ -1,15 +1,19 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoutesStub } from "react-router";
+import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw/server";
+import { env } from "@/env";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { followGraphHandlers } from "@/test/msw/follows";
 import { AuthProvider } from "@/components/AuthContext";
 import { FilmHeader } from "@/components/film/FilmHeader";
 import { FOLLOW_CUE, LOCKED_COPY } from "@/components/follow/access";
-import type { ArcStage, FilmDetail, FilmEvent } from "@/api/types";
+import type { ArcStage, AuthedUser, FilmDetail, FilmEvent, Follow } from "@/api/types";
+import { writeTimelineHint } from "@/lib/timeline-hint";
+import { followsKey } from "@/api/query-keys";
 
 const film: FilmDetail = {
   ref: "the-odyssey-2026",
@@ -265,13 +269,14 @@ describe("FilmHeader follow affordances", () => {
         Component: () => <FilmHeader film={{ ...film, ...overrides }} watchable={watchable} />,
       },
     ]);
-    return render(
+    const result = render(
       <QueryClientProvider client={qc}>
         <AuthProvider>
           <Stub initialEntries={["/film/the-odyssey-2026"]} />
         </AuthProvider>
       </QueryClientProvider>,
     );
+    return { ...result, qc };
   }
 
   it("offers exactly one follow button on the whole header (EF-16)", async () => {
@@ -309,7 +314,7 @@ describe("FilmHeader follow affordances", () => {
     renderHeader({ id: FILM_ID });
 
     await screen.findByRole("button", { name: /^follow the odyssey$/i });
-    expect(screen.getByText(FOLLOW_CUE)).toBeInTheDocument();
+    expect((await screen.findByText(FOLLOW_CUE)).tagName).toBe("P");
   });
 
   it("reads the cue to an anonymous visitor too — they are who needs it", async () => {
@@ -346,6 +351,7 @@ describe("FilmHeader follow affordances", () => {
     renderHeader({ id: FILM_ID, day_groups: [trailerDay] }, { watchable: true });
 
     const follow = await screen.findByRole("button", { name: /^follow the odyssey$/i });
+    await screen.findByText(FOLLOW_CUE);
     const row = screen.getByRole("button", { name: "Trailer" }).parentElement!;
     expect(row).toContainElement(follow);
     expect(row).toContainElement(screen.getByRole("link", { name: "Where to watch (TMDB)" }));
@@ -357,6 +363,7 @@ describe("FilmHeader follow affordances", () => {
     renderHeader({ id: FILM_ID, day_groups: [trailerDay] });
 
     await screen.findByRole("button", { name: /^follow the odyssey$/i });
+    await screen.findByText(FOLLOW_CUE);
     const button = screen.getByRole("button", { name: "Trailer" });
     await userEvent.click(button);
     const player = document.querySelector("iframe")!.parentElement!.parentElement!;
@@ -368,6 +375,115 @@ describe("FilmHeader follow affordances", () => {
     renderHeader({ day_groups: [trailerDay] });
     expect(screen.getByRole("button", { name: "Trailer" })).toBeInTheDocument();
     expect(screen.queryByText(FOLLOW_CUE)).toBeNull();
+  });
+
+  /** The follow cue is for people who follow nothing (NEU-3086, D-7), by what they follow now. */
+  describe("the follow cue (NEU-3086, D-7)", () => {
+    const someFollow: Follow = {
+      entity_type: "person",
+      entity_id: "525",
+      name: "Christopher Nolan",
+      image_path: null,
+      source: "manual",
+      headline_release: null,
+      created_at: "2026-01-01T00:00:00Z",
+      last_activity_at: null,
+    };
+
+    /** Waits until the follow list has settled as `status`, then lets the render it schedules
+     *  run, so an absent cue is the settled answer and not the one before the list landed. */
+    async function followListSettled(qc: QueryClient, status: "success" | "error") {
+      await waitFor(() => expect(qc.getQueryState(followsKey)?.status).toBe(status));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    }
+
+    /** A response the test releases, so "before it answers" is a state the test holds. */
+    function held<T>() {
+      let release!: (value: T) => void;
+      const promise = new Promise<T>((resolve) => (release = resolve));
+      return { promise, release };
+    }
+
+    it("is hidden from a reader who follows anything, of any kind", async () => {
+      server.use(
+        meHandler({ entitled: true }),
+        ...followGraphHandlers({ follows: [someFollow] }).handlers,
+      );
+      const { qc } = renderHeader({ id: FILM_ID });
+
+      await screen.findByRole("button", { name: /^follow the odyssey$/i });
+      await followListSettled(qc, "success");
+      expect(screen.queryByText(FOLLOW_CUE)).toBeNull();
+    });
+
+    it("is hidden while the follow list loads, then shown when it comes back empty", async () => {
+      const list = held<void>();
+      server.use(
+        meHandler({ entitled: true }),
+        http.get(`${env.apiBaseUrl}/me/follows`, async () => {
+          await list.promise;
+          return HttpResponse.json({ items: [] });
+        }),
+      );
+      renderHeader({ id: FILM_ID });
+
+      await screen.findByRole("button", { name: /^follow the odyssey$/i });
+      expect(screen.queryByText(FOLLOW_CUE)).toBeNull();
+      list.release();
+      expect(await screen.findByText(FOLLOW_CUE)).toBeInTheDocument();
+    });
+
+    it("is hidden when the follow list cannot be read", async () => {
+      server.use(
+        meHandler({ entitled: true }),
+        http.get(`${env.apiBaseUrl}/me/follows`, () =>
+          HttpResponse.json({ detail: "boom" }, { status: 500 }),
+        ),
+      );
+      const { qc } = renderHeader({ id: FILM_ID });
+
+      await screen.findByRole("button", { name: /^follow the odyssey$/i });
+      await followListSettled(qc, "error");
+      expect(screen.queryByText(FOLLOW_CUE)).toBeNull();
+    });
+
+    it("goes on a first follow and comes back on the last unfollow", async () => {
+      server.use(meHandler({ entitled: true }), ...followGraphHandlers().handlers);
+      renderHeader({ id: FILM_ID });
+
+      const follow = await screen.findByRole("button", { name: /^follow the odyssey$/i });
+      expect(await screen.findByText(FOLLOW_CUE)).toBeInTheDocument();
+      await userEvent.click(follow);
+      await waitFor(() => expect(screen.queryByText(FOLLOW_CUE)).toBeNull());
+
+      await userEvent.click(await screen.findByRole("button", { name: /^unfollow the odyssey$/i }));
+      expect(await screen.findByText(FOLLOW_CUE)).toBeInTheDocument();
+    });
+
+    it("is hidden while the timeline hint predicts a reader with access", async () => {
+      writeTimelineHint({ entitled: true } as AuthedUser);
+      const me = held<void>();
+      try {
+        server.use(
+          http.get(`${env.apiBaseUrl}/me`, async () => {
+            await me.promise;
+            return HttpResponse.json({ detail: "auth_required" }, { status: 401 });
+          }),
+        );
+        renderHeader({ id: FILM_ID });
+
+        // `hinted`: the button still reads as signed out, and the cue waits.
+        expect(
+          screen.getByRole("link", { name: /sign in to follow the odyssey/i }),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(FOLLOW_CUE)).toBeNull();
+        // The account answers signed out, so the reader is anonymous and the cue appears.
+        me.release();
+        expect(await screen.findByText(FOLLOW_CUE)).toBeInTheDocument();
+      } finally {
+        writeTimelineHint(null);
+      }
+    });
   });
 });
 

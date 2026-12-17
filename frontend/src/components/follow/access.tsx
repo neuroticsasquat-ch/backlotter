@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
+import { useFollows } from "@/api/me";
 import { useAuth } from "@/components/AuthContext";
 import { Button } from "@/components/ui/button";
 import { WaitlistControl } from "@/components/waitlist/WaitlistControl";
@@ -9,8 +10,9 @@ import { useTimelineHint } from "@/lib/timeline-hint";
  *  account that has not been granted access is signed in and can see exactly what it is missing.
  *
  *  The fourth, `hinted`, is a wait rather than an answer: no account yet, but the timeline hint
- *  predicts a `ready` one and `/me` is in flight (NEU-1468, D-1468.4). Only the home page and the
- *  nav act on it; every other surface treats it as `anonymous` until the account resolves. */
+ *  predicts a `ready` one and `/me` is in flight (NEU-1468, D-1468.4). Only the home page, the
+ *  nav and the follow cue ({@link useShowFollowCue}, NEU-3086) act on it; every other surface
+ *  treats it as `anonymous` until the account resolves. */
 export type FollowAccess = "anonymous" | "hinted" | "locked" | "ready";
 
 /** Says what access is missing without pretending there is a way to buy it — there is not,
@@ -19,22 +21,20 @@ export const LOCKED_COPY =
   "Following is part of the subscription. Access is limited while we build that tier.";
 
 /**
- * What following a film actually gets you, said on the film page where the choice is made.
- *
- * It describes the film's own follow and nothing else, which is now the only follow this page
- * offers (EF-16). It used to have to hedge — a film could arrive on the reader's surfaces
- * through a director they followed, so "following a film" was one of several ways to hear
- * about it. An entity follow delivers that entity's attachment stream and nothing more
- * (EF-3), so the sentence can be flat.
+ * The **follow cue**: what following a film gets you, said on the film page where the choice is
+ * made. It describes the film's own follow and nothing else, the only follow this page offers
+ * (EF-16). Short and in plain words (NEU-3086, D-6): a newcomer should not have to work out what
+ * "moves" or "comes home" means.
  *
  * Beside {@link LOCKED_COPY} because the two share a row and must not fight. This one is
  * **ordinary text under the control**, never a `title` or an `aria-describedby`: a disabled
  * locked button already owns its tooltip, and a second one on the same control is a trap.
- * Plain text also means it reads in every access state, including the anonymous one — the
- * visitor who has not signed in is exactly who needs to be told what the button is for.
+ * Plain text also means a signed-out visitor reads it, and they are exactly who needs to be told
+ * what the button is for. Someone who already follows something knows, so it is not shown to them
+ * ({@link useShowFollowCue}).
  */
 export const FOLLOW_CUE =
-  "Following a film puts its news in your timeline and tells you when it gets a date, moves, or turns up to watch at home.";
+  "Find out when this film gets a date, changes it, or can be watched at home.";
 
 // The hook and its copy belong beside the two states they describe, as `useAuth` does in
 // AuthContext.
@@ -49,6 +49,28 @@ export function useFollowAccess(): FollowAccess {
   // the rest of the account UI, not before it. The hint only says what to show meanwhile, and
   // only while a read is actually in flight: one that failed or answered 401 is anonymous.
   return hint && resolving ? "hinted" : "anonymous";
+}
+
+/**
+ * Whether the film page shows the {@link FOLLOW_CUE} (NEU-3086, D-7): to people who follow
+ * nothing, by what they follow now, of any kind. Nothing records whether someone ever followed.
+ *
+ * - `anonymous` and `locked`: shown. Neither can read a follow list, and both need telling.
+ * - `hinted`: hidden. The hint predicts a reader with access, who most likely follows something.
+ *   The server sees only `anonymous` and `hinted`, which the timeline hint already tells apart,
+ *   and a request with the hint bypasses the edge cache (ADR-0029), so the two renders never mix.
+ * - `ready`: shown only once the follow list has come back empty. Loading or failed, hidden, so
+ *   the line never flashes for a reader who turns out to follow things. The list is the one the
+ *   Follow button already reads, so this costs no request, and the optimistic update on a first
+ *   follow or last unfollow moves the cue with the button.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- hook beside its components
+export function useShowFollowCue(): boolean {
+  const access = useFollowAccess();
+  const follows = useFollows();
+  if (access === "anonymous" || access === "locked") return true;
+  if (access === "hinted") return false;
+  return follows.data?.items.length === 0;
 }
 
 /** The anonymous state: the same button, pointing at the sign-in it needs first. `next` is the

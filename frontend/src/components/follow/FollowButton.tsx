@@ -31,7 +31,8 @@ export function FollowButton({
   const label = following ? "Following" : "Follow";
   const name = following ? `Unfollow ${target.label}` : `Follow ${target.label}`;
 
-  // `hinted` is still no account: the hint only shapes the home page and the nav (D-1468.5).
+  // `hinted` is still no account: the hint shapes the home page, the nav and the follow cue
+  // beside this button (D-1468.5, NEU-3086), never the button itself.
   if (access === "anonymous" || access === "hinted") {
     return <SignInToggle label={label} name={`Sign in to follow ${target.label}`} />;
   }

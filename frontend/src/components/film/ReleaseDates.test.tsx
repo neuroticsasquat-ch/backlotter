@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { ReleaseDates } from "@/components/film/ReleaseDates";
+import { RELEASE_DATES_INFO_TEXT, ReleaseDates } from "@/components/film/ReleaseDates";
 import type { ReleaseDate } from "@/api/types";
 
 /** Three US rows — the theatrical arc plus the home release, digital (D-26; physical is no
@@ -102,12 +103,21 @@ describe("ReleaseDates", () => {
     });
   });
 
-  describe("scope caption (ADR-0024)", () => {
-    it("states the US scope and its one exception under the heading", () => {
+  describe("which dates we show (ADR-0024, amended by NEU-3086 D-5)", () => {
+    it("prints no caption under the heading", () => {
       render(<ReleaseDates dates={multiCountryDates} />);
-      expect(
-        screen.getByText("US dates, plus theatrical dates in the film's own country."),
-      ).toBeInTheDocument();
+      expect(screen.queryByText(/US dates, plus theatrical dates/)).toBeNull();
+    });
+
+    it("says it in a panel beside the heading instead", async () => {
+      render(<ReleaseDates dates={multiCountryDates} />);
+      expect(screen.getByRole("heading", { name: "Release dates" })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "About which dates we show" }));
+      const panel = screen.getByRole("dialog", { name: "Which dates we show" });
+      expect(panel).toHaveTextContent(RELEASE_DATES_INFO_TEXT);
+      expect(RELEASE_DATES_INFO_TEXT).toBe(
+        "US dates, plus theatrical dates in the film's own country. We leave out other countries' dates.",
+      );
     });
   });
 
@@ -128,7 +138,7 @@ describe("ReleaseDates", () => {
       const { container } = render(<ReleaseDates dates={[]} />);
       expect(container.firstChild).toBeNull();
       expect(screen.queryByRole("heading", { name: /release dates/i })).toBeNull();
-      expect(screen.queryByText(/US dates, plus theatrical dates/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "About which dates we show" })).toBeNull();
     });
   });
 

@@ -18,6 +18,39 @@ import { feed } from "@/test/feed-fixtures";
 import { accountQueryClient } from "@/components/layout/HeaderAccount";
 import PublicLayout, { loader as layoutLoader, publicQueryClient } from "@/routes/public-layout";
 import FeedPage from "@/routes/feed";
+import FilmPage from "@/routes/film";
+import { FOLLOW_CUE } from "@/components/follow/access";
+import type { FilmDetail } from "@/api/types";
+
+/** A film the page can render with nothing else loaded: an id, so the Follow button and its cue
+ *  apply, and no updates or dates, which are not under test here. */
+const film: FilmDetail = {
+  id: "11111111-1111-4111-8111-111111111111",
+  ref: "the-odyssey-2026",
+  title: "The Odyssey",
+  release_date: "2026-07-17",
+  release_year: 2026,
+  poster_path: null,
+  arc_stage: "shooting",
+  day_groups: [],
+  overview: null,
+  tagline: null,
+  runtime: null,
+  genres: [],
+  production_countries: [],
+  vote_average: null,
+  vote_count: null,
+  original_language: "en",
+  backdrop_path: null,
+  production_companies: [],
+  collection: null,
+  release_dates: [],
+  alternative_titles: [],
+  cast: [],
+  crew: [],
+  tmdb_id: 603,
+  imdb_id: null,
+};
 
 /**
  * `/` through a server render and a hydration, with and without the timeline hint (NEU-1468).
@@ -46,13 +79,25 @@ const routes: RouteObject[] = [
           />
         ),
       },
+      {
+        id: "routes/film",
+        path: "film/:ref",
+        loader: () => ({ film, watchable: false }),
+        Component: () => (
+          <FilmPage
+            {...({ loaderData: useLoaderData() } as unknown as Parameters<typeof FilmPage>[0])}
+          />
+        ),
+      },
     ],
   },
 ];
 
-async function serverRender(headers: Record<string, string>) {
+async function serverRender(headers: Record<string, string>, path = "/") {
   const handler = createStaticHandler(routes);
-  const context = await handler.query(new Request("https://backlotter.example/", { headers }));
+  const context = await handler.query(
+    new Request(`https://backlotter.example${path}`, { headers }),
+  );
   if (context instanceof Response) throw new Error("unexpected redirect");
   const router = createStaticRouter(handler.dataRoutes, context);
   const html = renderToString(
@@ -125,6 +170,65 @@ describe("server render of / (NEU-1468)", () => {
     const consoleError = vi.spyOn(console, "error");
 
     const router = createMemoryRouter(routes, { hydrationData: { loaderData } });
+    await act(async () => {
+      hydrateRoot(container, <RouterProvider router={router} />, {
+        onRecoverableError: recoverable,
+      });
+    });
+
+    expect(recoverable).not.toHaveBeenCalled();
+    expect(consoleError.mock.calls.flat().join(" ")).not.toMatch(/hydrat|did not match/i);
+  });
+});
+
+/**
+ * A film page through a server render and a hydration (NEU-3086, D-7). The server cannot know
+ * what anyone follows, so it renders the follow cue without the timeline hint and leaves it out
+ * with it. Either way the first client paint must agree.
+ */
+describe("server render of a film page's follow cue (NEU-3086)", () => {
+  const path = `/film/${film.ref}`;
+
+  beforeEach(() => {
+    publicQueryClient.clear();
+    accountQueryClient.clear();
+    server.use(
+      http.get(`${env.apiBaseUrl}/me`, async () => {
+        await delay(200);
+        return HttpResponse.json({ detail: "auth_required" }, { status: 401 });
+      }),
+    );
+  });
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+  });
+
+  it("renders the cue for a request without the hint", async () => {
+    const { html } = await serverRender({}, path);
+    expect(parse(html).textContent).toContain(FOLLOW_CUE);
+  });
+
+  it("leaves the cue out for a request with the hint", async () => {
+    const { html } = await serverRender({ Cookie: "timeline_hint=1" }, path);
+    const doc = parse(html);
+    expect(doc.querySelector("h1")?.textContent).toBe("The Odyssey");
+    expect(doc.textContent).not.toContain(FOLLOW_CUE);
+  });
+
+  it.each([
+    ["with the hint", { Cookie: "timeline_hint=1" }],
+    ["without the hint", {}],
+  ])("hydrates %s without a mismatch", async (_, headers) => {
+    const { html, loaderData } = await serverRender(headers, path);
+    const container = document.body.appendChild(parse(html));
+    const recoverable = vi.fn();
+    const consoleError = vi.spyOn(console, "error");
+
+    const router = createMemoryRouter(routes, {
+      initialEntries: [path],
+      hydrationData: { loaderData },
+    });
     await act(async () => {
       hydrateRoot(container, <RouterProvider router={router} />, {
         onRecoverableError: recoverable,
