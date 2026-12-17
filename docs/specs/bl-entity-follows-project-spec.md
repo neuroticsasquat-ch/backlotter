@@ -293,6 +293,9 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   so far, because the list is keyset-paged and a day can straddle two pages.
   *(Amended by NEU-3070, 2026-12-16: the cards come first, above the film lists, and every list
   folds. An empty list does not show. See `NEU-3070-entity-page-order.md`.)*
+  *(Amended by NEU-3085, 2026-12-16: the cards are one flat list with no day, section or type
+  headings. Each row gives the day the update happened, not the day we published it, and its source.
+  `news_backed` picks the source. See `NEU-3085-flat-update-list.md`.)*
 - **EF-19 Vocabulary on screen:** a `company` is a **Studio**, a `franchise` (a TMDB
   collection) is a **Franchise**, a `title` is a **Film**. Code keeps `company` / `franchise`
   / `title`.

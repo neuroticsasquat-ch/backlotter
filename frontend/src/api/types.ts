@@ -192,8 +192,9 @@ export interface FilmEvent {
   event_type: string;
   confidence: string; // "confirmed" | "rumored" (backend free text; rendered via confidenceLabel)
   created_at: string;
-  // When the beat itself happened, as against `created_at` when it was carded. The film page
-  // discloses it as a "first seen" line when it falls outside the day heading (D-9, ADR-0016).
+  // When the beat itself happened, as against `created_at` when it was carded. The film and
+  // entity pages date each row by it and list the rows in its order (NEU-3085 D-2); the feeds
+  // and the digest keep `created_at`'s day (ADR-0016).
   occurred_at: string;
   summary: string;
   summary_edited: boolean;
@@ -672,8 +673,8 @@ export interface EntityEvent extends FilmEvent {
   release_year?: number | null;
   arc_stage?: ArcStage;
   // True when the card has a linked story. The backend derives it from EXISTS(event_story),
-  // not from `provenance`, as it does a feed row's. Files the card under In the news or Not
-  // yet reported on the entity page (NEU-3051); read it through `isNewsBacked`.
+  // not from `provenance`, as it does a feed row's. Picks the row's source, its outlets or its
+  // trust note, and its "Unconfirmed" pill (NEU-3085 D-5, D-7); read it through `isNewsBacked`.
   news_backed?: boolean;
 }
 

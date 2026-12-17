@@ -319,6 +319,15 @@ describe("studio page", () => {
       "Recently released (1)",
       "No release date yet (1)",
     ]);
+    // One flat list: no day or group heading inside the section (NEU-3085 D-1).
+    const activity = screen
+      .getByRole("heading", { name: "Recent activity (1)" })
+      .closest("section") as HTMLElement;
+    expect(
+      within(activity)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Recent activity (1)"]);
   });
 
   it("lists a film with no date only under No release date yet, giving its stage", async () => {

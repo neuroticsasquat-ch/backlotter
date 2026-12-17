@@ -1,5 +1,5 @@
 import { RouterContextProvider, createRoutesStub } from "react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { delay, http, HttpResponse } from "msw";
@@ -17,7 +17,7 @@ import FeedPage, { loader, meta } from "@/routes/feed";
 import { TimelineOrFeed } from "@/components/feed/TimelineOrFeed";
 import type { AuthedUser, FeedDayItem } from "@/api/types";
 import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
-import { UPDATE_SOURCES_LABEL } from "@/components/feed/UpdateSourcesInfo";
+import { UPDATE_SOURCES_LABEL, UPDATE_SOURCES_TITLE } from "@/components/feed/UpdateSourcesInfo";
 
 const BACKEND = "https://api.upmovies.localhost";
 
@@ -316,7 +316,14 @@ describe("home route — signed in and entitled", () => {
     renderHome();
 
     await screen.findByText("Followed Film");
-    expect(screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL })).toHaveLength(1);
+    const buttons = screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL });
+    expect(buttons).toHaveLength(1);
+
+    // My feed has In the news headings, and its panel names the first entry after them
+    // (NEU-3085 D-10: only the film and entity pages say "A linked outlet").
+    await userEvent.click(buttons[0]);
+    const panel = screen.getByRole("dialog", { name: UPDATE_SOURCES_TITLE });
+    expect(within(panel).getAllByRole("term")[0]).toHaveTextContent("In the news");
   });
 
   it("renders the empty-state card when nothing is followed yet", async () => {

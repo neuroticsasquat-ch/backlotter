@@ -9,7 +9,7 @@ import { server } from "@/test/msw/server";
 import { entityEventsHandler, makeEvent } from "@/test/msw/entity-events";
 import type { EntityEvent, EntityEventsPage } from "@/api/types";
 import { EntityActivitySection } from "@/components/entity/EntityActivity";
-import { UPDATE_SOURCES_LABEL } from "@/components/feed/UpdateSourcesInfo";
+import { UPDATE_SOURCES_LABEL, UPDATE_SOURCES_TITLE } from "@/components/feed/UpdateSourcesInfo";
 
 /** The parenthetical every card built by `makeEvent` carries unless a test overrides its
  *  parts: the fixture's country, director and year, as the feed would write them. */
@@ -30,8 +30,8 @@ function stream(n: number) {
   );
 }
 
-/** One card told by its summary, published at `at`. Its beat is dated the same instant, so no
- *  card discloses a "first seen" date and the only dates on screen are the day headings. */
+/** One card told by its summary, published at `at` and dated the same instant unless
+ *  `overrides` says otherwise. */
 function card(summary: string, at: string, overrides: Partial<EntityEvent> = {}): EntityEvent {
   return makeEvent({
     event_id: `id-${summary}`,
@@ -42,17 +42,11 @@ function card(summary: string, at: string, overrides: Partial<EntityEvent> = {})
   });
 }
 
-/** The text of every heading at `level`, in document order. */
-function headings(level: number, within_: HTMLElement = document.body) {
-  return within(within_)
-    .queryAllByRole("heading", { level })
-    .map((h) => h.textContent);
-}
-
-/** The cards under the heading named `name`: the list items of the block that heading opens. */
-function cardsUnder(name: string, level: number, within_: HTMLElement = document.body) {
-  const heading = within(within_).getByRole("heading", { name, level });
-  return within(heading.parentElement as HTMLElement).getAllByRole("listitem");
+/** Each row's sentence, in page order. */
+function sentences() {
+  return screen
+    .getAllByRole("listitem")
+    .map((li) => li.querySelector("article > p:nth-of-type(2)")?.textContent);
 }
 
 function firstPage(events: ReturnType<typeof stream>, size: number): EntityEventsPage {
@@ -127,9 +121,8 @@ describe("EntityActivitySection", () => {
     expect(cards).toHaveLength(2);
     expect(within(cards[0]).getByText(/Card 0/)).toBeInTheDocument();
     expect(within(cards[1]).getByText(/Card 1/)).toBeInTheDocument();
-    // The event's own type, drawn by the card the film page uses — the reader
-    // sees the card a follow would deliver, not a preview of one.
-    expect(within(cards[0]).getByText("Casting")).toBeInTheDocument();
+    // The row the film page draws, with no type label (NEU-3085 D-6).
+    expect(within(cards[0]).queryByText("Casting")).not.toBeInTheDocument();
   });
 
   it("names each card's film and links it to the film's page", async () => {
@@ -237,92 +230,60 @@ describe("EntityActivitySection", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("groups the cards under a heading per day they were published, newest day first", async () => {
-    // NEU-3051: the day is said once, over its cards, as on the feed and the film page. It was
-    // a date line on every card.
+  it("lists rows by the day each happened, newest first, under no heading but its own", async () => {
+    // NEU-3085 D-1, D-2: the API sends them latest-published first; the page orders by
+    // `occurred_at`, with no day or group heading.
     renderSection(
       {
         items: [
-          card("LATE", "2026-09-20T18:00:00Z"),
-          card("EARLY", "2026-09-20T09:00:00Z"),
-          card("DAY_BEFORE", "2026-09-19T12:00:00Z"),
+          card("PUBLISHED_LAST", "2026-09-24T10:00:00Z", { occurred_at: "2026-09-19T10:00:00Z" }),
+          card("NEWEST", "2026-09-20T18:00:00Z", { news_backed: false }),
+          card("OLDEST", "2026-09-18T12:00:00Z"),
         ],
         next_cursor: null,
       },
       "company",
     );
 
-    await screen.findByText(/LATE/);
-    expect(headings(3)).toEqual(["Sunday, September 20, 2026", "Saturday, September 19, 2026"]);
-    const sunday = screen.getByRole("heading", { name: "Sunday, September 20, 2026" })
-      .parentElement as HTMLElement;
-    expect(within(sunday).getAllByRole("listitem")).toHaveLength(2);
-    for (const item of screen.getAllByRole("listitem")) {
-      expect(within(item).queryByText(/September/)).not.toBeInTheDocument();
-    }
+    await screen.findByText(/NEWEST/);
+    expect(sentences()).toEqual(["NEWEST", "PUBLISHED_LAST", "OLDEST"]);
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      "Recent activity (3)",
+    ]);
+    expect(screen.queryByText("In the news")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cast and crew changes")).not.toBeInTheDocument();
   });
 
-  it("leads a day with In the news and files the rest in their update groups", async () => {
+  it("dates a row by the day it happened, with its year, and gives no second date", async () => {
     renderSection(
       {
-        items: [
-          card("TMDB_ONLY", "2026-09-20T18:00:00Z", { news_backed: false }),
-          card("IN_TRADES", "2026-09-20T09:00:00Z", { news_backed: true }),
-        ],
+        items: [card("LATE_CARD", "2026-09-24T10:00:00Z", { occurred_at: "2026-09-20T10:00:00Z" })],
         next_cursor: null,
       },
-      "person",
+      "company",
     );
 
-    await screen.findByText(/IN_TRADES/);
-    // In the news first, though its card is the older of the two.
-    expect(headings(4)).toEqual(["In the news", "Cast and crew changes"]);
-    expect(within(cardsUnder("In the news", 4)[0]).getByText(/IN_TRADES/)).toBeInTheDocument();
-    expect(
-      within(cardsUnder("Cast and crew changes", 4)[0]).getByText(/TMDB_ONLY/),
-    ).toBeInTheDocument();
-    // The trust note does the help paragraph's job (D-7), and nothing says Not yet reported.
-    expect(screen.getByText("Listed on TMDB, not verified")).toBeInTheDocument();
-    expect(screen.queryByText(/not yet reported/i)).not.toBeInTheDocument();
+    const [row] = await screen.findAllByRole("listitem");
+    const times = row.querySelectorAll("time");
+    expect(times).toHaveLength(1);
+    expect(times[0]).toHaveAttribute("dateTime", "2026-09-20T10:00:00Z");
+    expect(times[0]).toHaveTextContent("Sep 20, 2026");
+    expect(row).not.toHaveTextContent(/Sep 24|first seen/);
   });
 
-  it("renders only the groups a day has cards for", async () => {
-    // An empty group is silence, never a placeholder (CONTEXT.md **Update group**).
+  it("gives each row its source: its outlets, or its group's trust note", async () => {
     renderSection(
       {
         items: [
-          card("IN_TRADES", "2026-09-20T09:00:00Z", { news_backed: true }),
-          card("TMDB_ONLY", "2026-09-19T09:00:00Z", { news_backed: false }),
-        ],
-        next_cursor: null,
-      },
-      "franchise",
-    );
-
-    await screen.findByText(/IN_TRADES/);
-    const day = (name: string) =>
-      screen.getByRole("heading", { name }).parentElement as HTMLElement;
-    expect(headings(4, day("Sunday, September 20, 2026"))).toEqual(["In the news"]);
-    expect(headings(4, day("Saturday, September 19, 2026"))).toEqual(["Cast and crew changes"]);
-  });
-
-  it("files uncovered cards by update group and drops the pills the headings replace", async () => {
-    // D-5 and D-6: no confidence pill outside In the news, and Film updates and Cast and crew
-    // changes name the kind, so no beat pill beneath them. Other updates names nothing and
-    // keeps it. Rumored, so a confidence badge would show if the group allowed one (NEU-3074).
-    const uncovered = (summary: string, hour: number, event_type: string) =>
-      card(summary, `2026-09-20T${hour}:00:00Z`, {
-        event_type,
-        news_backed: false,
-        confidence: "rumored",
-      });
-    renderSection(
-      {
-        items: [
-          uncovered("ODD", 15, "first_look"),
-          uncovered("AXED", 14, "canceled"),
-          uncovered("LEFT", 13, "cast_removed"),
-          uncovered("JOINED", 12, "casting"),
+          card("IN_TRADES", "2026-09-20T15:00:00Z", {
+            sources: [
+              { url: "https://v.test/a", source: "Variety", title: "A", published_at: null },
+            ],
+          }),
+          card("NO_OUTLETS", "2026-09-20T14:00:00Z"),
+          card("AXED", "2026-09-20T13:00:00Z", { event_type: "canceled", news_backed: false }),
+          card("JOINED", "2026-09-20T12:00:00Z", { news_backed: false }),
+          card("ODD", "2026-09-20T11:00:00Z", { event_type: "first_look", news_backed: false }),
         ],
         next_cursor: null,
       },
@@ -330,73 +291,60 @@ describe("EntityActivitySection", () => {
     );
 
     await screen.findByText(/JOINED/);
-    expect(headings(4)).toEqual(["Film updates", "Cast and crew changes", "Other updates"]);
-    expect(headings(5)).toEqual([]);
-
-    const [left, joined] = cardsUnder("Cast and crew changes", 4);
-    expect(within(joined).getByText(/JOINED/)).toBeInTheDocument();
-    expect(within(joined).queryByText("Casting")).not.toBeInTheDocument();
-    expect(within(joined).queryByText("unconfirmed")).not.toBeInTheDocument();
-    // Still named and linked: the title line is the entity page's, not a pill.
-    expect(
-      within(joined).getByRole("link", { name: `The Odyssey ${PARENTHETICAL}` }),
-    ).toBeInTheDocument();
-
-    expect(within(left).getByText(/LEFT/)).toBeInTheDocument();
-    expect(within(left).queryByText("Cast departure")).not.toBeInTheDocument();
-
-    const [axed] = cardsUnder("Film updates", 4);
-    expect(within(axed).getByText(/AXED/)).toBeInTheDocument();
-    expect(within(axed).queryByText("Canceled")).not.toBeInTheDocument();
-
-    const [odd] = cardsUnder("Other updates", 4);
-    expect(within(odd).getByText("First look")).toBeInTheDocument();
-    expect(within(odd).queryByText("unconfirmed")).not.toBeInTheDocument();
+    const dateLines = screen
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector("time")?.parentElement?.textContent);
+    expect(dateLines).toEqual([
+      "Sep 20, 2026 · Variety",
+      "Sep 20, 2026",
+      "Sep 20, 2026 · From TMDB",
+      "Sep 20, 2026 · Listed on TMDB, not verified",
+      "Sep 20, 2026 · Listed on TMDB, not verified",
+    ]);
+    expect(screen.getByRole("link", { name: "Variety" })).toHaveAttribute(
+      "href",
+      "https://v.test/a",
+    );
   });
 
-  it("keeps both pills on a card under In the news", async () => {
+  it("badges an unconfirmed trade story before its sentence, and nothing else", async () => {
     renderSection(
       {
         items: [
-          card("IN_TRADES", "2026-09-20T09:00:00Z", { news_backed: true, confidence: "rumored" }),
+          card("RUMOR", "2026-09-20T12:00:00Z", { confidence: "rumored" }),
+          card("TMDB_RUMOR", "2026-09-20T11:00:00Z", {
+            confidence: "rumored",
+            news_backed: false,
+          }),
         ],
         next_cursor: null,
       },
       "company",
     );
 
-    const [covered] = await screen.findAllByRole("listitem");
-    expect(within(covered).getByText("Casting")).toBeInTheDocument();
-    expect(within(covered).getByText("unconfirmed")).toBeInTheDocument();
-    // In the news carries no trust note: each line names its outlet.
-    expect(headings(4)).toEqual(["In the news"]);
-    expect(screen.queryByText(/TMDB/)).not.toBeInTheDocument();
+    const [rumor, tmdb] = await screen.findAllByRole("listitem");
+    const sentence = within(rumor).getByText(/RUMOR/);
+    expect(sentence.firstElementChild).toHaveTextContent("unconfirmed");
+    expect(within(tmdb).queryByText("unconfirmed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Casting")).not.toBeInTheDocument();
   });
 
-  it("shows a day that continues onto the next page once", async () => {
-    // The list is keyset-paged and the day at the boundary is usually on both sides of it.
-    // Load more appends; the day must not get a second heading for its second half.
+  it("places the rows Load more adds in date order, each once", async () => {
+    // Pages arrive latest-published first, so a row on page 2 can have happened after one on
+    // page 1; the page sorts everything it has loaded.
     const events = [
-      card("A", "2026-09-20T12:00:00Z"),
-      card("B", "2026-09-19T18:00:00Z"),
-      card("C", "2026-09-19T09:00:00Z", { news_backed: false }),
-      card("D", "2026-09-18T12:00:00Z"),
+      card("A", "2026-09-24T12:00:00Z", { occurred_at: "2026-09-20T12:00:00Z" }),
+      card("B", "2026-09-23T12:00:00Z", { occurred_at: "2026-09-18T12:00:00Z" }),
+      card("C", "2026-09-22T12:00:00Z", { occurred_at: "2026-09-19T12:00:00Z" }),
+      card("D", "2026-09-21T12:00:00Z", { occurred_at: "2026-09-17T12:00:00Z" }),
     ];
     server.use(entityEventsHandler("company", events));
     renderSection({ items: events.slice(0, 2), next_cursor: "2" }, "company");
 
     await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
 
-    await screen.findByText(/D$/);
-    expect(headings(3)).toEqual([
-      "Sunday, September 20, 2026",
-      "Saturday, September 19, 2026",
-      "Friday, September 18, 2026",
-    ]);
-    const saturday = screen.getByRole("heading", { name: "Saturday, September 19, 2026" })
-      .parentElement as HTMLElement;
-    expect(headings(4, saturday)).toEqual(["In the news", "Cast and crew changes"]);
-    expect(within(saturday).getAllByRole("listitem")).toHaveLength(2);
+    await screen.findByText(/^D$/);
+    expect(sentences()).toEqual(["A", "C", "B", "D"]);
   });
 
   it("appends the next page on Load more and drops the button at the end", async () => {
@@ -478,6 +426,15 @@ describe("EntityActivitySection", () => {
     const buttons = screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL });
     expect(buttons).toHaveLength(1);
     expect(heading.nextElementSibling).toBe(buttons[0]);
+
+    // No In the news heading here to name the first entry after (NEU-3085 D-10).
+    await userEvent.click(buttons[0]);
+    const panel = screen.getByRole("dialog", { name: UPDATE_SOURCES_TITLE });
+    expect(
+      within(panel)
+        .getAllByRole("term")
+        .map((t) => t.textContent),
+    ).toEqual(["A linked outlet", "From TMDB", "Listed on TMDB, not verified"]);
   });
 
   it("renders nothing for an entity with no cards", async () => {
@@ -534,34 +491,17 @@ describe("EntityActivitySection", () => {
       expect([...items].filter((li) => li.hidden)).toHaveLength(3);
     });
 
-    it("hides a day heading whose cards are all folded", async () => {
-      // `stream` puts each card on a day of its own, so the sixth day onward is all folded.
-      renderSection(firstPage(stream(8), 8), "person");
-      await screen.findByRole("heading", { name: /^Recent activity/ });
-      expect(headings(3)).toEqual([
-        "Sunday, September 20, 2026",
-        "Saturday, September 19, 2026",
-        "Friday, September 18, 2026",
-        "Thursday, September 17, 2026",
-        "Wednesday, September 16, 2026",
-      ]);
-    });
-
-    it("folds by card, not by day, hiding a group whose cards are all folded", async () => {
-      // One day: five In the news cards, then three uncovered ones. The fold cuts after the
-      // fifth card, so the whole second group, heading and all, is folded.
-      const at = "2026-09-20T12:00:00Z";
-      const events = [
-        ...[0, 1, 2, 3, 4].map((i) => card(`Card ${i}`, at)),
-        ...[5, 6, 7].map((i) => card(`Card ${i}`, at, { news_backed: false })),
-      ];
+    it("folds in date order, not the order the API sent", async () => {
+      // Published newest first, but happened oldest first: the five shown are the last five
+      // the API sent.
+      const events = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+        card(`Card ${i}`, `2026-09-${20 - i}T10:00:00Z`, {
+          occurred_at: `2026-08-${10 + i}T10:00:00Z`,
+        }),
+      );
       renderSection({ items: events, next_cursor: null }, "company");
-      await screen.findByRole("heading", { name: /^Recent activity/ });
-      expect(headings(4)).toEqual(["In the news"]);
-      expect(shownCards()).toHaveLength(5);
-
-      await userEvent.click(screen.getByRole("button", { name: "Show all 8" }));
-      expect(headings(4)).toEqual(["In the news", "Cast and crew changes"]);
+      await screen.findByRole("button", { name: "Show all 8" });
+      expect(shownCards()).toEqual(["Card 7", "Card 6", "Card 5", "Card 4", "Card 3"]);
     });
 
     /** `stream`'s card `i` as a URL hash names it. */

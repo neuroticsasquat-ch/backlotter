@@ -22,6 +22,21 @@ describe("SourceLinks", () => {
     expect(link.getAttribute("rel")).toContain("noreferrer");
   });
 
+  it("separates outlets with a middle dot, with no label and an × beside each for an admin", () => {
+    const { container } = render(
+      <SourceLinks
+        sources={[
+          { url: "https://x.test/a", source: "Variety", title: "A", published_at: null },
+          { url: "https://x.test/b", source: "Deadline", title: "B", published_at: null },
+        ]}
+        admin
+        onDelink={() => {}}
+      />,
+    );
+    expect(container).toHaveTextContent(/^Variety× · Deadline×$/);
+    expect(screen.queryByText("Sources")).toBeNull();
+  });
+
   it("renders nothing for a source-less story event", () => {
     const { container } = render(<SourceLinks sources={[]} />);
     expect(container).toBeEmptyDOMElement();

@@ -751,7 +751,7 @@ the LLM has no `crew_attached` in its vocabulary, so the story side searches bot
 _Avoid_: duplicate event (too generic — a dedup within one path is also that), double-posting.
 
 **Day-grouped events** (of a film page):
-The film detail response groups a film's events into per-day `DayGroup` entries, each with `news_events` and `tmdb_events` — split by the same `EXISTS(event_story)` predicate the grouped feed uses (`_has_story()`). A `catalog`-provenance event that later gains a linked story migrates to `news_events`; this is the same contract as `news_backed` on `FeedDayItem`. The TMDB section is **rendered expanded on both surfaces** (NEU-1467, reversing NEU-1208's collapsed titles-only feed rows): `news_backed=false` feed items ship their catalog events like news items do, with empty `sources`, and a group with no items is not rendered at all. The row's `event_types` badges (NEU-1212) survive only as a fallback for a row that arrives with no events. On both surfaces `news_events` are In the news, and each of `tmdb_events` is in the **update group** its type picks (NEU-3082). The event text reads the same in every group, and nothing is hidden. The film page is an **event log**, not a publication log: day groups are keyed by `Event.occurred_at` (when the change happened), and within each day events order by `occurred_at ASC, created_at ASC, id ASC` (NEU-1204). This diverges from the grouped feed, which keys day groups on `created_at` because the feed is a publication log (ADR-0016); the same event can therefore appear under different day headings on the two surfaces, by design.
+The film detail response groups a film's events into per-day `DayGroup` entries, each with `news_events` and `tmdb_events` — split by the same `EXISTS(event_story)` predicate the grouped feed uses (`_has_story()`). A `catalog`-provenance event that later gains a linked story migrates to `news_events`; this is the same contract as `news_backed` on `FeedDayItem`. The TMDB section is **rendered expanded on both surfaces** (NEU-1467, reversing NEU-1208's collapsed titles-only feed rows): `news_backed=false` feed items ship their catalog events like news items do, with empty `sources`, and a group with no items is not rendered at all. The row's `event_types` badges (NEU-1212) survive only as a fallback for a row that arrives with no events. On the feed `news_events` are In the news, and each of `tmdb_events` is in the **update group** its type picks (NEU-3082). The film page does not draw the days or the split: it joins them into one list of **update rows**, and the split only picks each row's source (NEU-3085). The film page is an **event log**, not a publication log: day groups are keyed by `Event.occurred_at` (when the change happened), and within each day events order by `occurred_at ASC, created_at ASC, id ASC` (NEU-1204). This diverges from the grouped feed, which keys day groups on `created_at` because the feed is a publication log (ADR-0016); the same event can therefore have different dates on the two surfaces, by design. Since NEU-3085 an entity page's Recent activity is an event log too.
 _Avoid_: in-the-news section (that's `news_events`), TMDB section (that's `tmdb_events`), two-timeline display, split events.
 
 **News-backed** (of a film-day):
@@ -766,7 +766,8 @@ counting five, never the same film listed twice under one date heading. So `even
 `top_event_type` stay computed over *all* of the film-day's events — the section answers "is
 there reporting behind this film's activity today", not "is every item here reported".
 An entity page's **Recent activity** lists cards, not film-days, so there the same property is
-of one card (`EntityEventOut.news_backed`): that card has a linked story.
+of one card (`EntityEventOut.news_backed`): that card has a linked story, so its **update row**
+names outlets and not a **trust note**.
 _Avoid_: story-sourced (that is one event's provenance, not a day's rollup), sourced, reported.
 
 **First observation**:
@@ -1247,9 +1248,10 @@ collections joining or leaving, which only their followers see) and **Other upda
 reader's surface does not know). A beat is in exactly one: In the news if it has a linked story,
 otherwise the one its type picks, and never the one its confidence would suggest. It moves to In
 the news the day a story joins it, without changing day. The groups are the same on the feed, the
-timeline, the film page, an entity page's Recent activity and the digest. On the timeline and in
-the digest they repeat under every **follow block**. A film (or entity) has one row per group per
-day, holding everything of that kind that happened to it. An empty group is silence, never a
+timeline and the digest. Film, person, studio and franchise pages have no group headings: they list
+**update rows**, and the group only picks a row's **trust note** (NEU-3085). On the timeline and in
+the digest the groups repeat under every **follow block**. A film (or entity) has one row per group
+per day, holding everything of that kind that happened to it. An empty group is silence, never a
 placeholder line. In the news leads, and that is the only way the other groups read as lighter:
 the text has the same size, weight and colour in all of them. In the news lines name their beat
 with a badge. The other groups' lines do not, except under Other updates, whose heading names
@@ -1260,11 +1262,21 @@ headings inside Not yet reported, such as Cast, Release date and Attached, retir
 demotion (the old name for how that section read as lighter), section, category, event type (that
 is the beat's own classification, one level finer).
 
+**Update row**:
+One beat in the flat list on a film, person, studio or franchise page: the film's title (not on the
+film's own page), the sentence, then one line with the day it happened and its source. The source is
+the outlets that covered it or, if none has, the **trust note** of the **update group** its type is
+in. The date is when the beat happened and never when we published it, so a row and My feed can date
+the same beat days apart (ADR-0016). Rows run newest first, with no day or group headings, and the
+list has a **fold** (NEU-3085).
+_Avoid_: card (the feed's and the API's word for a published event), line (one sentence of a feed
+row), feed row (one film's day in one group), first seen (the old second date).
+
 **Trust note**:
-The line under an update group's heading that says where its beats come from and how far to rely on
-them: "From TMDB" under Film updates, and "Listed on TMDB, not verified" under Cast and crew
-changes, Studio and franchise changes and Other updates. In the news has none, because each line
-names its outlet. It speaks for the whole group, where the **confidence badge** speaks for one In
+The words under an update group's heading, or on an **update row** that names no outlet, that say
+where the update comes from and how far to rely on it: "From TMDB" under Film updates, and "Listed
+on TMDB, not verified" under Cast and crew changes, Studio and franchise changes and Other updates.
+In the news has none, because each line names its outlet. It speaks for the whole group, where the **confidence badge** speaks for one In
 the news card. "Not verified" means anyone can edit that part of TMDB and nobody has checked it.
 "From TMDB" says where a fact came from, not that it is right.
 The **info panel** explains it at more length.
@@ -1336,8 +1348,9 @@ The `unconfirmed` marker on an In the news event card, shown only when the event
 `confirmed`; a confirmed card carries none (NEU-3074, which retired the `confirmed` pill on every
 card because nearly every news item is confirmed). The backend says `rumored`; the badge says
 `unconfirmed`, and anything the frontend does not recognise also reads `unconfirmed`. Cards in the
-other **update groups** carry no badge: their group's **trust note** speaks for them. "Unconfirmed"
-means a trade reported it and we are not sure it is true. It appears only here and in the
+other **update groups** carry no badge: their **trust note** speaks for them. On an **update row**
+the rule is the same, though no heading says In the news: only a beat with a linked story has one.
+"Unconfirmed" means a trade reported it and we are not sure it is true. It appears only here and in the
 "(unconfirmed)" release-date parenthetical.
 _Avoid_: veracity heading, section badge, rumored (on screen), confirmed badge (there is none).
 
