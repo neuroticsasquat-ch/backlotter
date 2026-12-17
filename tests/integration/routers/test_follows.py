@@ -862,6 +862,24 @@ async def test_a_card_the_feed_hides_is_not_activity(entitled_client, make_film,
     assert at(row["last_activity_at"]) == OLD
 
 
+@pytest.mark.parametrize(
+    ("event_type", "token"),
+    [("company_removed", "company:711"), ("collection_attached", "collection:10")],
+)
+async def test_a_follower_only_card_is_not_a_title_rows_activity(
+    entitled_client, session, make_film, add_event, event_type, token
+):
+    """NEU-3066, D-2: a follower-only card never reaches the film's follower, so it cannot date
+    their title row — the casting does. The same card still dates the studio's or franchise's
+    own row (`test_an_organisation_row_dates_to_its_own_attachment_card`)."""
+    film = await make_film(slug="quiet", title="Quiet")
+    await add_event(film=film, event_type="casting", created_at=OLD)
+    await add_event(film=film, event_type=event_type, created_at=NEW, subject_key=[token])
+
+    row = await _row(entitled_client, "title", str(film.id))
+    assert at(row["last_activity_at"]) == OLD
+
+
 async def test_a_release_date_for_another_market_is_not_activity(
     entitled_client, make_film, add_event
 ):

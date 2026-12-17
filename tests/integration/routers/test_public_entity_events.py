@@ -447,3 +447,25 @@ async def test_the_list_is_public(client, make_person, make_film, add_event):
 
     assert r.status_code == 200
     assert len(r.json()["items"]) == 1
+
+
+@pytest.mark.parametrize("kind", ("company", "collection"))
+async def test_a_follower_only_card_is_still_listed_on_its_entitys_page(
+    client, make_entity, make_film, add_event, kind
+):
+    """NEU-3066, D-2: a follower-only card leaves the feed and the film page, not the studio's
+    or franchise's own page, which exists to list it."""
+    prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
+    film = await make_film(slug="portrait", title="Portrait")
+    card = await add_event(
+        film=film,
+        event_type=event_type,
+        provenance="catalog",
+        subject_key=subject_key,
+        created_at=NOW,
+    )
+
+    body = (await client.get(f"/{prefix}/{entity_id}/events")).json()
+
+    assert [item["event_id"] for item in body["items"]] == [str(card.id)]
+    assert body["items"][0]["news_backed"] is False

@@ -823,9 +823,10 @@ async def test_a_card_three_follows_reached_is_a_line_in_each_of_their_blocks(
 ):
     """FB-5, FB-25: a film followed by title whose director and studio are followed too. The
     director's attachment is a line under the film's row in Films *and* under the director's
-    row in People; the studio's attachment under the film and under the studio in Studios. Each
-    entity row is headed by the entity, linked to its page, and names the film on the line.
-    No "Following:" line; two rows queued, two rows sent."""
+    row in People. The studio's attachment, which no trade reported, is follower-only
+    (NEU-3066): one line, under the studio in Studios, and none under Films. Each entity row is
+    headed by the entity, linked to its page, and names the film on the line. No "Following:"
+    line; two rows queued, two rows sent."""
     user = await subscriber()
     await set_cadence(user.id, "daily")
     heat = await make_film(slug="heat-2", title="Heat 2")
@@ -860,7 +861,8 @@ async def test_a_card_three_follows_reached_is_a_line_in_each_of_their_blocks(
     studios = text.index("\nSTUDIOS\n")
     assert films < people < studios
     assert text[films:people].count("A Director will direct.") == 1
-    assert text[films:people].count("A Studio joins.") == 1
+    assert "A Studio joins." not in text[films:people]
+    assert text.count("A Studio joins.") == 1
     assert (
         f"A Director — {BASE_URL}/person/900-a-director\n"
         f"  Heat 2 (Dir: A Director, 2026) · A Director will direct. — {film_url}\n"
@@ -928,6 +930,58 @@ async def test_a_card_no_follow_reaches_any_more_fails_with_the_reason(
     assert mailbox.sent == []
     (row,) = await _rows(session)
     assert (row.status, row.error) == ("failed", "no follow reaches the event any more")
+
+
+async def test_a_follower_only_card_queued_for_a_film_follower_fails_at_send(
+    session, subscriber, make_film, add_event, queue_digest, send
+):
+    """NEU-3066, D-2, and the deploy note: a storyless studio card queued before the rule
+    shipped for someone who follows only the film no longer reaches them, so the row fails with
+    the no-follow reason and nothing is mailed."""
+    user = await subscriber()
+    film = await make_film(slug="heat-2", title="Heat 2")
+    event = await add_event(
+        film=film,
+        event_type="company_attached",
+        provenance="catalog",
+        created_at=NEWER_DAY,
+        subject_key=[company_subject_token(711)],
+    )
+    await queue_digest(user_id=user.id, event_id=event.id)
+
+    result, mailbox = await send("weekly")
+
+    assert (result.mails_sent, result.failed) == (0, 1)
+    assert mailbox.sent == []
+    (row,) = await _rows(session)
+    assert (row.status, row.error) == ("failed", "no follow reaches the event any more")
+
+
+async def test_a_follower_only_card_is_a_line_under_the_studio_for_its_follower(
+    session, subscriber, make_film, add_event, attach_companies, follow, queue_digest, send
+):
+    """NEU-3066, D-2: someone who follows only the studio gets the storyless studio card, as a
+    line under Studios and not under Films."""
+    user = await subscriber()
+    heat = await make_film(slug="heat-2", title="Heat 2")
+    await attach_companies(heat, [(711, "A Studio")])
+    event = await add_event(
+        film=heat,
+        event_type="company_attached",
+        provenance="catalog",
+        created_at=NEWER_DAY,
+        subject_key=[company_subject_token(711)],
+        summary="A Studio joins.",
+    )
+    await queue_digest(user_id=user.id, event_id=event.id, follow_title=False)
+    await follow(user_id=user.id, entity_type="company", entity_id="711")
+
+    result, mailbox = await send("weekly")
+
+    assert result.sent == 1
+    text = _timeline(mailbox.sent[0].text)
+    assert "\nFILMS\n" not in text
+    assert text.index("A Studio joins.") > text.index("\nSTUDIOS\n")
 
 
 async def test_a_now_available_beat_credits_justwatch(

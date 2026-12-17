@@ -22,6 +22,8 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from upmovies.app.deletion import not_pending_deletion_clause
 from upmovies.app.dto import headline_release_out
@@ -76,7 +78,13 @@ from upmovies.catalog.seed_grade import DIRECTOR_JOB, is_seed_grade
 from upmovies.config import get_settings
 from upmovies.news.catalog_events import video_key_of
 from upmovies.news.models import Event, EventStory, EventSummary, Story
-from upmovies.news.visibility import feed_visible, region_visible, visible_events
+from upmovies.news.visibility import (
+    feed_visible,
+    for_everyone,
+    has_story,
+    region_visible,
+    visible_events,
+)
 from upmovies.pagination import decode_cursor, encode_cursor
 from upmovies.public.arc import (
     derive_arc_stage,
@@ -188,21 +196,23 @@ def _crew_sort_key(row: Any) -> tuple:
     )
 
 
-def _has_story() -> ColumnElement[bool]:
-    """SQL predicate: this event has picked up at least one story. The news-backed classifier
-    (NEU-1137) — deliberately not `Event.provenance == "story"`, which records where the event
-    was *born* and is never mutated when a story attaches to it later.
+def _shown_superseded_by() -> ScalarSelect[UUID]:
+    """`event.superseded_by` as the film page and the grouped feeds may link it: null when the
+    correction is **follower-only** (NEU-3066, D-5).
 
-    A correlated EXISTS rather than a join to `event_story`, because the grouped feed already
-    aggregates per (film, day): joining would multiply a multi-source event's row and inflate
-    `event_count`.
+    The card keeps its "later retracted" mark, from `status`, and loses only the link, because
+    the link opens the film page and the film page does not show a follower-only correction.
+    The entity pages list both cards, so they read the raw column instead.
 
-    `correlate(Event)` is explicit rather than left to SQLAlchemy's auto-correlation: embedded
-    somewhere `Event` is not already in the enclosing FROM, this would silently widen into
-    "does *any* event anywhere have a story" — true for every row, and a wrong answer rather
-    than an error.
-    """
-    return exists(select(1).where(EventStory.event_id == Event.id).correlate(Event))
+    A correlated scalar subquery over an aliased `Event`, so the page's one statement answers it
+    rather than a lookup per card."""
+    correction = aliased(Event)
+    return (
+        select(correction.id)
+        .where(correction.id == Event.superseded_by, for_everyone(correction))
+        .correlate(Event)
+        .scalar_subquery()
+    )
 
 
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -766,7 +776,7 @@ def _entity_events_page(
     the title parenthetical. The join was already there, so they cost four columns and no
     query. Columns, not the `Film` entity: that would carry `tmdb_raw` on every row.
 
-    `has_story` is the film page's classifier, `_has_story()`, one correlated EXISTS per card
+    `has_story` is the film page's classifier, `has_story()`, one correlated EXISTS per card
     (NEU-3051): the entity page files each card under In the news or Not yet reported on it."""
     filters: list[ColumnElement[bool]] = [
         Event.id.in_(entity_event_statement(entity_type)),
@@ -789,7 +799,7 @@ def _entity_events_page(
             Film.title,
             Film.release_date,
             Film.status,
-            _has_story().label("has_story"),
+            has_story().label("has_story"),
         )
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
@@ -858,16 +868,22 @@ async def get_entity_events(
     return EntityEventsResponse(
         items=[
             EntityEventOut(
-                **_event_out(event, summary, edited_at, sources.get(event.id, [])).model_dump(),
+                **_event_out(
+                    event,
+                    summary,
+                    edited_at,
+                    sources.get(event.id, []),
+                    superseded_by=event.superseded_by,
+                ).model_dump(),
                 film_ref=film_ref(tmdb_id, title),
                 film_title=title,
                 production_countries=countries.get(event.film_id, []),
                 directors=directors.get(event.film_id, []),
                 release_year=_release_year(release_date),
                 arc_stage=_arc_stage(event.film_id, status, film_openings, today=stage_today),
-                news_backed=has_story,
+                news_backed=news_backed,
             )
-            for event, summary, edited_at, tmdb_id, title, release_date, status, has_story in page
+            for event, summary, edited_at, tmdb_id, title, release_date, status, news_backed in page
         ],
         next_cursor=next_cursor,
     )
@@ -965,9 +981,18 @@ async def _sources_by_event(
 
 
 def _event_out(
-    event: Any, summary: str | None, edited_at: datetime | None, sources: list[Story]
+    event: Any,
+    summary: str | None,
+    edited_at: datetime | None,
+    sources: list[Story],
+    *,
+    superseded_by: UUID | None,
 ) -> EventOut:
     """One card as the API renders it, wherever it is rendered.
+
+    `superseded_by` is the caller's, not read off `event`, because what a card may link to
+    depends on the surface (NEU-3066, D-5): the film page and the grouped feeds pass
+    `_shown_superseded_by()`, the entity pages the raw column.
 
     `summary` is typed nullable because the column is, and is never null here: every caller
     joins `news.event_summary` inner, which is what makes the join part of "the feed's
@@ -983,7 +1008,7 @@ def _event_out(
         summary_edited=edited_at is not None,
         provenance=event.provenance,
         status=event.status,
-        superseded_by=event.superseded_by,
+        superseded_by=superseded_by,
         video_key=video_key_of(event.event_type, event.subject_key),
         sources=[
             SourceOut(
@@ -1027,28 +1052,35 @@ async def get_film_detail(session: AsyncSession, ref: str) -> FilmDetailResponse
                 Event,
                 EventSummary.summary,
                 EventSummary.edited_at,
-                _has_story().label("has_story"),
+                has_story().label("has_story"),
+                _shown_superseded_by().label("superseded_by"),
             )
             .join(EventSummary, EventSummary.event_id == Event.id)
             .join(Film, Film.id == Event.film_id)
-            .where(Event.film_id == film.id, visible_events(), region_visible())
+            .where(Event.film_id == film.id, visible_events(), region_visible(), for_everyone())
             .order_by(Event.occurred_at.asc(), Event.created_at.asc(), Event.id.asc())
         )
     ).all()
 
     sources_by_event = await _sources_by_event(
-        session, [event.id for event, _summary, _edited_at, _has_story in summarized]
+        session, [event.id for event, _summary, _edited_at, _news_backed, _sup in summarized]
     )
 
     # Group events by UTC day key, split by has_story (NEU-1201).
     day_groups: list[DayGroup] = []
     day_events: dict[date, tuple[list[EventOut], list[EventOut]]] = {}
-    for event, summary, edited_at, has_story in summarized:
+    for event, summary, edited_at, news_backed, superseded_by in summarized:
         utc = event.occurred_at.astimezone(UTC)
         day_key = date(utc.year, utc.month, utc.day)
-        eout = _event_out(event, summary, edited_at, sources_by_event.get(event.id, []))
+        eout = _event_out(
+            event,
+            summary,
+            edited_at,
+            sources_by_event.get(event.id, []),
+            superseded_by=superseded_by,
+        )
         news_list, tmdb_list = day_events.setdefault(day_key, ([], []))
-        (news_list if has_story else tmdb_list).append(eout)
+        (news_list if news_backed else tmdb_list).append(eout)
     for day_key in sorted(day_events, reverse=True):
         news, tmdb = day_events[day_key]
         day_groups.append(
@@ -1350,7 +1382,9 @@ async def get_sitemap_films(session: AsyncSession) -> list[SitemapFilm]:
             select(Film.tmdb_id, Film.title, func.max(Event.created_at))
             .join(Event, Event.film_id == Film.id)
             .join(EventSummary, EventSummary.event_id == Event.id)
-            .where(visible_events(), region_visible())
+            # A follower-only card neither lists a film nor moves its `lastmod` (NEU-3066):
+            # the film page it would point a crawler at does not show it.
+            .where(visible_events(), region_visible(), for_everyone())
             .group_by(Film.id, Film.tmdb_id, Film.title)
             .order_by(Film.slug.asc())
         )
@@ -1367,14 +1401,14 @@ async def get_feed(session: AsyncSession, *, limit: int, offset: int) -> FeedRes
         .select_from(Event)
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
-        .where(*feed_visible())
+        .where(*feed_visible(), for_everyone())
     )
     rows = (
         await session.execute(
             select(Event, EventSummary.summary, Film.tmdb_id, Film.title)
             .join(EventSummary, EventSummary.event_id == Event.id)
             .join(Film, Film.id == Event.film_id)
-            .where(*feed_visible())
+            .where(*feed_visible(), for_everyone())
             .order_by(Event.created_at.desc(), Event.id.asc())
             .limit(limit)
             .offset(offset)
@@ -1431,14 +1465,14 @@ def _feed_event_columns() -> tuple[Any, ...]:
         Event.confidence,
         Event.provenance,
         Event.status,
-        Event.superseded_by,
+        _shown_superseded_by().label("superseded_by"),
         Event.created_at,
         Event.occurred_at,
         Event.subject_key,
         _publication_day().label("event_day"),
         EventSummary.summary,
         EventSummary.edited_at,
-        _has_story().label("has_story"),
+        has_story().label("has_story"),
     )
 
 
@@ -1566,7 +1600,13 @@ async def _film_day_items(
     for e in event_rows:
         target = news_events_by_film_day if e.has_story else catalog_events_by_film_day
         target.setdefault((e.film_id, e.event_day), []).append(
-            _event_out(e, e.summary, e.edited_at, sources_by_event.get(e.id, []))
+            _event_out(
+                e,
+                e.summary,
+                e.edited_at,
+                sources_by_event.get(e.id, []),
+                superseded_by=e.superseded_by,
+            )
         )
 
     # Two batched lookups per page, not per row — the title parenthetical's country and
@@ -1653,17 +1693,23 @@ async def _entity_day_items(
         groups.setdefault(key, []).append(e)
 
     items: list[FeedDayItem] = []
-    for (entity_type, entity_id, _film_id, event_day, has_story), grouped in groups.items():
+    for (entity_type, entity_id, _film_id, event_day, news_backed), grouped in groups.items():
         resolved = names[(entity_type, entity_id)]
         items.append(
             _feed_day_item(
                 grouped[0],
                 day=event_day,
                 events=[
-                    _event_out(e, e.summary, e.edited_at, sources_by_event.get(e.id, []))
+                    _event_out(
+                        e,
+                        e.summary,
+                        e.edited_at,
+                        sources_by_event.get(e.id, []),
+                        superseded_by=e.superseded_by,
+                    )
                     for e in grouped
                 ],
-                news_backed=has_story,
+                news_backed=news_backed,
                 countries_by_film=countries_by_film,
                 directors_by_film=directors_by_film,
                 openings_by_film=openings_by_film,
@@ -1701,9 +1747,13 @@ async def _entity_day_items(
 async def get_feed_grouped(session: AsyncSession, *, limit: int, offset: int) -> FeedDayResponse:
     """The grouped feed: one row per (film, publication day, section), a page of days at a time
     (ADR-0016, NEU-1199). Every row's `via` is null — the feed reaches nobody through a follow
-    (FB-12)."""
-    total, days = await _feed_day_window(session, (), limit=limit, offset=offset)
-    items = await _film_day_items(session, days)
+    (FB-12).
+
+    Scoped to `for_everyone()` (NEU-3066): a follower-only card is on no row, so a day holding
+    only such cards is not a day and `total` does not count it."""
+    scope = (for_everyone(),)
+    total, days = await _feed_day_window(session, scope, limit=limit, offset=offset)
+    items = await _film_day_items(session, days, scope)
     return FeedDayResponse(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -1716,9 +1766,10 @@ async def get_timeline(
     A timeline row is a feed row with a reach: (reach, film, day, section). A follow delivers at
     two grains (ADR-0019), and each grain gives its own rows:
 
-    - **Title rows** (`via` null) — a title follow delivers every beat on its film, so these are
-      the feed's own rows for the followed films, built by the same `_film_day_items` the feed's
-      are, in the feed's order.
+    - **Title rows** (`via` null) — a title follow delivers every beat on its film that is for
+      everyone (NEU-3066), so these are the feed's own rows for the followed films, built by the
+      same `_film_day_items` the feed's are, in the feed's order. A follower-only card reaches
+      the user only through an entity row, if they follow that studio or franchise.
     - **Entity rows** (`via` names the entity) — a person, studio or franchise follow delivers the
       cards in which that entity attaches to or detaches from a film, plus that film's
       cancellation (`entity_attribution_pairs`). An entity row holds only the cards that reached
@@ -1736,7 +1787,9 @@ async def get_timeline(
     those days; a day reached only through a followed director is a page of the timeline holding
     only entity rows. Rows run `day DESC`, title rows before entity rows within a day.
 
-    **Nothing subtracts from either half** (EF-14). The only way off this timeline is to unfollow
+    **No user setting subtracts from either half** (EF-14). The title half leaves out
+    follower-only cards (NEU-3066), but that is what a title follow delivers, not a mute: the
+    only way off this timeline is to unfollow
     — which takes the film or the entity out of the builders themselves, so the digest that
     reproduces this timeline still cannot disagree with it about what the user asked for.
 

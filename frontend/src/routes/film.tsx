@@ -86,7 +86,9 @@ export default function FilmPage({ loaderData }: Route.ComponentProps) {
       <FilmHeader film={film} watchable={watchable} />
       <div className="mt-6">
         <ReleaseDates dates={film.release_dates} />
-        <FilmPlot overview={film.overview} />
+        {/* Keyed on the film, so a client-side move to another film starts the plot cut and
+            measures it afresh rather than keeping the last film's More/Less state. */}
+        <FilmPlot key={film.ref} overview={film.overview} />
         <FilmCredits cast={film.cast} />
         <FilmCrew crew={film.crew} />
         <ProductionCompanies companies={filmCompanies(film)} />

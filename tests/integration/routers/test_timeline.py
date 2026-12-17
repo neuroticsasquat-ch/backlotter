@@ -875,6 +875,8 @@ async def test_a_rows_stage_reads_the_films_opening_through_either_follow(
         await catalog_card(
             film, event_type="company_attached", tokens=(company_subject_token(508),)
         )
+        # The studio card is follower-only (NEU-3066), so the title row needs its own card.
+        await catalog_card(film, event_type="release_date")
         await follow("title", film.id)
     await follow("company", 508)
 
@@ -886,3 +888,105 @@ async def test_a_rows_stage_reads_the_films_opening_through_either_follow(
         (ref(opened), True): "released",
         (ref(opened), False): "released",
     }
+
+
+# --- follower-only cards (NEU-3066) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["company", "franchise"])
+@pytest.mark.parametrize(
+    "follows",
+    [("title",), ("entity",), ("title", "entity")],
+    ids=["film-only", "entity-only", "both"],
+)
+async def test_a_follower_only_card_reaches_only_its_followers(
+    entitled_client,
+    make_film,
+    attach_companies,
+    make_collection,
+    catalog_card,
+    follow,
+    kind,
+    follows,
+):
+    """D-2: someone who follows only the film does not get a follower-only studio or franchise
+    change; someone who follows the entity does, under that entity; someone who follows both
+    gets one line, under the entity. The film's release date is the title follow's control."""
+    if kind == "company":
+        film = await make_film(slug="dune", title="Dune")
+        await attach_companies(film, [(508, "Regency")])
+        event_type, token, entity_id = "company_attached", company_subject_token(508), 508
+    else:
+        await make_collection(id=10, name="A Collection")
+        film = await make_film(slug="dune", title="Dune", collection_id=10)
+        event_type, token, entity_id = "collection_attached", collection_subject_token(10), 10
+    await catalog_card(film, event_type=event_type, tokens=(token,))
+    await catalog_card(film, event_type="release_date")
+    if "title" in follows:
+        await follow("title", film.id)
+    if "entity" in follows:
+        await follow(kind, entity_id)
+
+    items = (await entitled_client.get("/me/timeline")).json()["items"]
+    lines = sorted(
+        (
+            e["event_type"],
+            None if i["via"] is None else (i["via"]["entity_type"], i["via"]["entity_id"]),
+        )
+        for i in items
+        for e in i["events"]
+    )
+
+    expected = []
+    if "title" in follows:
+        expected.append(("release_date", None))
+    if "entity" in follows:
+        expected.append((event_type, (kind, str(entity_id))))
+    assert lines == sorted(expected)
+
+
+async def test_a_reported_studio_joining_reaches_a_title_follower(
+    entitled_client, make_film, add_event, follow
+):
+    """The other side of D-2: once a trade reports it, it is the film's news."""
+    film = await make_film(slug="dune", title="Dune")
+    await add_event(
+        film=film,
+        event_type="company_attached",
+        subject_key=[company_subject_token(508)],
+        sources=({"url": "https://deadline.com/joins"},),
+    )
+    await follow("title", film.id)
+
+    (item,) = (await entitled_client.get("/me/timeline")).json()["items"]
+    assert item["via"] is None
+    assert item["news_backed"] is True
+    assert item["event_types"] == ["company_attached"]
+
+
+async def test_a_title_row_links_a_retraction_only_when_everyone_can_see_it(
+    entitled_client, make_film, add_event, follow
+):
+    """D-5 on My feed's title rows: a reported studio joining that a follower-only removal
+    corrected keeps its mark and loses its link."""
+    film = await make_film(slug="dune", title="Dune")
+    removal = await add_event(
+        film=film,
+        event_type="company_removed",
+        provenance="catalog",
+        subject_key=[company_subject_token(508)],
+    )
+    await add_event(
+        film=film,
+        event_type="company_attached",
+        subject_key=[company_subject_token(508)],
+        status="superseded",
+        superseded_by=removal.id,
+        sources=({"url": "https://deadline.com/joins"},),
+    )
+    await follow("title", film.id)
+
+    (item,) = (await entitled_client.get("/me/timeline")).json()["items"]
+    (attachment,) = item["events"]
+    assert attachment["status"] == "superseded"
+    assert attachment["superseded_by"] is None
