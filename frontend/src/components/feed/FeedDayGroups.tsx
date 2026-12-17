@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { FeedDayItem } from "@/api/types";
 import {
   type FeedUpdateGroup,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/feed-groups";
 import { FEED_ROW, FeedDayCard, FeedEvents, FeedRowTitle } from "@/components/feed/FeedDayCard";
 import { FeedDayPosters } from "@/components/feed/FeedDayPosters";
+import { SmallerRolesLine } from "@/components/feed/SmallerRolesLine";
 import { UpdateGroupList } from "@/components/feed/UpdateGroupList";
 import { JustWatchAttribution } from "@/components/film/JustWatchAttribution";
 import { ShowAllButton } from "@/components/fold/ShowAllButton";
@@ -29,13 +31,19 @@ import { useFold } from "@/components/fold/use-fold";
  * Each group but In the news **folds** to its first five films (NEU-3084): `FeedUpdateGroupFold`
  * holds one group's fold, keyed under its day and its group, so an open group stays open when
  * "View more" adds days.
+ *
+ * The newest loaded day with a Cast and crew changes group carries the {@link SmallerRolesLine}
+ * under that group, and no other day does (NEU-3087, UX-21). Days come newest first, and "View
+ * more" only adds older ones, so the line never moves once it is drawn.
  */
 export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
-  const groups = groupByDay(items);
+  const days = groupByDay(items).map((group) => ({ group, day: layoutFeedDay(group.items) }));
+  const smallerRolesDay = days.find(({ day }) =>
+    day.blocks.some((block) => block.groups.some((g) => g.key === "cast_crew")),
+  )?.group.dayKey;
   return (
     <div className="mt-6 space-y-8">
-      {groups.map((group) => {
-        const day = layoutFeedDay(group.items);
+      {days.map(({ group, day }) => {
         return (
           <section key={group.dayKey}>
             <h2 className="text-sm font-medium text-muted-foreground">
@@ -55,6 +63,11 @@ export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
                       key={updateGroup.key}
                       group={updateGroup}
                       dayHeading={group.heading}
+                      after={
+                        updateGroup.key === "cast_crew" && group.dayKey === smallerRolesDay ? (
+                          <SmallerRolesLine />
+                        ) : undefined
+                      }
                     />
                   )),
                 )}
@@ -71,14 +84,17 @@ export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
  * One update group of an All updates day, folded to the rows its layout shows (`shown`, NEU-3084
  * D-1). Every row is rendered and the folded ones are marked `hidden` (D-5), so the server
  * render holds them all and the first client paint matches it. Its button names the group and
- * the day to screen readers (D-8): a page of three days can hold six of them.
+ * the day to screen readers (D-8): a page of three days can hold six of them. `after` sits below
+ * the rows and the button, inside the group.
  */
 function FeedUpdateGroupFold({
   group,
   dayHeading,
+  after,
 }: {
   group: FilmGroupLayout;
   dayHeading: string;
+  after?: ReactNode;
 }) {
   const total = group.rows.length;
   const fold = useFold(total, group.shown);
@@ -94,6 +110,7 @@ function FeedUpdateGroupFold({
           listName={`${group.label}, ${dayHeading}`}
         />
       )}
+      {after}
     </UpdateGroupList>
   );
 }

@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { dayItem } from "@/test/feed-fixtures";
 import type { FeedDayItem, FeedVia, FilmEvent } from "@/api/types";
+import { SMALLER_ROLES_LINK } from "@/components/feed/SmallerRolesLine";
 import { TimelineDayGroups } from "@/components/feed/TimelineDayGroups";
 import { MAX_DAY_POSTERS } from "@/lib/feed-groups";
 import { dayFilmLinks, stripFromBody } from "@/test/poster-strip";
@@ -463,5 +464,20 @@ describe("entity rows", () => {
 
     expect(within(block("People")).getByText(/Now streaming on Max\./)).toBeInTheDocument();
     expect(screen.queryByText(/justwatch/i)).toBeNull();
+  });
+});
+
+describe("the smaller-roles line (NEU-3087, UX-21)", () => {
+  it("is never on My feed, even under Cast and crew changes", () => {
+    renderDays([
+      row("dune-3", "Dune Part Three", villeneuve, [
+        evt("dune-casting", "casting", "Villeneuve attached as director."),
+      ]),
+      row("heat-2", "Heat 2", null, [evt("heat-cast", "casting", "Adam Driver joins the cast.")]),
+    ]);
+    expect(
+      screen.getAllByRole("heading", { name: "Cast and crew changes" }).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: SMALLER_ROLES_LINK })).toBeNull();
   });
 });

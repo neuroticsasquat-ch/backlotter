@@ -10,6 +10,7 @@ import type { FeedDayItem, FeedDayResponse, FilmEvent } from "@/api/types";
 import { MAX_DAY_POSTERS } from "@/lib/feed-groups";
 import { dayFilmLinks, stripFromBody } from "@/test/poster-strip";
 import { GLOBAL_FEED_STANDFIRST, GlobalFeed } from "@/components/feed/GlobalFeed";
+import { AuthProviders } from "@/test/auth-providers";
 import { UPDATE_SOURCES_LABEL, UPDATE_SOURCES_TITLE } from "@/components/feed/UpdateSourcesInfo";
 
 const HEADING = "All updates";
@@ -18,11 +19,21 @@ function headings(level: number) {
   return screen.queryAllByRole("heading", { level }).map((h) => h.textContent);
 }
 
-/** Renders the feed body on its own. No auth providers: `GlobalFeed` is the half of the home
- *  page that does not know who is looking — the deciding is `TimelineOrFeed`'s job, and is
- *  covered in `routes/feed.test.tsx`. */
+/** Renders the feed body on its own. `GlobalFeed` is the half of the home page that does not
+ *  choose by who is looking — the deciding is `TimelineOrFeed`'s job, and is covered in
+ *  `routes/feed.test.tsx`. It sits inside the account all the same, because its smaller-roles
+ *  line links by follow access (NEU-3087). */
 function renderFeed(data: FeedDayResponse) {
-  const Stub = createRoutesStub([{ path: "/", Component: () => <GlobalFeed feed={data} /> }]);
+  const Stub = createRoutesStub([
+    {
+      path: "/",
+      Component: () => (
+        <AuthProviders>
+          <GlobalFeed feed={data} />
+        </AuthProviders>
+      ),
+    },
+  ]);
   return render(<Stub initialEntries={["/"]} />);
 }
 
@@ -208,7 +219,8 @@ describe("feed day groups", () => {
     expect(screen.queryByText(/^In the news/)).toBeNull();
     expect(screen.queryByText("None today")).toBeNull();
     expect(headings(3)).toEqual(["Cast and crew changes"]);
-    expect(screen.getAllByRole("link")).toHaveLength(2);
+    // A title link per film, and the smaller-roles line under the group (NEU-3087).
+    expect(screen.getAllByRole("link")).toHaveLength(2 + 1);
   });
 
   it("lists films in the order the API sent within each group, not by title", async () => {
