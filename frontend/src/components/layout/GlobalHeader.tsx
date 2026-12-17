@@ -18,17 +18,21 @@ export function GlobalHeader() {
     <header className="sticky top-0 z-40 border-b border-border bg-background">
       <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-2.5">
         {/* Wordmark lockup — JetBrains Mono "backlotter" (two-tone) over a rule, with a
-            spaced "PRODUCTION LOG" tagline beneath. links home. */}
+            spaced "PRODUCTION LOG" tagline beneath. links home. The label is the visible
+            words in order (voice control reaches the link by them), kept because the
+            two-tone wordmark spans two elements. The {" "} before the tagline gives the
+            text itself a space there, which axe needs to read "backlotter production log";
+            a flex container renders no whitespace-only text, so nothing visible moves. */}
         <Link
           to="/"
-          aria-label={`${WORDMARK} — Production Log`}
+          aria-label={`${WORDMARK} production log`}
           className="flex shrink-0 flex-col font-mono leading-none transition-opacity hover:opacity-80"
         >
           <span className="text-2xl font-bold tracking-tight">
             <span className="text-foreground">backlot</span>
             <span className="font-normal text-muted-foreground">ter</span>
           </span>
-          <span aria-hidden="true" className="mt-1.5 h-px w-full bg-border" />
+          <span aria-hidden="true" className="mt-1.5 h-px w-full bg-border" />{" "}
           <span className="mt-1.5 text-[11px] uppercase tracking-[0.25em] text-muted-foreground">
             production log
           </span>

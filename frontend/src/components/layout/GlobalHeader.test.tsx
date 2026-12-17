@@ -34,6 +34,20 @@ describe("GlobalHeader", () => {
     expect(wordmark).toHaveAttribute("href", "/");
   });
 
+  it("names the wordmark link with its visible words, in order", () => {
+    // Lighthouse's label-content-name-mismatch: voice control reaches a link by the
+    // words it shows, so the accessible name must contain exactly those words. axe joins
+    // adjacent spans with no space, so the text itself needs one between the wordmark and
+    // the tagline, or it reads "backlotterproduction log" whatever the label says.
+    server.use(unauthMeHandler());
+    renderHeader();
+    const wordmark = within(screen.getByRole("banner")).getByRole("link", {
+      name: /backlotter/i,
+    });
+    expect(wordmark).toHaveAccessibleName("backlotter production log");
+    expect(wordmark.textContent).toBe("backlotter production log");
+  });
+
   it("does not render the search box (it lives in its own bar below the header)", () => {
     server.use(unauthMeHandler());
     renderHeader();
