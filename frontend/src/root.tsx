@@ -27,9 +27,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black" />
         <meta name="apple-mobile-web-app-title" content="backlotter" />
+        {/* `viewport-fit=cover` makes `env(safe-area-inset-*)` real, which the bottom bar needs
+            to sit above the home indicator (NEU-3079). The page then also runs under the notch
+            sideways, which `body`'s side padding answers (globals.css). */}
         <meta
           name="viewport"
-          content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"
+          content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content, viewport-fit=cover"
         />
         <Meta />
         <Links />

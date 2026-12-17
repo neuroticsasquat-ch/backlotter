@@ -7,6 +7,7 @@ import { AuthProvider } from "@/components/AuthContext";
 import { server } from "@/test/msw/server";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { NavMenu } from "@/components/layout/MobileMenu";
+import { BottomBarContext } from "@/components/layout/bottom-bar";
 import { env } from "@/env";
 import type { AuthedUser } from "@/api/types";
 import { writeTimelineHint } from "@/lib/timeline-hint";
@@ -15,13 +16,15 @@ import { writeTimelineHint } from "@/lib/timeline-hint";
  * The providers `PublicLayout` supplies in the app. `NavMenu` needs them now that the nav it
  * renders depends on whether the reader has a timeline (NEU-1407).
  */
-function renderMenu() {
+function renderMenu({ barShows = false }: { barShows?: boolean } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
         <MemoryRouter>
-          <NavMenu />
+          <BottomBarContext value={barShows}>
+            <NavMenu />
+          </BottomBarContext>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
@@ -128,5 +131,27 @@ describe("NavMenu", () => {
     const login = await screen.findByRole("link", { name: /log in/i });
     // `next` brings the reader back to where they were.
     expect(login.getAttribute("href")).toContain("/login?next=");
+  });
+
+  /** Where the bottom bar shows, it has the nav links, and the menu has the account links alone
+   *  (NEU-3079, D-2). */
+  describe("on a page with the bottom bar", () => {
+    it("leaves out the nav links and keeps Log in", async () => {
+      server.use(unauthMeHandler());
+      renderMenu({ barShows: true });
+
+      expect(await screen.findByRole("link", { name: /log in/i })).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: /mobile navigation/i })).toBeNull();
+      expect(screen.queryByRole("link", { name: /^updates$/i })).toBeNull();
+    });
+
+    it("keeps the account links for a reader with access", async () => {
+      server.use(meHandler({ entitled: true }));
+      renderMenu({ barShows: true });
+
+      expect(await screen.findByRole("link", { name: /^follows$/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /^settings$/i })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /^my feed$/i })).toBeNull();
+    });
   });
 });

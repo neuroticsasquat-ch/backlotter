@@ -1,9 +1,11 @@
-import { Outlet } from "react-router";
+import { Outlet, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Toaster } from "sonner";
 import { AuthProvider } from "@/components/AuthContext";
+import { BottomBar } from "@/components/layout/BottomBar";
+import { BottomBarContext, bottomBarShows } from "@/components/layout/bottom-bar";
 import { GlobalHeader } from "@/components/layout/GlobalHeader";
 import { GlobalFooter } from "@/components/layout/GlobalFooter";
+import { SiteToaster } from "@/components/layout/SiteToaster";
 import { SearchBox } from "@/components/search/SearchBox";
 import { readTimelineHint, TimelineHintContext } from "@/lib/timeline-hint";
 import type { Route } from "./+types/public-layout";
@@ -38,9 +40,12 @@ export function loader({ request }: Route.LoaderArgs) {
 }
 
 /**
- * Public shell: GlobalHeader (sticky wordmark + nav/account menu), a search bar below
- * the header, the routed page, then GlobalFooter. Search is type-ahead only — picking a
- * result navigates straight to that film page (there is no search results page).
+ * Public shell: GlobalHeader (sticky wordmark + nav/account menu), the routed page, then
+ * GlobalFooter. Wide screens have the nav in the header and a search box in a strip below it.
+ * Phones have the **bottom bar** instead, with the nav and a Search that fills the screen, on
+ * every page here (NEU-3079, D-5), and the page ends with room for the whole footer above it.
+ * Search is type-ahead only — picking a result navigates straight to that page (there is no
+ * search results page).
  *
  * Wraps the subtree in QueryClient + Auth providers (so page content like the film
  * timeline's admin delink controls can read `useAuth`) and mounts the sonner Toaster.
@@ -53,23 +58,29 @@ export default function PublicLayout({
 }: {
   loaderData?: Route.ComponentProps["loaderData"];
 }) {
+  const barShows = bottomBarShows("public", useLocation().pathname);
   return (
     <QueryClientProvider client={publicQueryClient}>
       <TimelineHintContext value={loaderData?.timelineHint}>
         <AuthProvider>
-          <div className="flex min-h-screen flex-col">
-            <GlobalHeader />
-            <div className="border-b border-border">
-              <div className="mx-auto max-w-3xl px-4 py-3">
-                <SearchBox />
+          <BottomBarContext value={barShows}>
+            <div
+              className={`flex min-h-screen flex-col ${barShows ? "max-md:pb-(--bottom-bar-space)" : ""}`}
+            >
+              <GlobalHeader />
+              {barShows && <BottomBar />}
+              <div className="hidden border-b border-border md:block">
+                <div className="mx-auto max-w-3xl px-4 py-3">
+                  <SearchBox />
+                </div>
               </div>
+              <main className="flex-1">
+                <Outlet />
+              </main>
+              <GlobalFooter />
             </div>
-            <main className="flex-1">
-              <Outlet />
-            </main>
-            <GlobalFooter />
-          </div>
-          <Toaster position="bottom-center" richColors closeButton />
+          </BottomBarContext>
+          <SiteToaster />
         </AuthProvider>
       </TimelineHintContext>
     </QueryClientProvider>

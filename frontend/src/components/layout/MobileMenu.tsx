@@ -3,11 +3,14 @@ import { useLocation } from "react-router";
 import { useFollowAccess } from "@/components/follow/access";
 import { NavItemLink } from "@/components/layout/NavItemLink";
 import { navItemsFor } from "@/components/layout/nav-items";
+import { useBottomBarShows } from "@/components/layout/bottom-bar";
 import HeaderAccount from "@/components/layout/HeaderAccount";
 
 /**
  * Collapsed navigation menu (all viewports): a <details> disclosure holding the nav
- * links plus the account island (Log in / account). Native <details> keeps it usable
+ * links plus the account island (Log in / account). Where the bottom bar shows, the bar has
+ * the nav links, so the menu holds the account links alone (NEU-3079, D-2); a page without the
+ * bar (sign-in, the account forms, admin) keeps them here. Native <details> keeps it usable
  * without JS; a small client enhancement closes it on outside-click and on navigation
  * (so it never lingers open over a new page or after clicking elsewhere).
  */
@@ -15,6 +18,7 @@ export function NavMenu() {
   const ref = useRef<HTMLDetailsElement>(null);
   const location = useLocation();
   const access = useFollowAccess();
+  const barShows = useBottomBarShows();
 
   // Close when the route changes — e.g. picking a menu link loads a new page.
   useEffect(() => {
@@ -57,17 +61,20 @@ export function NavMenu() {
         </svg>
       </summary>
       <div className="absolute right-0 top-full z-50 mt-2 w-48 rounded-md border border-border bg-background p-1 shadow-lg">
-        <nav aria-label="Mobile navigation">
-          <ul className="flex flex-col">
-            {navItemsFor(access).map((item) => (
-              <li key={item.href}>
-                <NavItemLink item={item} className={linkClass} />
-              </li>
-            ))}
-          </ul>
-        </nav>
-        {/* Account island self-renders its own separator, and only when signed in. */}
-        <HeaderAccount />
+        {!barShows && (
+          <nav aria-label="Mobile navigation">
+            <ul className="flex flex-col">
+              {navItemsFor(access).map((item) => (
+                <li key={item.href}>
+                  <NavItemLink item={item} className={linkClass} />
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+        {/* The account island draws the line that separates it from the nav links above, and
+            only when there are any. */}
+        <HeaderAccount separated={!barShows} />
       </div>
     </details>
   );

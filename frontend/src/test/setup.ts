@@ -17,6 +17,18 @@ if (typeof window !== "undefined") {
   }
   (window as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver ??=
     ResizeObserverStub as unknown as typeof ResizeObserver;
+  // jsdom has `<dialog>` and its `open` attribute but not its methods. The stand-ins open and
+  // close it, and closing fires `close` as a browser does, so a component's `onClose` runs. A
+  // browser fires it a task later; here it is at once, which no test relies on.
+  const dialog = window.HTMLDialogElement.prototype;
+  dialog.showModal ??= function (this: HTMLDialogElement) {
+    this.open = true;
+  };
+  dialog.close ??= function (this: HTMLDialogElement) {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
 }
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));

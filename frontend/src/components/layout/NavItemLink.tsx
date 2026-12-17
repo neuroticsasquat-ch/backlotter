@@ -1,28 +1,27 @@
-import { Link, matchPath, useLocation } from "react-router";
-import type { NavItem } from "@/components/layout/nav-items";
+import type { ReactNode } from "react";
+import { Link, useLocation } from "react-router";
+import { isNavItemCurrent, type NavItem } from "@/components/layout/nav-items";
 
-/** One primary-nav item, for both the inline nav and the mobile menu. A `NavLink` would light
- *  only on `href`'s own subtree, and the Calendar item for an entitled reader links to
- *  `/calendar/my-films` while being the current page on `/calendar` too (NEU-1544) — so the
- *  active state is matched against `activePath` instead. `/` lights on itself alone, as `end`
- *  did on the `NavLink`. */
+/** One primary-nav item, for the inline nav, the menu and the bottom bar. `children` replaces
+ *  the label as the link's content, for the bar's icon over its label. */
 export function NavItemLink({
   item,
   className,
+  children,
 }: {
   item: NavItem;
   className: (state: { isActive: boolean }) => string;
+  children?: ReactNode;
 }) {
   const { pathname } = useLocation();
-  const isActive =
-    matchPath({ path: item.activePath ?? item.href, end: item.href === "/" }, pathname) !== null;
+  const isActive = isNavItemCurrent(item, pathname);
   return (
     <Link
       to={item.href}
       aria-current={isActive ? "page" : undefined}
       className={className({ isActive })}
     >
-      {item.label}
+      {children ?? item.label}
     </Link>
   );
 }

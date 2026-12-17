@@ -106,6 +106,14 @@ async function serverRender(headers: Record<string, string>, path = "/") {
   return { html, loaderData: context.loaderData };
 }
 
+/** The bottom bar's items in the markup, by their text (NEU-3079). */
+function barItems(doc: HTMLElement) {
+  const bar = doc.querySelector('nav[aria-label="Mobile navigation"].bottom-bar');
+  return [...(bar?.querySelectorAll("li") ?? [])].map(
+    (li) => li.querySelector("a, button")?.textContent,
+  );
+}
+
 /** A fresh document for the markup, as a browser would parse it. */
 function parse(html: string) {
   const container = document.createElement("div");
@@ -146,6 +154,8 @@ describe("server render of / (NEU-1468)", () => {
       "All updates",
       "Calendar",
     ]);
+    // And the bottom bar's three pages, from the first byte.
+    expect(barItems(doc)).toEqual(["My feed", "All updates", "Calendar", "Search"]);
   });
 
   it("renders the global feed for a request without it, as before", async () => {
@@ -156,6 +166,8 @@ describe("server render of / (NEU-1468)", () => {
     expect(headings).toContain("All updates");
     expect(headings).not.toContain("My feed");
     expect(doc.querySelector('[aria-label="Loading your timeline"]')).toBeNull();
+    // The bottom bar's two pages (NEU-3079).
+    expect(barItems(doc)).toEqual(["Updates", "Calendar", "Search"]);
   });
 
   it.each([

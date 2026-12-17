@@ -1,3 +1,5 @@
+import { CalendarDays, House, Newspaper, type LucideIcon } from "lucide-react";
+import { matchPath } from "react-router";
 import type { FollowAccess } from "@/components/follow/access";
 import { DEFAULT_CALENDAR_ADDRESS, calendarPath } from "@/lib/calendar";
 import { SITE_NAME } from "@/lib/seo";
@@ -11,6 +13,14 @@ export interface NavItem {
    *  item links to one of the four calendar addresses but is the current page on all of them
    *  (NEU-1544). Defaults to `href`. */
   activePath?: string;
+  /** One more path the item is current on, matched exactly: Updates for a reader without a
+   *  timeline, on `/feed`, which shows them the same page as `/` (NEU-3079, D-6). Not folded into
+   *  `href` or `activePath`, because for a reader with a timeline `/` and `/feed` are different
+   *  pages and only one may be marked. */
+  alsoCurrentOn?: string;
+  /** The bottom bar's picture for the item, over its label (NEU-3079, D-1). The wide nav and the
+   *  menu show the label alone. */
+  icon: LucideIcon;
 }
 
 /**
@@ -47,19 +57,33 @@ export interface NavItem {
 export function navItemsFor(access: FollowAccess): NavItem[] {
   if (access === "ready" || access === "hinted") {
     return [
-      { label: "My feed", href: "/" },
-      { label: "All updates", href: "/feed" },
+      { label: "My feed", href: "/", icon: House },
+      { label: "All updates", href: "/feed", icon: Newspaper },
       {
         label: "Calendar",
         href: calendarPath({ tab: "films", kind: "theatrical" }),
         activePath: calendarPath(DEFAULT_CALENDAR_ADDRESS),
+        icon: CalendarDays,
       },
     ];
   }
   // `/feed` keeps working and stays in the sitemap; it is just not worth a nav entry when it
-  // is a second door onto the page the reader is already looking at.
+  // is a second door onto the page the reader is already looking at. A reader who arrives there
+  // anyway is on Updates, so that item is marked there too.
   return [
-    { label: "Updates", href: "/" },
-    { label: "Calendar", href: calendarPath(DEFAULT_CALENDAR_ADDRESS) },
+    { label: "Updates", href: "/", alsoCurrentOn: "/feed", icon: Newspaper },
+    { label: "Calendar", href: calendarPath(DEFAULT_CALENDAR_ADDRESS), icon: CalendarDays },
   ];
+}
+
+/** Whether `item` is the page at `pathname`. A `NavLink` would light only on `href`'s own
+ *  subtree, and the Calendar item for an entitled reader links to `/calendar/my-films` while being
+ *  the current page on `/calendar` too (NEU-1544), so this matches `activePath` instead. `/`
+ *  lights on itself alone, as `end` did on the `NavLink`, and `alsoCurrentOn` on itself alone
+ *  (NEU-3079, D-6). */
+export function isNavItemCurrent(item: NavItem, pathname: string): boolean {
+  if (matchPath({ path: item.activePath ?? item.href, end: item.href === "/" }, pathname)) {
+    return true;
+  }
+  return item.alsoCurrentOn !== undefined && matchPath(item.alsoCurrentOn, pathname) !== null;
 }
