@@ -382,7 +382,7 @@ These points are settled, and `/planit` should not ask about them again. Everyth
 | NEU-3077 | "Shooting has started" waits 72 hours, and publishes only if the film is still in production. Wraps, cancellations and release dates are not held | EF-6 of `bl-entity-follows` |
 | NEU-3078 | Credit changes wait longer on films whose credits keep flipping | |
 | NEU-3076 | One company replacing another is one update, "B replaces A as a production company." Within the same group it is none | |
-| NEU-3089 | A US and English-language filter, off by default, and only if sorting is not enough. It carries the indie option | |
+| NEU-3089 | **Dropped 2026-12-16**, with the indie option it carried: sorting and the limit are enough without a US filter. The numbers, and what would reopen it, are in §7 | |
 
 ## 6. Order
 
@@ -407,7 +407,22 @@ Blockers live in Linear, and each milestone's shared contracts are in its descri
 ## 7. Known unknowns
 
 - **How many visitors meet the Cloudflare check.** NEU-3080 answers it.
-- **Whether sorting and the limit are enough without a US filter.** Judged after NEU-3084 ships,
-  before NEU-3089 is planned.
+- **Whether sorting and the limit are enough without a US filter.** Answered on 2026-12-16, after
+  NEU-3084 shipped: they are, and NEU-3089 is dropped. Tom decided it from the newest 31 days of
+  All updates on production (17 November to 17 December UTC), laid out with today's film order and
+  fold. "US or English" means a US origin country or English as the original language.
+
+  | Film rows | Rows | US or English |
+  |---|---|---|
+  | Everything published | 1,277 | 45% |
+  | **Shown while folded** | 407 | **68%** |
+  | In the news | 143 | 92% |
+  | Film updates, shown while folded | 137 | 63% |
+  | Cast and crew changes, shown while folded | 127 | 47% |
+
+  On the 27 days with ten rows or more, the filter would remove a median of 5 of the 14 rows shown,
+  mostly the better-known foreign films, and bring up a median of 4 that are folded today. Those
+  have a median popularity of 0.8, against 2.6 for the US or English films already showing, and
+  none reaches 5. Reopen it if readers ask for it, or if the 68% falls below half over 30 days.
 - **How readers take the gap with no marker on rumored casting** (§4.2). Accepted without a
   measurement. NEU-3082 closes it.
