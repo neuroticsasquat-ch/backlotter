@@ -8,14 +8,13 @@ import { BusyPage } from "@/components/BusyPage";
 import { ssrOriginHeaders } from "@/lib/ssr-origin";
 import { buildMeta } from "@/lib/seo";
 import { posterUrl } from "@/lib/poster";
-import { filmCompanies } from "@/lib/film-entities";
 import { truncate } from "@/lib/format";
 import { isWatchable, todayUtc } from "@/lib/film-release";
 import { FilmHeader } from "@/components/film/FilmHeader";
 import { FilmCredits } from "@/components/film/FilmCredits";
 import { FilmCrew } from "@/components/film/FilmCrew";
 import { FilmPlot } from "@/components/film/FilmPlot";
-import { ProductionCompanies } from "@/components/film/ProductionCompanies";
+import { FilmDetails } from "@/components/film/FilmDetails";
 import { ReleaseDates } from "@/components/film/ReleaseDates";
 import { EventTimeline } from "@/components/film/EventTimeline";
 import type { FilmEvent } from "@/api/types";
@@ -84,15 +83,17 @@ export default function FilmPage({ loaderData }: Route.ComponentProps) {
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
       <FilmHeader film={film} watchable={watchable} />
+      {/* The order is the page's answer to a visitor's questions, most asked first: what the
+          film is, what changed, when it opens, who is in it, then the record (NEU-3071).
+          Keyed on the film, so a client-side move to another film starts the plot cut and the
+          lists folded rather than keeping the last film's state. */}
       <div className="mt-6">
+        <FilmPlot key={`plot-${film.ref}`} overview={film.overview} />
+        <EventTimeline key={`updates-${film.ref}`} dayGroups={film.day_groups} />
         <ReleaseDates dates={film.release_dates} />
-        {/* Keyed on the film, so a client-side move to another film starts the plot cut and
-            measures it afresh rather than keeping the last film's More/Less state. */}
-        <FilmPlot key={film.ref} overview={film.overview} />
-        <FilmCredits cast={film.cast} />
+        <FilmCredits key={`cast-${film.ref}`} cast={film.cast} />
         <FilmCrew crew={film.crew} />
-        <ProductionCompanies companies={filmCompanies(film)} />
-        <EventTimeline dayGroups={film.day_groups} />
+        <FilmDetails film={film} />
       </div>
     </main>
   );

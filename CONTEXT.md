@@ -529,17 +529,17 @@ direction-neutral verb the copy reserves for an earlier date).
 
 **Title parenthetical**:
 The bracketed run after a film's title on a public surface. Composed of up to three elements —
-**production countries**, director (prefixed `Dir: `), and release year — in that order, joined
-with `", "`, with absent elements contributing nothing rather than an empty slot. Multi-value
-elements join with `"/"`, never a comma, so the comma always means "next element" (NEU-1215).
-Its shape is per-surface and deliberately so: the feed row carries all three, while the film page
-carries the year alone because its spec sheet already lists the director in a labelled row. An
-entity page carries all three too, on its Upcoming and Recently released rows and on the film
-title above each Recent activity card (NEU-3050): it names the films the feed names, so it names
-them the same way. That includes `Dir: ` on that director's own person page, as on the timeline's
-**entity row**. It is no longer the *year* parenthetical, though `catalog.release_grade` and
-`ingest.sweep.field_events` still describe the **primary release date** that way — accurately,
-since the year element is that column's whole remaining surface.
+**production countries**, director (prefixed `Dir: `), and release year — in that order, joined with
+`", "`, with absent elements contributing nothing rather than an empty slot. Multi-value elements
+join with `"/"`, never a comma, so the comma always means "next element" (NEU-1215). Its shape is
+per-surface and deliberately so: the feed row carries all three, while the film page carries the
+year alone because the director is already listed in a labelled row beside its poster (NEU-3071). An
+entity page carries all three too, on its Upcoming and Recently released rows and on the film title
+above each Recent activity card (NEU-3050): it names the films the feed names, so it names them the
+same way. That includes `Dir: ` on that director's own person page, as on the timeline's **entity
+row**. It is no longer the *year* parenthetical, though `catalog.release_grade` and
+`ingest.sweep.field_events` still describe the **primary release date** that way — accurately, since
+the year element is that column's whole remaining surface.
 _Avoid_: year parenthetical (only true of the film page), title suffix, byline.
 
 ### Undated film discovery
@@ -1210,11 +1210,11 @@ _Avoid_: availability change, provider change, streaming update, pre-order (a he
 not an event of any kind).
 
 **Where to watch** (retired):
-D-29's film-page box of a film's *current* US carriers, from a snapshot the provider poll
-rebuilt daily. Removed with its table by ADR-0023 (NEU-1542): it promised an accuracy across time
-the site does not provide. The phrase survives only as the label of the film page's
-**Where to watch (TMDB)** chip, beside IMDb and TMDB, which links out to TMDB's own watch page
-once the film has a US date behind it. `now_available` cards keep their JustWatch credit.
+D-29's film-page box of a film's *current* US carriers, from a snapshot the provider poll rebuilt
+daily. Removed with its table by ADR-0023 (NEU-1542): it promised an accuracy across time the site
+does not provide. The phrase survives only as the label of the film page's **Where to watch (TMDB)**
+button, beside Follow and Trailer under the title (NEU-3071), which links out to TMDB's own watch
+page once the film has a US date behind it. `now_available` cards keep their JustWatch credit.
 _Avoid_: describing anything on the site as "where to watch" data; providers box; availability
 box.
 
@@ -1309,6 +1309,17 @@ of its own: whatever rearranges the rows rearranges the strip.
 _Avoid_: lead posters, day leads (the code's old name for a rule the strip no longer has),
 news-first (true on the grouped feed only as a consequence of section order, and not on the
 timeline), thumbnail row, carousel (it clips; it does not scroll).
+
+**Fold** (of a list):
+A long list cut to its first few rows, with a **Show all** button under them that opens the rest in
+place and then reads "Show fewer". A list folds to five rows unless its page says otherwise, and
+only when that hides at least three: a button that reveals one name is not worth its height. The
+folded rows are still on the page, only hidden, so search engines see them and a link to one opens
+the fold and lands on it. One rule for film, person, studio and franchise pages (NEU-3071). It
+shortens by position alone and says nothing about a row's worth, so it is not **demotion**.
+_Avoid_: collapse (a closed section, such as Crew, hides everything under its heading), truncate
+(the plot's "More" cuts text, not rows), load more (that fetches rows the page does not have yet),
+pagination.
 
 ### Web: the timeline
 

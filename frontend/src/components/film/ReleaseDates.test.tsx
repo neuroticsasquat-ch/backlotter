@@ -131,4 +131,21 @@ describe("ReleaseDates", () => {
       expect(screen.queryByText(/US dates, plus theatrical dates/)).toBeNull();
     });
   });
+
+  it("puts the US rows first, the rest in the API's order", () => {
+    const { container } = render(
+      <ReleaseDates
+        dates={[
+          { ...multiCountryDates[3], type_label: "GB wide" },
+          { ...multiCountryDates[2], type_label: "US limited" },
+          { ...multiCountryDates[0], country: "FR", type_label: "FR wide" },
+          { ...multiCountryDates[0], type_label: "US wide" },
+        ]}
+      />,
+    );
+    const rows = Array.from(container.querySelectorAll("li")).map(
+      (li) => li.querySelector("span")?.textContent,
+    );
+    expect(rows).toEqual(["US limited", "US wide", "GB wide", "FR wide"]);
+  });
 });

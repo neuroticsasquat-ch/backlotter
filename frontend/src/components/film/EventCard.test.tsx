@@ -113,7 +113,8 @@ it("marks a superseded event 'later retracted', linked to the retraction on the 
   renderCard({ status: "superseded", superseded_by: "evt-9" });
   await screen.findByText("Bogus recast.");
   const marker = screen.getByRole("link", { name: /later retracted/i });
-  expect(marker).toHaveAttribute("href", "#event-evt-9");
+  // On the page it sits on: the card is rendered at "/" here.
+  expect(marker).toHaveAttribute("href", "/#event-evt-9");
 });
 
 it("still marks a superseded event whose retraction id is missing, without a link", async () => {
