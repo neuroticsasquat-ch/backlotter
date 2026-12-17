@@ -8,6 +8,7 @@ import { groupByDay } from "@/lib/feed-groups";
 import { DAYS_PER_PAGE } from "@/lib/global-feed";
 import { ViewMoreButton } from "@/components/feed/FeedDayGroups";
 import { TimelineDayGroups } from "@/components/feed/TimelineDayGroups";
+import { UpdateSourcesInfo } from "@/components/feed/UpdateSourcesInfo";
 import { PendingImportNotice } from "@/components/onboarding/PendingImportNotice";
 
 /**
@@ -84,11 +85,16 @@ export function TimelinePage() {
   );
 }
 
-/** The heading row: the page's own title, and the way back to everything it filtered out. */
+/** The heading row: the page's own title with its info button (NEU-3086, D-2), and the way back
+ *  to everything it filtered out at the far side. Shared by the skeleton and the empty state, so
+ *  the button is there from the first paint and never moves. */
 function TimelineHeading() {
   return (
     <div className="flex items-baseline justify-between gap-4">
-      <h1 className="text-2xl font-semibold">My feed</h1>
+      <div className="flex items-baseline gap-2">
+        <h1 className="text-2xl font-semibold">My feed</h1>
+        <UpdateSourcesInfo />
+      </div>
       <Link
         to="/feed"
         className="shrink-0 text-sm text-muted-foreground transition-colors hover:text-foreground"

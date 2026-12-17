@@ -5,7 +5,7 @@ import { posterUrl } from "@/lib/poster";
 import { titleTarget } from "@/lib/film-entities";
 import { latestTrailerKey } from "@/lib/trailers";
 import { TitleFollowButton } from "@/components/follow/TitleFollowButton";
-import { FOLLOW_CUE } from "@/components/follow/access";
+import { FOLLOW_CUE, useShowFollowCue } from "@/components/follow/access";
 import { PersonName } from "./PersonName";
 import { ArcStepper } from "./ArcStepper";
 import { buttonVariants } from "@/components/ui/button";
@@ -22,7 +22,8 @@ import { TrailerButton, TrailerPlayer } from "./TrailerEmbed";
  *    than its stage in brackets: the status line says it (NEU-1215).
  *  - **One row of buttons** (D-2): Follow, Trailer and Where to watch (TMDB), each only when it
  *    applies, wrapping. An open trailer player takes the full width under the row, and the
- *    follow cue ({@link FOLLOW_CUE}, EF-16) sits under that, only with the Follow button. One
+ *    follow cue ({@link FOLLOW_CUE}, EF-16) sits under that, only with the Follow button, and
+ *    only for people who follow nothing ({@link useShowFollowCue}, NEU-3086). One
  *    follow button on the page: a person, studio or franchise is followed from its own page
  *    (EF-18).
  *  - **The poster**, with the progress steps beside it and the director and writers under them
@@ -101,7 +102,7 @@ export function FilmHeader({ film, watchable = false }: { film: FilmDetail; watc
               <TrailerPlayer videoKey={trailerKey} title={`${film.title} trailer`} />
             </div>
           )}
-          {followTitle && <p className="mt-1.5 text-sm text-muted-foreground">{FOLLOW_CUE}</p>}
+          {followTitle && <FollowCue />}
         </div>
       )}
 
@@ -144,6 +145,13 @@ export function FilmHeader({ film, watchable = false }: { film: FilmDetail; watc
       </div>
     </header>
   );
+}
+
+/** The {@link FOLLOW_CUE} under the row, for people who follow nothing (NEU-3086, D-7). Its own
+ *  component so the account and the follow list are read only where there is a Follow button. */
+function FollowCue() {
+  if (!useShowFollowCue()) return null;
+  return <p className="mt-1.5 text-sm text-muted-foreground">{FOLLOW_CUE}</p>;
 }
 
 /** The line under the title (D-1): the stage, then the opening while it is ahead. The opening

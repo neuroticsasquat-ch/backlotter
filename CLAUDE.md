@@ -331,7 +331,8 @@ Which logged-out render is chosen by the **timeline hint** (NEU-1468,
 entitled resolve. The public layout's loader reads it from the request and hands it down
 (`useTimelineHint`), so the server and the first client paint agree; after hydration the live cookie
 is read instead. `useFollowAccess()` answers `hinted` while it is set and `/me` is in flight, and
-only the home page and the nav act on that. It is a prediction, never auth.
+only the home page, the nav and the film page's follow cue (`useShowFollowCue`, NEU-3086) act on
+that. It is a prediction, never auth.
 
 ### Error reporting (Bugsink): three surfaces, one tunnel
 

@@ -17,6 +17,7 @@ import FeedPage, { loader, meta } from "@/routes/feed";
 import { TimelineOrFeed } from "@/components/feed/TimelineOrFeed";
 import type { AuthedUser, FeedDayItem } from "@/api/types";
 import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
+import { UPDATE_SOURCES_LABEL } from "@/components/feed/UpdateSourcesInfo";
 
 const BACKEND = "https://api.upmovies.localhost";
 
@@ -285,6 +286,37 @@ describe("home route — signed in and entitled", () => {
 
     await timelineHeading();
     expect(screen.getByRole("link", { name: /all updates/i })).toHaveAttribute("href", "/feed");
+  });
+
+  it("keeps one info button beside the title while loading, with days, and empty (NEU-3086)", async () => {
+    server.use(
+      meHandler({ entitled: true }),
+      http.get(`${env.apiBaseUrl}/me/timeline`, async () => {
+        await delay(50);
+        return HttpResponse.json({ items: [], total: 0, limit: 10, offset: 0 });
+      }),
+    );
+    renderHome();
+
+    // Loading: the skeleton has the title row, button included.
+    await screen.findByLabelText(/loading your timeline/i);
+    expect(screen.getByRole("heading", { name: "My feed" }).nextElementSibling).toBe(
+      screen.getByRole("button", { name: UPDATE_SOURCES_LABEL }),
+    );
+    // Empty.
+    await screen.findByText(/your timeline is empty/i);
+    expect(screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL })).toHaveLength(1);
+  });
+
+  it("keeps the info button on a timeline with days", async () => {
+    server.use(
+      meHandler({ entitled: true }),
+      timelineHandler([dayItem("followed-film", { film_title: "Followed Film" })]),
+    );
+    renderHome();
+
+    await screen.findByText("Followed Film");
+    expect(screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL })).toHaveLength(1);
   });
 
   it("renders the empty-state card when nothing is followed yet", async () => {

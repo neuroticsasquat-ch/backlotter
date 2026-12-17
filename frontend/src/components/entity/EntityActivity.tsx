@@ -3,6 +3,7 @@ import type { EntityEvent, EntityEventsPage } from "@/api/types";
 import { ENTITY_EVENTS_PAGE_SIZE, getEntityEvents, type EntityEventsKind } from "@/api/public";
 import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { UpdateGroupList } from "@/components/feed/UpdateGroupList";
+import { UpdateSourcesInfo } from "@/components/feed/UpdateSourcesInfo";
 import { EventCard } from "@/components/film/EventCard";
 import { eventAnchorId } from "@/components/film/labels";
 import { ShowAllButton } from "@/components/fold/ShowAllButton";
@@ -131,15 +132,19 @@ export function EntityActivitySection({
 
   return (
     <section className="mt-8">
-      <h2 className="text-sm font-semibold text-foreground">
-        Recent activity
-        {total !== undefined && (
-          <>
-            {" "}
-            <span className="font-normal text-muted-foreground">({total})</span>
-          </>
-        )}
-      </h2>
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-sm font-semibold text-foreground">
+          Recent activity
+          {total !== undefined && (
+            <>
+              {" "}
+              <span className="font-normal text-muted-foreground">({total})</span>
+            </>
+          )}
+        </h2>
+        {/* After the count, outside the heading so its name is unchanged (NEU-3086, D-2). */}
+        <UpdateSourcesInfo />
+      </div>
       <div id={fold.listId} className="mt-4 space-y-6">
         {days.map((day) => (
           <section

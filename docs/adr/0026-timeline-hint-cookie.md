@@ -1,7 +1,8 @@
 # ADR-0026 — A first-party timeline hint picks the shell `/` server-renders
 
 **Status:** Accepted 2026-09-25 (NEU-1468) · **Amends:** D-12 of the Consumer Pivot project spec
-(`../specs/bl-consumer-pivot-project-spec.md`) and `NEU-1354-home-timeline-swap.md`
+(`../specs/bl-consumer-pivot-project-spec.md`) and `NEU-1354-home-timeline-swap.md` ·
+**Amended** 2026-12-16 (NEU-3086), see the end
 
 ## Context
 
@@ -50,3 +51,19 @@ still never resolved server-side.
 - The header's avatar island, the calendar's tab strip and the follow buttons keep their
   anonymous rendering until `/me` answers. They are the same flicker class and can adopt
   `hinted` later without touching this decision.
+
+## Amendment: the film page's follow cue reads the hint (2026-12-16, NEU-3086)
+
+The **follow cue**, the sentence under a film's Follow button, is now only for people who follow
+nothing. The server cannot know what anyone follows, so it leaves the cue out when the hint is
+present, and the browser adds it if the reader's follow list comes back empty. Without the hint the
+cue is rendered as before.
+
+So `hinted` now has three consumers: the home page, the nav and the follow cue. The follow button
+beside the cue still treats it as `anonymous`. Film pages already bypass the edge cache when the hint
+is present (ADR-0029), so the two renders cannot be mixed.
+
+A wrong hint costs a line that appears or disappears once. The hint still proves nothing.
+
+**Rejected:** a second cookie saying the reader follows something. It would spare readers who have
+access and follow nothing one small jump, and it is one more cookie to keep true.

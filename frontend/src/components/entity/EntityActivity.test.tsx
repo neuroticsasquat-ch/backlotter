@@ -9,6 +9,7 @@ import { server } from "@/test/msw/server";
 import { entityEventsHandler, makeEvent } from "@/test/msw/entity-events";
 import type { EntityEvent, EntityEventsPage } from "@/api/types";
 import { EntityActivitySection } from "@/components/entity/EntityActivity";
+import { UPDATE_SOURCES_LABEL } from "@/components/feed/UpdateSourcesInfo";
 
 /** The parenthetical every card built by `makeEvent` carries unless a test overrides its
  *  parts: the fixture's country, director and year, as the feed would write them. */
@@ -119,8 +120,9 @@ describe("EntityActivitySection", () => {
     const events = stream(2);
     renderSection(firstPage(events, 2), "person");
 
-    const section = (await screen.findByRole("heading", { name: /^Recent activity/ }))
-      .parentElement as HTMLElement;
+    const section = (await screen.findByRole("heading", { name: /^Recent activity/ })).closest(
+      "section",
+    ) as HTMLElement;
     const cards = within(section).getAllByRole("listitem");
     expect(cards).toHaveLength(2);
     expect(within(cards[0]).getByText(/Card 0/)).toBeInTheDocument();
@@ -470,6 +472,14 @@ describe("EntityActivitySection", () => {
     expect(await screen.findByRole("button", { name: "Load more" })).toBeInTheDocument();
   });
 
+  it("explains the update groups from one info button after the count (NEU-3086, D-2)", async () => {
+    renderSection(firstPage(stream(3), 3), "company");
+    const heading = await screen.findByRole("heading", { name: "Recent activity (3)" });
+    const buttons = screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL });
+    expect(buttons).toHaveLength(1);
+    expect(heading.nextElementSibling).toBe(buttons[0]);
+  });
+
   it("renders nothing for an entity with no cards", async () => {
     // NEU-3070 D-9: an empty section does not show. The page says so once, when it has nothing
     // at all (`EntityPageBody`).
@@ -478,6 +488,7 @@ describe("EntityActivitySection", () => {
     await screen.findByRole("link", { name: "Go to update" });
     expect(document.querySelector("section")).toBeNull();
     expect(screen.queryByRole("heading", { name: /^Recent activity/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: UPDATE_SOURCES_LABEL })).toBeNull();
   });
 
   describe("the fold (NEU-3070 D-6 to D-8)", () => {

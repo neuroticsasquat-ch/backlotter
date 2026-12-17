@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { FilmDayGroup, FilmEvent } from "@/api/types";
 import { UpdateGroupList } from "@/components/feed/UpdateGroupList";
+import { UpdateSourcesInfo } from "@/components/feed/UpdateSourcesInfo";
 import { ShowAllButton } from "@/components/fold/ShowAllButton";
 import { useFold } from "@/components/fold/use-fold";
 import { useUnfoldToHash } from "@/components/fold/use-unfold-to-hash";
@@ -112,6 +113,8 @@ export function EventTimeline({ dayGroups }: { dayGroups: FilmDayGroup[] }) {
           Latest updates
         </h2>
         <span className="text-sm font-normal text-muted-foreground">({total})</span>
+        {/* After the count, outside the heading so its name stays "Latest updates" (NEU-3086). */}
+        <UpdateSourcesInfo />
       </div>
       <div id={fold.listId} className="space-y-6">
         {days.map(({ group, groups }) => (

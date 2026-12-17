@@ -1,6 +1,7 @@
 # The product is US-market, and says so
 
 **Status:** accepted 2026-10-09 — implementation tracked in NEU-1545 (bl: Maintenance).
+**Amended** 2026-12-16 (NEU-3086), see the end.
 Generalises D-26 of *bl: Consumer Pivot* (the home release is US-only) from the digital half
 to the product. Restates, without changing, decision 1 of NEU-1397 (the headline release and
 the film page keep origin-country theatrical dates). **Relates to:** ADR-0023 (the release
@@ -82,3 +83,15 @@ TMDB keys CA and MX separately and the site reads neither.
 - Copy is the deliverable. Widening any date surface beyond the primary region later means
   changing the copy this ADR introduced, which is the point: the words and the cut move
   together.
+
+## Amendment: the film page's caption moves into a panel (2026-12-16, NEU-3086)
+
+Decision 3 asked for a printed caption over the film page's release list. That caption is now in an
+**info panel** a reader opens from a button beside the heading: "US dates, plus theatrical dates in
+the film's own country. We leave out other countries' dates."
+
+Decision 3 is about surfaces that list dates **without a per-row country**. The film page's rows each
+show theirs, so "US" stays on screen, and the footer still says dates are for the US. Every other
+surface keeps its printed line.
+
+**Rejected:** keeping the caption. It took a line from every reader to explain something few ask.

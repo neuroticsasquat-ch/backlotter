@@ -10,6 +10,7 @@ import type { FeedDayItem, FeedDayResponse, FilmEvent } from "@/api/types";
 import { MAX_DAY_POSTERS } from "@/lib/feed-groups";
 import { dayFilmLinks, stripFromBody } from "@/test/poster-strip";
 import { GLOBAL_FEED_STANDFIRST, GlobalFeed } from "@/components/feed/GlobalFeed";
+import { UPDATE_SOURCES_LABEL, UPDATE_SOURCES_TITLE } from "@/components/feed/UpdateSourcesInfo";
 
 const HEADING = "All updates";
 
@@ -89,6 +90,37 @@ describe("global feed render", () => {
   it("shows the empty state when there are no updates", async () => {
     renderFeed({ ...feed, items: [], total: 0 });
     expect(await screen.findByText(/no updates yet/i)).toBeInTheDocument();
+  });
+
+  it("explains where updates come from in one panel beside the title (NEU-3086, D-2, D-3)", async () => {
+    renderFeed(feed);
+    const heading = await screen.findByRole("heading", { level: 1, name: "All updates" });
+    const buttons = screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL });
+    expect(buttons).toHaveLength(1);
+    expect(heading.nextElementSibling).toBe(buttons[0]);
+
+    await userEvent.click(buttons[0]);
+    const panel = screen.getByRole("dialog", { name: UPDATE_SOURCES_TITLE });
+    // The entry names are the words under the headings; the text is D-3's.
+    const entries = within(panel)
+      .getAllByRole("term")
+      .map((t) => t.textContent);
+    expect(entries).toEqual(["In the news", "From TMDB", "Listed on TMDB, not verified"]);
+    expect(panel).toHaveTextContent(
+      'A trade outlet reported it, and the update links to the story. "Unconfirmed" marks a report we are not sure is true.',
+    );
+    expect(panel).toHaveTextContent(
+      "Dates, trailers, production changes and where to watch, from The Movie Database. We have seen no outlet report them, and dates can change.",
+    );
+    expect(panel).toHaveTextContent(
+      "Cast, crew, studio and franchise changes. Anyone can edit these on TMDB, nobody has checked them, and some are soon reversed.",
+    );
+  });
+
+  it("keeps the info button with no updates", async () => {
+    renderFeed({ ...feed, items: [], total: 0 });
+    await screen.findByText(/no updates yet/i);
+    expect(screen.getByRole("button", { name: UPDATE_SOURCES_LABEL })).toBeInTheDocument();
   });
 
   it("loads the next page of days when 'View more' is clicked (no autoload)", async () => {

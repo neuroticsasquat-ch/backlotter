@@ -5,6 +5,7 @@ import { Link, RouterProvider, createMemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "@/components/AuthContext";
 import { EventTimeline } from "@/components/film/EventTimeline";
+import { UPDATE_SOURCES_LABEL } from "@/components/feed/UpdateSourcesInfo";
 import type { FilmDayGroup, FilmEvent } from "@/api/types";
 
 function makeEvent(overrides: Partial<FilmEvent>): FilmEvent {
@@ -287,6 +288,18 @@ describe("EventTimeline", () => {
     expect(screen.getAllByText("In the news")).toHaveLength(1);
     expect(screen.getAllByText("Cast and crew changes")).toHaveLength(1);
     expect(screen.queryByText("None today")).toBeNull();
+  });
+
+  it("explains the update groups from one info button after the count (NEU-3086, D-2)", async () => {
+    renderTimeline([
+      makeDayGroup("2026-06-02", "Tuesday, June 2, 2026", [makeEvent({ summary: "One." })]),
+      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [makeEvent({ summary: "Two." })]),
+    ]);
+    const heading = await screen.findByRole("heading", { level: 2, name: "Latest updates" });
+    const buttons = screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL });
+    expect(buttons).toHaveLength(1);
+    expect(heading.parentElement).toContainElement(buttons[0]);
+    expect(screen.getByText("(2)").nextElementSibling).toBe(buttons[0]);
   });
 
   it("prints no help paragraph (D-7)", async () => {
