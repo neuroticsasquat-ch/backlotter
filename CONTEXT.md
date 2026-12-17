@@ -291,6 +291,33 @@ that flags the run and a hard tier that fails it, each its own setting.
 _Avoid_: classifier accuracy (nothing here knows the right answer), drift alert (nothing is
 sent).
 
+**Recheck**:
+The daily link run's first step since the hourly cadence (NEU-3057, ADR-0036): it puts a
+**recheckable rejection** back to `pending` when retrieval now finds it a film that entered the
+catalog after its verdict, so a story judged before its film existed is judged again. Never a
+**classifier rejection**, a **rule rejection** by the reject rule, a cluster-stage rejection or a
+link.
+_Avoid_: retry (nothing failed), re-link, re-run, backfill.
+
+**Recheckable rejection**:
+A rejection the **recheck** may reopen: one the link call reached (a **model verdict** with one of
+the link call's notes), or a zero-candidate rejection. Both turn on which films the catalog held
+at the time, which a later film can change.
+_Avoid_: soft rejection, retryable.
+
+**Reopened story**:
+A story the **recheck** put back to `pending`. Its verdict columns are cleared and the old
+**link verdict** is kept in `link_reopened`, so the new verdict is written whole and the story
+still says it was judged twice.
+_Avoid_: re-pending, resurrected, retried story.
+
+**Trailing window** (of link health):
+The link runs a health check judges together when one run holds fewer stories than its minimum:
+this run and the newest before it that did not fail, until the window holds the minimum, inside a
+day. A run that reaches the minimum alone is judged alone.
+_Avoid_: rolling average (the counts are summed, not averaged), lookback (that is the day it may
+reach back).
+
 **Undecided** (of a story, by the rule):
 A story the rule reaches no verdict on, so the model decides it. Not a failure and not a
 rejection: it is the rule declining to answer.

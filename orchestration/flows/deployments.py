@@ -80,8 +80,10 @@ class Deployment:
 
 
 DEPLOYMENTS: tuple[Deployment, ...] = (
-    # Follows nothing. It and the daily job's `feeds` stage overlap at 09:00 today, and
-    # still do (spec §4.9). Prefect starts it since cutover stage 2 (NEU-2659).
+    # Follows nothing. Feeds, then link and synthesize since NEU-3057 (ADR-0036). It and
+    # the daily job overlap from 09:00; their link runs take turns on a lock, not on a
+    # wait, so the hour's run skips them while the daily job holds it. Prefect starts it
+    # since cutover stage 2 (NEU-2659).
     Deployment(
         flow="backlotter-hourly",
         args=("hourly",),

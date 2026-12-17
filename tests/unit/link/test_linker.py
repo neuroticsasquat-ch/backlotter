@@ -5,7 +5,12 @@ from uuid import uuid4
 import pytest
 
 from upmovies.link.linker import (
+    LINK_CALL_REJECTION_NOTES,
+    NO_DECISION_NOTE,
+    NOT_NEWS_NOTE,
     StoryCandidates,
+    _answer,
+    _FilmChoice,
     apply_retrieval_link_decisions,
     build_retrieval_link_request,
     link_retrieval_story_batch,
@@ -510,3 +515,29 @@ class TestLinkRetrievalStoryBatch:
             )
 
         assert calls.results[0].parse_ok is False
+
+
+class TestLinkCallRejectionNotes:
+    """The recheck reopens a rejection by its note (NEU-3057, `link/recheck.py`): every note the
+    link call writes on a rejection must be one it reads, or a renamed note would silently stop
+    being rechecked."""
+
+    @pytest.mark.parametrize(
+        ("decision", "choice"),
+        [
+            ({"reason": "about", "confidence": 0.1}, _FilmChoice(film_id=uuid4())),
+            ({"reason": "about", "confidence": 0.9}, _FilmChoice(out_of_list=True)),
+            ({"reason": "mention"}, _FilmChoice()),
+            ({"reason": "not-news"}, _FilmChoice()),
+            ({"reason": "not-news", "category": "roundup"}, _FilmChoice()),
+            ({"reason": "no-match"}, _FilmChoice()),
+            ({}, _FilmChoice()),
+        ],
+    )
+    def test_every_rejection_note_is_recheckable(self, decision, choice):
+        note = _answer(decision, choice, 0.7).note
+        assert note is not None
+        assert note in LINK_CALL_REJECTION_NOTES or note.startswith(f"{NOT_NEWS_NOTE}:")
+
+    def test_no_decision_is_recheckable(self):
+        assert NO_DECISION_NOTE in LINK_CALL_REJECTION_NOTES

@@ -17,8 +17,14 @@ ping. Prefect starts both on the worker (NEU-2660), each on its row in
 
 `run_daily` / `run_hourly` run the stages **sequentially in one process**: because each
 stage is awaited to completion before the next begins, `synthesize` cannot start until
-`link` has fully finished — there is no HTTP poll window to time out. The daily chain is
-fail-fast: the first stage that does not reach `succeeded` aborts the rest. A best-effort
+`link` has fully finished — there is no HTTP poll window to time out. Both chains are
+fail-fast: the first stage that does not reach `succeeded` aborts the rest.
+
+Both run `link` and `synthesize` since NEU-3057 (ADR-0036): the hourly job is feeds → link →
+synthesize, so a story is published within the hour it is fetched, and the daily job keeps its
+link run for the recheck, which reopens the rejections whose candidates have since gained a
+film. The two stages run under one advisory lock (`ingest/link_lock.py`): the daily job waits
+for it, and an hourly job that finds it taken skips them and succeeds. A best-effort
 Uptime Kuma push ping drives alerting (NEU-1582): `?status=up` with the duration on success,
 `?status=down` with the failing stage's error on failure, and no start ping — a run that never
 reports is caught by the push monitor's interval expiring.
@@ -29,7 +35,8 @@ no model calls, and carries its own deadman so a poll that stops running does no
 green sweep. It runs **two** phases over that one working set — providers (D-27/D-28) and then
 videos (D-35) — because the video poll wants the same selection query on the same cadence, and
 a second run kind for it would open a second row saying the same thing about the same films.
-Neither it nor the hourly job waits for another job, and none waits for either.
+Neither it nor the hourly job waits for another job, and none waits for either; the hourly
+job's link and synthesize runs and the daily one's only take turns.
 
 `run_notify` is the fifth job: M7's decision pass (D-31), scheduled after the daily chain
 rather than inside it. It reads the events that chain published and writes `app.notification`;
@@ -70,7 +77,7 @@ import logging
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, NamedTuple
 from uuid import UUID
@@ -92,6 +99,7 @@ from upmovies.app.services.notify_service import notify_detail, run_notify_pass
 from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
 from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
+from upmovies.ingest.link_lock import link_lock
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.providers import providers_detail, run_provider_poll
 from upmovies.ingest.release_dates import release_dates_detail, run_release_date_poll
@@ -218,7 +226,9 @@ async def _ml_client(settings: Settings) -> AsyncIterator[MLServiceClient | None
         yield client
 
 
-async def run_link_stage(run_id: UUID, settings: Settings) -> None:
+async def run_link_stage(run_id: UUID, settings: Settings, *, recheck: bool = False) -> None:
+    """The link stage. `recheck` is the daily job's (NEU-3057): reopen the rejections whose
+    candidates have gained a film before selecting the pending stories."""
     try:
         # One gateway, three stages: `link`, `cluster` and `resolve` all run inside
         # `run_link_ingest` and each resolves its own provider from it. This used to be one
@@ -275,6 +285,7 @@ async def run_link_stage(run_id: UUID, settings: Settings) -> None:
                 classifier_warn_high=settings.link_classifier_reject_warn_high,
                 classifier_reject_max=settings.link_classifier_reject_max,
                 classifier_health_min_stories=settings.link_classifier_health_min_stories,
+                recheck=recheck,
             )
     except Exception as e:
         log.exception("link ingest crashed")
@@ -817,14 +828,27 @@ def _deadman(settings: Settings, mode: str, cadence: DigestCadence | None) -> Se
 
 # Daily chain: TMDB refresh → feeds → LLM link/cluster → summarize. The `feeds` step is the
 # same pass `run_hourly` makes (AF-13); the daily chain keeps it so link sees fresh stories.
+# Its link run carries the recheck (NEU-3057, ADR-0036).
 # Lambdas (not bare references) so each runner is resolved from module globals at call time
 # — keeps the sequence uniformly monkeypatchable.
 _DAILY_STAGES: list[tuple[str, StageRunner]] = [
     ("tmdb", lambda rid, s: run_tmdb_stage(rid, s)),
     ("feeds", lambda rid, s: run_feeds_stage(rid, s)),
+    ("link", lambda rid, s: run_link_stage(rid, s, recheck=True)),
+    ("synthesize", lambda rid, s: run_synthesize_stage(rid, s)),
+]
+
+# Hourly chain (NEU-3057): the same feeds pass, then link and synthesize without the recheck,
+# so the hour's stories are published within the hour.
+_HOURLY_STAGES: list[tuple[str, StageRunner]] = [
+    ("feeds", lambda rid, s: run_feeds_stage(rid, s)),
     ("link", lambda rid, s: run_link_stage(rid, s)),
     ("synthesize", lambda rid, s: run_synthesize_stage(rid, s)),
 ]
+
+# The stages that run under the link lock (`ingest/link_lock.py`): from the first to the last,
+# in one hold, so no other job's link or synthesize run starts between them.
+_LOCKED_STAGES = frozenset({"link", "synthesize"})
 
 
 async def _clear_stale_runs(settings: Settings) -> None:
@@ -853,39 +877,56 @@ async def _clear_stale_runs(settings: Settings) -> None:
         log.exception("stale-run cleanup failed; continuing")
 
 
-async def run_daily(settings: Settings) -> bool:
-    """Run the full daily chain sequentially, fail-fast. Returns True iff every stage
-    succeeded. Pings the daily deadman up on success, down on failure."""
+async def _run_chain(
+    name: str,
+    stages: list[tuple[str, StageRunner]],
+    settings: Settings,
+    deadman: SecretStr | None,
+    *,
+    wait_for_lock: bool,
+) -> bool:
+    """Run `stages` sequentially, fail-fast, taking the link lock before the first of
+    `_LOCKED_STAGES` and holding it to the end. Returns True iff every stage it ran succeeded.
+    Pings `deadman` up on success, down on failure.
+
+    With `wait_for_lock` the chain waits for the lock. Without, a taken lock skips the locked
+    stages and the chain succeeds: another job is linking the same stories."""
     started = time.monotonic()
-    async with _pings_down_on_crash(settings.healthcheck_daily_url):
+    async with _pings_down_on_crash(deadman), AsyncExitStack() as stack:
         await _clear_stale_runs(settings)
-        for kind, runner in _DAILY_STAGES:
+        locked = False
+        for kind, runner in stages:
+            if kind in _LOCKED_STAGES and not locked:
+                if not await stack.enter_async_context(link_lock(wait=wait_for_lock)):
+                    log.info("%s pipeline skips link and synthesize: another job holds them", name)
+                    break
+                locked = True
             outcome = await _run_tracked_stage(kind, runner, settings)
             if outcome.status != "succeeded":
-                log.error("daily pipeline aborting: %s stage ended %s", kind, outcome.status)
-                await _ping(settings.healthcheck_daily_url, "down", outcome.failure_message)
+                log.error("%s pipeline aborting: %s stage ended %s", name, kind, outcome.status)
+                await _ping(deadman, "down", outcome.failure_message)
                 return False
-        log.info("daily pipeline succeeded")
-        await _ping_up(settings.healthcheck_daily_url, started)
+        log.info("%s pipeline succeeded", name)
+        await _ping_up(deadman, started)
         return True
+
+
+async def run_daily(settings: Settings) -> bool:
+    """Run the full daily chain sequentially, fail-fast, waiting for the link lock before its
+    link stage. Returns True iff every stage succeeded. Pings the daily deadman up on success,
+    down on failure."""
+    return await _run_chain(
+        "daily", _DAILY_STAGES, settings, settings.healthcheck_daily_url, wait_for_lock=True
+    )
 
 
 async def run_hourly(settings: Settings) -> bool:
-    """Run the hourly feeds pass. Returns True iff it succeeded.
-    Pings the hourly deadman up on success, down on failure."""
-    started = time.monotonic()
-    async with _pings_down_on_crash(settings.healthcheck_hourly_url):
-        await _clear_stale_runs(settings)
-        outcome = await _run_tracked_stage(
-            "feeds", lambda rid, s: run_feeds_stage(rid, s), settings
-        )
-        if outcome.status != "succeeded":
-            log.error("hourly feeds pipeline failed: ended %s", outcome.status)
-            await _ping(settings.healthcheck_hourly_url, "down", outcome.failure_message)
-            return False
-        log.info("hourly feeds pipeline succeeded")
-        await _ping_up(settings.healthcheck_hourly_url, started)
-        return True
+    """Run the hourly chain: feeds, then link and synthesize unless another job holds the link
+    lock (NEU-3057). Returns True iff every stage it ran succeeded. Pings the hourly deadman up
+    on success, down on failure."""
+    return await _run_chain(
+        "hourly", _HOURLY_STAGES, settings, settings.healthcheck_hourly_url, wait_for_lock=False
+    )
 
 
 async def run_sweep(settings: Settings) -> bool:

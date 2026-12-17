@@ -24,13 +24,14 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
 - **`CONTEXT.md`** — the domain glossary. Terms there are *enforced in code* (e.g. `provenance` vs
   `news_backed`, "total stage failure" vs partial failure). When naming a concept in code, tests, or
   a PR, use the glossary's term and avoid the listed synonyms.
-- **`docs/adr/`** — 35 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
+- **`docs/adr/`** — 36 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
   (0026–0027) the web app, (0028) overload handling, (0029) the entity-page edge cache,
   (0030) account deletion, (0031) Prefect and the deploy gate, (0032) admin-managed feeds,
   (0033) the rule-verdict gate: a rule may reject a story, only the model links one, and
   (0034) stage routing: cluster and summarize on Claude, link and resolve on DeepInfra, and
   (0035) `identity>cluster-news`: a classifier rejects first, the link call judges identity,
-  the cluster call judges news value, with the models in an inference service.
+  the cluster call judges news value, with the models in an inference service, and
+  (0036) the hourly cadence: link and cluster every hour, and the daily run's recheck.
   Read the ones touching your area; flag explicitly if your change contradicts one.
 - **`docs/specs/NEU-*.md`** — per-ticket specs (`specs_dir: docs`). Implementation work is spec-driven.
   A ticket with a backend and a frontend half may have two specs; the frontend one carries a
@@ -130,7 +131,10 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
 - **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge}`**
   — the scheduled jobs, a *separate process* that re-runs the stage and mail validation
   (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds →
-  link → synthesize, sequential and fail-fast; `hourly` = the same feeds pass alone; `sweep` runs as its own
+  link → synthesize, sequential and fail-fast; `hourly` = feeds → link → synthesize, the same stages
+  without the daily link run's **recheck**, which reopens rejections whose candidates have gained
+  a film (NEU-3057, ADR-0036), the two jobs' link and synthesize runs taking turns on one
+  advisory lock (`ingest/link_lock.py`); `sweep` runs as its own
   job ahead of daily and is deliberately **not** in the daily chain (ADR-0013); `providers`
   is the D-27 watch-provider poll, a job of its own for the same reasons; `notify` is M7's
   decision pass (D-31) alone — it queues digest rows and sends nothing, the digest being the only
