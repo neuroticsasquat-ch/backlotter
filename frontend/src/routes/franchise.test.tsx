@@ -255,6 +255,15 @@ describe("franchise page", () => {
       "Recently released (1)",
       "No release date yet (1)",
     ]);
+    // One flat list: no day or group heading inside the section (NEU-3085 D-1).
+    const activity = screen
+      .getByRole("heading", { name: "Recent activity (1)" })
+      .closest("section") as HTMLElement;
+    expect(
+      within(activity)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Recent activity (1)"]);
   });
 
   it("says once that a franchise with nothing at all has nothing (NEU-3070 D-9)", async () => {

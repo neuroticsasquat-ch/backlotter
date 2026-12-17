@@ -5,9 +5,13 @@ import { TRUST_NOTES, UPDATE_GROUP_LABELS } from "@/components/film/labels";
 export const UPDATE_SOURCES_LABEL = "About where updates come from";
 export const UPDATE_SOURCES_TITLE = "Where updates come from";
 
-/** The panel explains by source, in the words a reader sees under the headings (D-3). The names
- *  are read from the heading and the **trust notes** rather than written again, so the panel
- *  cannot drift from what it explains. */
+/** The first entry's name on a film or entity page, whose flat list has no In the news heading
+ *  to name it after (NEU-3085 D-10). Each such row names its outlets instead. */
+export const LINKED_OUTLET_LABEL = "A linked outlet";
+
+/** The panel explains by source, in the words a reader sees on the page (D-3). The names are
+ *  read from the heading and the **trust notes** rather than written again, so the panel cannot
+ *  drift from what it explains. The first entry's name is the caller's (`newsLabel`). */
 const ENTRIES: { name: string; text: string }[] = [
   {
     name: UPDATE_GROUP_LABELS.news,
@@ -29,16 +33,21 @@ const ENTRIES: { name: string; text: string }[] = [
  * page's Recent activity. Not one per group heading: All updates would carry about nine identical
  * buttons.
  *
- * It explains the short notes under the headings and never replaces them (D-4): the warning has
- * to be where the update is, for the reader who never opens this.
+ * It explains the short notes under the headings, or on each row, and never replaces them (D-4):
+ * the warning has to be where the update is, for the reader who never opens this.
+ *
+ * `newsLabel` names the first entry: the In the news heading on the feeds, by default, and
+ * {@link LINKED_OUTLET_LABEL} on a film or entity page, which has no such heading (NEU-3085 D-10).
  */
-export function UpdateSourcesInfo() {
+export function UpdateSourcesInfo({
+  newsLabel = UPDATE_GROUP_LABELS.news,
+}: { newsLabel?: string } = {}) {
   return (
     <InfoButton label={UPDATE_SOURCES_LABEL} title={UPDATE_SOURCES_TITLE}>
       <dl className="space-y-3">
-        {ENTRIES.map(({ name, text }) => (
+        {ENTRIES.map(({ name, text }, i) => (
           <div key={name}>
-            <dt className="font-medium">{name}</dt>
+            <dt className="font-medium">{i === 0 ? newsLabel : name}</dt>
             <dd className="mt-0.5 text-muted-foreground">{text}</dd>
           </div>
         ))}

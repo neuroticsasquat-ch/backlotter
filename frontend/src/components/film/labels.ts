@@ -82,8 +82,9 @@ export const UPDATE_GROUP_LABELS: Record<UpdateGroup, string> = {
 };
 
 /** The **trust note**: one small line under a group's heading saying where its updates come from
- *  and how far to rely on them (D-1, D-3). None under In the news, whose lines each name their
- *  outlet. "From TMDB" says where a fact came from, not that it is right. Pinned to the digest's
+ *  and how far to rely on them (D-1, D-3), and, on a film or entity page, the source at the end
+ *  of each update row with no linked story (NEU-3085 D-5). None under In the news, whose lines
+ *  each name their outlet. "From TMDB" says where a fact came from, not that it is right. Pinned to the digest's
  *  `TRUST_NOTES` the same way as the labels above. */
 export const TRUST_NOTES: Record<UpdateGroup, string | null> = {
   news: null,
@@ -132,7 +133,8 @@ export function eventTypeLabel(eventType: string): string {
 
 /** An event's confidence (D-9) in the card's words. The backend's vocabulary is `confirmed` |
  *  `rumored`; the card says `unconfirmed` for the second and shows nothing for the first
- *  (NEU-3074). Badged on In the news events only. Anything that is not `confirmed` reads as
+ *  (NEU-3074). Badged only where a trade story is linked: In the news on the feeds, and a row
+ *  with a linked story on a film or entity page (NEU-3085 D-7). Anything that is not `confirmed` reads as
  *  unconfirmed — a value the frontend doesn't know must never be promoted to confirmed. */
 export function confidenceLabel(confidence: string): "confirmed" | "unconfirmed" {
   return confidence === "confirmed" ? "confirmed" : "unconfirmed";

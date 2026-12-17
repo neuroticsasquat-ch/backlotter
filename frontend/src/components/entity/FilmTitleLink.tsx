@@ -11,7 +11,8 @@ import { filmParentheticalIfSent, type FilmParentheticalInput } from "@/lib/form
  * (`filmParenthetical`), so its caps and its arc-stage fallback cannot drift from the feed's.
  *
  * One component for the page's two uses, the Upcoming and Recently released rows and the
- * title above each Recent activity card, so a film cannot be named two ways on one page.
+ * title atop each Recent activity row (`EventCard`), so a film cannot be named two ways on one
+ * page.
  *
  * `parts` from an API older than NEU-3050 carries none of the four fields, and then the title
  * stands alone.

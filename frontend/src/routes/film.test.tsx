@@ -1,5 +1,5 @@
 import { RouterContextProvider, createRoutesStub } from "react-router";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -361,7 +361,15 @@ describe("film route render", () => {
     expect(summaries[1].textContent).toContain("Casting announced.");
     const link = screen.getByRole("link", { name: "Deadline" });
     expect(link).toHaveAttribute("target", "_blank");
-    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.getAttribute("rel")).toContain("noopener"); // One flat list: no day or group heading inside the section (NEU-3085 D-1).
+    const updates = screen
+      .getByRole("heading", { name: "Latest updates" })
+      .closest("section") as HTMLElement;
+    expect(
+      within(updates)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Latest updates"]);
   });
 
   it("follows the page's order and states (NEU-3071)", async () => {

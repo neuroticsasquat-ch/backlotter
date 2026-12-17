@@ -19,10 +19,9 @@ class EventOut(BaseModel):
     event_type: str
     confidence: str
     created_at: datetime
-    # When the beat itself happened, as against `created_at` when we carded it. Ordering is
-    # unaffected on either surface — `created_at` stays the feed axis (ADR-0016) and the film
-    # page still orders by `occurred_at` (NEU-1204). This ships it so the card can disclose a
-    # "first seen" line (D-9).
+    # When the beat itself happened, as against `created_at` when we carded it. `created_at`
+    # stays the feed axis (ADR-0016) and the film page orders by `occurred_at` (NEU-1204). The
+    # film and entity pages date each row by it and list their rows in its order (NEU-3085).
     occurred_at: datetime
     summary: str
     summary_edited: bool

@@ -8,7 +8,8 @@ import { AuthProvider } from "@/components/AuthContext";
 import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
 import { env } from "@/env";
-import { EventCard } from "./EventCard";
+import { EventCard, type UpdateFilm } from "./EventCard";
+import { eventTypeLabel } from "./labels";
 import type { FilmEvent } from "@/api/types";
 
 const event: FilmEvent = {
@@ -26,15 +27,18 @@ const event: FilmEvent = {
   sources: [{ url: "https://x.test/a", source: "ScreenRant", title: "t", published_at: null }],
 };
 
+/** Renders one row. `newsBacked` defaults to true, as the fixture is a trade story. */
 function renderCard(
   overrides: Partial<FilmEvent> = {},
-  day?: string,
-  pills: { showBeat?: boolean; showConfidence?: boolean } = {},
+  { newsBacked = true, film }: { newsBacked?: boolean; film?: UpdateFilm } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const cardEvent = { ...event, ...overrides };
   const router = createMemoryRouter([
-    { path: "/", element: <EventCard event={cardEvent} day={day} {...pills} /> },
+    {
+      path: "/",
+      element: <EventCard event={cardEvent} newsBacked={newsBacked} film={film} />,
+    },
   ]);
   render(
     <QueryClientProvider client={qc}>
@@ -45,37 +49,12 @@ function renderCard(
   );
 }
 
-it("omits the per-event date when the event falls on the heading's day", async () => {
-  server.use(meHandler({ is_admin: false }));
-  renderCard({}, "2026-06-30");
-  await waitFor(() => expect(screen.getByText("Bogus recast.")).toBeInTheDocument());
-  expect(screen.queryByText(/first seen/)).toBeNull();
-  expect(document.querySelector("time")).toBeNull();
-});
-
 it("badges nothing on a confirmed event (NEU-3074: only the unconfirmed are marked)", async () => {
   server.use(meHandler({ is_admin: false }));
   renderCard();
   await screen.findByText("Bogus recast.");
   expect(screen.queryByText("confirmed")).toBeNull();
   expect(screen.queryByText("unconfirmed")).toBeNull();
-});
-
-it("names its beat unless the heading above it already does", async () => {
-  // NEU-3051: an entity page files a card under Attached, Detached or Canceled, which names
-  // the beat, so the pill goes there. Everywhere else, the film page included, it stays.
-  server.use(meHandler({ is_admin: false }));
-  renderCard();
-  await screen.findByText("Bogus recast.");
-  expect(screen.getByText("Casting")).toBeInTheDocument();
-});
-
-it("drops the beat pill when told to, and keeps the confidence badge", async () => {
-  server.use(meHandler({ is_admin: false }));
-  renderCard({ confidence: "rumored" }, undefined, { showBeat: false });
-  await screen.findByText("Bogus recast.");
-  expect(screen.queryByText("Casting")).toBeNull();
-  expect(screen.getByText("unconfirmed")).toBeInTheDocument();
 });
 
 it("badges a rumored event as unconfirmed", async () => {
@@ -92,12 +71,113 @@ it("badges a confidence it does not know as unconfirmed, never as confirmed", as
   expect(screen.getByText("unconfirmed")).toBeInTheDocument();
 });
 
-it("badges nothing when told not to, even an unconfirmed event", async () => {
-  // Only In the news carries the confidence badge; the other groups have a trust note (D-6).
+it("puts the unconfirmed badge before the sentence", async () => {
   server.use(meHandler({ is_admin: false }));
-  renderCard({ confidence: "rumored" }, undefined, { showConfidence: false });
+  renderCard({ confidence: "rumored" });
+  const sentence = await screen.findByText(/Bogus recast\./);
+  expect(sentence.firstElementChild).toHaveTextContent("unconfirmed");
+});
+
+it("badges nothing on an update with no linked story, even an unconfirmed one", async () => {
+  // NEU-3085 D-7: only a trade story carries it; a TMDB update's trust note speaks for it.
+  server.use(meHandler({ is_admin: false }));
+  renderCard({ confidence: "rumored", sources: [] }, { newsBacked: false });
   await screen.findByText("Bogus recast.");
   expect(screen.queryByText("unconfirmed")).toBeNull();
+});
+
+it.each(["casting", "company_attached", "trailer", "something_new"])(
+  "shows no type label on a %s row (NEU-3085 D-6)",
+  async (eventType) => {
+    server.use(meHandler({ is_admin: false }));
+    renderCard({ event_type: eventType });
+    await screen.findByText("Bogus recast.");
+    expect(screen.queryByText(eventTypeLabel(eventType))).toBeNull();
+  },
+);
+
+it("dates the row by the day it happened, with its year, and gives no second date", async () => {
+  // NEU-3085 D-2, D-4: published four days later, the row still says the day it happened.
+  server.use(meHandler({ is_admin: false }));
+  renderCard({ occurred_at: "2026-06-23T09:00:00Z", created_at: "2026-06-27T10:00:00Z" });
+  await screen.findByText("Bogus recast.");
+  const times = document.querySelectorAll("time");
+  expect(times).toHaveLength(1);
+  expect(times[0]).toHaveAttribute("dateTime", "2026-06-23T09:00:00Z");
+  expect(times[0]).toHaveTextContent("Jun 23, 2026");
+  expect(screen.queryByText(/Jun 27/)).toBeNull();
+  expect(screen.queryByText(/first seen/)).toBeNull();
+});
+
+it("names a trade story's outlets after the date, each a link to its story", async () => {
+  server.use(meHandler({ is_admin: false }));
+  renderCard({
+    sources: [
+      { url: "https://x.test/a", source: "Variety", title: "Story A", published_at: null },
+      { url: "https://x.test/b", source: "Deadline", title: "Story B", published_at: null },
+    ],
+  });
+  await screen.findByText("Bogus recast.");
+  const line = document.querySelector("time")!.parentElement!;
+  expect(line).toHaveTextContent("Jun 30, 2026 · Variety · Deadline");
+  const variety = within(line).getByRole("link", { name: "Variety" });
+  expect(variety).toHaveAttribute("href", "https://x.test/a");
+  expect(variety).toHaveAttribute("target", "_blank");
+  expect(variety).toHaveAttribute("title", "Story A");
+  expect(within(line).getByRole("link", { name: "Deadline" })).toBeInTheDocument();
+  expect(screen.queryByText("Sources")).toBeNull();
+});
+
+it.each([
+  ["release_date", "From TMDB"],
+  ["production_wrap", "From TMDB"],
+  ["casting", "Listed on TMDB, not verified"],
+  ["company_removed", "Listed on TMDB, not verified"],
+  ["something_new", "Listed on TMDB, not verified"],
+])("gives a %s update with no story its group's trust note", async (eventType, note) => {
+  server.use(meHandler({ is_admin: false }));
+  renderCard({ event_type: eventType, provenance: "catalog", sources: [] }, { newsBacked: false });
+  await screen.findByText("Bogus recast.");
+  expect(document.querySelector("time")!.parentElement).toHaveTextContent(`Jun 30, 2026 · ${note}`);
+});
+
+it("gives a trade story the API sent no outlets for the date alone", async () => {
+  server.use(meHandler({ is_admin: false }));
+  renderCard({ sources: [] });
+  await screen.findByText("Bogus recast.");
+  expect(document.querySelector("time")!.parentElement).toHaveTextContent(/^Jun 30, 2026$/);
+});
+
+it("names and links its film above the sentence when given one", async () => {
+  server.use(meHandler({ is_admin: false }));
+  renderCard(
+    {},
+    {
+      film: {
+        ref: "1368337-the-odyssey",
+        title: "The Odyssey",
+        parts: {
+          production_countries: ["USA"],
+          directors: ["Christopher Nolan"],
+          release_year: 2026,
+          arc_stage: "shooting",
+        },
+      },
+    },
+  );
+  await screen.findByText("Bogus recast.");
+  const link = screen.getByRole("link", { name: /The Odyssey/ });
+  expect(link).toHaveAttribute("href", "/film/1368337-the-odyssey");
+  expect(link).toHaveTextContent("The Odyssey (USA, Dir: Christopher Nolan, 2026)");
+  // Inside the anchored row, so a link to the update lands on its film's name.
+  expect(document.getElementById("event-evt-1")).toContainElement(link);
+});
+
+it("names no film when given none", async () => {
+  server.use(meHandler({ is_admin: false }));
+  renderCard();
+  await screen.findByText("Bogus recast.");
+  expect(document.querySelectorAll("article a[href^='/film/']")).toHaveLength(0);
 });
 
 it("anchors every card by event id so a retraction marker can point at it", async () => {
@@ -130,23 +210,6 @@ it("renders no retraction marker on a published event", async () => {
   renderCard();
   await screen.findByText("Bogus recast.");
   expect(screen.queryByText(/later retracted/i)).toBeNull();
-});
-
-it("discloses 'first seen <occurred_at>' when the beat falls outside the heading's day", async () => {
-  // The ADR-0016 residual: a backdated beat carries no other hint of the gap.
-  server.use(meHandler({ is_admin: false }));
-  renderCard({ occurred_at: "2026-06-23T09:00:00Z" }, "2026-06-30");
-  await screen.findByText("Bogus recast.");
-  const line = screen.getByText(/first seen/);
-  expect(line).toHaveTextContent("first seen Jun 23, 2026");
-  expect(line.querySelector("time")).toHaveAttribute("dateTime", "2026-06-23T09:00:00Z");
-});
-
-it("never discloses first seen without a day to compare against", async () => {
-  server.use(meHandler({ is_admin: false }));
-  renderCard({ occurred_at: "2026-06-23T09:00:00Z" });
-  await screen.findByText("Bogus recast.");
-  expect(screen.queryByText(/first seen/)).toBeNull();
 });
 
 it("hides admin controls for non-admins", async () => {
@@ -239,26 +302,11 @@ it("resets the summary to AI after confirmation", async () => {
   await waitFor(() => expect(called).toBe(true));
 });
 
-it("renders no attribution for a source-less catalog event", async () => {
-  server.use(meHandler({ is_admin: false }));
-  renderCard({ event_type: "crew_attached", provenance: "catalog", sources: [] });
-  await screen.findByText("Bogus recast.");
-  expect(screen.queryByText("via TMDB")).toBeNull();
-  expect(screen.getByText("Crew attached")).toBeInTheDocument();
-});
-
 it("shows the outlets on a catalog event that has gained sources", async () => {
   server.use(meHandler({ is_admin: false }));
   renderCard({ provenance: "catalog" });
   await screen.findByText("Bogus recast.");
   expect(screen.getByRole("link", { name: "ScreenRant" })).toBeInTheDocument();
-  expect(screen.queryByText("via TMDB")).toBeNull();
-});
-
-it("leaves an ordinary story event unattributed", async () => {
-  server.use(meHandler({ is_admin: false }));
-  renderCard({ sources: [] });
-  await screen.findByText("Bogus recast.");
   expect(screen.queryByText("via TMDB")).toBeNull();
 });
 

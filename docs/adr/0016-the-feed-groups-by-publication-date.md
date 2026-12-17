@@ -128,3 +128,23 @@ the decision: `created_at` stays the feed's axis.
 
 `SWEEP_EVENT_LOOKBACK_DAYS` is held at 7 by the same measurement. Widening it would still land as
 one tall day, as the Consequences say.
+
+## Amendment — NEU-3085 (2026-12-16): an entity page's Recent activity is an event log too
+
+A studio, franchise or person page now dates and orders its updates by `occurred_at`, as the film page
+has since NEU-1204. The feed, My feed, the digest and notifications stay on `created_at`.
+
+The reason is the one NEU-1204 gave: the reader chose this page, so there is no feed to scroll past.
+What made it pressing is the four-day lag the NEU-1123 amendment measured. These pages showed the
+publication day as a heading and "first seen" with the other date, on 73 of 82 updates sampled, while
+the film page one tap away showed only the second.
+
+- **One date per row.** The "first seen" line of the NEU-1346 amendment is gone. Where it was shown,
+  the row's own date is now that date.
+- **The API still pages on `created_at`**, and the browser sorts what it has loaded. Past 100 updates
+  a later page can slot rows in above ones already shown. The largest page found has 23.
+- **My feed and a studio page can date the same update days apart.** As between the feed and the film
+  page, that is deliberate.
+
+**Rejected:** `created_at` on entity pages, which disagrees with the film page each row links to; and
+both dates on a row, which puts two on nearly all of them.

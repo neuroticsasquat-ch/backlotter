@@ -1,7 +1,7 @@
 import type { FeedDayItem, FeedVia, FilmEvent } from "@/api/types";
 import { FOLLOW_BLOCK_LABELS, TRUST_NOTES, UPDATE_GROUP_LABELS } from "@/components/film/labels";
 import { foldShown } from "@/lib/fold";
-import { dayKey, formatDayHeading } from "@/lib/format";
+import { formatDayHeading } from "@/lib/format";
 
 export interface FeedDayGroup {
   /** UTC "YYYY-MM-DD" — a stable React key for the day section. */
@@ -159,34 +159,6 @@ export function groupByUpdateGroup(items: FeedDayItem[]): FeedUpdateGroup[] {
   });
 }
 
-export interface CardUpdateGroup<E> extends UpdateGroupHeading {
-  /** This group's cards, in the order they came in. */
-  events: E[];
-}
-
-/**
- * The same grouping over loose cards, for the film page's day and an entity page's day, where
- * there are no film rows to hold them (D-5): `news` are In the news, and each of `unreported` is
- * in the group its type picks. Cards keep the order they came in; empty groups are left out.
- */
-export function groupCardsByUpdateGroup<E extends { event_type: string }>(
-  news: E[],
-  unreported: E[],
-): CardUpdateGroup<E>[] {
-  const byGroup = new Map<UpdateGroup, E[]>();
-  if (news.length > 0) byGroup.set("news", [...news]);
-  for (const event of unreported) {
-    const key = updateGroupOf(event.event_type);
-    const filed = byGroup.get(key);
-    if (filed) filed.push(event);
-    else byGroup.set(key, [event]);
-  }
-  return UPDATE_GROUPS.flatMap((key) => {
-    const events = byGroup.get(key);
-    return events ? [{ ...groupHeading(key), events }] : [];
-  });
-}
-
 /** The follow blocks a timeline day is laid out in, in their fixed order (FB-1). */
 export const FOLLOW_BLOCKS = ["films", "people", "studios", "franchises"] as const;
 
@@ -303,35 +275,6 @@ export function groupByEntity(rows: (FeedDayItem | UpdateGroupRow)[]): EntityRow
     }))
     .filter((entity) => entity.lines.length > 0)
     .sort((a, b) => compareEntities(a.via, b.via));
-}
-
-export interface EventDayGroup {
-  /** UTC "YYYY-MM-DD" — a stable React key for the day section. */
-  dayKey: string;
-  /** Human heading, e.g. "Monday, June 23, 2026". */
-  heading: string;
-  /** The day's events, newest-first. */
-  events: FilmEvent[];
-}
-
-/**
- * Bucket a film's events into per-day sections, newest day first and newest event first within a
- * day. Input must be ascending by `created_at` (the order `GET /films/{slug}` returns); we reverse
- * a copy — deterministic, no `Date.now()`, so SSR and client output match — then bucket adjacent
- * events sharing a UTC day key derived from `created_at`.
- */
-export function groupEventsByDay(events: FilmEvent[]): EventDayGroup[] {
-  const groups: EventDayGroup[] = [];
-  for (const event of [...events].reverse()) {
-    const key = dayKey(event.created_at);
-    const last = groups[groups.length - 1];
-    if (last && last.dayKey === key) {
-      last.events.push(event);
-    } else {
-      groups.push({ dayKey: key, heading: formatDayHeading(key), events: [event] });
-    }
-  }
-  return groups;
 }
 
 /** How many posters the day's strip renders at most. The row clips to whatever fits its width,

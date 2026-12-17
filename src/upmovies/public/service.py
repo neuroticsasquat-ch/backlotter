@@ -800,8 +800,8 @@ def _entity_events_page(
     query. Columns, not the `Film` entity: that would carry `tmdb_raw` on every row.
 
     `has_story` is the film page's classifier, `has_story()`, one correlated EXISTS per card
-    (NEU-3051): the entity page files each card under In the news, or else in its type's update
-    group, on it (NEU-3082)."""
+    (NEU-3051): the entity page picks each row's source on it, its outlets or the trust note of
+    its type's update group (NEU-3085)."""
     filters: list[ColumnElement[bool]] = [
         Event.id.in_(entity_event_statement(entity_type)),
         *feed_visible(),
@@ -854,11 +854,12 @@ async def get_entity_events(
     Public, like the rest of this router: the page renders for an anonymous visitor and the
     follow button is the thing that asks for an account.
 
-    Newest first by `created_at`, which is the feed's axis (ADR-0016) and not the film page's
-    `occurred_at`: this list answers "what has happened with them lately", so it orders by when
-    we carded a beat rather than by when the beat is dated. Ties break on `id` so the keyset
-    cannot drop or repeat a card, and one row beyond the page is fetched to learn whether there
-    is a next one without counting a list that is still growing.
+    Paged newest first by `created_at`, the feed's axis (ADR-0016): the keyset needs an order
+    that never moves once an event is carded. The page shows the updates by `occurred_at`, as
+    the film page does, sorting what it has loaded (NEU-3085 D-2); the largest entity sampled on
+    2026-12-16 had 23, well inside one page. Ties break on `id` so the keyset cannot drop or
+    repeat an event, and one row beyond the page is fetched to learn whether there is a next one
+    without counting a list that is still growing.
     """
     model, parse_ref, extra = _ENTITY_EVENT_LOOKUPS[entity_type]
     entity_id = parse_ref(ref)
