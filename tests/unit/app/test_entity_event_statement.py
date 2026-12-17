@@ -23,8 +23,8 @@ from upmovies.app.follow_queries import (
 )
 from upmovies.catalog.models import Film
 from upmovies.news.models import Event, EventSummary
-from upmovies.news.visibility import feed_visible
-from upmovies.public.service import _entity_events_page, _has_story
+from upmovies.news.visibility import feed_visible, has_story
+from upmovies.public.service import _entity_events_page
 
 DIALECT = postgresql.dialect()
 
@@ -78,7 +78,7 @@ def _page_as_it_was_built(entity_type, entity_id, limit, cursor):
             Film.title,
             Film.release_date,
             Film.status,
-            _has_story().label("has_story"),
+            has_story().label("has_story"),
         )
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)

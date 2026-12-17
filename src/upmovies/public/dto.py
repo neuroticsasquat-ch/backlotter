@@ -32,7 +32,9 @@ class EventOut(BaseModel):
     provenance: str
     # "published" | "superseded", and the event that supersedes this one (D-2). A superseded
     # card still renders in place; the client marks it and links to `superseded_by` rather
-    # than dropping it.
+    # than dropping it. On the film page and the grouped feeds `superseded_by` is null when the
+    # correction is follower-only (NEU-3066, D-5), since the film page would not show it — so
+    # null no longer always means "not superseded"; `status` says that.
     status: str
     superseded_by: UUID | None
     # The YouTube key of the trailer this card is about, for a card that embeds a player

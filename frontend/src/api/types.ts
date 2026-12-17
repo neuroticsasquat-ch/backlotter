@@ -199,8 +199,10 @@ export interface FilmEvent {
   summary_edited: boolean;
   provenance: EventProvenance;
   status: EventStatus;
-  // The event_id of the retraction that superseded this one; null unless `status` is
-  // "superseded". The card anchors its "later retracted" marker to that event.
+  // The event_id of the retraction that superseded this one, or null. The card anchors its
+  // "later retracted" marker to that event. Null when `status` is "published", and also on the
+  // film page and the grouped feeds when the retraction is a follower-only studio or franchise
+  // change the film page does not show (NEU-3066): the marker then renders as plain text.
   superseded_by: string | null;
   // The YouTube key of the trailer this card is about, for the inline player (D-35). Set only
   // on a `trailer` event the backend's video poll raised from a video it can name; null on

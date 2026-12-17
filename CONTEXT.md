@@ -651,7 +651,8 @@ An event created by a change in TMDB's own data — a release date assigned or m
 transition, a credit attached — with **no story behind it**. It carries a deterministic
 `EventSummary` (a template, never a model call: `model` is the sentinel `"deterministic"`).
 On the grouped feed and film page it is filed under the **"Not yet reported"** heading
-(formerly "unconfirmed updates", before that "via TMDB"); the per-card "via TMDB" attribution line
+(formerly "unconfirmed updates", before that "via TMDB"), unless it is **follower-only** and so
+on neither; the per-card "via TMDB" attribution line
 has been removed. The section heading is the *provenance* signal — no trade outlet has covered the
 beat yet — and the event's confidence (D-9) is the *veracity* signal; the two are independent,
 so a `confirmed` event under "Not yet reported" is normal (NEU-1406). Confidence follows the field: a release-date or
@@ -906,9 +907,20 @@ A published event whose beat a later published event has corrected — a casting
 credit's removal has carded. It stays exactly where it was published, marked, and linked to its
 correction; it is never hidden and never deleted, because a silent deletion is
 indistinguishable to the reader from nothing having happened. Supersession is a status on the
-*original*; the correction is an ordinary event in its own right.
+*original*; the correction is an ordinary event in its own right. Where the correction is
+**follower-only**, the mark stays and the link goes, because the film page does not show it.
 _Avoid_: retracted (the world retracted the credit; the event is superseded), hidden, deleted,
 withdrawn, cancelled.
+
+**Follower-only** (of an event):
+A studio or franchise change that no trade has reported: a card saying a company or a collection
+joined or left a film, with no linked story (NEU-3066). It reaches the followers of that studio
+or franchise, and that entity's own page, and nobody else: not the feed, not the film page, not
+someone who follows only the film. Most are one company name replacing another on TMDB. It stops
+being follower-only the moment a story joins it, and then shows everywhere under its original
+**publication** day. Credits and a cancellation are never follower-only.
+_Avoid_: hidden (its followers see it), private, unreported (most unreported cards are shown to
+everyone), studio-only (franchises follow the same rule).
 
 **Tier-A source**:
 A **trade feed**, which is every source of stories: each one comes from a feed an admin
@@ -952,8 +964,8 @@ _Avoid_: alias table, name index.
 A user's standing interest in an entity — a **person**, a **studio**, a **franchise**, or a
 **title** — and the only thing a user maintains. It is binary: on or off, no tiers (EF-1,
 ADR-0019). What it delivers depends on the kind. A **title** follow delivers every published
-beat on that film. A person, studio or franchise follow delivers that entity's **attachment**
-stream — the cards in which it joins or leaves a film — and the film's cancellation, and
+beat on that film except the **follower-only** ones. A person, studio or franchise follow
+delivers that entity's **attachment** stream — the cards in which it joins or leaves a film — and the film's cancellation, and
 nothing else about those films (EF-3). Its point is still that the user hears about a film
 they had never heard of, because someone they follow just signed on to it; from there they
 follow the film.
@@ -994,9 +1006,9 @@ _Avoid_: series, universe, saga, collection (on screen; fine in code).
 **Timeline**:
 The signed-in home surface: the publication log filtered to the user's follows. Same axis as
 the feed (**publication**), same day grouping, same "what's new since I last looked" reading.
-The where-clause is `film IN (titles you follow) OR event IN (attachments of entities you
-follow)` (EF-3); it is the same clause the digest and the notify pass read. Unlike the feed,
-a timeline row remembers its **reach**: a day is laid out in **follow blocks**, and a card
+The where-clause is `(film IN (titles you follow) AND NOT follower-only) OR event IN
+(attachments of entities you follow)` (EF-3, NEU-3066); it is the same clause the digest and the notify pass
+read. Unlike the feed, a timeline row remembers its **reach**: a day is laid out in **follow blocks**, and a card
 that reached the reader two ways appears in each of them. A story mention reaches an entity
 follower only as the entity's first association with, or first detachment from, the film
 (EF-13, `first_association_clause`); every other mention is nothing to them. Anonymous readers
@@ -1039,8 +1051,8 @@ film row (that is a Films-block row, headed by the film).
 
 **Last activity** (of a follow):
 The publication time of the newest card that would reach this user through this follow — any
-beat on a followed film, an attachment or detachment or cancellation for a followed entity —
-and the third sort on the follows page (EF-15). NULL when nothing has reached them yet.
+beat on a followed film that is not **follower-only**, an attachment or detachment or
+cancellation for a followed entity — and the third sort on the follows page (EF-15). NULL when nothing has reached them yet.
 _Avoid_: updated_at (that is the row), recent, latest event.
 
 **Alert window**:

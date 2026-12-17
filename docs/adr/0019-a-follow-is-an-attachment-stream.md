@@ -37,7 +37,8 @@ and leaves films.
    cards in which the entity joins or leaves a film, and the film's cancellation. On the
    timeline, in the digest, on push and email *(push and the alert mail removed by ADR-0021)*. No other beat on those films reaches the user
    through that follow.
-3. **A title follow delivers everything** about the film on the timeline and in the digest,
+3. **A title follow delivers everything** about the film on the timeline and in the digest
+   *(narrowed by NEU-3066, below: not unreported studio and franchise changes)*,
    and pushes on D-32's beats, on cancellation, and on seed-grade cast and crew joining or
    leaving (EF-7, EF-9) *(the push clause is superseded by ADR-0021)*.
 4. **Admission is an attachment for a followed entity** (EF-4). ADR-0014's "first
@@ -71,6 +72,19 @@ and leaves films.
 > and never lists a film it cannot follow (`unmatched`, kind `outside_window`, counted rather
 > than named on the review list); `import_candidate.skip_reason` is retired. See
 > `docs/specs/NEU-1505-imports-decline-released-films.md`.
+
+> **Amendment — 2026-12-16 (NEU-3066).** Decision 3 no longer covers a studio or franchise
+> change that no trade has reported (**follower-only**, `CONTEXT.md`). A company or collection
+> joining or leaving a film reaches that entity's followers and its page, as decision 2 says,
+> and nobody else until a story joins the card. From then on it is the film's news and a title
+> follow delivers it, in the digest as well as on the timeline. The decision assumed that every
+> beat on a film is worth telling its follower. These are not: 23% of 30 days' unreported
+> updates were company changes, and 59% of company removals came within a day of a different
+> company being added to the same film. Franchise changes churn far less, and follow the same
+> rule so that there is one rule for both organisation kinds (decision 5). Credits and
+> cancellations are untouched. Rejected: adding the types to `HIDDEN_EVENT_TYPES`, which would
+> empty the studio and franchise follows. See
+> `docs/specs/NEU-3066-follower-only-studio-and-franchise-changes.md`.
 
 ## Considered alternatives
 

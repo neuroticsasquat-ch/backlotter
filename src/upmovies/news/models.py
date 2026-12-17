@@ -233,6 +233,13 @@ class EventStory(Base):
     story_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("news.story.id", ondelete="CASCADE"), primary_key=True
     )
+    # When the story joined the event (NEU-3066). The notify pass reads it to queue a
+    # follower-only card for the film's followers once a trade first reports it. Not
+    # `story.linked_at`: linking comes before clustering, sometimes by days. Writers leave it to
+    # the default.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 class EventSummary(Base):
