@@ -32,6 +32,24 @@ attachment and a credit detachment are not.
   record for its own *scalar* fields, and a company row is not one), published only after the
   quarantine window — surviving which is a catalog attach card's confirmation (EF-8).
 
+**A company swap is one card, or none** (NEU-3076, CONTEXT.md **Company swap**). One observation
+in which a film both gains and loses companies cards as one `company_replaced` event, "B replaces
+A as a production company", not as an attach card beside a removal card. Before anything else,
+changes between companies of one **company group** cancel out within their observation
+(`catalog.company_group`): TMDB relabelling Columbia Pictures as Sony Pictures is not news. What
+is left decides the card: both directions make one swap, one direction a plain card as before.
+Only changes of the same observation pair up; two changes a day apart are two cards.
+
+A swap card is a removal as far as supersession goes, for the companies that left, and is never
+superseded itself: it is also the only record that the old studio left. For the suppression
+check it reads as an attachment for the companies that arrived and a removal for those that left.
+
+**A departure undone inside the hold publishes nothing**, in both orders (NEU-3076 D-8). An
+attachment that is reverted leaves a `removed` row that `mark_window_attachments` pairs with it;
+a company that leaves and comes back leaves an `added` row that is a **return**, and a return
+whose company has no card is dropped. History for both marks is read one hold further back than
+the backlog, so a return that matures at the end of its hold still finds its departure.
+
 **No prior-attach-card gate.** `cast_removed` / `crew_removed` card only for people who already have
 a visible attachment card of their class (NEU-1200's gate 1, NR-10). That rule is deliberately *not*
 mirrored, and the reason is the baseline rule: every film in the catalog on the day this ships has
@@ -68,6 +86,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.catalog.company_group import cancel_same_group
 from upmovies.catalog.models import FilmCompanyChange, FilmProductionCompany, ProductionCompany
 from upmovies.ingest.runs import record_progress
 from upmovies.ingest.sweep.phase import AbortGuard, Heartbeat, owned_session
@@ -78,13 +97,20 @@ from upmovies.news.catalog_events import (
     COMPANY_ATTACHED_EVENT_TYPE,
     COMPANY_EVENT_TYPES,
     COMPANY_REMOVED_EVENT_TYPE,
+    COMPANY_REPLACED_EVENT_TYPE,
 )
 from upmovies.news.models import Event
-from upmovies.news.subject_key import company_ids_in, company_subject_token
+from upmovies.news.subject_key import (
+    company_ids_in,
+    company_left_subject_token,
+    company_subject_token,
+    swap_sides,
+)
 from upmovies.news.supersede import supersede_prior_entity_cards
 from upmovies.synthesize.deterministic import (
     CompaniesAttached,
     CompaniesDetached,
+    CompaniesReplaced,
     CompanyAttached,
     CompanyDetached,
     write_deterministic_summary,
@@ -110,13 +136,25 @@ class CompanyChangeRow:
     change: str
     changed_at: datetime
     attached_in_window: bool = False
-    """Whether this film's history holds an earlier `added` row for this company inside the
-    rolling window — set by `mark_window_attachments`, meaningful only on a `removed` row.
+    """Whether this film's history holds an earlier `added` row for this company in the rows
+    read (the window plus one hold, NEU-3076) — set by `mark_window_attachments`, meaningful only
+    on a `removed` row.
 
     It is what tells a *round trip* from a *departure*. A company on a film since its baseline
     has no `added` row at all, so its departure is a complete beat on its own; a company that
     attached inside the window and left again has one, and if that attachment never published
     the departure is a card about something no reader was ever told."""
+    returned_in_window: bool = False
+    """Whether this `added` row is a **return**: the first row read for this film and company
+    is a `removed` (NEU-3076 D-8). Set by `mark_returns`, meaningful only on an `added` row.
+
+    `attached_in_window`'s mirror. A company that left and came back inside the hold leaves a
+    `removed` row the quarantine withholds, because the company is back, and an `added` row it
+    lets through for the same reason. Without the mark that `added` row would card "now listed"
+    about a company no reader was told had left."""
+    stamped: bool = False
+    """Whether a story card already published this change (`carded_by_event_id`). Stamped rows
+    are read only so they can cancel a same-group change in their observation, then dropped."""
 
     @property
     def event_type(self) -> str:
@@ -126,7 +164,8 @@ class CompanyChangeRow:
 @dataclass(frozen=True)
 class CompanyGroup:
     """The company changes one sweep pass collapsed for one film and one event type, and the
-    single event they card as."""
+    single event they card as. A `company_replaced` group holds both directions of one
+    observation; the others hold one direction, across observations."""
 
     film_id: UUID
     event_type: str
@@ -149,6 +188,14 @@ class CompanyGroup:
         `uq_event_catalog_change`."""
         return max(c.changed_at for c in self.changes)
 
+    @property
+    def arrived(self) -> tuple[CompanyChangeRow, ...]:
+        return tuple(c for c in self.changes if c.change == COMPANY_ADDED)
+
+    @property
+    def left(self) -> tuple[CompanyChangeRow, ...]:
+        return tuple(c for c in self.changes if c.change == COMPANY_REMOVED)
+
 
 @dataclass
 class CompanyEventResult:
@@ -157,8 +204,15 @@ class CompanyEventResult:
     changes_read: int = 0
     events_created: int = 0
     skipped: int = 0
-    """Groups that were already carded by an earlier pass over the same rolling window. The
-    steady state, not a problem."""
+    """Groups that were already carded by an earlier pass over the same rolling window, and films
+    whose every change was already carded. The steady state, not a problem."""
+    same_group: int = 0
+    """Change rows inside the window dropped because a change to the same **company group**
+    cancelled them in their observation (NEU-3076 D-2). Stamped rows take part in the
+    cancellation but are not counted, as `changes_read` does not count them.
+
+    The one place a wrong entry in `catalog.company_group.KNOWN_GROUPS` would show: a real
+    change it hides cards nothing and leaves no other trace."""
     held: int = 0
     """Change rows the quarantine gate withheld this pass (D-3): still inside the window, or
     already reverted and so never true. Read against `changes_read` and **not** as a health
@@ -185,17 +239,16 @@ def observation_day(changed_at: datetime) -> date:
 
 
 async def load_company_backlog(session: AsyncSession, *, since: datetime) -> list[CompanyChangeRow]:
-    """Every company change recorded at or after `since`, oldest first, in both directions.
+    """Every company change recorded at or after `since`, oldest first, in both directions,
+    **including** the ones a story already published (`stamped`).
 
     A fixed rolling window rather than a watermark, for the reason every carding phase here
     uses one: a watermark would advance past changes a *failed* sweep never carded, losing them
     permanently, and the re-read is free because a carded group is skipped.
 
-    Changes a story already published are read past (`carded_by_event_id`), which is the seam
-    EF-12's organisation resolution will arrive on. Nothing stamps the column yet, so today
-    this filter is always true — it is here rather than in a later migration because the loader
-    is where the short-circuit has to be honoured, and a filter added after the fact is one a
-    backfill would have to reason about.
+    Stamped rows (`carded_by_event_id`, EF-13) are read so they can take part in same-group
+    cancellation and are dropped right after it (`drop_same_group_changes`): a story about
+    Columbia joining a film must not leave a lone "Sony Pictures is no longer listed" behind.
     """
     stmt = (
         select(
@@ -203,13 +256,11 @@ async def load_company_backlog(session: AsyncSession, *, since: datetime) -> lis
             FilmCompanyChange.company_id,
             FilmCompanyChange.change,
             FilmCompanyChange.changed_at,
+            FilmCompanyChange.carded_by_event_id,
             ProductionCompany.name,
         )
         .join(ProductionCompany, ProductionCompany.id == FilmCompanyChange.company_id)
-        .where(
-            FilmCompanyChange.changed_at >= since,
-            FilmCompanyChange.carded_by_event_id.is_(None),
-        )
+        .where(FilmCompanyChange.changed_at >= since)
         .order_by(FilmCompanyChange.changed_at, FilmCompanyChange.id)
     )
     return [
@@ -219,16 +270,54 @@ async def load_company_backlog(session: AsyncSession, *, since: datetime) -> lis
             name=row.name,
             change=row.change,
             changed_at=row.changed_at,
+            stamped=row.carded_by_event_id is not None,
         )
         for row in await session.execute(stmt)
     ]
 
 
+def drop_same_group_changes(
+    changes: list[CompanyChangeRow],
+) -> tuple[list[CompanyChangeRow], list[CompanyChangeRow]]:
+    """Cancel out same-group changes within each observation (NEU-3076 D-2). Pure. Returns
+    `(kept, dropped)`, each in the given order.
+
+    An observation is one `(film, changed_at)`: every row one ingest wrote shares its
+    timestamp, because they are written in one transaction. Changes from different
+    observations never cancel, however close (D-6). The rule itself, which is not one for one,
+    is `catalog.company_group.cancel_same_group`'s.
+
+    Stamped rows take part and are kept for the caller to drop, so a cancellation never depends
+    on whether a story happened to publish one side first.
+    """
+    observations: dict[tuple[UUID, datetime], list[int]] = {}
+    for index, change in enumerate(changes):
+        observations.setdefault((change.film_id, change.changed_at), []).append(index)
+    cancelled: set[int] = set()
+    for indices in observations.values():
+        rows = [changes[i] for i in indices]
+        arrived = [(c.company_id, c.name) for c in rows if c.change == COMPANY_ADDED]
+        left = [(c.company_id, c.name) for c in rows if c.change == COMPANY_REMOVED]
+        if not arrived or not left:
+            continue
+        kept_arrived, kept_left = cancel_same_group(arrived, left)
+        keep = {(COMPANY_ADDED, company_id) for company_id, _ in kept_arrived} | {
+            (COMPANY_REMOVED, company_id) for company_id, _ in kept_left
+        }
+        cancelled.update(
+            i for i in indices if (changes[i].change, changes[i].company_id) not in keep
+        )
+    kept = [c for i, c in enumerate(changes) if i not in cancelled]
+    dropped = [c for i, c in enumerate(changes) if i in cancelled]
+    return kept, dropped
+
+
 def mark_window_attachments(changes: list[CompanyChangeRow]) -> list[CompanyChangeRow]:
     """Stamp every `removed` row that has an earlier `added` row for the same (film, company)
-    in this window. Pure; order preserved.
+    in the rows given. Pure; order preserved.
 
-    Computed over the **whole backlog**, before either gate runs, because the attachment this
+    Computed over the **whole history read** (the window plus one hold, NEU-3076), before
+    either gate runs, because the attachment this
     asks about is usually one quarantine is *holding* — that is the entire case it exists for.
     A revert writes two rows, an `added` and a `removed`, and the gate judges each on live
     state alone: the `added` is withheld because the company is gone, and the `removed` sails
@@ -245,6 +334,28 @@ def mark_window_attachments(changes: list[CompanyChangeRow]) -> list[CompanyChan
         else:
             marked.append(replace(change, attached_in_window=key in attached))
     return marked
+
+
+def mark_returns(changes: list[CompanyChangeRow]) -> list[CompanyChangeRow]:
+    """Stamp every `added` row whose film and company's first row read is a `removed` (NEU-3076
+    D-8): a company coming back after leaving. Pure; order preserved.
+
+    `mark_window_attachments`' mirror, over the same history and for the same reason: the
+    departure this pairs with is usually one quarantine is holding, because the company is back
+    on the film, so only the history can say the arrival is the far side of it. Whether the
+    return cards is `_uncarded_changes`' question: it does only when the departure did.
+    """
+    first: dict[tuple[UUID, int], str] = {}
+    for change in sorted(changes, key=lambda c: c.changed_at):
+        first.setdefault((change.film_id, change.company_id), change.change)
+    return [
+        replace(
+            change, returned_in_window=first[(change.film_id, change.company_id)] == COMPANY_REMOVED
+        )
+        if change.change == COMPANY_ADDED
+        else change
+        for change in changes
+    ]
 
 
 async def _present_attachments(
@@ -410,10 +521,17 @@ async def sanity_holds(
 
 
 def group_company_changes(changes: list[CompanyChangeRow]) -> list[CompanyGroup]:
-    """One group — and so one event — per (film, event type) in this pass. Pure.
+    """One group — and so one event — per company swap, then per (film, event type) for the
+    rest of this pass. Pure.
 
-    Burst collapsing (D-7), on `group_attachments`' terms: the caller passes exactly the
-    changes this pass will card, so "the pass" needs no key of its own, and `changed_at` is
+    **A swap first** (NEU-3076 D-3): an observation in which both directions are still present
+    is one `company_replaced` group, however many companies are on each side. The caller passes
+    only what survived every gate and the suppression check, so a swap with one half still held
+    or already carded cards that half as a plain change, which is also what keeps the deploy
+    from repeating a swap already published as two cards.
+
+    Burst collapsing (D-7) for the rest, on `group_attachments`' terms: the caller passes exactly
+    the changes this pass will card, so "the pass" needs no key of its own, and `changed_at` is
     therefore not part of the key. A film that gained two studios two days apart and released
     both from quarantine together is one beat.
 
@@ -423,30 +541,50 @@ def group_company_changes(changes: list[CompanyChangeRow]) -> list[CompanyGroup]
     observation, and whether the re-attachment shares a body with the attachment it repeats is
     `_uncarded_changes`' question, asked later and per company.
     """
-    groups: dict[tuple[UUID, str], list[CompanyChangeRow]] = {}
+    observations: dict[tuple[UUID, datetime], list[CompanyChangeRow]] = {}
     for change in changes:
+        observations.setdefault((change.film_id, change.changed_at), []).append(change)
+    swaps: list[CompanyGroup] = []
+    rest: list[CompanyChangeRow] = []
+    for (film_id, _), rows in observations.items():
+        if {c.change for c in rows} == {COMPANY_ADDED, COMPANY_REMOVED}:
+            swaps.append(
+                CompanyGroup(
+                    film_id=film_id,
+                    event_type=COMPANY_REPLACED_EVENT_TYPE,
+                    changes=_one_per_company_direction_observation(
+                        sorted(
+                            rows, key=lambda c: (c.change != COMPANY_ADDED, c.name, c.company_id)
+                        )
+                    ),
+                )
+            )
+        else:
+            rest.extend(rows)
+    groups: dict[tuple[UUID, str], list[CompanyChangeRow]] = {}
+    for change in rest:
         groups.setdefault((change.film_id, change.event_type), []).append(change)
     return [
         CompanyGroup(
             film_id=film_id,
             event_type=event_type,
-            changes=_one_per_company_per_observation(
+            changes=_one_per_company_direction_observation(
                 sorted(grouped, key=lambda c: (c.name, c.company_id))
             ),
         )
         for (film_id, event_type), grouped in groups.items()
-    ]
+    ] + swaps
 
 
-def _one_per_company_per_observation(
+def _one_per_company_direction_observation(
     changes: list[CompanyChangeRow],
 ) -> tuple[CompanyChangeRow, ...]:
-    """The first change per `(company, changed_at)`, order preserved — see
+    """The first change per `(company, direction, changed_at)`, order preserved — see
     `group_company_changes`."""
-    seen: set[tuple[int, datetime]] = set()
+    seen: set[tuple[int, str, datetime]] = set()
     kept: list[CompanyChangeRow] = []
     for change in changes:
-        key = (change.company_id, change.changed_at)
+        key = (change.company_id, change.change, change.changed_at)
         if key not in seen:
             seen.add(key)
             kept.append(change)
@@ -468,8 +606,11 @@ async def _already_carded(
 
 
 async def _latest_company_event_types(session: AsyncSession, *, film_id: UUID) -> dict[int, str]:
-    """Per-company latest event type among the two company types, keyed by company id. One
-    query, no per-company roundtrips."""
+    """Per-company latest card among the company types, keyed by company id, as attached or
+    removed. One query, no per-company roundtrips.
+
+    A swap card (NEU-3076) reads as `company_attached` for the companies that arrived and as
+    `company_removed` for the ones that left: that is what it told the reader about each."""
     stmt = (
         select(Event.subject_key, Event.event_type)
         .where(
@@ -481,15 +622,26 @@ async def _latest_company_event_types(session: AsyncSession, *, film_id: UUID) -
     )
     latest: dict[int, str] = {}
     for subject_key, event_type in await session.execute(stmt):
+        if event_type == COMPANY_REPLACED_EVENT_TYPE:
+            arrived, left = swap_sides(subject_key)
+            for company_id in arrived:
+                latest.setdefault(company_id, COMPANY_ATTACHED_EVENT_TYPE)
+            for company_id in left:
+                latest.setdefault(company_id, COMPANY_REMOVED_EVENT_TYPE)
+            continue
         for company_id in company_ids_in(subject_key):
             latest.setdefault(company_id, event_type)
     return latest
 
 
-async def _uncarded_changes(
-    session: AsyncSession, *, film_id: UUID, event_type: str, changes: tuple[CompanyChangeRow, ...]
-) -> tuple[CompanyChangeRow, ...]:
-    """The changes in a group that should still be carded for this beat.
+def _uncarded_changes(
+    changes: list[CompanyChangeRow], *, latest: dict[int, str]
+) -> list[CompanyChangeRow]:
+    """The changes of one film that should still be carded, given `latest`
+    (`_latest_company_event_types`). Pure.
+
+    Asked per change and **before** grouping (NEU-3076), because what survives decides whether a
+    swap forms: a swap whose one half was already carded cards the other half alone.
 
     State-aware, the way `_uncarded_attachments` is: for each company, the most recent card
     among the two company types says what the reader was last told, and the change is
@@ -509,17 +661,20 @@ async def _uncarded_changes(
     `attached_in_window` separates the two, and only the second is dropped: carding it would
     announce that a studio had left a film it was never reported as joining, which is precisely
     the correction-card the quarantine window exists to avoid publishing.
+
+    **A return the reader was never told to expect is suppressed the same way** (NEU-3076 D-8):
+    a company that left and came back, whose departure never carded, is back where the reader
+    last knew it to be.
     """
-    latest = await _latest_company_event_types(session, film_id=film_id)
     kept: list[CompanyChangeRow] = []
     for change in changes:
         carded_as = latest.get(change.company_id)
-        if carded_as == event_type:
+        if carded_as == change.event_type:
             continue
-        if carded_as is None and change.attached_in_window:
+        if carded_as is None and (change.attached_in_window or change.returned_in_window):
             continue
         kept.append(change)
-    return tuple(kept)
+    return kept
 
 
 async def supersede_prior_company_cards(
@@ -548,53 +703,84 @@ async def supersede_prior_company_cards(
     )
 
 
+def _summary_change(
+    group: CompanyGroup,
+) -> CompaniesAttached | CompaniesDetached | CompaniesReplaced:
+    arrived = tuple(CompanyAttached(name=c.name) for c in group.arrived)
+    left = tuple(CompanyDetached(name=c.name) for c in group.left)
+    if group.event_type == COMPANY_REPLACED_EVENT_TYPE:
+        return CompaniesReplaced(arrived=arrived, left=left)
+    if group.event_type == COMPANY_ATTACHED_EVENT_TYPE:
+        return CompaniesAttached(companies=arrived)
+    return CompaniesDetached(companies=left)
+
+
 async def _card_group(session: AsyncSession, *, group: CompanyGroup) -> bool:
     """Create the event and its deterministic summary for one group, or report that it was
-    already carded. One transaction covers both writes — and, for a removal, the supersession
-    marks on the attach cards it corrects — so a card can never reach the feed without the
-    summary row every read path inner-joins, nor a removal with its original still reading
-    `published`. Caller owns the commit.
+    already carded. One transaction covers both writes — and, for a removal or a swap, the
+    supersession marks on the attach cards it corrects — so a card can never reach the feed
+    without the summary row every read path inner-joins, nor a removal with its original still
+    reading `published`. Caller owns the commit.
 
-    Per-company suppression runs **before** the already-carded check, and the card is dated by
-    what survives it: under burst collapsing the group's latest `changed_at` commonly belongs
-    to a company the card will not name, and dating the card by the whole group would both
-    misdate it and let it collide with a card that already holds that timestamp.
+    The group holds only changes that survived the suppression check (`_card_film`), so it is
+    dated by exactly the companies it names: under burst collapsing a date taken from changes
+    the card will not name would misdate it and could collide with a card holding that time.
+
+    A swap card's `subject_key` carries `company:<id>` for every company on both sides, so it
+    reaches both studios' followers, then a `company_left:<id>` marker per company that left.
     """
-    changes = await _uncarded_changes(
-        session, film_id=group.film_id, event_type=group.event_type, changes=group.changes
-    )
-    if not changes:
-        return False
-    occurred_at = max(c.changed_at for c in changes)
     if await _already_carded(
-        session, film_id=group.film_id, event_type=group.event_type, changed_at=occurred_at
+        session, film_id=group.film_id, event_type=group.event_type, changed_at=group.changed_at
     ):
         return False
-    attached = group.event_type == COMPANY_ATTACHED_EVENT_TYPE
+    tokens = [company_subject_token(c.company_id) for c in group.changes]
+    if group.event_type == COMPANY_REPLACED_EVENT_TYPE:
+        tokens += [company_left_subject_token(c.company_id) for c in group.left]
     event = Event(
         film_id=group.film_id,
         event_type=group.event_type,
         confidence="rumored",
         provenance="catalog",
-        occurred_at=occurred_at,
+        occurred_at=group.changed_at,
         region=None,
-        subject_key=[company_subject_token(c.company_id) for c in changes],
+        subject_key=tokens,
     )
     session.add(event)
     await session.flush()
     await write_deterministic_summary(
         session,
         event_id=event.id,
-        change=(
-            CompaniesAttached(companies=tuple(CompanyAttached(name=c.name) for c in changes))
-            if attached
-            else CompaniesDetached(companies=tuple(CompanyDetached(name=c.name) for c in changes))
-        ),
+        change=_summary_change(group),
         source_updated_at=event.updated_at,
     )
-    if not attached:
-        await supersede_prior_company_cards(session, removal=event)
+    if group.left:
+        await supersede_prior_company_cards(
+            session, removal=event, company_ids=[c.company_id for c in group.left]
+        )
     return True
+
+
+async def _card_film(
+    session: AsyncSession, *, film_id: UUID, changes: list[CompanyChangeRow]
+) -> tuple[int, int]:
+    """Card one film's eligible changes: suppress what was already carded, group what is left
+    (swaps first), and card each group. Returns `(created, skipped)`. Caller owns the commit.
+
+    One film per transaction, where this used to be one group: whether a swap forms depends on
+    which of its changes survive suppression, so suppression and grouping run together, per
+    film. A film whose every change was already carded counts as one skip.
+    """
+    latest = await _latest_company_event_types(session, film_id=film_id)
+    survivors = _uncarded_changes(changes, latest=latest)
+    if not survivors:
+        return 0, 1
+    created = skipped = 0
+    for group in group_company_changes(survivors):
+        if await _card_group(session, group=group):
+            created += 1
+        else:
+            skipped += 1
+    return created, skipped
 
 
 async def run_company_events(
@@ -624,6 +810,9 @@ async def run_company_events(
     guard = AbortGuard(session_factory, run_id, failure_threshold)
     heartbeat = Heartbeat(session_factory, run_id)
     since = now - timedelta(days=lookback_days)
+    # The round-trip marks read one hold further back than the backlog (NEU-3076): a return
+    # that matures at the end of its hold must still find a departure that has left the window.
+    history_since = since - timedelta(hours=max(quarantine_hours, 0))
 
     async with owned_session(session_factory) as s:
         # Before the backlog is read, because stamping is what takes a row *out* of it
@@ -636,7 +825,14 @@ async def run_company_events(
         )
         await s.commit()
     async with owned_session(session_factory) as s:
-        backlog = mark_window_attachments(await load_company_backlog(s, since=since))
+        # In this order (NEU-3076): same-group changes cancel before anything reads the history,
+        # so a silent swap never marks a later real departure as a round trip; stamped rows go
+        # only after they have cancelled; and only rows inside the window may card.
+        loaded, cancelled = drop_same_group_changes(
+            await load_company_backlog(s, since=history_since)
+        )
+        history = mark_returns(mark_window_attachments([c for c in loaded if not c.stamped]))
+        backlog = [c for c in history if c.changed_at >= since]
         # Same session as the load: both gates read live `film_production_company` state
         # against the backlog just read, and a second session could straddle a refresh that
         # rebuilt those rows mid-check.
@@ -646,41 +842,47 @@ async def run_company_events(
         eligible, burst_held = await sanity_holds(
             s, changes=eligible, max_films_per_day=max_films_per_day
         )
-    # The whole backlog, not what survived the gates: "read 40, carded 2, held 37" is the shape
-    # that says the phase is working, and netting those rows out of the read count would make a
-    # quarantine that holds everything look like an empty window.
-    result.changes_read = len(backlog)
+    # The whole unstamped window, not what survived the gates: "read 40, carded 2, held 37" is
+    # the shape that says the phase is working, and netting those rows out of the read count
+    # would make a quarantine that holds everything look like an empty window.
+    window_cancelled = [c for c in cancelled if c.changed_at >= since and not c.stamped]
+    result.same_group = len(window_cancelled)
+    result.changes_read = len(backlog) + result.same_group
     result.held = len(held)
     result.bursts_held = len(burst_held)
-    groups = group_company_changes(eligible)
+    by_film: dict[UUID, list[CompanyChangeRow]] = {}
+    for change in eligible:
+        by_film.setdefault(change.film_id, []).append(change)
     log.info(
-        "company events: %d changes in %d groups since %s (%d held, quarantine %dh; %d burst)",
+        "company events: %d changes on %d films since %s "
+        "(%d same group, %d held, quarantine %dh; %d burst)",
         result.changes_read,
-        len(groups),
+        len(by_film),
         since.isoformat(),
+        result.same_group,
         result.held,
         quarantine_hours,
         result.bursts_held,
     )
 
-    for group in groups:
+    for film_id, changes in by_film.items():
         await heartbeat.tick()
         try:
             async with owned_session(session_factory) as s:
-                created = await _card_group(s, group=group)
+                created, skipped = await _card_film(s, film_id=film_id, changes=changes)
                 if created:
-                    await record_progress(s, run_id, processed_delta=1)
+                    await record_progress(s, run_id, processed_delta=created)
                 await s.commit()
         except IntegrityError:
-            # `uq_event_catalog_change` is the structural backstop under the skip check above,
-            # so reaching it means a concurrent writer got there first — the group *is* carded.
-            log.info("company group %s/%s was carded concurrently", group.film_id, group.event_type)
+            # `uq_event_catalog_change` is the structural backstop under the skip check, so
+            # reaching it means a concurrent writer got there first — the film *is* carded.
+            log.info("company changes on film %s were carded concurrently", film_id)
             result.skipped += 1
             guard.succeeded()
             continue
         except Exception:
             # One unwritable event must not cost the rest of the backlog.
-            log.exception("carding companies for film %s failed", group.film_id)
+            log.exception("carding companies for film %s failed", film_id)
             result.failures += 1
             if await guard.failed():
                 result.aborted = True
@@ -689,15 +891,15 @@ async def run_company_events(
                 return result
             continue
         guard.succeeded()
-        if created:
-            result.events_created += 1
-        else:
-            result.skipped += 1
+        result.events_created += created
+        result.skipped += skipped
 
     log.info(
-        "company events: %d created, %d already carded, %d held, %d burst held, %d failed",
+        "company events: %d created, %d already carded, %d same group, %d held, "
+        "%d burst held, %d failed",
         result.events_created,
         result.skipped,
+        result.same_group,
         result.held,
         result.bursts_held,
         result.failures,

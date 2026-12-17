@@ -165,7 +165,11 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   `rumored` confidence as a credit attachment and the same supersession of the attach card by
   the detach card (D-2). `subject_key` carries `company:<id>` / `collection:<id>` tokens the
   way credit cards carry people. *New; D-10 named these follow types but nothing observed
-  them.*
+  them.* **Since NEU-3076** a studio half has a third type, `company_replaced`: one
+  observation that both adds and removes companies is one "B replaces A as a production
+  company" card naming every company on both sides (each that left also carries a
+  `company_left:<id>` marker), and changes between companies of one company group cancel out
+  before any card forms (`NEU-3076-company-swap.md`). A franchise move is still two cards.
 - **EF-6 Cancellation is a card.** `STATUS_EVENT_TYPES` gains `Canceled → canceled`, a
   `confirmed` catalog-sourced event (ADR-0002 makes TMDB the record for its own scalar
   fields), at most one per film, registered like EF-5's types. It is delivered to the film's

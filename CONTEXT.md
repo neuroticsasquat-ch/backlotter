@@ -914,14 +914,16 @@ correction; it is never hidden and never deleted, because a silent deletion is
 indistinguishable to the reader from nothing having happened. Supersession is a status on the
 *original*; the correction is an ordinary event in its own right. Where the correction is
 **follower-only**, the mark stays and the link goes, because the film page does not show it.
+A **company swap**'s event corrects the departing studio's earlier one and is never superseded
+itself, because it is also the record that the old studio left.
 _Avoid_: retracted (the world retracted the credit; the event is superseded), hidden, deleted,
 withdrawn, cancelled.
 
 **Follower-only** (of an event):
 A studio or franchise change that no trade has reported: a card saying a company or a collection
-joined or left a film, with no linked story (NEU-3066). It reaches the followers of that studio
-or franchise, and that entity's own page, and nobody else: not the feed, not the film page, not
-someone who follows only the film. Most are one company name replacing another on TMDB. It stops
+joined or left a film, or that one company replaced another, with no linked story (NEU-3066). It
+reaches the followers of that studio or franchise, and that entity's own page, and nobody else: not
+the feed, not the film page, not someone who follows only the film. It stops
 being follower-only the moment a story joins it, and then shows everywhere under its original
 **publication** day. Credits and a cancellation are never follower-only.
 _Avoid_: hidden (its followers see it), private, unreported (most unreported cards are shown to
@@ -1000,6 +1002,21 @@ What the product calls a TMDB production company (`entity_type = company`). Foll
 delivers the studio's attachments: the films it joins or leaves, by the rebuilt
 `film_production_company` rows (EF-5). On screen always "studio"; in code always `company`.
 _Avoid_: distributor (TMDB does not distinguish), label, producer (that is a person's job).
+
+**Company swap**:
+A film gaining one or more production companies and losing one or more in the same TMDB edit. It is
+one event, "B replaces A as a production company", and reaches the followers of every studio it
+names. Between companies of one **company group** it is no event at all. Two changes seen on
+different days are not a swap, however close (NEU-3076).
+_Avoid_: rename, relabel (those are the swaps inside a group, which publish nothing), move (a
+franchise change), merger.
+
+**Company group**:
+Production companies treated as one when deciding whether a **company swap** happened: the same name
+apart from words like "Pictures" or "Entertainment", or both in a short list we keep, such as Sony
+Pictures and Columbia Pictures. It does nothing else. A **follow** is still of one studio, and its
+page lists only that studio's films.
+_Avoid_: parent company (TMDB's field, almost always empty), conglomerate, studio family.
 
 **Franchise**:
 A TMDB collection, and nothing more for now (`entity_type = franchise`). Following one

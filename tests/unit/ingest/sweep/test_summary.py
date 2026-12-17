@@ -40,6 +40,29 @@ def test_reports_every_phase_distinctly():
     assert "0/0 refreshed" in detail
 
 
+def test_the_companies_clause_reports_same_group_changes():
+    """NEU-3076: the changes a company group cancelled are the only trace a wrong group entry
+    leaves, so the clause carries them beside held and burst held."""
+    detail = sweep_detail(
+        EnumerateResult(),
+        RefreshResult(),
+        FieldEventResult(),
+        CreditEventResult(),
+        CreditDetachmentResult(),
+        ReleaseEventResult(),
+        CompanyEventResult(
+            changes_read=12, events_created=2, skipped=1, same_group=4, held=5, bursts_held=0
+        ),
+        CollectionEventResult(),
+        ConfirmEventResult(),
+    )
+
+    assert (
+        "companies: 2 carded from 12 changes, 1 already carded, 4 same group, 5 held, "
+        "0 burst held, 0 failed"
+    ) in detail
+
+
 def test_the_collections_clause_reports_carded_held_and_read():
     """EF-5's franchise half (NEU-1434). No burst count beside it, unlike the companies
     clause: the phase runs no burst check."""

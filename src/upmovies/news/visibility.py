@@ -33,7 +33,7 @@ from upmovies.news.models import Event, EventStory
 # users but kept in the table, so hiding stays reversible — note that events hidden at
 # creation are never summarized, so un-hiding a type needs a synthesis backfill.
 #
-# `company_attached` and `company_removed` are deliberately *not* here (EF-5, NEU-1433), nor
+# The studio types (`COMPANY_EVENT_TYPES`) are deliberately *not* here (EF-5, NEU-1433), nor
 # are `collection_attached` and `collection_removed` (NEU-1434). A studio or a franchise
 # joining or leaving a film is the whole of what that follow delivers (EF-3), so hiding it
 # would leave the follow with nothing to show. They are `FOLLOWER_ONLY_EVENT_TYPES` instead
@@ -45,9 +45,9 @@ from upmovies.news.models import Event, EventStory
 HIDDEN_EVENT_TYPES = ("other",)
 
 # The types a card is **follower-only** as, while no story has joined it (NEU-3066, D-1):
-# a studio or a franchise joining or leaving a film. A later type of this kind — NEU-3076's
-# swap — must join this tuple, or it shows to everyone. `canceled` and the credit types are
-# never follower-only.
+# a studio or a franchise joining or leaving a film, or one studio replacing another (NEU-3076).
+# A later type of this kind must join this tuple, or it shows to everyone. `canceled` and the
+# credit types are never follower-only.
 FOLLOWER_ONLY_EVENT_TYPES: tuple[str, ...] = COMPANY_EVENT_TYPES + COLLECTION_EVENT_TYPES
 
 

@@ -78,6 +78,7 @@ const UPDATE_GROUP_OF_EVENT = new Map<string, UpdateGroup>([
   ["crew_removed", "cast_crew"],
   ["company_attached", "studio_franchise"],
   ["company_removed", "studio_franchise"],
+  ["company_replaced", "studio_franchise"],
   ["collection_attached", "studio_franchise"],
   ["collection_removed", "studio_franchise"],
 ]);

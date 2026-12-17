@@ -468,6 +468,7 @@ D1_GROUP_OF_TYPE = {
     "crew_removed": "cast_crew",
     "company_attached": "studio_franchise",
     "company_removed": "studio_franchise",
+    "company_replaced": "studio_franchise",
     "collection_attached": "studio_franchise",
     "collection_removed": "studio_franchise",
 }

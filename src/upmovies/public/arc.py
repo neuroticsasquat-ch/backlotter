@@ -49,6 +49,9 @@ _EVENT_STAGE: dict[str, str] = {
     # `cast_removed` and `crew_removed` (NR-9) — a detachment is a correction to an arc, not a
     # stage of one, and at -1 it yields to any real beat it shares a day with.
     "company_attached": "announced",
+    # A company swap (NEU-3076) ranks as an attachment: a studio joined the film, and the one it
+    # replaced is the correction half of the same beat.
+    "company_replaced": "announced",
     # A film filed under a franchise is the same "this is real now" beat (EF-5, NEU-1434):
     # TMDB files a title under a collection once the sequel it belongs to is a real thing, so
     # on a day that carries nothing else that is what the group should read as.

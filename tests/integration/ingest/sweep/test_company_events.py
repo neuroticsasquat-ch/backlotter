@@ -531,3 +531,347 @@ async def test_a_story_about_another_studio_leaves_the_change_to_the_sweep(
     assert (result.story_published, result.events_created) == (0, 1)
     catalog_cards = [e for e in await _events(session, film) if e.provenance == "catalog"]
     assert len(catalog_cards) == 1
+
+
+# --- company swaps (NEU-3076) -----------------------------------------------------------
+
+
+async def _swap(session, film, *, arrived, left, changed_at=AGED):
+    """One observation that added `arrived` and removed `left`, with live state to match."""
+    for company in arrived:
+        await _change(session, film, company, changed_at=changed_at)
+    for company in left:
+        await _change(session, film, company, change=COMPANY_REMOVED, changed_at=changed_at)
+    await _set_live(session, film, arrived)
+
+
+async def _set_live(session, film, companies):
+    await session.execute(
+        delete(FilmProductionCompany).where(FilmProductionCompany.film_id == film.id)
+    )
+    for company in companies:
+        await _attach_live(session, film, company)
+
+
+async def _run_held(session_factory, run_id, **overrides):
+    return await _run(session_factory, run_id, quarantine_hours=QUARANTINE_HOURS, **overrides)
+
+
+async def test_a_swap_between_unrelated_studios_is_one_card(session, session_factory, run_id):
+    film = await add_film(session, 70)
+    regency = await _company(session, 900001, "New Regency Pictures")
+    platt = await _company(session, 900002, "Marc Platt Productions")
+    await _swap(session, film, arrived=[platt], left=[regency])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 1
+    (event,) = await _events(session, film)
+    assert (event.event_type, event.provenance, event.confidence) == (
+        "company_replaced",
+        "catalog",
+        "rumored",
+    )
+    assert event.occurred_at == AGED
+    assert event.subject_key == ["company:900002", "company:900001", "company_left:900001"]
+    assert (await _summary(session, event)).summary == (
+        "Marc Platt Productions replaces New Regency Pictures as a production company."
+    )
+
+
+async def test_every_swap_shape_is_one_card(session, session_factory, run_id):
+    """One for one is above; one for two, two for one and two for two here."""
+    names = ["Alder", "Birch", "Cedar", "Damson"]
+    companies = [await _company(session, 900010 + i, n) for i, n in enumerate(names)]
+    shapes = {71: (1, 2), 72: (2, 1), 73: (2, 2)}
+    films = {}
+    for tmdb_id, (n_arrived, n_left) in shapes.items():
+        film = await add_film(session, tmdb_id)
+        films[tmdb_id] = film
+        await _swap(
+            session,
+            film,
+            arrived=companies[:n_arrived],
+            left=companies[n_arrived : n_arrived + n_left],
+        )
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 3
+    bodies = {}
+    for tmdb_id, film in films.items():
+        (event,) = await _events(session, film)
+        assert event.event_type == "company_replaced"
+        bodies[tmdb_id] = (await _summary(session, event)).summary
+    assert bodies == {
+        71: "Alder replaces Birch and Cedar as a production company.",
+        72: "Alder and Birch replace Cedar as production companies.",
+        73: "Alder and Birch replace Cedar and Damson as production companies.",
+    }
+
+
+async def test_a_swap_inside_a_known_group_cards_nothing(session, session_factory, run_id):
+    film = await add_film(session, 74)
+    sony = await _company(session, 34, "Sony Pictures")
+    columbia = await _company(session, 5, "Columbia Pictures")
+    await _swap(session, film, arrived=[columbia], left=[sony])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert (result.events_created, result.same_group, result.changes_read) == (0, 2, 2)
+    assert await _events(session, film) == []
+
+
+async def test_a_swap_between_two_spellings_of_one_name_cards_nothing(
+    session, session_factory, run_id
+):
+    film = await add_film(session, 75)
+    sky = await _company(session, 900020, "Sky")
+    sky_cinema = await _company(session, 900021, "Sky Cinema")
+    await _swap(session, film, arrived=[sky_cinema], left=[sky])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert (result.events_created, result.same_group) == (0, 2)
+    assert await _events(session, film) == []
+
+
+async def test_a_same_group_pair_beside_another_arrival_cards_only_the_arrival(
+    session, session_factory, run_id
+):
+    film = await add_film(session, 76)
+    sony = await _company(session, 34, "Sony Pictures")
+    columbia = await _company(session, 5, "Columbia Pictures")
+    plan_b = await _company(session, 900030, "Plan B Entertainment")
+    await _swap(session, film, arrived=[columbia, plan_b], left=[sony])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 1
+    (event,) = await _events(session, film)
+    assert event.event_type == "company_attached"
+    assert event.subject_key == ["company:900030"]
+
+
+async def test_a_studio_joining_beside_its_own_group_is_a_normal_card(
+    session, session_factory, run_id
+):
+    """A company that joins with none leaving is unaffected, even when its group is already on
+    the film."""
+    film = await add_film(session, 77)
+    sony = await _company(session, 34, "Sony Pictures")
+    columbia = await _company(session, 5, "Columbia Pictures")
+    await _change(session, film, columbia)
+    await _set_live(session, film, [sony, columbia])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 1
+    (event,) = await _events(session, film)
+    assert (event.event_type, event.subject_key) == ("company_attached", ["company:5"])
+
+
+async def test_a_swap_undone_inside_the_hold_cards_nothing(session, session_factory, run_id):
+    film = await add_film(session, 78)
+    first = await _company(session, 900040, "Alder")
+    second = await _company(session, 900041, "Birch")
+    await _swap(session, film, arrived=[second], left=[first], changed_at=OLDER)
+    await _swap(session, film, arrived=[first], left=[second], changed_at=AGED)
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 0
+    assert await _events(session, film) == []
+
+
+async def test_a_studio_leaving_and_returning_inside_the_hold_cards_nothing(
+    session, session_factory, run_id
+):
+    """D-8: the return is no news to a reader who was never told the studio left."""
+    film = await add_film(session, 79)
+    company = await _company(session, 900050, "Alder")
+    await _change(session, film, company, change=COMPANY_REMOVED, changed_at=OLDER)
+    await _change(session, film, company, changed_at=AGED)
+    await _set_live(session, film, [company])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 0
+    assert await _events(session, film) == []
+
+
+async def test_a_return_that_matures_after_its_departure_left_the_window_cards_nothing(
+    session, session_factory, run_id
+):
+    """The history is read one hold further back than the backlog, so a return at the end of
+    its hold still finds a departure the window has dropped."""
+    film = await add_film(session, 80)
+    company = await _company(session, 900055, "Alder")
+    gone = NOW - timedelta(days=LOOKBACK_DAYS, hours=2)
+    back = gone + timedelta(hours=QUARANTINE_HOURS - 1)
+    await _change(session, film, company, change=COMPANY_REMOVED, changed_at=gone)
+    await _change(session, film, company, changed_at=back)
+    await _set_live(session, film, [company])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 0
+    assert await _events(session, film) == []
+
+
+async def test_a_swap_undone_after_the_hold_is_a_second_swap_card(session, session_factory, run_id):
+    film = await add_film(session, 81)
+    first = await _company(session, 900060, "Alder")
+    second = await _company(session, 900061, "Birch")
+    await _swap(session, film, arrived=[second], left=[first], changed_at=NOW - timedelta(days=6))
+    await session.commit()
+    await _run_held(session_factory, run_id)
+
+    await _swap(session, film, arrived=[first], left=[second], changed_at=AGED)
+    await session.commit()
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 1
+    events = await _events(session, film)
+    assert [(e.event_type, e.status) for e in events] == [
+        ("company_replaced", "published"),
+        ("company_replaced", "published"),
+    ]
+    assert (await _summary(session, events[1])).summary == (
+        "Alder replaces Birch as a production company."
+    )
+
+
+async def test_a_swap_read_twice_cards_once(session, session_factory, run_id):
+    film = await add_film(session, 82)
+    first = await _company(session, 900070, "Alder")
+    second = await _company(session, 900071, "Birch")
+    await _swap(session, film, arrived=[second], left=[first])
+    await session.commit()
+
+    await _run_held(session_factory, run_id)
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 0
+    assert len(await _events(session, film)) == 1
+
+
+async def test_a_swap_already_published_as_two_cards_is_not_repeated(
+    session, session_factory, run_id
+):
+    """The deploy: a swap the older sweep carded as an attach card and a removal card is read
+    again inside the window, and both halves are already what the reader was told."""
+    film = await add_film(session, 83)
+    first = await _company(session, 900080, "Alder")
+    second = await _company(session, 900081, "Birch")
+    await _swap(session, film, arrived=[second], left=[first])
+    for event_type, company in (("company_attached", second), ("company_removed", first)):
+        session.add(
+            Event(
+                film_id=film.id,
+                event_type=event_type,
+                confidence="rumored",
+                provenance="catalog",
+                occurred_at=AGED,
+                subject_key=[f"company:{company.id}"],
+            )
+        )
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 0
+    assert len(await _events(session, film)) == 2
+
+
+async def test_after_a_silent_swap_the_new_studio_leaving_cards_a_removal(
+    session, session_factory, run_id
+):
+    """The silent swap's rows cancel before the round-trip marks read the history, so the
+    arrival they cancelled never makes the later departure look like a round trip."""
+    film = await add_film(session, 84)
+    sony = await _company(session, 34, "Sony Pictures")
+    columbia = await _company(session, 5, "Columbia Pictures")
+    await _swap(session, film, arrived=[columbia], left=[sony], changed_at=OLDER)
+    await _change(session, film, columbia, change=COMPANY_REMOVED, changed_at=AGED)
+    await _set_live(session, film, [])
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 1
+    (event,) = await _events(session, film)
+    assert (event.event_type, event.subject_key) == ("company_removed", ["company:5"])
+
+
+async def test_a_story_about_one_side_of_a_silent_swap_leaves_nothing_behind(
+    session, session_factory, run_id
+):
+    """A stamped row still cancels its same-group partner, so a story about Columbia joining
+    does not leave a lone "Sony Pictures is no longer listed"."""
+    film = await add_film(session, 85)
+    sony = await _company(session, 34, "Sony Pictures")
+    columbia = await _company(session, 5, "Columbia Pictures")
+    card = await _story_card_with_mention(session, film, company_id=columbia.id)
+    await _swap(session, film, arrived=[columbia], left=[sony])
+    await session.execute(
+        update(FilmCompanyChange)
+        .where(FilmCompanyChange.film_id == film.id, FilmCompanyChange.company_id == columbia.id)
+        .values(carded_by_event_id=card.id)
+    )
+    await session.commit()
+
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 0
+    assert [e.id for e in await _events(session, film)] == [card.id]
+
+
+async def test_a_swap_supersedes_the_leaving_studio_s_attach_card(session, session_factory, run_id):
+    film = await add_film(session, 86)
+    first = await _company(session, 900090, "Alder")
+    second = await _company(session, 900091, "Birch")
+    await _change(session, film, first, changed_at=NOW - timedelta(days=6))
+    await _set_live(session, film, [first])
+    await session.commit()
+    await _run_held(session_factory, run_id)
+
+    await _swap(session, film, arrived=[second], left=[first])
+    await session.commit()
+    await _run_held(session_factory, run_id)
+
+    attached, swapped = await _events(session, film)
+    assert (attached.event_type, attached.status) == ("company_attached", "superseded")
+    assert attached.superseded_by == swapped.id
+    assert (swapped.event_type, swapped.status) == ("company_replaced", "published")
+
+
+async def test_a_later_departure_leaves_the_swap_card_published(session, session_factory, run_id):
+    """D-9: nothing marks the swap card. It is the only record that the old studio left."""
+    film = await add_film(session, 87)
+    first = await _company(session, 900100, "Alder")
+    second = await _company(session, 900101, "Birch")
+    await _swap(session, film, arrived=[second], left=[first], changed_at=NOW - timedelta(days=6))
+    await session.commit()
+    await _run_held(session_factory, run_id)
+
+    await _change(session, film, second, change=COMPANY_REMOVED, changed_at=AGED)
+    await _set_live(session, film, [])
+    await session.commit()
+    result = await _run_held(session_factory, run_id)
+
+    assert result.events_created == 1
+    events = await _events(session, film)
+    assert [(e.event_type, e.status) for e in events] == [
+        ("company_replaced", "published"),
+        ("company_removed", "published"),
+    ]
