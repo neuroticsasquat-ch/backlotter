@@ -1,4 +1,5 @@
-import { RouterContextProvider, createRoutesStub } from "react-router";
+import { Link, RouterContextProvider, createRoutesStub, useLoaderData } from "react-router";
+import { renderToString } from "react-dom/server";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -12,7 +13,8 @@ import { entityEventsHandler, makeEvent } from "@/test/msw/entity-events";
 import { EMPTY_ACTIVITY } from "@/api/public";
 import { cloudflareContext, type AppEnv } from "@/lib/load-context";
 import StudioPage, { ErrorBoundary, loader, meta } from "@/routes/studio";
-import type { CompanyDetail, FilmRow, Follow } from "@/api/types";
+import type { CompanyDetail, EntityEventsPage, FilmRow, Follow } from "@/api/types";
+import { ENTITY_PAGE_EMPTY } from "@/components/entity/EntityPageBody";
 
 const BACKEND = "https://api.upmovies.localhost";
 
@@ -47,6 +49,35 @@ const company: CompanyDetail = {
     }),
   ],
 };
+
+/** `n` distinct rows, each `overrides` applied: "Film 1" to "Film n". */
+const filmRows = (n: number, overrides: Partial<FilmRow> = {}, prefix = "Film"): FilmRow[] =>
+  Array.from({ length: n }, (_, i) =>
+    filmRow({
+      id: `${prefix}-${i + 1}`,
+      tmdb_id: 1000 + i,
+      ref: `${1000 + i}-${prefix.toLowerCase()}-${i + 1}`,
+      slug: `${prefix.toLowerCase()}-${i + 1}`,
+      title: `${prefix} ${i + 1}`,
+      ...overrides,
+    }),
+  );
+
+/** A film with no date, at `stage`. */
+const undated = (title: string, stage: FilmRow["arc_stage"]): FilmRow =>
+  filmRow({
+    id: `undated-${title}`,
+    tmdb_id: 2000 + title.length,
+    ref: `2000-${title.toLowerCase()}`,
+    title,
+    headline_release: null,
+    production_countries: ["USA"],
+    arc_stage: stage,
+  });
+
+/** The text of every section heading (h2) on the page, in order. */
+const sectionHeadings = () =>
+  screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
 
 function contextWithEnv(env: Partial<AppEnv> = {}) {
   const context = new RouterContextProvider();
@@ -120,6 +151,58 @@ describe("studio route loader", () => {
 });
 
 describe("studio route meta", () => {
+  const description = (detail: CompanyDetail) =>
+    meta({
+      loaderData: { company: detail },
+      location: { pathname: "/studio/33-universal-pictures" },
+    } as unknown as Parameters<typeof meta>[0]).find(
+      (tag) => "name" in tag && tag.name === "description",
+    );
+
+  it("counts only the upcoming films with a date (NEU-3070 D-11)", () => {
+    expect(
+      description({ ...company, upcoming: [filmRow(), undated("Rumor", "in_development")] }),
+    ).toEqual({
+      name: "description",
+      content:
+        "1 upcoming film from Universal Pictures, with release dates and what we know so far.",
+    });
+  });
+
+  it("counts several dated films in the plural", () => {
+    expect(
+      description({ ...company, upcoming: [...filmRows(3), undated("Rumor", "in_development")] }),
+    ).toEqual({
+      name: "description",
+      content:
+        "3 upcoming films from Universal Pictures, with release dates and what we know so far.",
+    });
+  });
+
+  it("says a studio whose films all lack a date has them in the works", () => {
+    const only = { ...company, recent: [] };
+    expect(description({ ...only, upcoming: [undated("Rumor", "in_development")] })).toEqual({
+      name: "description",
+      content: "1 film in the works from Universal Pictures, with no release date yet.",
+    });
+    expect(
+      description({
+        ...only,
+        upcoming: [undated("Rumor", "in_development"), undated("Wrap", "wrapped")],
+      }),
+    ).toEqual({
+      name: "description",
+      content: "2 films in the works from Universal Pictures, with no release dates yet.",
+    });
+  });
+
+  it("falls back to naming the page for a studio with no films", () => {
+    expect(description({ ...company, upcoming: [], recent: [] })).toEqual({
+      name: "description",
+      content: "Release dates and recent releases from the studio Universal Pictures.",
+    });
+  });
+
   it("titles the page with the name and counts the upcoming films", () => {
     const tags = meta({
       loaderData: { company },
@@ -174,9 +257,7 @@ describe("studio page", () => {
     expect(await screen.findByRole("heading", { name: "Universal Pictures" })).toHaveClass(
       "name-heading",
     );
-    expect(screen.getByRole("heading", { name: /recent activity/i })).not.toHaveClass(
-      "name-heading",
-    );
+    expect(screen.getByRole("heading", { name: /^upcoming/i })).not.toHaveClass("name-heading");
     expect(screen.getByText("Studio")).toBeInTheDocument();
   });
 
@@ -226,17 +307,146 @@ describe("studio page", () => {
     expect(await screen.findByText(/SECOND_CARD/)).toBeInTheDocument();
   });
 
-  it("says nothing has happened yet rather than hiding the activity section", async () => {
-    renderPage();
-    expect(
-      await screen.findByText("Nothing yet — you'll hear when they join or leave a film"),
-    ).toBeInTheDocument();
+  it("leads with recent activity, then Upcoming, Recently released and No release date yet", async () => {
+    renderPage(
+      { ...company, upcoming: [filmRow(), undated("Rumor", "in_development")] },
+      { activity: { items: [makeEvent()], next_cursor: null } },
+    );
+    await screen.findByRole("heading", { name: /^Recent activity/ });
+    expect(sectionHeadings()).toEqual([
+      "Recent activity (1)",
+      "Upcoming (1)",
+      "Recently released (1)",
+      "No release date yet (1)",
+    ]);
   });
 
-  it("says so rather than hiding a section with nothing in it", async () => {
+  it("lists a film with no date only under No release date yet, giving its stage", async () => {
+    renderPage({
+      ...company,
+      recent: [],
+      upcoming: [
+        filmRow(),
+        undated("Wrap", "wrapped"),
+        undated("Shoot", "shooting"),
+        undated("Rumor", "in_development"),
+      ],
+    });
+    const undatedSection = (await screen.findByRole("heading", { name: "No release date yet (3)" }))
+      .parentElement as HTMLElement;
+    const rows = within(undatedSection).getAllByRole("listitem");
+    expect(rows.map((row) => within(row).getByRole("link").textContent)).toEqual([
+      "Wrap (USA)",
+      "Shoot (USA)",
+      "Rumor (USA)",
+    ]);
+    expect(within(rows[0]).getByText("Wrapped")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Shooting")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("In development")).toBeInTheDocument();
+    expect(screen.queryByText("No date yet")).not.toBeInTheDocument();
+
+    const upcoming = screen.getByRole("heading", { name: "Upcoming (1)" })
+      .parentElement as HTMLElement;
+    expect(within(upcoming).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("shows no section with nothing in it (NEU-3070 D-9)", async () => {
+    renderPage({ ...company, recent: [] });
+    await screen.findByRole("heading", { name: "Upcoming (1)" });
+    expect(sectionHeadings()).toEqual(["Upcoming (1)"]);
+    expect(screen.queryByText(ENTITY_PAGE_EMPTY)).not.toBeInTheDocument();
+  });
+
+  it("says once that a studio with nothing at all has nothing", async () => {
     renderPage({ ...company, upcoming: [], recent: [] });
-    expect(await screen.findByText("No upcoming films in the catalog")).toBeInTheDocument();
-    expect(screen.getByText("No recent releases")).toBeInTheDocument();
+    expect(await screen.findByText(ENTITY_PAGE_EMPTY)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+  });
+
+  it("folds each list at its own limit, with no pointless Show all", async () => {
+    renderPage({ ...company, upcoming: filmRows(8), recent: filmRows(5, {}, "Old") });
+    await screen.findByRole("heading", { name: "Upcoming (8)" });
+    // Eight upcoming fold to five; five recent do not fold to three, which would hide two.
+    expect(screen.getAllByRole("button", { name: /^Show all/ }).map((b) => b.textContent)).toEqual([
+      "Show all 8",
+    ]);
+  });
+
+  it("starts every list folded again on a move to another studio", async () => {
+    const other: CompanyDetail = { ...company, ref: "34-other", id: 34, name: "Other" };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    server.use(meHandler({ entitled: true }), ...followGraphHandlers({ follows: [] }).handlers);
+    const Stub = createRoutesStub([
+      {
+        path: "/studio/:ref",
+        loader: ({ params }) => ({
+          company: { ...(params.ref === other.ref ? other : company), upcoming: filmRows(8) },
+          activity: EMPTY_ACTIVITY as EntityEventsPage,
+        }),
+        Component: () => (
+          <>
+            <Link to={`/studio/${other.ref}`}>Other studio</Link>
+            <StudioPage
+              {...({ loaderData: useLoaderData() } as unknown as Parameters<typeof StudioPage>[0])}
+            />
+          </>
+        ),
+      },
+    ]);
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthProvider>
+          <Stub initialEntries={[`/studio/${company.ref}`]} />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: "Show all 8" }));
+    expect(screen.getByRole("button", { name: "Show fewer" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Other studio" }));
+    expect(await screen.findByRole("heading", { name: "Other" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show all 8" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("puts every film and every loaded card in the server-rendered HTML", () => {
+    const cards = Array.from({ length: 9 }, (_, i) =>
+      makeEvent({ event_id: `card-${i + 1}`, summary: `Card ${i + 1}` }),
+    );
+    const detail = {
+      ...company,
+      upcoming: [...filmRows(8), undated("Rumor", "in_development")],
+      recent: filmRows(6, {}, "Old"),
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Stub = createRoutesStub([
+      { path: "/studio/:ref", Component: StudioPage, HydrateFallback: () => null },
+    ]);
+    const html = renderToString(
+      <QueryClientProvider client={qc}>
+        <AuthProvider>
+          <Stub
+            initialEntries={[`/studio/${company.ref}`]}
+            hydrationData={{
+              loaderData: {
+                "0": { company: detail, activity: { items: cards, next_cursor: null } },
+              },
+            }}
+          />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const hrefs = [...doc.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    for (const film of [...detail.upcoming, ...detail.recent]) {
+      expect(hrefs).toContain(`/film/${film.ref}`);
+    }
+    for (let i = 1; i <= 9; i++) expect(doc.getElementById(`event-card-${i}`)).not.toBeNull();
+    // Folded, not left out: four cards, three upcoming films and three recent ones are hidden.
+    expect(doc.querySelectorAll("li[hidden]")).toHaveLength(4 + 3 + 3);
   });
 
   it("follows the studio as a company, keyed on the TMDB id", async () => {

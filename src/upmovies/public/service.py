@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
@@ -481,20 +482,59 @@ def _film_row_out(film: Film, lookups: _FilmRowLookups) -> FilmRowOut:
     )
 
 
-def _film_row_order_key(row: FilmRowOut, *, sign: int) -> tuple[bool, float, str]:
+_UNDATED_STAGE_RANK: dict[str, int] = {"wrapped": 0, "shooting": 1, "in_development": 2}
+"""How films with no date run on an entity page (NEU-3070 D-3): furthest along first, so the
+ones shown before the fold are the likeliest to get a date next. Any other stage (`canceled`,
+or `released` at the end of the recent list) sorts after these three."""
+
+
+def _film_row_order_key(row: FilmRowOut, *, sign: int) -> tuple[bool, int, int, str]:
     """The order every entity page's two lists run in.
 
     Sorted in Python rather than in SQL: the headline release is two statements of its own
     (`catalog.headline_release`), so the dates are only in hand once the films are. Undated
     films sort last in both lists — the `is None` term leads the key — because a film with no
-    displayable date is the least certain thing on the page whichever direction the dates run.
-    `sign` flips the date alone (`-1` for `recent`, newest first), so the title tiebreak stays
-    alphabetical in both.
+    displayable date is the least certain thing on the page whichever direction the dates run,
+    and the page splits them off `upcoming` by that position (NEU-3070). Among themselves they
+    run by stage, furthest along first (`_UNDATED_STAGE_RANK`). `sign` flips the date alone
+    (`-1` for `recent`, newest first), so the title tiebreak stays alphabetical in both.
     """
+    headline = row.headline_release
     return (
-        row.headline_release is None,
-        sign * (row.headline_release.date.toordinal() if row.headline_release else 0),
+        headline is None,
+        sign * (headline.date.toordinal() if headline else 0),
+        0 if headline else _UNDATED_STAGE_RANK.get(row.arc_stage, len(_UNDATED_STAGE_RANK)),
         row.title,
+    )
+
+
+def _split_film_rows[T](
+    items: list[T], row_of: Callable[[T], FilmRowOut], *, today: date
+) -> tuple[list[T], list[T]]:
+    """The `(upcoming, recent)` pair of an entity page, each sorted (NEU-3070 D-4).
+
+    **A film is filed by the one date its row shows**, its headline release: today or later is
+    `upcoming`, earlier is `recent`, whether or not the date is confirmed. A film with no date is
+    `upcoming` (it sorts last there, where the page splits it into "No release date yet"),
+    unless its stage is Released, when it is last in `recent`. `today` is the UTC day
+    `headline_releases` was given, so a row's date and its list are judged on the same day.
+
+    The lists used to split on in play, which reads TMDB's earliest date in any country. A row
+    shows the US date where there is one, so a film open abroad sat under "Recently released"
+    with a US date still ahead of it. Which films the page reaches is still the alert window's
+    business; only the filing changed.
+    """
+
+    def is_upcoming(row: FilmRowOut) -> bool:
+        if row.headline_release is None:
+            return row.arc_stage != "released"
+        return row.headline_release.date >= today
+
+    upcoming = [i for i in items if is_upcoming(row_of(i))]
+    recent = [i for i in items if not is_upcoming(row_of(i))]
+    return (
+        sorted(upcoming, key=lambda i: _film_row_order_key(row_of(i), sign=1)),
+        sorted(recent, key=lambda i: _film_row_order_key(row_of(i), sign=-1)),
     )
 
 
@@ -516,12 +556,12 @@ against an `int`. Crew rows and the long tail of a cast list both arrive without
 async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResponse | None:
     """A person's page (D-1416.6), or None for an unknown or tombstoned person.
 
-    **Two lists, and between them exactly what a follow can reach.** `upcoming` is the in-play
-    set (`in_play_clause`, the D-11 timeline's bound) and `recent` is the alert window
-    (`alert_window_clause`, D-46) less the in-play set, so every film is in one or the other
-    and never both. Nothing older is returned at all: the page's job is to show what following
-    this person would deliver, and a filmography stretching back thirty years answers a
-    different question — one `/films/search` already answers.
+    **Two lists, and between them exactly what a follow can reach**: the films in the alert
+    window (`alert_window_clause`, D-46), split by `_split_film_rows` on the date each row
+    shows, so every film is in one or the other and never both. Nothing older is returned at
+    all: the page's job is to show what following this person would deliver, and a filmography
+    stretching back thirty years answers a different question — one `/films/search` already
+    answers.
 
     **Tombstoned people 404 rather than rendering empty.** `tmdb_missing_at` means TMDB has
     deleted the person; they are not a follow target anywhere else (`_LIVE_PERSON`, used by
@@ -553,7 +593,6 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
                 FilmCredit.job,
                 FilmCredit.character,
                 FilmCredit.credit_order,
-                in_play.label("in_play"),
             )
             .join(FilmCredit, FilmCredit.film_id == Film.id)
             .where(FilmCredit.person_id == person.id, or_(in_play, window))
@@ -562,7 +601,6 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
 
     films: dict[UUID, Film] = {}
     credits: dict[UUID, list[PersonCreditOut]] = {}
-    upcoming_ids: set[UUID] = set()
     for row in rows:
         film = row[0]
         films[film.id] = film
@@ -574,17 +612,15 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
                 credit_order=row.credit_order,
             )
         )
-        if row.in_play:
-            upcoming_ids.add(film.id)
     lookups = await _film_row_lookups(session, set(films), today=today)
-
-    def rows_for(film_ids: set[UUID], *, descending: bool) -> list[PersonFilmOut]:
-        items = [
-            _person_film_out(films[fid], _ordered_credits(credits[fid]), lookups)
-            for fid in film_ids
-        ]
-        sign = -1 if descending else 1
-        return sorted(items, key=lambda i: _film_row_order_key(i.film, sign=sign))
+    upcoming, recent = _split_film_rows(
+        [
+            _person_film_out(film, _ordered_credits(credits[fid]), lookups)
+            for fid, film in films.items()
+        ],
+        lambda item: item.film,
+        today=today,
+    )
 
     return PersonDetailResponse(
         ref=person_ref(person.id, person.name),
@@ -594,8 +630,8 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
         known_for_department=person.known_for_department,
         birthday=person.birthday,
         deathday=person.deathday,
-        upcoming=rows_for(upcoming_ids, descending=False),
-        recent=rows_for(set(films) - upcoming_ids, descending=True),
+        upcoming=upcoming,
+        recent=recent,
     )
 
 
@@ -639,38 +675,25 @@ async def _entity_film_lists(
     """The `(upcoming, recent)` pair every entity page returns, given a statement selecting that
     entity's films.
 
-    **Two lists, and between them exactly what a follow can reach.** `upcoming` is the in-play
-    set (`in_play_clause`, the D-11 timeline's bound) and `recent` is the alert window
-    (`alert_window_clause`, D-46) less the in-play set, so every film is in one or the other and
-    never both. Nothing older is returned at all: the page's job is to show what following this
-    entity would deliver, and a back catalogue stretching back thirty years answers a different
-    question — one `/films/search` already answers.
+    **Two lists, and between them exactly what a follow can reach**: the films in the alert
+    window (`alert_window_clause`, D-46), split by `_split_film_rows` on the date each row shows,
+    so every film is in one or the other and never both. Nothing older is returned at all: the
+    page's job is to show what following this entity would deliver, and a back catalogue
+    stretching back thirty years answers a different question — one `/films/search` already
+    answers.
 
     The caller passes only the membership half of the query (which company, which collection),
-    because that is the only thing the studio and franchise pages disagree about. The window
-    split, the headline dates and the ordering are this project's rule, spelled once.
+    because that is the only thing the studio and franchise pages disagree about. The window,
+    the headline dates, the split and the ordering are this project's rule, spelled once.
     """
     settings = get_settings()
     today = datetime.now(UTC).date()
     in_play = in_play_clause(today=today, excluded_statuses=settings.tmdb_excluded_statuses)
     window = alert_window_clause(today=today, max_age_days=settings.provider_poll_max_age_days)
-    rows = (
-        await session.execute(
-            films_of_entity.add_columns(in_play.label("in_play")).where(or_(in_play, window))
-        )
-    ).all()
-
-    films: dict[UUID, Film] = {row[0].id: row[0] for row in rows}
-    upcoming_ids = {row[0].id for row in rows if row.in_play}
-    lookups = await _film_row_lookups(session, set(films), today=today)
-
-    def rows_for(film_ids: set[UUID], *, descending: bool) -> list[FilmRowOut]:
-        items = [_film_row_out(films[fid], lookups) for fid in film_ids]
-        sign = -1 if descending else 1
-        return sorted(items, key=lambda row: _film_row_order_key(row, sign=sign))
-
-    return rows_for(upcoming_ids, descending=False), rows_for(
-        set(films) - upcoming_ids, descending=True
+    films = (await session.execute(films_of_entity.where(or_(in_play, window)))).scalars().all()
+    lookups = await _film_row_lookups(session, {film.id for film in films}, today=today)
+    return _split_film_rows(
+        [_film_row_out(film, lookups) for film in films], lambda row: row, today=today
     )
 
 
@@ -1319,8 +1342,8 @@ async def get_sitemap_entities(session: AsyncSession) -> list[SitemapEntity]:
     **An entity is listed when it has at least one film in reach** — in play, or inside the
     alert window — which is exactly the set its page renders. The alternative, listing every
     row in three catalog tables, would submit hundreds of thousands of pages whose whole content
-    is "No upcoming films", and a crawler is entitled to read a sitemap as a claim that the URLs
-    on it are worth fetching.
+    is one line saying there are no films, and a crawler is entitled to read a sitemap as a claim
+    that the URLs on it are worth fetching.
 
     **No `lastmod`, unlike the film rows.** A film page's freshness is the news on it and
     `event.created_at` states it exactly; an entity page changes when any of its films moves,

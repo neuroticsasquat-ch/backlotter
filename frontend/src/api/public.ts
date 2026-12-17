@@ -223,10 +223,10 @@ export async function getCollection(
   return (await res.json()) as CollectionDetail;
 }
 
-/** How many cards an entity page's Recent activity section asks for at a time. The backend's
- *  own default (`service.ENTITY_EVENTS_PAGE_SIZE`), spelled here because the section pages
- *  itself and "Load more" has to ask for the same span each time. */
-export const ENTITY_EVENTS_PAGE_SIZE = 20;
+/** How many cards an entity page's Recent activity section asks for at a time: 100, the API's
+ *  maximum, so "Show all" opens everything in place on all but the busiest pages (NEU-3070
+ *  D-6). The loader and "Load more" both ask for it, so every page spans the same. */
+export const ENTITY_EVENTS_PAGE_SIZE = 100;
 
 /** What a loader hands the Recent activity section when the events route did not resolve while
  *  the entity's own did. A page with no cards is a normal page, so the skew reads as an empty

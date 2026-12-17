@@ -8,7 +8,7 @@ import { BusyPage } from "@/components/BusyPage";
 import { ssrOriginHeaders } from "@/lib/ssr-origin";
 import { buildMeta } from "@/lib/seo";
 import { logoUrl } from "@/lib/poster";
-import { entityPageDescription } from "@/lib/entity-page";
+import { entityPageDescription, filmCounts } from "@/lib/entity-page";
 import { EntityNotFound, EntityPage } from "@/components/entity/EntityPage";
 
 export async function loader({ params, request, context }: Route.LoaderArgs) {
@@ -52,7 +52,11 @@ export function meta({ loaderData, location }: Route.MetaArgs): Route.MetaDescri
   const { company } = loaderData;
   return buildMeta({
     title: company.name,
-    description: entityPageDescription("company", company.name, company.upcoming.length),
+    description: entityPageDescription(
+      "company",
+      company.name,
+      filmCounts(company.upcoming, company.recent, (film) => film),
+    ),
     pathname: location.pathname,
     image: logoUrl(company.logo_path, "w185") ?? undefined,
     type: "article",

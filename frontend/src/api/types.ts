@@ -573,10 +573,12 @@ export interface PersonFilm {
 /**
  * `GET /people/{ref}` — who someone is, and the films a follow of them could reach.
  *
- * Upcoming and recently released only, and never both for one film: `upcoming` is the in-play
- * set and `recent` the alert window less that set, which between them are exactly what a
- * follow delivers (D-46). Their back catalogue is absent by design, not by pagination — the
- * page's job is to show what following this person would get you.
+ * Upcoming and recently released only, and never both for one film: between them the two
+ * lists are the alert window, exactly what a follow delivers (D-46). Each film is filed by the
+ * date its row shows (NEU-3070): `upcoming` holds today or later, soonest first, then the films
+ * with no date, furthest along first; `recent` the rest, newest first, then any undated film
+ * that is Released. Their back catalogue is absent by design, not by pagination — the page's
+ * job is to show what following this person would get you.
  *
  * `id` is the TMDB person id; stringified it is the `entity_id` a `person` follow is keyed on.
  * `ref` is canonical, and the route redirects to it when the one asked with differs.

@@ -8,7 +8,7 @@ import { BusyPage } from "@/components/BusyPage";
 import { ssrOriginHeaders } from "@/lib/ssr-origin";
 import { buildMeta } from "@/lib/seo";
 import { posterUrl } from "@/lib/poster";
-import { entityPageDescription } from "@/lib/entity-page";
+import { entityPageDescription, filmCounts } from "@/lib/entity-page";
 import { EntityNotFound, EntityPage } from "@/components/entity/EntityPage";
 
 export async function loader({ params, request, context }: Route.LoaderArgs) {
@@ -52,7 +52,11 @@ export function meta({ loaderData, location }: Route.MetaArgs): Route.MetaDescri
   const { collection } = loaderData;
   return buildMeta({
     title: collection.name,
-    description: entityPageDescription("franchise", collection.name, collection.upcoming.length),
+    description: entityPageDescription(
+      "franchise",
+      collection.name,
+      filmCounts(collection.upcoming, collection.recent, (film) => film),
+    ),
     pathname: location.pathname,
     image: posterUrl(collection.poster_path, "w185") ?? undefined,
     type: "article",

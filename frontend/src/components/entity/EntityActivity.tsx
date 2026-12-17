@@ -4,13 +4,38 @@ import { ENTITY_EVENTS_PAGE_SIZE, getEntityEvents, type EntityEventsKind } from 
 import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { UpdateGroupList } from "@/components/feed/UpdateGroupList";
 import { EventCard } from "@/components/film/EventCard";
+import { eventAnchorId } from "@/components/film/labels";
+import { ShowAllButton } from "@/components/fold/ShowAllButton";
+import { useFold } from "@/components/fold/use-fold";
+import { useUnfoldToHash } from "@/components/fold/use-unfold-to-hash";
 import { env } from "@/env";
-import { layoutEntityActivity } from "@/lib/entity-activity";
-import { showsBeat, showsConfidence } from "@/lib/feed-groups";
+import { type ActivityDay, layoutEntityActivity } from "@/lib/entity-activity";
+import { type CardUpdateGroup, showsBeat, showsConfidence } from "@/lib/feed-groups";
 
-/** The line under the heading, in the second person because the section is an argument for the
- *  button above it: this is what the follow would have delivered. */
-export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or leave a film";
+/** One card in page order: `index` counts from the top of the section, across days and groups. */
+type Placed = { event: EntityEvent; index: number };
+
+type PlacedDay = Omit<ActivityDay, "groups"> & {
+  groups: (Omit<CardUpdateGroup<EntityEvent>, "events"> & { events: Placed[] })[];
+};
+
+/** Numbers every card after {@link layoutEntityActivity}, so the numbers follow the page: newest
+ *  day first, In the news before the rest, then update group by update group. The fold counts
+ *  these, not days (NEU-3070 D-7). */
+function placeCards(items: EntityEvent[]): PlacedDay[] {
+  let index = 0;
+  return layoutEntityActivity(items).map((day) => ({
+    ...day,
+    groups: day.groups.map((group) => ({
+      ...group,
+      events: group.events.map((event) => ({ event, index: index++ })),
+    })),
+  }));
+}
+
+/** A heading over cards that are all folded is folded with them. */
+const allFolded = (events: Placed[], isFolded: (i: number) => boolean) =>
+  events.every(({ index }) => isFolded(index));
 
 /**
  * An entity page's **Recent activity**: the attach, detach and `canceled` cards this entity's
@@ -35,11 +60,19 @@ export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or lea
  * drawn here rather than in `EventCard`, which the film page shares and which must not start
  * naming the film the reader is already on.
  *
+ * **First on the page, and folded** (NEU-3070): the five newest cards, then "Show all N", which
+ * opens the rest in place. The fold counts cards, not days, and a day or group heading whose
+ * cards are all folded is folded with them (D-7). Every loaded card is in the HTML, the folded
+ * ones `hidden`. An entity with no cards gets no section (D-9). A link to one card
+ * (`#event-<id>`) opens the fold and lands on it, as on a film page (D-8).
+ *
  * Paging is keyset, so it appends rather than replacing: the first page is server-rendered by
  * the route's loader and "Load more" fetches the next cursor browser-side (unsigned — the
- * request already carries the visitor's own IP, `lib/ssr-origin.ts`). A page that comes back
- * null means the entity 404'd between the two requests, which ends the list rather than
- * throwing over a card stream.
+ * request already carries the visitor's own IP, `lib/ssr-origin.ts`). A page holds 100, the
+ * API's maximum, so "Show all" nearly always opens everything (D-6). Past that the total is
+ * unknown: the heading gives no count, the button reads "Show all", and "Load more" shows under
+ * the cards while the list is open. A page that comes back null means the entity 404'd between
+ * the two requests, which ends the list rather than throwing over a card stream.
  */
 export function EntityActivitySection({
   kind,
@@ -82,47 +115,85 @@ export function EntityActivitySection({
     }
   }
 
+  const days = placeCards(items);
+  const fold = useFold(items.length);
+  useUnfoldToHash(
+    fold,
+    (anchor) =>
+      days
+        .flatMap((d) => d.groups.flatMap((g) => g.events))
+        .find(({ event }) => eventAnchorId(event.event_id) === anchor)?.index,
+  );
+
+  if (items.length === 0) return null;
+  // With a next page the total is unknown, so neither the heading nor the button gives one.
+  const total = cursor ? undefined : items.length;
+
   return (
     <section className="mt-8">
-      <h2 className="text-sm font-semibold text-foreground">Recent activity</h2>
-      {items.length === 0 ? (
-        <p className="mt-1 text-sm text-muted-foreground">{ACTIVITY_EMPTY}</p>
-      ) : (
-        <>
-          <div className="mt-4 space-y-6">
-            {layoutEntityActivity(items).map((day) => (
-              <section key={day.dayKey}>
-                <h3 className="text-sm font-medium text-muted-foreground">
-                  <time dateTime={day.dayKey}>{day.heading}</time>
-                </h3>
-                <div className="mt-2">
-                  {day.groups.map((group) => (
-                    <UpdateGroupList key={group.key} group={group} headingAs="h4">
-                      <ActivityCards
-                        events={group.events}
-                        day={day.dayKey}
-                        showBeat={showsBeat(group.key)}
-                        showConfidence={showsConfidence(group.key)}
-                      />
-                    </UpdateGroupList>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-          {cursor && (
-            <div className="mt-6 text-center">
-              <button
-                type="button"
-                onClick={loadMore}
-                disabled={loading}
-                className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-              >
-                {loading ? "Loading…" : "Load more"}
-              </button>
+      <h2 className="text-sm font-semibold text-foreground">
+        Recent activity
+        {total !== undefined && (
+          <>
+            {" "}
+            <span className="font-normal text-muted-foreground">({total})</span>
+          </>
+        )}
+      </h2>
+      <div id={fold.listId} className="mt-4 space-y-6">
+        {days.map((day) => (
+          <section
+            key={day.dayKey}
+            hidden={allFolded(
+              day.groups.flatMap((g) => g.events),
+              fold.isFolded,
+            )}
+          >
+            <h3 className="text-sm font-medium text-muted-foreground">
+              <time dateTime={day.dayKey}>{day.heading}</time>
+            </h3>
+            <div className="mt-2">
+              {day.groups.map((group) => (
+                <UpdateGroupList
+                  key={group.key}
+                  group={group}
+                  headingAs="h4"
+                  hidden={allFolded(group.events, fold.isFolded)}
+                >
+                  <ActivityCards
+                    events={group.events}
+                    day={day.dayKey}
+                    isFolded={fold.isFolded}
+                    showBeat={showsBeat(group.key)}
+                    showConfidence={showsConfidence(group.key)}
+                  />
+                </UpdateGroupList>
+              ))}
             </div>
-          )}
-        </>
+          </section>
+        ))}
+      </div>
+      {fold.folds && (
+        <ShowAllButton
+          total={total}
+          open={fold.open}
+          controls={fold.listId}
+          onToggle={fold.toggle}
+        />
+      )}
+      {/* Only while every loaded card shows: appending under a folded list would add cards
+          nobody can see. A list too short to fold is always open. */}
+      {cursor && (fold.open || !fold.folds) && (
+        <div className="mt-6 text-center">
+          <button
+            type="button"
+            onClick={loadMore}
+            disabled={loading}
+            className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+          >
+            {loading ? "Loading…" : "Load more"}
+          </button>
+        </div>
       )}
     </section>
   );
@@ -138,18 +209,20 @@ export function EntityActivitySection({
 function ActivityCards({
   events,
   day,
+  isFolded,
   showBeat,
   showConfidence,
 }: {
-  events: EntityEvent[];
+  events: Placed[];
   day: string;
+  isFolded: (i: number) => boolean;
   showBeat: boolean;
   showConfidence: boolean;
 }) {
   return (
     <ol className="mt-2 space-y-4">
-      {events.map((event) => (
-        <li key={event.event_id} className="border-l-2 border-border pl-3">
+      {events.map(({ event, index }) => (
+        <li key={event.event_id} hidden={isFolded(index)} className="border-l-2 border-border pl-3">
           {/* Both or neither: a card from an API older than NEU-3049 has no film fields at
               all, and a title with no ref would have nowhere to link. */}
           {event.film_ref && event.film_title ? (

@@ -1,8 +1,9 @@
 import { createRoutesStub } from "react-router";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { FilmRow } from "@/api/types";
-import { EntityFilmRow } from "@/components/entity/EntityFilmRow";
+import { EntityFilmRow, EntityFilmSection } from "@/components/entity/EntityFilmRow";
 
 /** A row as today's API sends it: the film, its headline release and its title parenthetical
  *  parts (NEU-3050). */
@@ -80,5 +81,88 @@ describe("EntityFilmRow", () => {
     renderRow(filmRow());
 
     expect(screen.getByText("Opens Jul 17, 2026 · Wide · US")).toBeInTheDocument();
+  });
+
+  it("gives a film with no date its stage where the date would be (NEU-3070 D-2)", () => {
+    renderRow(filmRow({ headline_release: null, arc_stage: "wrapped" }));
+    expect(screen.getByText("Wrapped")).toBeInTheDocument();
+    expect(screen.queryByText("No date yet")).not.toBeInTheDocument();
+  });
+
+  it("reads Released for an undated film that has come out", () => {
+    renderRow(filmRow({ headline_release: null, arc_stage: "released" }));
+    expect(screen.getByText("Released")).toBeInTheDocument();
+  });
+
+  it("says No date yet for an undated row from an API that sent no stage", () => {
+    renderRow(filmRow({ headline_release: null, arc_stage: undefined }));
+    expect(screen.getByText("No date yet")).toBeInTheDocument();
+  });
+});
+
+/** `n` rows, "Film 1" to "Film n". */
+const rows = (n: number) =>
+  Array.from({ length: n }, (_, i) =>
+    filmRow({ id: `f${i}`, ref: `${i}-film`, title: `Film ${i + 1}` }),
+  );
+
+function renderSection(films: FilmRow[], limit?: number) {
+  const Stub = createRoutesStub([
+    {
+      path: "/e",
+      Component: () => (
+        <>
+          <p>Rendered</p>
+          <EntityFilmSection
+            heading="Upcoming"
+            items={films}
+            limit={limit}
+            renderRow={(film, hidden) => (
+              <EntityFilmRow key={film.id} film={film} hidden={hidden} />
+            )}
+          />
+        </>
+      ),
+    },
+  ]);
+  return render(<Stub initialEntries={["/e"]} />);
+}
+
+describe("EntityFilmSection", () => {
+  it.each([
+    [7, 5, 7],
+    [8, 5, 5],
+    [5, 3, 5],
+    [6, 3, 3],
+  ])("shows %i rows at a limit of %i as %i", async (total, limit, shown) => {
+    renderSection(rows(total), limit);
+    expect(await screen.findAllByRole("listitem")).toHaveLength(shown);
+    // Folded rows stay in the HTML, hidden.
+    expect(document.querySelectorAll("li")).toHaveLength(total);
+    if (shown === total) expect(screen.queryByRole("button")).toBeNull();
+    else expect(screen.getByRole("button", { name: `Show all ${total}` })).toBeInTheDocument();
+  });
+
+  it("opens in place by keyboard and reports it", async () => {
+    renderSection(rows(8));
+    const button = await screen.findByRole("button", { name: "Show all 8" });
+    button.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getAllByRole("listitem")).toHaveLength(8);
+    expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("counts its films in its heading", async () => {
+    renderSection(rows(2));
+    expect(await screen.findByRole("heading", { name: "Upcoming (2)" })).toBeInTheDocument();
+  });
+
+  it("renders nothing with no films", async () => {
+    const { container } = renderSection([]);
+    await screen.findByText("Rendered");
+    expect(container.querySelector("section")).toBeNull();
   });
 });
