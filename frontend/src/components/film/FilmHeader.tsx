@@ -91,7 +91,7 @@ export function FilmHeader({ film, watchable = false }: { film: FilmDetail; watc
                 href={`https://www.themoviedb.org/movie/${film.tmdb_id}/watch?locale=US`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                className={buttonVariants({ variant: "outline", size: "tap" })}
               >
                 Where to watch (TMDB)
               </a>
@@ -133,7 +133,7 @@ export function FilmHeader({ film, watchable = false }: { film: FilmDetail; watc
                   <dd>
                     {people.map((person, i) => (
                       <div key={`${person.name}-${i}`}>
-                        <PersonName person={person} />
+                        <PersonName person={person} className="inline-block py-0.5" />
                       </div>
                     ))}
                   </dd>

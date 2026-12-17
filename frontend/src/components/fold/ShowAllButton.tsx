@@ -15,7 +15,9 @@ import { Button } from "@/components/ui/button";
  *
  *  **`listName` says which list it opens, to screen readers** (D-8): hidden text after the
  *  visible words, for a page where several buttons would otherwise differ only by number. The
- *  accessible name still starts with what the button shows. */
+ *  accessible name still starts with what the button shows.
+ *
+ *  A main target: 44 pixels tall below `md`, today's size above (NEU-3088 D-7). */
 export function ShowAllButton({
   total,
   open,
@@ -49,7 +51,7 @@ export function ShowAllButton({
       ref={ref}
       type="button"
       variant="link"
-      className="h-auto px-0 py-1 text-blue-400"
+      className="h-11 px-0 text-blue-400 md:h-auto md:py-1"
       aria-expanded={open}
       aria-controls={controls}
       onClick={() => {

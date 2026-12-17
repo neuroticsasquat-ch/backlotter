@@ -34,10 +34,10 @@ export function FilmCredits({ cast }: { cast: CastMember[] }) {
           <li
             key={`${member.name}-${i}`}
             hidden={fold.isFolded(i)}
-            className="flex items-center gap-2 rounded px-2 py-0.5 text-sm odd:bg-muted/40"
+            className="flex items-center gap-2 rounded px-2 text-sm odd:bg-muted/40"
           >
             <span className="min-w-0 flex-1">
-              <PersonName person={member} className="font-medium" />
+              <PersonName person={member} className="inline-block py-0.5 font-medium" />
               {member.character && (
                 <span className="text-muted-foreground"> · {member.character}</span>
               )}

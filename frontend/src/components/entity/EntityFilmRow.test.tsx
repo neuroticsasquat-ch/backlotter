@@ -39,13 +39,24 @@ function renderRow(film: FilmRow) {
 describe("EntityFilmRow", () => {
   it("writes the title with the feed's title parenthetical, as one link to the film", () => {
     // NEU-3050: the Upcoming and Recently released rows name the films the feed names, so they
-    // name them the same way. The poster's link is hidden from assistive tech, which leaves
-    // this the row's one link.
+    // name them the same way.
     renderRow(filmRow());
 
     expect(
       screen.getByRole("link", { name: "The Odyssey (UK/USA, Dir: Christopher Nolan, 2026)" }),
     ).toHaveAttribute("href", "/film/603-the-odyssey");
+  });
+
+  it("is one link, which stretches over the row, and its poster is not a link (NEU-3088 D-5)", () => {
+    renderRow(filmRow());
+
+    // Counted in the DOM, not by role: a link hidden from assistive tech would still be a tap
+    // target of its own.
+    const links = document.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0].className).toContain("after:inset-0");
+    expect(document.querySelector("img")?.closest("a")).toBeNull();
+    expect(screen.getByRole("listitem").className).toContain("relative");
   });
 
   it("falls back to the arc stage for a film with no country, director or year", () => {

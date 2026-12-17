@@ -46,7 +46,7 @@ export function FilmPlot({ overview }: { overview: string | null }) {
         <Button
           type="button"
           variant="link"
-          className="h-auto px-0 py-1 text-blue-400"
+          className="h-11 px-0 text-blue-400 md:h-auto md:py-1"
           aria-expanded={expanded}
           aria-controls={textId}
           onClick={() => setExpanded((v) => !v)}

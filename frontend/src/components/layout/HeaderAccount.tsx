@@ -50,8 +50,9 @@ export function AccountArea({
 }) {
   const { user, logout } = useAuth();
   const rowsClass = separated ? "mt-1 flex flex-col border-t border-border pt-1" : "flex flex-col";
+  // The hamburger's rows, 44 pixels tall as its nav rows are (NEU-3088 D-7).
   const itemClass =
-    "block rounded px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground";
+    "block rounded px-3 py-3 text-sm text-muted-foreground hover:bg-muted hover:text-foreground";
 
   // The wide-viewport header folds all of this behind one avatar (see `AccountMenu` for
   // why), anonymous visitors included — for them the panel holds the one thing they can do.

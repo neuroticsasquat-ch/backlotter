@@ -136,19 +136,20 @@ export function FollowEntitySearch() {
               >
                 <EntityThumb result={result} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">
+                  <p className="text-sm font-medium text-foreground">
                     {/* People have a page of ours to land on (NEU-1419); companies and
                         collections do not yet, so their names stay plain rather than linking
-                        somewhere that would 404. */}
+                        somewhere that would 404. The name link is 24 pixels tall (NEU-3088
+                        D-6), and truncates itself. */}
                     {result.entityType === "person" ? (
                       <Link
                         to={personPath(result.entityId, result.label)}
-                        className="hover:underline"
+                        className="block truncate py-0.5 hover:underline"
                       >
                         {result.label}
                       </Link>
                     ) : (
-                      result.label
+                      <span className="block truncate">{result.label}</span>
                     )}
                   </p>
                   {result.secondary && (

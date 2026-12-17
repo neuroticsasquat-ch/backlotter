@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router";
 import type { FilmRow } from "@/api/types";
 import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { ShowAllButton } from "@/components/fold/ShowAllButton";
@@ -18,6 +17,10 @@ import { posterSrcSet, posterUrl } from "@/lib/poster";
  * from under `PersonFilmOut` (NEU-1428). Keeping the poster, the link and the date here means a
  * film cannot render differently depending on whose page it is cited on.
  *
+ * **The whole row is one link to the film** (NEU-3088 D-5): the title's link stretches over the
+ * poster, the date and the credits, and is still the row's only link. The poster is a plain
+ * image. The row takes the feeds' hover background.
+ *
  * A film with no date gives its stage where the date would be (NEU-3070 D-2): "Wrapped",
  * "Shooting", "In development", or "Released" for one that came out with no date we list. A row
  * from an API older than the stage says "No date yet", as every row with no date used to.
@@ -33,11 +36,10 @@ export function EntityFilmRow({
   children?: ReactNode;
 }) {
   const poster = posterUrl(film.poster_path, "w92");
-  const href = `/film/${film.ref}`;
 
   return (
-    <li className="flex gap-3 py-3" hidden={hidden}>
-      <Link to={href} className="flex-none" tabIndex={-1} aria-hidden="true">
+    <li className="relative flex gap-3 rounded py-3 hover:bg-muted" hidden={hidden}>
+      <div className="flex-none">
         {poster ? (
           <img
             src={poster}
@@ -50,10 +52,10 @@ export function EntityFilmRow({
         ) : (
           <div className="h-[72px] w-12 rounded bg-muted" />
         )}
-      </Link>
+      </div>
 
       <div className="min-w-0 flex-1">
-        <FilmTitleLink filmRef={film.ref} title={film.title} parts={film} />
+        <FilmTitleLink filmRef={film.ref} title={film.title} parts={film} stretch />
         <p className="mt-0.5 text-xs text-muted-foreground">
           {film.headline_release === null && film.arc_stage
             ? arcStageLabel(film.arc_stage)

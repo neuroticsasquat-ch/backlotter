@@ -48,7 +48,7 @@ export function FilmDetails({ film }: { film: FilmDetail }) {
               {collection ? (
                 <Link
                   to={franchisePath(collection.entityId, collection.label)}
-                  className="hover:underline"
+                  className="inline-block py-0.5 hover:underline"
                 >
                   {film.collection.name}
                 </Link>
@@ -107,7 +107,7 @@ export function FilmDetails({ film }: { film: FilmDetail }) {
                     {target ? (
                       <Link
                         to={studioPath(target.entityId, target.label)}
-                        className="hover:underline"
+                        className="inline-block py-0.5 hover:underline"
                       >
                         {company.name}
                       </Link>

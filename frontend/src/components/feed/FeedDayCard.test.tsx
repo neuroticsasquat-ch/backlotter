@@ -437,6 +437,66 @@ describe("FeedDayCard", () => {
     expect(screen.getByText("Deadline")).toBeInTheDocument();
   });
 
+  it("is one link to the film, stretched over the row, with outlets and the retraction above it (NEU-3088 D-4)", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <FeedDayCard
+          item={{
+            ...item,
+            events: [
+              {
+                event_id: "evt-s",
+                event_type: "casting",
+                confidence: "confirmed",
+                created_at: "2026-06-23T12:00:00Z",
+                occurred_at: "2026-06-23T12:00:00Z",
+                summary: "Actor cast.",
+                summary_edited: false,
+                status: "superseded",
+                superseded_by: "evt-removal",
+                video_key: null,
+                provenance: "story",
+                sources: [
+                  {
+                    url: "https://deadline.com/a",
+                    source: "Deadline",
+                    title: "A",
+                    published_at: null,
+                  },
+                  {
+                    url: "https://variety.com/b",
+                    source: "Variety",
+                    title: "B",
+                    published_at: null,
+                  },
+                ],
+              },
+            ],
+          }}
+        />
+      </MemoryRouter>,
+    );
+    const row = container.firstElementChild as HTMLElement;
+    const film = screen.getByRole("link", { name: /^The Odyssey/ });
+
+    // The film has one link, named by the title and its parenthetical alone; its cover spans
+    // the row, which is what it is placed against.
+    expect(row.querySelectorAll('a[href="/film/the-odyssey-2026"]')).toHaveLength(1);
+    expect(film.className).toContain("after:inset-0");
+    expect(row.className).toContain("relative");
+
+    // No other target sits inside it, and each sits above its cover.
+    const others = [
+      screen.getByRole("link", { name: /Deadline/ }),
+      screen.getByRole("link", { name: /Variety/ }),
+      screen.getByRole("link", { name: /later retracted/i }),
+    ];
+    for (const link of others) {
+      expect(film.contains(link)).toBe(false);
+      expect(link.className).toContain("z-10");
+    }
+  });
+
   // D-28 bodies name providers on the feed and the timeline alike — both render through this
   // card — so the JustWatch credit TMDB's terms require follows them here (NEU-1402). The row
   // has no per-film TMDB watch link to offer, so the credit renders alone.

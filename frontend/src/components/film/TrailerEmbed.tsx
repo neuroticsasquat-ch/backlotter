@@ -25,7 +25,7 @@ export function TrailerButton({
   return (
     <Button
       type="button"
-      size="sm"
+      size="tap"
       variant={open ? "secondary" : "outline"}
       aria-expanded={open}
       onClick={onToggle}

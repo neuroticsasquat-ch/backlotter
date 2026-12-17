@@ -378,7 +378,7 @@ These points are settled, and `/planit` should not ask about them again. Everyth
 | NEU-3071 | On film pages the plot and latest updates come before cast, crew and companies. **Planned 2026-12-16** in `NEU-3071-film-page-order.md`, which also settles the "Show all" fold for NEU-3070 | Glossary |
 | NEU-3085 | Those pages show updates as one flat dated list. **Planned 2026-12-16** in `NEU-3085-flat-update-list.md`, which dates every row by the day it happened, studio and people pages included, and leaves My feed alone | ADR-0016, EF-18 of `bl-entity-follows`, glossary |
 | NEU-3079 | Navigation and search are reachable from anywhere on a phone. **Planned 2026-12-16** in `NEU-3079-phone-bottom-bar.md`, which adds a bottom bar with full-screen search, on the public pages and on Follows, Import and Settings | Glossary |
-| NEU-3088 | Update text is 15 to 16 pixels and labels at least 12. Every target is at least 24 pixels, and 44 for the main ones | |
+| NEU-3088 | Update text is 15 to 16 pixels and labels at least 12. Every target is at least 24 pixels, and 44 for the main ones. **Planned 2026-12-16** in `NEU-3088-text-and-tap-sizes.md`, which sets 15 pixels at every width, makes a film row one link, and lets a heavy news day pass three screens | |
 | NEU-3077 | "Shooting has started" waits 72 hours, and publishes only if the film is still in production. Wraps, cancellations and release dates are not held | EF-6 of `bl-entity-follows` |
 | NEU-3078 | Credit changes wait longer on films whose credits keep flipping | |
 | NEU-3076 | One company replacing another is one update, "B replaces A as a production company." Within the same group it is none | |

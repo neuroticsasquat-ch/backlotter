@@ -193,6 +193,19 @@ describe("the fold on All updates (NEU-3084)", () => {
   });
 });
 
+describe("film rows (NEU-3088 D-4)", () => {
+  it("makes each row of a folding group one link to its film, stretched over the row", () => {
+    renderDays(films(2, "release_date"));
+
+    for (const row of rowsUnder("Film updates")) {
+      const links = row.querySelectorAll("a");
+      expect(links).toHaveLength(1);
+      expect(links[0].className).toContain("after:inset-0");
+      expect(row.className).toContain("relative");
+    }
+  });
+});
+
 describe("the smaller-roles line (NEU-3087, UX-21)", () => {
   const line = () => screen.queryAllByRole("link", { name: SMALLER_ROLES_LINK });
 

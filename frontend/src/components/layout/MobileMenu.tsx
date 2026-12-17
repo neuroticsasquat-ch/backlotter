@@ -35,16 +35,18 @@ export function NavMenu() {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, []);
 
+  // The button and every row are 44 pixels tall (NEU-3088 D-7): the menu shows below `md` only.
+  // The wordmark beside the button is taller, so the header does not grow.
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     isActive
-      ? "block rounded px-3 py-2 text-sm font-medium hover:bg-muted"
-      : "block rounded px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground";
+      ? "block rounded px-3 py-3 text-sm font-medium hover:bg-muted"
+      : "block rounded px-3 py-3 text-sm text-muted-foreground hover:bg-muted hover:text-foreground";
 
   return (
     <details ref={ref} className="relative md:hidden">
       <summary
         aria-label="Open menu"
-        className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-md text-foreground hover:bg-muted [&::-webkit-details-marker]:hidden"
+        className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-md text-foreground hover:bg-muted [&::-webkit-details-marker]:hidden"
       >
         <svg
           aria-hidden="true"

@@ -65,7 +65,7 @@ export function PersonTile({ person }: { person: EntityResult }) {
           {person.label}
         </span>
         {person.secondary && (
-          <span className="truncate text-[11px] text-muted-foreground">{person.secondary}</span>
+          <span className="truncate text-xs text-muted-foreground">{person.secondary}</span>
         )}
       </span>
     </button>

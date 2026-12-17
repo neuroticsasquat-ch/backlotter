@@ -40,7 +40,7 @@ export function FollowButton({
 
   return (
     <Button
-      size="sm"
+      size="tap"
       variant={following ? "secondary" : emphasis === "primary" ? "default" : "outline"}
       aria-label={name}
       aria-pressed={following}
