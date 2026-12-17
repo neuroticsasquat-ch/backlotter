@@ -987,6 +987,33 @@ async def test_a_follower_only_card_is_a_line_under_the_studio_for_its_follower(
     assert text.index("A Studio joins.") > text.index("\nSTUDIOS\n")
 
 
+async def test_a_company_swap_is_a_line_under_the_studio_that_left(
+    session, subscriber, make_film, add_event, attach_companies, follow, queue_digest, send
+):
+    """NEU-3076 D-5: the swap card reaches the followers of the studio that left, not only of
+    the one that arrived, as a line under Studios with its own label's group."""
+    user = await subscriber()
+    heat = await make_film(slug="heat-2", title="Heat 2")
+    await attach_companies(heat, [(712, "B Studio")])
+    event = await add_event(
+        film=heat,
+        event_type="company_replaced",
+        provenance="catalog",
+        created_at=NEWER_DAY,
+        subject_key=[company_subject_token(712), company_subject_token(711), "company_left:711"],
+        summary="B Studio replaces A Studio as a production company.",
+    )
+    await queue_digest(user_id=user.id, event_id=event.id, follow_title=False)
+    await follow(user_id=user.id, entity_type="company", entity_id="711")
+
+    result, mailbox = await send("weekly")
+
+    assert result.sent == 1
+    text = _timeline(mailbox.sent[0].text)
+    assert "\nFILMS\n" not in text
+    assert text.index("B Studio replaces A Studio") > text.index("\nSTUDIOS\n")
+
+
 async def test_a_now_available_beat_credits_justwatch(
     session, subscriber, make_film, add_event, queue_digest, send
 ):
@@ -1805,6 +1832,7 @@ def test_every_visible_event_type_has_a_digest_label_and_an_unknown_one_still_re
         "collection_removed",
         "company_attached",
         "company_removed",
+        "company_replaced",
         "crew_attached",
         "crew_removed",
         "now_available",

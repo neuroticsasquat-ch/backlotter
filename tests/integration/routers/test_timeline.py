@@ -990,3 +990,49 @@ async def test_a_title_row_links_a_retraction_only_when_everyone_can_see_it(
     (attachment,) = item["events"]
     assert attachment["status"] == "superseded"
     assert attachment["superseded_by"] is None
+
+
+@pytest.mark.parametrize(
+    "follows",
+    [("title",), ("arrived",), ("left",), ("arrived", "left")],
+    ids=["film-only", "arrived-only", "left-only", "both-studios"],
+)
+async def test_a_company_swap_reaches_both_studios_followers_and_not_the_film_s(
+    entitled_client, make_film, attach_companies, make_company, catalog_card, follow, follows
+):
+    """NEU-3076 D-5: a swap card is follower-only and names two studios. Each studio's
+    follower gets it under that studio; someone following both gets it under each, as any card
+    naming two followed studios does (ADR-0022); someone following only the film does not."""
+    film = await make_film(slug="dune", title="Dune")
+    await attach_companies(film, [(508, "Regency")])
+    await make_company(id=509, name="Platt")  # left the film, so no live row
+    await catalog_card(
+        film,
+        event_type="company_replaced",
+        tokens=(company_subject_token(508), company_subject_token(509), "company_left:509"),
+    )
+    await catalog_card(film, event_type="release_date")
+    studios = {"arrived": 508, "left": 509}
+    for kind in follows:
+        if kind == "title":
+            await follow("title", film.id)
+        else:
+            await follow("company", studios[kind])
+
+    items = (await entitled_client.get("/me/timeline")).json()["items"]
+    lines = sorted(
+        (
+            e["event_type"],
+            None if i["via"] is None else (i["via"]["entity_type"], i["via"]["entity_id"]),
+        )
+        for i in items
+        for e in i["events"]
+    )
+
+    expected = [
+        ("release_date", None)
+        if kind == "title"
+        else ("company_replaced", ("company", str(studios[kind])))
+        for kind in follows
+    ]
+    assert lines == sorted(expected)

@@ -166,3 +166,47 @@ def test_the_removal_types_are_registered_on_the_retired_types_terms():
         assert event_type not in _VALID_TYPES
         assert event_type not in _STALE_EVENT_TYPES
         assert event_type in PERSON_ATTACHMENT_EVENT_TYPES
+
+
+# --- the company swap type's registrations (NEU-3076) ----------------------------
+
+
+def test_the_swap_type_is_registered_where_the_sweep_s_vocabulary_is_enumerated():
+    """Attached and removed keep positions 0 and 1, which the follow queries read as the attach
+    and detach types; the swap ranks as an attachment, is follower-only until a trade reports
+    it, and has a digest label."""
+    from upmovies.app.follow_queries import _ORGANISATION_BRANCHES
+    from upmovies.app.services.digest_sender import DIGEST_BEAT_LABELS
+    from upmovies.news.catalog_events import (
+        COMPANY_ATTACHED_EVENT_TYPE,
+        COMPANY_EVENT_TYPES,
+        COMPANY_REMOVED_EVENT_TYPE,
+        COMPANY_REPLACED_EVENT_TYPE,
+    )
+    from upmovies.news.visibility import FOLLOWER_ONLY_EVENT_TYPES, HIDDEN_EVENT_TYPES
+    from upmovies.public.arc import event_stage_rank
+
+    assert COMPANY_EVENT_TYPES[:2] == (COMPANY_ATTACHED_EVENT_TYPE, COMPANY_REMOVED_EVENT_TYPE)
+    assert COMPANY_REPLACED_EVENT_TYPE in COMPANY_EVENT_TYPES
+    studio = _ORGANISATION_BRANCHES["company"]
+    assert (studio.attach_type, studio.detach_type, studio.swap_type) == (
+        COMPANY_ATTACHED_EVENT_TYPE,
+        COMPANY_REMOVED_EVENT_TYPE,
+        COMPANY_REPLACED_EVENT_TYPE,
+    )
+    assert DIGEST_BEAT_LABELS[COMPANY_REPLACED_EVENT_TYPE] == "Studio replaced"
+    assert COMPANY_REPLACED_EVENT_TYPE in FOLLOWER_ONLY_EVENT_TYPES
+    assert COMPANY_REPLACED_EVENT_TYPE not in HIDDEN_EVENT_TYPES
+    assert event_stage_rank(COMPANY_REPLACED_EVENT_TYPE) == event_stage_rank("company_attached")
+
+
+def test_only_the_sweep_raises_the_swap_type():
+    """A trade story about a swap still reads as an attachment or a removal: the model has no
+    swap type, and no story card is matched to a catalog swap card."""
+    from upmovies.link.cluster import _VALID_TYPES
+    from upmovies.news.attachment_confirm import _ORGANISATION_CARD_KINDS
+    from upmovies.news.catalog_events import COMPANY_REPLACED_EVENT_TYPE
+
+    assert COMPANY_REPLACED_EVENT_TYPE not in _VALID_TYPES
+    assert COMPANY_REPLACED_EVENT_TYPE not in CATALOG_EVENT_TYPES
+    assert COMPANY_REPLACED_EVENT_TYPE not in _ORGANISATION_CARD_KINDS

@@ -150,7 +150,7 @@ class Event(Base):
         CheckConstraint(
             "event_type IN ('announced', 'canceled', 'cast_removed', 'casting', "
             "'collection_attached', 'collection_removed', 'company_attached', "
-            "'company_removed', 'crew_attached', 'crew_removed', "
+            "'company_removed', 'company_replaced', 'crew_attached', 'crew_removed', "
             "'now_available', 'production_start', 'production_wrap', 'release_date', "
             "'trailer', 'first_look', 'other')",
             name="ck_event_type",

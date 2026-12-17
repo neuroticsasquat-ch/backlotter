@@ -25,6 +25,7 @@ const DIGEST_BEAT_LABELS = {
   crew_removed: "Crew departure",
   company_attached: "Studio attached",
   company_removed: "Studio removed",
+  company_replaced: "Studio replaced",
   collection_attached: "Franchise attached",
   collection_removed: "Franchise removed",
   canceled: "Canceled",
@@ -59,6 +60,7 @@ describe("eventTypeLabel", () => {
     // title-case fallback would render "Company Attached", which is wrong twice over.
     expect(eventTypeLabel("company_attached")).toBe("Studio attached");
     expect(eventTypeLabel("company_removed")).toBe("Studio removed");
+    expect(eventTypeLabel("company_replaced")).toBe("Studio replaced");
     expect(eventTypeLabel("collection_attached")).toBe("Franchise attached");
     expect(eventTypeLabel("collection_removed")).toBe("Franchise removed");
   });

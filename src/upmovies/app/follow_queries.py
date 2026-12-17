@@ -108,6 +108,7 @@ from upmovies.news.catalog_events import (
     COMPANY_ATTACHED_EVENT_TYPE,
     COMPANY_EVENT_TYPES,
     COMPANY_REMOVED_EVENT_TYPE,
+    COMPANY_REPLACED_EVENT_TYPE,
     CREDIT_ATTACHMENT_EVENT_TYPES,
     CREDIT_DETACHMENT_EVENT_TYPES,
     CREDIT_EVENT_TYPES,
@@ -123,6 +124,7 @@ from upmovies.news.models import (
 )
 from upmovies.news.subject_key import (
     COLLECTION_SUBJECT_PREFIX,
+    COMPANY_LEFT_SUBJECT_PREFIX,
     COMPANY_SUBJECT_PREFIX,
     sql_normalized_name,
 )
@@ -535,9 +537,9 @@ def entity_attachment_event_ids(
 
     - `_person_attachment_pairs` — `casting` / `crew_attached` / `cast_removed` /
       `crew_removed` cards whose `subject_key` names a followed person (D-1437.3);
-    - `_organisation_attachment_pairs` twice — `company_attached` / `company_removed` and
-      `collection_attached` / `collection_removed` cards carrying a followed id token
-      (D-1437.4);
+    - `_organisation_attachment_pairs` twice — `company_attached` / `company_removed` /
+      `company_replaced` and `collection_attached` / `collection_removed` cards carrying a
+      followed id token (D-1437.4, NEU-3076);
     - `first_association_clause` (two arms) — the story-backed attach and detach cards whose
       resolved mentions make a followed person's first association with the film (D-1437.5);
     - `_canceled_pairs` — the film's `canceled` card, for every follower of an entity currently
@@ -789,7 +791,8 @@ class _Organisation:
     prefix: str
     """The `news.subject_key` namespace this kind's ids are carded under."""
     event_types: tuple[str, ...]
-    """The attach and detach card types, in that order (`COMPANY_EVENT_TYPES`)."""
+    """Every card type of the kind, the attach and detach types first and in that order
+    (`COMPANY_EVENT_TYPES`). The token branch delivers all of them."""
     attachment: Callable[[type[StoryEntity]], ColumnElement[bool]]
     """EXISTS: the enclosing `Event`'s film currently holds the mention's entity — i.e. the
     attachment is *standing now*, whatever carded it. `_holds_a_credit` for organisations, and
@@ -800,6 +803,11 @@ class _Organisation:
     enclosing `Event` — D-5's stamp, and the carve-out that keeps a story card that published
     first on the timeline once TMDB confirms it (`_credit_carded_by_this_event`'s reasoning,
     D-1437.5). The two kinds read different tables, which is the whole of what differs."""
+    swap_type: str | None = None
+    """The kind's swap card type, which is an attach card for one side and a detach card for the
+    other (NEU-3076). Studios only: a franchise move still cards as two."""
+    left_prefix: str | None = None
+    """The `subject_key` marker a swap card carries for each entity that left."""
 
     @property
     def attach_type(self) -> str:
@@ -888,6 +896,8 @@ _ORGANISATION_BRANCHES: dict[str, _Organisation] = {
         event_types=COMPANY_EVENT_TYPES,
         attachment=_company_attached_now,
         stamped=_company_change_carded_by_this_event,
+        swap_type=COMPANY_REPLACED_EVENT_TYPE,
+        left_prefix=COMPANY_LEFT_SUBJECT_PREFIX,
     ),
     "franchise": _Organisation(
         kind="collection",
@@ -1383,6 +1393,33 @@ def _card_names_organisation(
     )
 
 
+def _card_reports_organisation(
+    card: type[Event], *, mention: type[StoryEntity], org: _Organisation, attaching: bool
+) -> ColumnElement[bool]:
+    """ "`card` told this organisation's followers that it joined the film" when `attaching`,
+    "that it left" otherwise: an attach or detach card naming it (`_card_names_organisation`),
+    or a swap card with it on that side (NEU-3076).
+
+    A swap card is an attach card for the companies that arrived and a detach card for those that
+    left. Without this, a trade story days after a swap would tell the same followers again. The
+    side is read off the card's `company_left:<id>` markers: an entity carrying one left, any
+    other entity the card names arrived."""
+    card_type = org.attach_type if attaching else org.detach_type
+    reported = and_(
+        card.event_type == card_type,
+        _card_names_organisation(card, mention=mention, org=org, card_type=card_type),
+    )
+    if org.swap_type is None or org.left_prefix is None:
+        return reported
+    left = _org_token(org.left_prefix, mention) == any_(card.subject_key)
+    swapped = and_(
+        card.event_type == org.swap_type,
+        _org_token(org.prefix, mention) == any_(card.subject_key),
+        ~left if attaching else left,
+    )
+    return or_(reported, swapped)
+
+
 def _organisation_association_arm(
     entity_type: str, *, user_id: UUID | None, entity_id: str | None, attaching: bool
 ) -> Select[str, str, UUID, datetime]:
@@ -1408,11 +1445,8 @@ def _organisation_association_arm(
             .where(
                 prior.film_id == Event.film_id,
                 prior.status == _PUBLISHED,
-                prior.event_type == org.attach_type,
                 prior.created_at < Event.created_at,
-                _card_names_organisation(
-                    prior, mention=mention, org=org, card_type=org.attach_type
-                ),
+                _card_reports_organisation(prior, mention=mention, org=org, attaching=True),
             )
             .correlate(Event, mention)
             .exists()
@@ -1429,10 +1463,7 @@ def _organisation_association_arm(
             .where(
                 attach.film_id == Event.film_id,
                 attach.status == _PUBLISHED,
-                attach.event_type == org.attach_type,
-                _card_names_organisation(
-                    attach, mention=mention, org=org, card_type=org.attach_type
-                ),
+                _card_reports_organisation(attach, mention=mention, org=org, attaching=True),
             )
             .correlate(Event, mention)
             .scalar_subquery()
@@ -1443,11 +1474,8 @@ def _organisation_association_arm(
             .where(
                 removal.film_id == Event.film_id,
                 removal.status == _PUBLISHED,
-                removal.event_type == org.detach_type,
                 removal.created_at < Event.created_at,
-                _card_names_organisation(
-                    removal, mention=mention, org=org, card_type=org.detach_type
-                ),
+                _card_reports_organisation(removal, mention=mention, org=org, attaching=False),
                 # `_first_detachment_arm`'s guard, for the same reason and with the same
                 # consequence: with no attach card at all there is nothing "since the latest
                 # attach card" can measure from, so *every* earlier detach card counts and this

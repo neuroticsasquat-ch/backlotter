@@ -56,6 +56,7 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   // which names neither the right thing nor the right word for it.
   company_attached: "Studio attached",
   company_removed: "Studio removed",
+  company_replaced: "Studio replaced",
   collection_attached: "Franchise attached",
   collection_removed: "Franchise removed",
   production_start: "Production started",
