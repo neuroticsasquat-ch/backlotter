@@ -241,9 +241,10 @@ class Arrangement:
     # The candidate source keyed on people (NEU-3039, D-3039.7, D-3039.8): its films are added
     # after a story's retrieved candidates, before the ranker (`--people`).
     people_source: bool = False
-    # NEU-3056's cluster-call arms (D-3056.1): `control` is production's call; `skip` asks it to
-    # extract nothing for a dropped story; `split` asks it for the groups only, then asks
-    # `extract_model` for the kept stories' names (`cluster_extraction_arms`).
+    # NEU-3056's cluster-call arms (D-3056.1): `control` is the call before NEU-3058; `skip`
+    # asks it to extract nothing for a dropped story, and is production's call since NEU-3058
+    # shipped it; `split` asks it for the groups only, then asks `extract_model` for the kept
+    # stories' names (`cluster_extraction_arms`). A replay of production today takes `skip`.
     cluster_arm: arms.ClusterArm = "control"
     extract_provider: str | None = None
     extract_model: str | None = None

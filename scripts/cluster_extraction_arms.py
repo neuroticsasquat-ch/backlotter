@@ -17,6 +17,10 @@ exactly once raises, so a production prompt edited since cannot be silently half
 
 The prompts are frozen by the freeze commit (D-3056.4): changed after it only if a parse check
 reply does not parse.
+
+`skip` shipped (NEU-3058): production's prompts carry `SKIP_INSTRUCTION` since, so `control` is
+production with that sentence taken out again, the spike's control word for word, and `skip` is
+production. Every arm still starts from the text the spike replayed, so its cached replies hold.
 """
 
 import json
@@ -118,6 +122,13 @@ def skip_instructions(base: str) -> str:
     return base[:i] + SKIP_INSTRUCTION + base[i:]
 
 
+def control_instructions(base: str) -> str:
+    """A production prompt as it was before NEU-3058 shipped `skip`: without
+    `SKIP_INSTRUCTION`, which must sit right after the organisation contract's last line."""
+    i = _once(base, _ORG_END + SKIP_INSTRUCTION, "shipped skip instruction") + len(_ORG_END)
+    return base[:i] + base[i + len(SKIP_INSTRUCTION) :]
+
+
 # --- `split` -----------------------------------------------------------------------------
 
 
@@ -164,7 +175,7 @@ def split_extraction_instructions() -> str:
     """Haiku's prompt: the two contracts word for word, the event-type vocabulary with its
     definitions, and the output shape, all cut from `_INSTRUCTIONS`. The same for a
     cluster-news film: news value is the grouping call's question."""
-    base = _INSTRUCTIONS
+    base = control_instructions(_INSTRUCTIONS)
     vocabulary = "\n\n".join(
         (
             _span(base, _TYPE_LIST_START, _TYPE_LIST_END, "the type list"),
@@ -183,11 +194,12 @@ def arm_instructions(arm: ClusterArm, base: str) -> str:
     """The grouping call's instructions under `arm`, for a base production prompt."""
     if base not in (_INSTRUCTIONS, CLUSTER_NEWS_INSTRUCTIONS):
         raise ArmEditError("an arm edits only _INSTRUCTIONS or CLUSTER_NEWS_INSTRUCTIONS")
+    control = control_instructions(base)
     if arm == "control":
-        return base
+        return control
     if arm == "skip":
-        return skip_instructions(base)
-    return split_grouping_instructions(base)
+        return skip_instructions(control)
+    return split_grouping_instructions(control)
 
 
 def arm_prompt(arm: ClusterArm, prompt: Prompt) -> Prompt:

@@ -393,8 +393,10 @@ and the compose seed) or `identity>cluster-news`:
   committed before the link call and kept out of `StageCounts.processed`, as a rule rejection is.
   Every scored story keeps `news.story.news_score`. The rest go to the identity link call with
   the ranker's top 2 films, and a link records `link_basis = 'identity'`. A film whose new
-  stories include one is clustered with the cluster-news prompt (prompt version `4+news`), which
-  judges news value; the cluster stage reads the stories, never the setting.
+  stories include one is clustered with the cluster-news prompt (prompt version `5+news`), which
+  judges news value; the cluster stage reads the stories, never the setting. Both cluster
+  prompts list no people or organisations for a story they put in an `off_topic` group
+  (NEU-3058, from version 5), since that story is dropped.
 - **Boot refuses** `identity>cluster-news` with `ML_SERVICE_URL` unset or with
   `LINK_RULE_REJECT_MODE=on`. `shadow` runs beside it. Neither check calls the service.
 - **A service outage fails the batch**: three attempts, 20 s and 40 s apart (enough for a
