@@ -1,5 +1,6 @@
 import { RouterContextProvider, createRoutesStub } from "react-router";
 import { render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -363,16 +364,105 @@ describe("film route render", () => {
     expect(link.getAttribute("rel")).toContain("noopener");
   });
 
-  it("shows the empty state when there are no events", async () => {
+  it("follows the page's order and states (NEU-3071)", async () => {
+    const full: FilmDetail = {
+      ...film,
+      release_dates: [
+        {
+          country: "US",
+          release_type: 3,
+          type_label: "Wide",
+          date: "2026-07-17T00:00:00Z",
+          certification: "PG-13",
+        },
+      ],
+    };
     const Stub = createRoutesStub([
-      {
-        path: "/film/:slug",
-        Component: FilmPage,
-        loader: () => ({ film: { ...film, day_groups: [] } }),
-      },
+      { path: "/film/:slug", Component: FilmPage, loader: () => ({ film: full }) },
     ]);
     renderStub(Stub, "/film/the-odyssey-2026");
-    expect(await screen.findByText(/no updates yet/i)).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "The Odyssey" });
+
+    const sections = screen.getAllByRole("heading", { level: 2 });
+    expect(sections.map((h) => h.textContent)).toEqual([
+      "Plot",
+      "Latest updates",
+      "Release dates",
+      "Cast",
+      "Crew",
+      "Details",
+    ]);
+    // Open: everything down to the cast. Closed: crew and details, the only disclosures left.
+    const closed = Array.from(document.querySelectorAll("details"));
+    expect(closed.map((d) => d.querySelector("h2")?.textContent)).toEqual(["Crew", "Details"]);
+    for (const d of closed) expect(d).not.toHaveAttribute("open");
+  });
+
+  it("shows no empty section or gap for a film with nothing but its record (D-9)", async () => {
+    const bare: FilmDetail = {
+      ...film,
+      day_groups: [],
+      overview: null,
+      cast: [],
+      crew: [],
+      release_dates: [],
+    };
+    const Stub = createRoutesStub([
+      { path: "/film/:slug", Component: FilmPage, loader: () => ({ film: bare }) },
+    ]);
+    renderStub(Stub, "/film/the-odyssey-2026");
+    await screen.findByRole("heading", { name: "The Odyssey" });
+
+    // Details always shows: it always holds the TMDB link.
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Details",
+    ]);
+    expect(screen.queryByText(/no updates yet/i)).toBeNull();
+    // No trailer, no film id, not out: no row of buttons either.
+    expect(screen.queryByRole("button", { name: /trailer/i })).toBeNull();
+  });
+
+  it("puts every cast member and every update in the server-rendered HTML (D-6)", () => {
+    const many: FilmDetail = {
+      ...film,
+      cast: Array.from({ length: 12 }, (_, i) => ({
+        name: `Actor ${i + 1}`,
+        character: null,
+        profile_path: null,
+      })),
+      day_groups: [
+        {
+          day: "2026-06-01",
+          heading: "Monday, June 1, 2026",
+          news_events: Array.from({ length: 9 }, (_, i) => ({
+            ...film.day_groups[0].news_events[0],
+            event_id: `evt-${i + 1}`,
+            summary: `Update ${i + 1}.`,
+          })),
+          tmdb_events: [],
+        },
+      ],
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Stub = createRoutesStub([
+      { path: "/film/:slug", Component: FilmPage, HydrateFallback: () => null },
+    ]);
+    const html = renderToString(
+      <QueryClientProvider client={qc}>
+        <AuthProvider>
+          <Stub
+            initialEntries={["/film/the-odyssey-2026"]}
+            hydrationData={{ loaderData: { "0": { film: many } } }}
+          />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const text = doc.body.textContent ?? "";
+    for (let i = 1; i <= 12; i++) expect(text).toContain(`Actor ${i}`);
+    for (let i = 1; i <= 9; i++) expect(doc.getElementById(`event-evt-${i}`)).not.toBeNull();
+    // Folded, not left out: seven cast rows and four updates are hidden.
+    expect(doc.querySelectorAll("li[hidden]")).toHaveLength(7 + 4);
   });
 
   it("renders the not-found error boundary on a 404", async () => {

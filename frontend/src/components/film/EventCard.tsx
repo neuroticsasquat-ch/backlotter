@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useRevalidator } from "react-router";
+import { Link, useLocation, useRevalidator } from "react-router";
 import { toast } from "sonner";
 import type { FilmEvent } from "@/api/types";
 import { useAuth } from "@/components/AuthContext";
@@ -40,6 +40,7 @@ export function EventCard({
 }) {
   const { user } = useAuth();
   const revalidator = useRevalidator();
+  const { search } = useLocation();
   const [busy, setBusy] = useState(false);
   const [summaryOverride, setSummaryOverride] = useState<string | null>(null);
   const isAdmin = Boolean(user?.is_admin);
@@ -90,12 +91,15 @@ export function EventCard({
         ) : null}
         {event.status === "superseded" ? (
           event.superseded_by ? (
-            <a
-              href={`#${eventAnchorId(event.superseded_by)}`}
+            // A `Link`, not a bare `<a href="#…">`: each click is then a navigation, which is
+            // what opens the film page's fold when the retraction is folded (NEU-3071 D-8). The
+            // query string is kept, as the bare anchor kept it, so the move stays on this page.
+            <Link
+              to={{ search, hash: eventAnchorId(event.superseded_by) }}
               className="ml-2 text-xs italic text-muted-foreground underline-offset-2 hover:underline"
             >
               {RETRACTED_LABEL}
-            </a>
+            </Link>
           ) : (
             <span className="ml-2 text-xs italic text-muted-foreground">{RETRACTED_LABEL}</span>
           )

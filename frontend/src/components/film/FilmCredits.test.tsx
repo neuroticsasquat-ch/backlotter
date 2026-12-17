@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createRoutesStub } from "react-router";
 import { FilmCredits } from "@/components/film/FilmCredits";
@@ -75,6 +76,37 @@ describe("FilmCredits", () => {
       const { container } = renderCast([castWithCharacter]);
       expect(container.querySelectorAll("a")).toHaveLength(0);
       expect(screen.getByText(/Timothée Chalamet/)).toBeInTheDocument();
+    });
+  });
+
+  describe("the fold", () => {
+    const castOf = (n: number): CastMember[] =>
+      Array.from({ length: n }, (_, i) => ({
+        name: `Actor ${i + 1}`,
+        character: null,
+        profile_path: null,
+      }));
+    const shown = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll("li")).filter((li) => !li.hidden).length;
+
+    it("is an open section, not a disclosure", () => {
+      const { container } = render(<FilmCredits cast={castOf(2)} />);
+      expect(container.querySelector("details")).toBeNull();
+      expect(screen.getByText("(2)")).toBeInTheDocument();
+    });
+
+    it("shows seven names whole", () => {
+      const { container } = render(<FilmCredits cast={castOf(7)} />);
+      expect(shown(container)).toBe(7);
+      expect(screen.queryByRole("button")).toBeNull();
+    });
+
+    it("folds eight to five, with every name still in the page", async () => {
+      const { container } = render(<FilmCredits cast={castOf(8)} />);
+      expect(shown(container)).toBe(5);
+      expect(container.querySelectorAll("li")).toHaveLength(8);
+      await userEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+      expect(shown(container)).toBe(8);
     });
   });
 
