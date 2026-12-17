@@ -59,8 +59,8 @@ class EntityEventOut(EventOut):
     The title is drawn as the feed draws it, with its **title parenthetical** (NEU-3050), so the
     card carries that row's four parts too, on `FeedDayItem`'s contract (NEU-1215).
 
-    The page groups its cards by day and then into In the news and Not yet reported (NEU-3051),
-    in the browser, because the list is keyset-paged and a day can straddle two pages. The film
+    The page groups its cards by day and then into **update groups** (NEU-3051, NEU-3082), in
+    the browser, because the list is keyset-paged and a day can straddle two pages. The film
     page's cards arrive already split (`FilmDayGroup`); these carry the fact the split needs.
     """
 

@@ -35,7 +35,7 @@ function renderStrip(items: FeedDayItem[]) {
 }
 
 describe("FeedDayPosters", () => {
-  it("leads with the film the reader meets first, In the news before Not yet reported", () => {
+  it("leads with the film the reader meets first, In the news before the other groups", () => {
     // Backend order is by significance, so the TMDB-only film arrives first.
     renderStrip([item("primetime"), item("animals", { news_backed: true })]);
     expect(screen.getAllByRole("img")[0]).toHaveAccessibleName("animals poster");

@@ -24,9 +24,10 @@ const UNCONFIRMED_PILL = "bg-amber-100 text-amber-800";
  *  beat otherwise carries no hint of the gap. Omitted, nothing is disclosed.
  *  Only an unconfirmed event carries a confidence badge (NEU-3074): nearly every In the news
  *  event is confirmed, so a label on each would bury the few that are not.
- *  `showConfidence` is off under Not yet reported, which carries no confidence badge.
- *  `showBeat` is off under an update-type heading that already names the beat (NR-5): an entity
- *  page's Attached, Detached and Canceled (NEU-3051). The film page never turns it off. */
+ *  The two pills follow the update group the card sits in (D-6, `showsBeat` /
+ *  `showsConfidence`): both under In the news; under Other updates the beat pill alone, since
+ *  its heading names nothing; neither under the other groups, whose heading and trust note say
+ *  it. The film page and an entity page draw the same rule. */
 export function EventCard({
   event,
   day,

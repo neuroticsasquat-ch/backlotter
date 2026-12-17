@@ -1,7 +1,7 @@
 """The `digest` template's copy (NEU-1381, NEU-1460, NEU-1461, NEU-1462, NEU-1528,
 NEU-1529, NEU-1530): what the daily and weekly digests say — the daily as the timeline day
-reproduced (day → follow block → section → update type → film or entity row → line), the weekly
-by entry (follow block → section → update type → film or entity entry → dated line) — then
+reproduced (day → follow block → update group → film or entity row → line), the weekly by entry
+(follow block → update group → film or entity entry → dated line) — then
 the slate, the my-films calendar reproduced by kind with its new/moved markers (NEU-1543),
 under a wordmark.
 
@@ -189,8 +189,8 @@ ALL_BLOCKS = (
     DigestLine(_beat(DUNE, "company_attached", "Legendary joins."), LEGENDARY),
     DigestLine(_beat(HEAT, "collection_attached", "Filed under a franchise."), UNNAMED_FRANCHISE),
 )
-"""Two days; all four blocks; both sections; an entity in both sections; a card two entities
-reached; an entity the catalog cannot name; a `now_available` under Not yet reported."""
+"""Two days; all four blocks; every update group; an entity in two groups; a card two entities
+reached; an entity the catalog cannot name; a `now_available` under Film updates."""
 
 
 def _mail(*lines: DigestLine, cadence: str = "daily", mail_reply_to: str = "") -> Envelope:
@@ -229,9 +229,8 @@ Dune: Part Three (US, 2026) — {BASE}/film/1
   Casting [unconfirmed] · Zendaya returns.
     via Variety — https://variety.example/x
 
-Not yet reported
-
--- Release date --
+Film updates
+From TMDB
 
 Heat 2 (US, 2026) — {BASE}/film/2
   US wide date slipped.
@@ -244,32 +243,30 @@ Denis Villeneuve — {BASE}/person/5-denis
   Crew attached · Dune: Part Three (US, 2026) · Villeneuve will direct. — {BASE}/film/1
     via Variety — https://variety.example/x
 
-Not yet reported
-
--- Canceled --
+Film updates
+From TMDB
 
 Denis Villeneuve — {BASE}/person/5-denis
   Cleopatra (US, 2026) · The film has been canceled. — {BASE}/film/3
 
 STUDIOS
 
-Not yet reported
-
--- Attached --
-
-Legendary Pictures — {BASE}/studio/9-legendary
-  Dune: Part Three (US, 2026) · Legendary joins. — {BASE}/film/1
-
--- Canceled --
+Film updates
+From TMDB
 
 Legendary Pictures — {BASE}/studio/9-legendary
   Cleopatra (US, 2026) · The film has been canceled. — {BASE}/film/3
 
+Studio and franchise changes
+Listed on TMDB, not verified
+
+Legendary Pictures — {BASE}/studio/9-legendary
+  Dune: Part Three (US, 2026) · Legendary joins. — {BASE}/film/1
+
 FRANCHISES
 
-Not yet reported
-
--- Attached --
+Studio and franchise changes
+Listed on TMDB, not verified
 
 A franchise you follow
   Heat 2 (US, 2026) · Filed under a franchise. — {BASE}/film/2
@@ -278,23 +275,22 @@ Thursday, October 1, 2026
 
 FILMS
 
-Not yet reported
-
--- Now available --
+Film updates
+From TMDB
 
 Heat 2 (US, 2026) — {BASE}/film/2
   Now streaming.
-
-Availability from JustWatch
+  Availability from JustWatch
 
 You are getting this daily digest"""
 
 
 def test_the_daily_text_part_is_the_timeline_day_by_day():
-    """FB-18, FB-20, FB-24: day → block → section → update type → row → line, newest day
-    first; a film row headed by the film and its link, an entity row by the entity and its
-    link, each entity line naming and linking its film; beat labels only under In the news and
-    Other updates, the Unconfirmed marker only under In the news, no "via TMDB"."""
+    """FB-18, FB-20, FB-24, NEU-3082: day → block → update group and its trust note → row →
+    line, newest day first; a film row headed by the film and its link, an entity row by the
+    entity and its link, each entity line naming and linking its film; beat labels only under
+    In the news and Other updates, the Unconfirmed marker only under In the news, no "via
+    TMDB"."""
     text = _mail(*ALL_BLOCKS).text
 
     assert DAILY_TIMELINE in text
@@ -309,38 +305,49 @@ def test_the_daily_html_part_carries_the_same_tree_under_a_heading_ladder():
         ">Films</h4>",
         ">In the news</h5>",
         "Zendaya returns.",
-        ">Not yet reported</h5>",
-        ">Release date</h6>",
+        ">Film updates</h5>",
+        ">From TMDB</p>",
         "US wide date slipped.",
         ">People</h4>",
         "Villeneuve will direct.",
-        ">Canceled</h6>",
+        ">Film updates</h5>",
+        "The film has been canceled.",
         ">Studios</h4>",
-        ">Attached</h6>",
+        ">Studio and franchise changes</h5>",
+        ">Listed on TMDB, not verified</p>",
         "Legendary joins.",
         ">Franchises</h4>",
         "A franchise you follow",
         ">Thursday, October 1, 2026</h3>",
-        ">Now available</h6>",
+        ">Film updates</h5>",
         "Now streaming.",
         "Availability from JustWatch",
     ]
-    positions = [html.index(marker) for marker in order]
+    positions, start = [], 0
+    for marker in order:
+        start = html.index(marker, start)
+        positions.append(start)
     assert positions == sorted(positions)
+    assert "<h6" not in html
     assert f'<a href="{BASE}/person/5-denis"' in html
     assert f'<a href="{BASE}/studio/9-legendary"' in html
     assert html.count("The film has been canceled.") == 2
 
 
-def test_the_not_yet_reported_heading_makes_no_claim_about_certainty_in_either_part():
-    """NEU-3065: 36.4% of the section's updates over the 30 days to 2026-12-16 were confirmed,
-    so its heading says only that no outlet has covered the update yet."""
+def test_neither_part_says_not_yet_reported_and_each_group_carries_its_note():
+    """NEU-3082: the heading that promised a story is gone. A confirmed film update reads
+    "From TMDB" with no warning; a cast and crew change reads "not verified"."""
     envelope = _mail(*ALL_BLOCKS)
 
-    assert "\nNot yet reported\n" in envelope.text
-    assert ">Not yet reported</h5>" in envelope.html
-    assert "(unconfirmed)" not in envelope.text
-    assert "(unconfirmed)" not in envelope.html
+    for part in (envelope.text, envelope.html):
+        assert "not yet reported" not in part.lower()
+        assert "(unconfirmed)" not in part
+    assert "\nFilm updates\nFrom TMDB\n" in envelope.text
+    assert "\nStudio and franchise changes\nListed on TMDB, not verified\n" in envelope.text
+    film_updates = envelope.html.index(">Film updates</h5>")
+    assert envelope.html.index(">From TMDB</p>", film_updates) < envelope.html.index(
+        "US wide date slipped."
+    )
 
 
 def test_an_entity_the_catalog_cannot_name_is_its_fallback_unlinked():
@@ -403,22 +410,25 @@ def test_only_an_in_the_news_rumored_beat_is_marked_unconfirmed():
     assert "background:#fef3c7" in pill and "color:#92400e" in pill
 
 
-def test_justwatch_is_credited_once_under_now_available_and_per_news_film_row():
-    """NR-8 under Not yet reported (once for the heading, however many films); DC-17 under In
-    the news (once per film row with a `now_available` line)."""
+def test_justwatch_is_credited_on_each_film_row_that_names_providers():
+    """D-8 and DC-17: once per film row with a `now_available` line, in Film updates and in In
+    the news alike, after the row's lines — never once for a whole group."""
     catalog = [
         DigestLine(_beat(HEAT, "now_available", "Now streaming."), None),
         DigestLine(_beat(DUNE, "now_available", "Now renting."), None),
     ]
     news = [DigestLine(_beat(CLEO, "now_available", "On Netflix.", news=True), None)]
 
-    for lines, count in ((catalog, 1), (news, 1), (catalog + news, 2)):
+    for lines, count in ((catalog, 2), (news, 1), (catalog + news, 3)):
         envelope = _mail(*lines)
         for part in (envelope.text, envelope.html):
             assert part.count("Availability from JustWatch") == count
     text = _mail(*catalog).text
     assert text.index("Now renting.") < text.index("Now streaming.")
-    assert text.index("Now streaming.") < text.index("Availability from JustWatch")
+    # Each credit follows its own row's line, before the next row starts.
+    assert text.index("Now renting.") < text.index("Availability from JustWatch")
+    assert text.index("Availability from JustWatch") < text.index("Heat 2")
+    assert text.rindex("Availability from JustWatch") > text.index("Now streaming.")
 
 
 WEEK = (
@@ -439,19 +449,13 @@ Dune: Part Three (US, 2026) — {BASE}/film/1
   2 Oct · Casting [unconfirmed] · Zendaya returns.
     via Variety — https://variety.example/x
 
-Not yet reported
-
--- Now available --
+Film updates
+From TMDB
 
 Heat 2 (US, 2026) — {BASE}/film/2
   1 Oct · Now streaming.
-
-Availability from JustWatch
-
--- Release date --
-
-Heat 2 (US, 2026) — {BASE}/film/2
   2 Oct · US wide date slipped.
+  Availability from JustWatch
 
 PEOPLE
 
@@ -461,38 +465,37 @@ Denis Villeneuve — {BASE}/person/5-denis
   2 Oct · Crew attached · Dune: Part Three (US, 2026) · Villeneuve will direct. — {BASE}/film/1
     via Variety — https://variety.example/x
 
-Not yet reported
+Film updates
+From TMDB
 
--- Attached --
+Denis Villeneuve — {BASE}/person/5-denis
+  2 Oct · Cleopatra (US, 2026) · The film has been canceled. — {BASE}/film/3
+
+Cast and crew changes
+Listed on TMDB, not verified
 
 Denis Villeneuve — {BASE}/person/5-denis
   1 Oct · Heat 2 (US, 2026) · Villeneuve will produce. — {BASE}/film/2
   2 Oct · Dune: Part Three (US, 2026) · Villeneuve cameos. — {BASE}/film/1
 
--- Canceled --
-
-Denis Villeneuve — {BASE}/person/5-denis
-  2 Oct · Cleopatra (US, 2026) · The film has been canceled. — {BASE}/film/3
-
 STUDIOS
 
-Not yet reported
+Film updates
+From TMDB
 
--- Attached --
+Legendary Pictures — {BASE}/studio/9-legendary
+  2 Oct · Cleopatra (US, 2026) · The film has been canceled. — {BASE}/film/3
+
+Studio and franchise changes
+Listed on TMDB, not verified
 
 Legendary Pictures — {BASE}/studio/9-legendary
   2 Oct · Dune: Part Three (US, 2026) · Legendary joins. — {BASE}/film/1
 
--- Canceled --
-
-Legendary Pictures — {BASE}/studio/9-legendary
-  2 Oct · Cleopatra (US, 2026) · The film has been canceled. — {BASE}/film/3
-
 FRANCHISES
 
-Not yet reported
-
--- Attached --
+Studio and franchise changes
+Listed on TMDB, not verified
 
 A franchise you follow
   2 Oct · Heat 2 (US, 2026) · Filed under a franchise. — {BASE}/film/2
@@ -501,10 +504,10 @@ You are getting this weekly digest"""
 
 
 def test_the_weekly_text_part_reads_by_entry_with_every_line_dated():
-    """FB-19, FB-24: no day headings; one entry per film or entity under each section and
-    update type it touched, across both days — Heat 2 under Now available and Release date,
-    Villeneuve under In the news, Attached and Canceled — every line dated, an entity entry's
-    lines in publication order rather than by film."""
+    """FB-19, FB-24: no day headings; one entry per film or entity in each update group it
+    touched, across both days — Heat 2 one entry in Film updates holding its streaming and its
+    date, Villeneuve in In the news, Film updates and Cast and crew changes — every line dated,
+    an entity entry's lines in publication order rather than by film."""
     assert WEEKLY_TIMELINE in _mail(*WEEK, cadence="weekly").text
 
 
@@ -519,12 +522,12 @@ def test_the_weekly_html_part_has_no_day_headings_and_dates_every_line():
         ">Films</h4>",
         ">In the news</h5>",
         "<strong>2 Oct · Casting</strong>",
-        ">Now available</h6>",
+        ">Film updates</h5>",
         "<strong>1 Oct</strong>",
         "Now streaming.",
-        ">Release date</h6>",
+        "US wide date slipped.",
         ">People</h4>",
-        ">Attached</h6>",
+        ">Cast and crew changes</h5>",
         "Villeneuve will produce.",
         "Villeneuve cameos.",
         ">Studios</h4>",
@@ -614,9 +617,10 @@ ONE_DAY = [
         "blocks": [
             {
                 "label": "Films",
-                "sections": [
+                "groups": [
                     {
                         "label": "In the news",
+                        "note": None,
                         "rows": [
                             {
                                 "film": {
@@ -637,7 +641,6 @@ ONE_DAY = [
                                 "credits_justwatch": False,
                             }
                         ],
-                        "update_types": [],
                     }
                 ],
             }

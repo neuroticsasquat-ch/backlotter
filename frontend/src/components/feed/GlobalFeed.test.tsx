@@ -10,9 +10,12 @@ import type { FeedDayItem, FeedDayResponse, FilmEvent } from "@/api/types";
 import { MAX_DAY_POSTERS } from "@/lib/feed-groups";
 import { dayFilmLinks, stripFromBody } from "@/test/poster-strip";
 import { GLOBAL_FEED_STANDFIRST, GlobalFeed } from "@/components/feed/GlobalFeed";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
 
 const HEADING = "All updates";
+
+function headings(level: number) {
+  return screen.queryAllByRole("heading", { level }).map((h) => h.textContent);
+}
 
 /** Renders the feed body on its own. No auth providers: `GlobalFeed` is the half of the home
  *  page that does not know who is looking — the deciding is `TimelineOrFeed`'s job, and is
@@ -37,7 +40,7 @@ describe("global feed render", () => {
       "/film/the-odyssey-2026",
     );
 
-    // The TMDB-only film sits in the "Not yet reported" section, visible without a click.
+    // The TMDB-only film sits in its update group, visible without a click.
     expect(screen.getByText("Dune Part Three").closest("a")).toHaveAttribute(
       "href",
       "/film/dune-3-2026",
@@ -138,8 +141,8 @@ describe("global feed render", () => {
   });
 });
 
-describe("feed day sections", () => {
-  it("leads with the news-backed section, then the Not yet reported one", async () => {
+describe("feed day groups", () => {
+  it("leads with In the news, then the other updates' groups", async () => {
     renderFeed(
       oneDay(
         dayItem("tmdb-first"),
@@ -149,20 +152,19 @@ describe("feed day sections", () => {
     );
     await screen.findByText(/June 23, 2026/);
 
-    expect(screen.getByText("In the news")).toBeInTheDocument();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
+    expect(headings(3)).toEqual(["In the news", "Cast and crew changes"]);
 
-    // The news-backed film renders above both not-yet-reported ones despite the original order.
+    // The news-backed film renders above both TMDB-only ones despite the original order.
     const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(links).toContain("/film/reported");
   });
 
-  it("renders no Not yet reported heading and no None today on a news-only day", async () => {
+  it("renders no other group and no None today on a news-only day", async () => {
     renderFeed(oneDay(dayItem("a", { news_backed: true }), dayItem("b", { news_backed: true })));
     await screen.findByText(/June 23, 2026/);
 
     expect(screen.getByText("In the news")).toBeInTheDocument();
-    expect(screen.queryByText(/^Not yet reported/)).toBeNull();
+    expect(headings(3)).toEqual(["In the news"]);
     expect(screen.queryByText("None today")).toBeNull();
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
@@ -173,11 +175,11 @@ describe("feed day sections", () => {
 
     expect(screen.queryByText(/^In the news/)).toBeNull();
     expect(screen.queryByText("None today")).toBeNull();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
+    expect(headings(3)).toEqual(["Cast and crew changes"]);
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
 
-  it("lists films in the order the API sent within each section, not by title", async () => {
+  it("lists films in the order the API sent within each group, not by title", async () => {
     // NEU-3069: the backend sends film order (most popular first); the page sorts nothing.
     renderFeed(
       oneDay(
@@ -195,7 +197,7 @@ describe("feed day sections", () => {
     );
     expect(newsLinks).toEqual(["/film/z-movie", "/film/a-movie"]);
 
-    const tmdbSection = screen.getByText("Not yet reported").closest("div")!;
+    const tmdbSection = screen.getByText("Cast and crew changes").closest("div")!;
     const tmdbLinks = [...tmdbSection.querySelectorAll("a[href^='/film/']")].map((a) =>
       a.getAttribute("href"),
     );
@@ -239,10 +241,10 @@ describe("feed day sections", () => {
     expect(screen.getByText("Variety")).toBeInTheDocument();
   });
 
-  it("sections a promoted event on its original day, not the day the story arrived", async () => {
+  it("groups a promoted event on its original day, not the day the story arrived", async () => {
     // NEU-1136's promotion rule: TMDB carded "reported-monday" on the 22nd; a trade covered it
     // on the 23rd and the story attached to that same event. `created_at` does not move (backend
-    // ADR-0016), so the item stays on the 22nd — and now leads that day's news-backed section.
+    // ADR-0016), so the item stays on the 22nd — and now leads that day's In the news.
     renderFeed({
       items: [
         dayItem("tuesday-tmdb", { day: "2026-06-23" }),
@@ -263,35 +265,35 @@ describe("feed day sections", () => {
       (d) => d.querySelector("time")?.getAttribute("datetime") === "2026-06-22",
     )!;
 
-    // The promoted item is on Monday, in Monday's news section — not on Tuesday.
+    // The promoted item is on Monday, in Monday's In the news — not on Tuesday.
     expect(monday.querySelector('a[href="/film/reported-monday"]')).not.toBeNull();
     expect(tuesday.querySelector('a[href="/film/reported-monday"]')).toBeNull();
     expect([...monday.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
       "In the news",
-      "Not yet reported",
+      "Cast and crew changes",
     ]);
-    // News section renders first (reported-monday), then "Not yet reported" section (monday-tmdb).
+    // In the news renders first (reported-monday), then Cast and crew changes (monday-tmdb).
     const mondayLinks = [...monday.querySelectorAll("a[href^='/film/']")].map((a) =>
       a.getAttribute("href"),
     );
     expect(mondayLinks).toEqual(["/film/reported-monday", "/film/monday-tmdb"]);
     expect(mondayLinks.length).toBe(2);
-    // Tuesday is TMDB-only: no "In the news" heading at all, just "Not yet reported".
+    // Tuesday is TMDB-only: no "In the news" heading at all.
     expect([...tuesday.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
-      "Not yet reported",
+      "Cast and crew changes",
     ]);
     expect(within(tuesday).getByText("TUESDAY-TMDB")).toBeInTheDocument();
   });
 
-  it("opens every section with the same filled heading bar", async () => {
+  it("opens every group with the same filled heading bar", async () => {
     renderFeed(oneDay(dayItem("reported", { news_backed: true }), dayItem("tmdb")));
     const news = await screen.findByRole("heading", { level: 3, name: "In the news" });
-    const tmdb = screen.getByRole("heading", { level: 3, name: "Not yet reported" });
+    const tmdb = screen.getByRole("heading", { level: 3, name: "Cast and crew changes" });
     expect(news).toHaveClass("bg-foreground/90");
     expect(tmdb.className).toBe(news.className);
   });
 
-  it("gives the day one strip covering both sections, In the news posters first", async () => {
+  it("gives the day one strip covering every group, In the news posters first", async () => {
     renderFeed(
       oneDay(
         dayItem("tmdb", { poster_path: "/tmdb.jpg" }),
@@ -300,8 +302,8 @@ describe("feed day sections", () => {
     );
     await screen.findByText(/June 23, 2026/);
     const posters = screen.getAllByRole("img");
-    // One strip for the whole day, in the order its sections read — so the reported film leads
-    // even though backend order (significance, not section) puts the TMDB-only one ahead of it.
+    // One strip for the whole day, in the order its groups read — so the reported film leads
+    // even though backend order (film order, not group) puts the TMDB-only one ahead of it.
     expect(posters.map((p) => p.getAttribute("src"))).toEqual([
       "https://image.tmdb.org/t/p/w185/news.jpg",
       "https://image.tmdb.org/t/p/w185/tmdb.jpg",
@@ -309,23 +311,27 @@ describe("feed day sections", () => {
   });
 });
 
-describe("Not yet reported section", () => {
-  it("is explained once, in the standfirst, not under every day", async () => {
+describe("the other updates' groups", () => {
+  it("keeps the standfirst's first sentence and prints no help paragraph (D-7)", async () => {
     renderFeed(feed);
     await screen.findByRole("heading", { name: HEADING });
 
-    const standfirst = screen.getByText(GLOBAL_FEED_STANDFIRST, { exact: false });
-    expect(standfirst).toHaveTextContent(`${GLOBAL_FEED_STANDFIRST} ${SECTION_SPLIT_EXPLAINER}`);
-    expect(screen.getAllByText(SECTION_SPLIT_EXPLAINER, { exact: false })).toHaveLength(1);
+    expect(screen.getByText(GLOBAL_FEED_STANDFIRST).textContent).toBe(GLOBAL_FEED_STANDFIRST);
+    expect(screen.queryByText(/not yet reported|no outlet has reported/i)).toBeNull();
   });
 
-  it("renders Not yet reported expanded under a bare h3, its rows visible", async () => {
+  it("renders a group expanded under an h3, its trust note under it, its rows visible", async () => {
     renderFeed(
       oneDay(dayItem("news-film", { news_backed: true }), dayItem("tmdb-a"), dayItem("tmdb-b")),
     );
     await screen.findByText(/June 23, 2026/);
 
-    expect(screen.getByText("Not yet reported").tagName).toBe("H3");
+    const heading = screen.getByText("Cast and crew changes");
+    expect(heading.tagName).toBe("H3");
+    // The note is a paragraph after the heading, not part of it (D-3).
+    expect(heading.nextElementSibling?.tagName).toBe("P");
+    expect(heading.nextElementSibling).toHaveTextContent("Listed on TMDB, not verified");
+    expect(screen.getAllByText("Listed on TMDB, not verified")).toHaveLength(1);
     expect(screen.getByText("TMDB-A")).toBeInTheDocument();
     expect(screen.getByText("TMDB-B")).toBeInTheDocument();
   });
@@ -377,17 +383,17 @@ describe("Not yet reported section", () => {
 
     const summary = screen.getByText("Theatrical release set for December 18.", { exact: false });
     expect(summary).toBeInTheDocument();
-    // The update-type heading names the beat, so the line carries no beat pill of its own (NR-5).
-    expect(screen.getByRole("heading", { level: 4, name: "Release date" })).toBeInTheDocument();
+    // Film updates names the kind, so the line carries no beat pill of its own (D-6).
+    expect(screen.getByRole("heading", { level: 3, name: "Film updates" })).toBeInTheDocument();
     expect(within(summary).queryByText("Release date")).toBeNull();
-    // Nor a confidence badge: none renders under Not yet reported.
+    // Nor a confidence badge: only In the news carries one.
     expect(within(summary).queryByText("confirmed")).toBeNull();
     // No source chip: the only external links would be source chips, and there are none.
     expect(document.querySelectorAll('a[target="_blank"]')).toHaveLength(0);
   });
 });
 
-describe("Not yet reported by update type", () => {
+describe("update groups", () => {
   function evt(event_id: string, event_type: string, summary: string): FilmEvent {
     return {
       event_id,
@@ -423,24 +429,20 @@ describe("Not yet reported by update type", () => {
     evt("blade-cast", "cast_removed", "Mahershala Ali departs the cast."),
   );
 
-  function headings(level: number) {
-    return screen.getAllByRole("heading", { level }).map((h) => h.textContent);
-  }
-
-  /** The film links under one update-type heading, in render order. */
+  /** The film links under one group's heading, in render order. */
   function filmsUnder(label: string) {
-    const block = screen.getByRole("heading", { level: 4, name: label }).parentElement!;
+    const block = screen.getByRole("heading", { level: 3, name: label }).parentElement!;
     return [...block.querySelectorAll("a[href^='/film/']")].map((a) => a.textContent);
   }
 
-  it("orders the poster strip as the day reads, update type by update type (NEU-1533)", async () => {
+  it("orders the poster strip as the day reads, group by group (NEU-1533)", async () => {
     const poster = (item: FeedDayItem) => ({ ...item, poster_path: `/${item.film_ref}.jpg` });
     renderFeed(
       oneDay(
-        // Sorts first by title, but Cast comes after Release date.
+        // Sorts first by title, but Cast and crew changes come after Film updates.
         poster(withEvents("aardvark", "Aardvark", evt("aa-cast", "casting", "A joins."))),
         poster(withEvents("zebra", "Zebra", evt("ze-date", "release_date", "Z moved."))),
-        // Under Trailer and under Cast: one poster, at Trailer.
+        // In Film updates and in Cast and crew changes: one poster, at Film updates.
         poster(
           withEvents(
             "middle",
@@ -456,26 +458,54 @@ describe("Not yet reported by update type", () => {
     const day = (await screen.findByText(/June 23, 2026/)).closest("section")!;
 
     const { strip, body } = dayFilmLinks(day);
-    expect(strip).toEqual(["/film/reported", "/film/middle", "/film/zebra", "/film/aardvark"]);
+    expect(strip).toEqual(["/film/reported", "/film/zebra", "/film/middle", "/film/aardvark"]);
     expect(strip).toEqual(stripFromBody(body, ["/film/no-art"], MAX_DAY_POSTERS));
   });
 
-  it("heads the section by update type, then film, then that type's events", async () => {
+  it("heads the day by group, then film, then that group's events, each group with its note", async () => {
     renderFeed(oneDay(heat, blade));
     await screen.findByText(/June 23, 2026/);
 
-    expect(headings(3)).toEqual(["Not yet reported"]);
-    expect(headings(4)).toEqual(["Release date", "Production status", "Cast"]);
-    expect(filmsUnder("Release date")).toEqual([expect.stringMatching(/^Heat 2/)]);
-    expect(filmsUnder("Production status")).toEqual([expect.stringMatching(/^Blade/)]);
-    // A film with changes of two types appears under both, in the order the API sent.
-    expect(filmsUnder("Cast")).toEqual([
+    expect(headings(3)).toEqual(["Film updates", "Cast and crew changes"]);
+    expect(headings(4)).toEqual([]);
+    // A date change and a start are one kind: one row per film, in the order the API sent.
+    expect(filmsUnder("Film updates")).toEqual([
       expect.stringMatching(/^Heat 2/),
       expect.stringMatching(/^Blade/),
     ]);
-    const cast = screen.getByRole("heading", { level: 4, name: "Cast" }).parentElement!;
+    // A film with changes of two kinds appears in both groups.
+    expect(filmsUnder("Cast and crew changes")).toEqual([
+      expect.stringMatching(/^Heat 2/),
+      expect.stringMatching(/^Blade/),
+    ]);
+    const cast = screen.getByRole("heading", {
+      level: 3,
+      name: "Cast and crew changes",
+    }).parentElement!;
     expect(within(cast).getByText(/Adam Driver joins/)).toBeInTheDocument();
+    expect(within(cast).getByText("Listed on TMDB, not verified")).toBeInTheDocument();
     expect(within(cast).queryByText(/US Wide release date/)).toBeNull();
+    const film = screen.getByRole("heading", { level: 3, name: "Film updates" }).parentElement!;
+    expect(within(film).getByText("From TMDB")).toBeInTheDocument();
+  });
+
+  it("puts a film's date change and wrap on one row", async () => {
+    // Acceptance 3.
+    renderFeed(
+      oneDay(
+        withEvents(
+          "heat-2",
+          "Heat 2",
+          evt("d", "release_date", "Release moved."),
+          evt("w", "production_wrap", "Filming wrapped."),
+        ),
+      ),
+    );
+    await screen.findByText(/June 23, 2026/);
+    const film = screen.getByRole("heading", { level: 3, name: "Film updates" }).parentElement!;
+    expect(filmsUnder("Film updates")).toHaveLength(1);
+    expect(within(film).getByText(/Release moved/)).toBeInTheDocument();
+    expect(within(film).getByText(/Filming wrapped/)).toBeInTheDocument();
   });
 
   it("badges confidence under In the news only", async () => {
@@ -507,7 +537,7 @@ describe("Not yet reported by update type", () => {
     );
     await screen.findByText(/June 23, 2026/);
 
-    expect(headings(4)).toEqual(["Cast", "Other updates"]);
+    expect(headings(3)).toEqual(["Cast and crew changes", "Other updates"]);
     expect(within(screen.getByText(/Someone departs/)).getByText("Credit Removed")).toBeTruthy();
     expect(within(screen.getByText(/Someone joins/)).queryByText("Casting")).toBeNull();
   });
@@ -516,15 +546,16 @@ describe("Not yet reported by update type", () => {
     renderFeed(oneDay(heat, blade));
     await screen.findByText(/June 23, 2026/);
 
-    for (const label of ["Release date", "Cast"]) {
-      const block = screen.getByRole("heading", { level: 4, name: label }).parentElement!;
-      expect(block.firstElementChild!.tagName).toBe("H4");
-      const rows = [...block.children].slice(1);
+    for (const label of ["Film updates", "Cast and crew changes"]) {
+      const block = screen.getByRole("heading", { level: 3, name: label }).parentElement!;
+      expect(block.firstElementChild!.tagName).toBe("H3");
+      // The trust note, then the rows.
+      const rows = [...block.children].slice(2);
       expect(rows.every((r) => r.className.includes("odd:bg-muted/40"))).toBe(true);
     }
   });
 
-  it("credits JustWatch once, at the foot of the Now available block", async () => {
+  it("credits JustWatch on each row that names providers, and only there (D-8)", async () => {
     renderFeed(
       oneDay(
         withEvents("a", "A Film", evt("a1", "now_available", "Now streaming on X.")),
@@ -539,9 +570,20 @@ describe("Not yet reported by update type", () => {
     await screen.findByText(/June 23, 2026/);
 
     const credits = screen.getAllByText(/Availability from JustWatch/);
-    expect(credits).toHaveLength(1);
-    const block = screen.getByRole("heading", { level: 4, name: "Now available" }).parentElement!;
-    expect(block.lastElementChild).toContainElement(credits[0]);
+    expect(credits).toHaveLength(2);
+    const block = screen.getByRole("heading", { level: 3, name: "Film updates" }).parentElement!;
+    const rows = [...block.children].slice(2);
+    expect(rows).toHaveLength(2);
+    rows.forEach((row, i) => expect(row).toContainElement(credits[i]));
+    // Under Film updates with "From TMDB" and no warning (acceptance 4).
+    expect(within(block).getByText("From TMDB")).toBeInTheDocument();
+    expect(within(block).queryByText(/not verified/)).toBeNull();
+    // The casting row in Cast and crew changes names no provider, so no credit there.
+    const cast = screen.getByRole("heading", {
+      level: 3,
+      name: "Cast and crew changes",
+    }).parentElement!;
+    expect(within(cast).queryByText(/JustWatch/)).toBeNull();
   });
 
   it("leaves In the news as film rows with their own credit", async () => {
@@ -557,20 +599,27 @@ describe("Not yet reported by update type", () => {
     );
     await screen.findByText(/June 23, 2026/);
 
-    expect(screen.queryAllByRole("heading", { level: 4 })).toHaveLength(0);
+    expect(headings(3)).toEqual(["In the news"]);
     expect(within(screen.getByText(/Now streaming on Z/)).getByText("Now available")).toBeTruthy();
     expect(screen.getAllByText(/Availability from JustWatch/)).toHaveLength(1);
   });
 
-  it("files a no-events fallback row under its types, header only, without badges", async () => {
+  it("files a no-events fallback row under its types' groups, header only, without badges", async () => {
     renderFeed(
-      oneDay(dayItem("legacy", { film_title: "Legacy", event_types: ["trailer", "casting"] })),
+      oneDay(
+        dayItem("legacy", {
+          film_title: "Legacy",
+          event_types: ["trailer", "now_available", "casting"],
+        }),
+      ),
     );
     await screen.findByText(/June 23, 2026/);
 
-    expect(headings(4)).toEqual(["Trailer", "Cast"]);
-    expect(filmsUnder("Trailer")).toEqual([expect.stringMatching(/^Legacy/)]);
-    expect(filmsUnder("Cast")).toEqual([expect.stringMatching(/^Legacy/)]);
+    expect(headings(3)).toEqual(["Film updates", "Cast and crew changes"]);
+    expect(filmsUnder("Film updates")).toEqual([expect.stringMatching(/^Legacy/)]);
+    expect(filmsUnder("Cast and crew changes")).toEqual([expect.stringMatching(/^Legacy/)]);
+    // It names no service, so it credits none.
+    expect(screen.queryByText(/JustWatch/)).toBeNull();
     expect(screen.queryByText("New trailer")).toBeNull();
     expect(screen.queryByText("Casting")).toBeNull();
   });

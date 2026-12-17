@@ -705,7 +705,7 @@ async def test_grouped_promoted_then_split(client, make_film, add_event):
 
 
 # NEU-1467 — catalog-sourced feed rows ship their events again (reversing NEU-1208's empty
-# list), each with no sources, so "Not yet reported" renders event lines like "In the news".
+# list), each with no sources, so the other update groups render event lines like "In the news".
 
 
 async def test_grouped_catalog_item_ships_its_events(client, make_film, add_event):

@@ -1,5 +1,5 @@
 """Film order (NEU-3069) is one order: the grouped feed, the timeline's title rows and the daily
-digest list a day's films alike, under In the news and under an update type.
+digest list a day's films alike, in In the news and in every other update group.
 
 The three films are chosen so that popularity, title and significance each give a different
 order — so any surface still sorting by one of the other two fails here."""
@@ -81,8 +81,8 @@ async def test_the_feed_the_timeline_and_the_digest_list_a_days_films_alike(
     envelope = await render_digest(session, user_id, "daily", TODAY, get_settings())
     assert envelope is not None
     text = envelope.text[envelope.text.index("NEW ON YOUR TIMELINE") :]
-    in_the_news = text[text.index("In the news") : text.index("-- Cast --")]
-    cast = text[text.index("-- Cast --") :]
+    in_the_news = text[text.index("In the news") : text.index("Cast and crew changes")]
+    cast = text[text.index("Cast and crew changes") :]
     titles = [title for title, _popularity, _type in FILMS]
     assert _order(in_the_news, titles) == FILM_ORDER
     assert _order(cast, titles) == FILM_ORDER

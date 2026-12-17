@@ -650,12 +650,9 @@ _Avoid_: role tier, credit weight, billing.
 An event created by a change in TMDB's own data — a release date assigned or moved, a status
 transition, a credit attached — with **no story behind it**. It carries a deterministic
 `EventSummary` (a template, never a model call: `model` is the sentinel `"deterministic"`).
-On the grouped feed and film page it is filed under the **"Not yet reported"** heading
-(formerly "unconfirmed updates", before that "via TMDB"), unless it is **follower-only** and so
-on neither; the per-card "via TMDB" attribution line
-has been removed. The section heading is the *provenance* signal — no trade outlet has covered the
-beat yet — and the event's confidence (D-9) is the *veracity* signal; the two are independent,
-so a `confirmed` event under "Not yet reported" is normal (NEU-1406). Confidence follows the field: a release-date or
+On every surface its type picks its **update group** (Film updates, Cast and crew changes, Studio
+and franchise changes), and the group's **trust note** says how far to rely on it (NEU-3082). A
+**follower-only** one is on neither the feed nor the film page. Confidence follows the field: a release-date or
 status change is `confirmed`, because ADR-0002 already makes TMDB the system of record for its
 own scalar fields, while a credit — which any editor can add — sits below a trade-sourced beat.
 When a trade story later clusters onto it, the LLM summary supersedes the deterministic one and
@@ -687,8 +684,9 @@ The catalog-sourced card raised when a seed-grade credit leaves a film's credit 
 `rumored`. It comes in two types that mirror the attachment pair: `cast_removed` for a cast
 credit and `crew_removed` for a director, writer or other crew credit (NEU-1518). Until
 then it was one type, `credit_removed`, for every role; the split exists
-because the feed files a removal under the same **update type** heading as the attachment it
-corrects (Cast or Crew), and one card covering both roles has nowhere to go. It is the
+because the feed then filed cast and crew under separate headings, and one card covering both
+roles had nowhere to go. Both are now in one **update group**, Cast and crew changes, beside the
+attachment they correct. A detachment is the
 correction half of the credit-attachment beat: a brief attachment that TMDB later retracts would
 otherwise live uncorrected forever, and a future notification system needs a removal event to
 tell a user the attachment they were told about is gone. It is gated on a **prior visible
@@ -704,13 +702,13 @@ re-attach window is fully observed. The forward gate reads raw `catalog.film_cre
 and so is never carded; it is scoped to the same seed-grade role so a cast→director move is two
 events, not a flap. Like attachments it is keyed on the observation — one card per `(film, changed_at,
 role class)`, every person of that class in one body — and it sits beside the attachment card (which
-stays visible) in the "Not yet reported" section, so the later "no longer listed" card *is*
+stays visible) under Cast and crew changes, so the later "no longer listed" card *is*
 the correction. Both removal types are deliberately unmapped in `_EVENT_STAGE` (a removal is not
 forward progress and should not headline a day) and excluded from the LLM and story-dedup
 vocabularies: the model cannot emit them, and a trade "X exits" story does not yet attach to
 them. Reverses the original ADR-0014 decision that detachments were "recorded as history but never
-carded" — NEU-1201's collapsed catalog section (now headed "Not yet reported"; it did not exist
-when that decision was made) made the clutter concern moot.
+carded" — NEU-1201's separate catalog section (since replaced by the **update groups**; it did
+not exist when that decision was made) made the clutter concern moot.
 _Avoid_: crew detached, cast departed (the on-screen labels are **Cast departure** / **Crew
 departure**; in code use the type names), `credit_removed` (the retired single type; existing
 cards were retyped or split by the migration), credit removal (too generic — a release date disappearing is also a
@@ -729,9 +727,8 @@ mostly real departures and re-create the stale-attachment bug. A held flap that 
 still cards a real final departure later; one that ends in `added` self-corrects (the re-attachment
 is suppressed by removal-aware suppression during the hold). The transient ≤N-day hold window is
 the one cost — the latest *carded* event is briefly "attached" while TMDB says "removed" — bounded
-and self-correcting. On both the feed and the film page it sits under the **"Not yet
-reported"** heading, carries `rumored` confidence, and is ordered after
-trade news (NEU-1467); it is no longer hidden behind a collapse.
+and self-correcting. On both the feed and the film page it sits under Cast and crew changes, whose
+**trust note** says it is not verified, and after In the news.
 _Avoid_: flicker, churn (too vague — a credit changing departments is churn but not a flap),
 vandalism (that is the *cause*, not the observable pattern), bounce.
 
@@ -754,7 +751,7 @@ the LLM has no `crew_attached` in its vocabulary, so the story side searches bot
 _Avoid_: duplicate event (too generic — a dedup within one path is also that), double-posting.
 
 **Day-grouped events** (of a film page):
-The film detail response groups a film's events into per-day `DayGroup` entries, each with `news_events` and `tmdb_events` — split by the same `EXISTS(event_story)` predicate the grouped feed uses (`_has_story()`). A `catalog`-provenance event that later gains a linked story migrates to `news_events`; this is the same contract as `news_backed` on `FeedDayItem`. The TMDB section is **rendered expanded on both surfaces** (NEU-1467, reversing NEU-1208's collapsed titles-only feed rows): `news_backed=false` feed items ship their catalog events like news items do, with empty `sources`, under a static "Not yet reported (N movies)" heading, and a section with no items is not rendered at all. The row's `event_types` badges (NEU-1212) survive only as a fallback for a row that arrives with no events. The **"Not yet reported"** label (formerly "unconfirmed updates", before that "via TMDB") heads it on both surfaces; the demotion is order (In the news leads) and that heading — the event text reads the same in both sections, and nothing is hidden. The label is a provenance signal; veracity is the card's confidence badge (NEU-1406). The film page is an **event log**, not a publication log: day groups are keyed by `Event.occurred_at` (when the change happened), and within each day events order by `occurred_at ASC, created_at ASC, id ASC` (NEU-1204). This diverges from the grouped feed, which keys day groups on `created_at` because the feed is a publication log (ADR-0016); the same event can therefore appear under different day headings on the two surfaces, by design.
+The film detail response groups a film's events into per-day `DayGroup` entries, each with `news_events` and `tmdb_events` — split by the same `EXISTS(event_story)` predicate the grouped feed uses (`_has_story()`). A `catalog`-provenance event that later gains a linked story migrates to `news_events`; this is the same contract as `news_backed` on `FeedDayItem`. The TMDB section is **rendered expanded on both surfaces** (NEU-1467, reversing NEU-1208's collapsed titles-only feed rows): `news_backed=false` feed items ship their catalog events like news items do, with empty `sources`, and a group with no items is not rendered at all. The row's `event_types` badges (NEU-1212) survive only as a fallback for a row that arrives with no events. On both surfaces `news_events` are In the news, and each of `tmdb_events` is in the **update group** its type picks (NEU-3082). The event text reads the same in every group, and nothing is hidden. The film page is an **event log**, not a publication log: day groups are keyed by `Event.occurred_at` (when the change happened), and within each day events order by `occurred_at ASC, created_at ASC, id ASC` (NEU-1204). This diverges from the grouped feed, which keys day groups on `created_at` because the feed is a publication log (ADR-0016); the same event can therefore appear under different day headings on the two surfaces, by design.
 _Avoid_: in-the-news section (that's `news_events`), TMDB section (that's `tmdb_events`), two-timeline display, split events.
 
 **News-backed** (of a film-day):
@@ -1029,12 +1026,12 @@ line), source (that is an outlet), origin, provenance (that is where an event wa
 One of the four groups a timeline day is laid out in, by the kind of follow that reached its
 rows: **Films** (title follows, the film's whole day as the feed shows it), **People**,
 **Studios** and **Franchises** (one **entity row** per followed entity). Always in that order;
-a block with nothing in it is silence. Each block splits into In the news and Not yet reported
-exactly as a feed day does. The same four blocks shape the digest. On the page the Films
+a block with nothing in it is silence. Each block splits into **update groups** exactly as a feed
+day does. The same four blocks shape the digest. On the page the Films
 heading renders even on a day it is the only block, and a card that reached the reader two ways
 is in both blocks: a cancellation of a film whose director you follow and which you follow by
 title is under Films and under People.
-_Avoid_: section (that is In the news / Not yet reported, one level finer), group, tab, filter
+_Avoid_: section, group (an **update group** is one level finer), tab, filter
 (nothing is hidden; every block renders), entity section.
 
 **Entity row** (on the timeline) / **entity entry** (in a digest):
@@ -1142,9 +1139,9 @@ The one delivery of a user's timeline by mail — daily or weekly, their choice,
 nothing arrives outside it (ADR-0021). It carries every card the timeline carries, `rumored`
 ones included (EF-7; NEU-1437), and nothing is cut: there is no cap and no lead card. The
 **daily is the timeline day, reproduced in mail** — the day heading, its poster strip, its
-**follow blocks**, their sections and update types, its film and entity rows — one feed day
+**follow blocks**, their **update groups**, its film and entity rows — one feed day
 per publication day the batch spans. The **weekly reads by entry, not by day**: the same
-blocks and sections, but one **film entry** or **entity entry** per film or entity across
+blocks and groups, but one **film entry** or **entity entry** per film or entity across
 the week, its lines in publication order. On the **slate day** either cadence carries the
 **slate** after the timeline. How soon a reader hears about a beat is the cadence they chose; there is
 no faster channel.
@@ -1240,54 +1237,37 @@ on the client), locked tab.
 
 ### Web: the feed and the film page
 
-**Not yet reported** (section):
-The heading over the beats only TMDB has recorded, on the grouped feed, the timeline, the film
-page and an entity page's Recent activity. It answers one question, whether a trade outlet has
-covered the beat, and pairs with **In the news**, which holds the beats an outlet has. It says
-nothing about whether the beat is true: that is the **confidence badge**, an `unconfirmed`
-marker on an In the news card that is not `confirmed`, independent of the section. A `confirmed`
-release date under "Not yet reported" is the normal case, not a contradiction. A beat moves from this
-section to "In the news" the day a story attaches, without changing day. On the grouped feed,
-the timeline and an entity page the section is laid out by **update type**, not by film; In the
-news, and the film page's section, stay laid out by film. On the timeline the pair of sections
-repeats under every **follow block** of the day. An entity page has no follow blocks: its cards
-are all one entity's, so a day there is the pair of sections alone (NEU-3051).
-_Avoid_: unconfirmed updates (the old heading, retired by NEU-1406 because it borrowed the
-badge's word for a different axis), via TMDB (older still), catalog section (the codebase's
-word, not the reader's), TMDB-only (fine in code, not on screen).
+**Update group**:
+The heading a beat sits under, which says what kind of update it is. There are five, always in
+this order: **In the news** (a trade outlet has covered it, whatever it is), **Film updates** (the
+film itself: release dates, production status, cancellation, trailers, where to watch), **Cast and
+crew changes** (people joining or leaving), **Studio and franchise changes** (companies and
+collections joining or leaving, which only their followers see) and **Other updates** (a type the
+reader's surface does not know). A beat is in exactly one: In the news if it has a linked story,
+otherwise the one its type picks, and never the one its confidence would suggest. It moves to In
+the news the day a story joins it, without changing day. The groups are the same on the feed, the
+timeline, the film page, an entity page's Recent activity and the digest. On the timeline and in
+the digest they repeat under every **follow block**. A film (or entity) has one row per group per
+day, holding everything of that kind that happened to it. An empty group is silence, never a
+placeholder line. In the news leads, and that is the only way the other groups read as lighter:
+the text has the same size, weight and colour in all of them. In the news lines name their beat
+with a badge. The other groups' lines do not, except under Other updates, whose heading names
+nothing.
+_Avoid_: Not yet reported (the old heading, retired by NEU-3082 because it promised a story that
+almost never came), unconfirmed updates, via TMDB (older headings still), update type (the finer
+headings inside Not yet reported, such as Cast, Release date and Attached, retired with it),
+demotion (the old name for how that section read as lighter), section, category, event type (that
+is the beat's own classification, one level finer).
 
-**Demotion** (of Not yet reported):
-How a Not yet reported beat reads as lighter than an In the news beat without being hidden or
-cut down. It has exactly two parts: **order** (within a day, In the news leads) and the
-**heading** (the section is named). Nothing else differs: the same event text at the same size,
-weight and colour, the same link. The confidence badge is not a third part either: it marks an
-unconfirmed In the news card, and a Not yet reported card carries none (NEU-3074). The feed's **update type** layout
-is not a third part: it is a different arrangement, not a lighter one, and the beat badge it
-drops is redundant with the update-type heading above it rather than withheld.
-A section with nothing in it is not rendered at all, so an empty "Not yet reported" is silence,
-never a placeholder line. Collapsing, titles-only rows and "None today" were earlier forms of
-demotion and are retired (NEU-1467).
-_Avoid_: hidden, collapsed, muted (reads as colour, which is not one of the two parts), smaller
-(a type-size step was tried and dropped in NEU-1467), titles-only, None today.
-
-**Update type**:
-A reader-facing grouping of beats that heads a block of the Not yet reported section on the
-feed, the timeline and an entity page's Recent activity. Under the feed, and under the
-timeline's Films block: Now available, Trailer, Release date, Production status, Cast, Crew,
-Studios, Franchise, and a trailing Other updates for any beat the grouping does not know. Under
-the timeline's People, Studios and Franchises blocks, and on an entity page, where every card
-is about the entity joining, leaving or losing a film: **Attached**, **Detached**,
-**Canceled**, and the same trailing Other updates. Each update type gathers one or more
-`event_type`s (Cast is `casting` + `cast_removed`; Production status is `production_start` +
-`production_wrap` + `canceled`; Attached is every `*_attached` type plus `casting`), runs in
-that fixed order within a day, and holds one film row (or entity row) per film (or entity) it
-touched that day. A film with changes of two types appears under both. On an entity page it
-holds that day's cards themselves, newest first, each under its film's title.
-Under an update-type heading an event line carries no beat badge; under Other updates it keeps
-one, since that heading names nothing.
-_Avoid_: category, event type (that is the beat's own classification, one level finer), beat
-(a beat is one development; an update type is a heading over many), section (that is the
-provenance split, In the news / Not yet reported, one level coarser), subgroup.
+**Trust note**:
+The line under an update group's heading that says where its beats come from and how far to rely on
+them: "From TMDB" under Film updates, and "Listed on TMDB, not verified" under Cast and crew
+changes, Studio and franchise changes and Other updates. In the news has none, because each line
+names its outlet. It speaks for the whole group, where the **confidence badge** speaks for one In
+the news card. "Not verified" means anyone can edit that part of TMDB and nobody has checked it.
+"From TMDB" says where a fact came from, not that it is right.
+_Avoid_: unconfirmed (the badge's word), rumored, disclaimer, source (that is an outlet), help text
+(that explains the groups; this is part of the heading).
 
 **Film order**:
 The one order a day's films come in: most popular first, by TMDB's popularity today, the title
@@ -1302,12 +1282,11 @@ order.
 The row of posters under a day heading on the grouped feed and the timeline, and over a day
 (or the week) of the digest: one poster per film that has one, at most eight, each linking to
 its film. Its order is the day's **reading order**: a film's poster sits where the film first
-appears when the day is read top to bottom, follow block by follow block, In the news before
-Not yet reported, update type by update type, row by row, and line by line within an entity
-row. A film that appears twice has one poster, at its first appearance. The strip has no order
+appears when the day is read top to bottom, follow block by follow block, **update group** by
+update group, row by row, and line by line within an entity row. A film that appears twice has one poster, at its first appearance. The strip has no order
 of its own: whatever rearranges the rows rearranges the strip.
 _Avoid_: lead posters, day leads (the code's old name for a rule the strip no longer has),
-news-first (true on the grouped feed only as a consequence of section order, and not on the
+news-first (true on the grouped feed only as a consequence of group order, and not on the
 timeline), thumbnail row, carousel (it clips; it does not scroll).
 
 **Fold** (of a list):
@@ -1327,10 +1306,10 @@ pagination.
 The `unconfirmed` marker on an In the news event card, shown only when the event is not
 `confirmed`; a confirmed card carries none (NEU-3074, which retired the `confirmed` pill on every
 card because nearly every news item is confirmed). The backend says `rumored`; the badge says
-`unconfirmed`, and anything the frontend does not recognise also reads `unconfirmed`. Not yet
-reported cards carry no badge. It is the card's only truth signal and the only place
-"unconfirmed" means "we are not sure this is true", together with the "(unconfirmed)"
-release-date parenthetical.
+`unconfirmed`, and anything the frontend does not recognise also reads `unconfirmed`. Cards in the
+other **update groups** carry no badge: their group's **trust note** speaks for them. "Unconfirmed"
+means a trade reported it and we are not sure it is true. It appears only here and in the
+"(unconfirmed)" release-date parenthetical.
 _Avoid_: veracity heading, section badge, rumored (on screen), confirmed badge (there is none).
 
 ### Web: the home page and access

@@ -386,3 +386,8 @@ Linear project: https://linear.app/neuroticsasquatch/project/bl-not-yet-reported
   out by update type. Superseded: the strip's order is the day's reading order, each film at
   its first appearance — under Not yet reported, update type by update type. See
   `docs/specs/NEU-1533-poster-strip-reading-order.md`.
+- **2026-12-16, NEU-3082.** The section this spec laid out is gone. Superseded: NR-1 to NR-4 (one
+  section, with update types inside it), NR-5 (type labels) and NR-8 (one JustWatch credit under
+  Now available), and NR-6 in part: headings still carry no count, but they are now the **update
+  groups**. A film has one row per group, not one per type. The removal split (NR-9 to NR-12) and
+  the beat labels (NR-13, NR-14) stand. See `docs/specs/NEU-3082-update-groups.md`.

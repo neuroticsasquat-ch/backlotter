@@ -9,7 +9,6 @@ import { server } from "@/test/msw/server";
 import { entityEventsHandler, makeEvent } from "@/test/msw/entity-events";
 import type { EntityEvent, EntityEventsPage } from "@/api/types";
 import { ACTIVITY_EMPTY, EntityActivitySection } from "@/components/entity/EntityActivity";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
 
 /** The parenthetical every card built by `makeEvent` carries unless a test overrides its
  *  parts: the fixture's country, director and year, as the feed would write them. */
@@ -255,7 +254,7 @@ describe("EntityActivitySection", () => {
     }
   });
 
-  it("leads a day with In the news and files the rest under Not yet reported", async () => {
+  it("leads a day with In the news and files the rest in their update groups", async () => {
     renderSection(
       {
         items: [
@@ -269,15 +268,18 @@ describe("EntityActivitySection", () => {
 
     await screen.findByText(/IN_TRADES/);
     // In the news first, though its card is the older of the two.
-    expect(headings(4)).toEqual(["In the news", "Not yet reported"]);
+    expect(headings(4)).toEqual(["In the news", "Cast and crew changes"]);
     expect(within(cardsUnder("In the news", 4)[0]).getByText(/IN_TRADES/)).toBeInTheDocument();
-    expect(within(cardsUnder("Not yet reported", 4)[0]).getByText(/TMDB_ONLY/)).toBeInTheDocument();
-    // What the two headings mean, once for the whole list.
-    expect(screen.getAllByText(SECTION_SPLIT_EXPLAINER)).toHaveLength(1);
+    expect(
+      within(cardsUnder("Cast and crew changes", 4)[0]).getByText(/TMDB_ONLY/),
+    ).toBeInTheDocument();
+    // The trust note does the help paragraph's job (D-7), and nothing says Not yet reported.
+    expect(screen.getByText("Listed on TMDB, not verified")).toBeInTheDocument();
+    expect(screen.queryByText(/not yet reported/i)).not.toBeInTheDocument();
   });
 
-  it("renders only the section a day has cards for", async () => {
-    // An empty section is silence, never a placeholder (CONTEXT.md **Demotion**).
+  it("renders only the groups a day has cards for", async () => {
+    // An empty group is silence, never a placeholder (CONTEXT.md **Update group**).
     renderSection(
       {
         items: [
@@ -293,14 +295,13 @@ describe("EntityActivitySection", () => {
     const day = (name: string) =>
       screen.getByRole("heading", { name }).parentElement as HTMLElement;
     expect(headings(4, day("Sunday, September 20, 2026"))).toEqual(["In the news"]);
-    expect(headings(4, day("Saturday, September 19, 2026"))).toEqual(["Not yet reported"]);
+    expect(headings(4, day("Saturday, September 19, 2026"))).toEqual(["Cast and crew changes"]);
   });
 
-  it("heads Not yet reported by update type and drops the pills the headings replace", async () => {
-    // The timeline's rule for an entity block (NR-5, FB-4): no confidence pill under Not yet
-    // reported, and Attached, Detached and Canceled name the beat, so no beat pill beneath them.
-    // Other updates names nothing and keeps it.
-    // Rumored, so a confidence badge would show if the section allowed one (NEU-3074).
+  it("files uncovered cards by update group and drops the pills the headings replace", async () => {
+    // D-5 and D-6: no confidence pill outside In the news, and Film updates and Cast and crew
+    // changes name the kind, so no beat pill beneath them. Other updates names nothing and
+    // keeps it. Rumored, so a confidence badge would show if the group allowed one (NEU-3074).
     const uncovered = (summary: string, hour: number, event_type: string) =>
       card(summary, `2026-09-20T${hour}:00:00Z`, {
         event_type,
@@ -310,7 +311,7 @@ describe("EntityActivitySection", () => {
     renderSection(
       {
         items: [
-          uncovered("DATED", 15, "release_date"),
+          uncovered("ODD", 15, "first_look"),
           uncovered("AXED", 14, "canceled"),
           uncovered("LEFT", 13, "cast_removed"),
           uncovered("JOINED", 12, "casting"),
@@ -321,9 +322,10 @@ describe("EntityActivitySection", () => {
     );
 
     await screen.findByText(/JOINED/);
-    expect(headings(5)).toEqual(["Attached", "Detached", "Canceled", "Other updates"]);
+    expect(headings(4)).toEqual(["Film updates", "Cast and crew changes", "Other updates"]);
+    expect(headings(5)).toEqual([]);
 
-    const [joined] = cardsUnder("Attached", 5);
+    const [left, joined] = cardsUnder("Cast and crew changes", 4);
     expect(within(joined).getByText(/JOINED/)).toBeInTheDocument();
     expect(within(joined).queryByText("Casting")).not.toBeInTheDocument();
     expect(within(joined).queryByText("unconfirmed")).not.toBeInTheDocument();
@@ -332,17 +334,16 @@ describe("EntityActivitySection", () => {
       within(joined).getByRole("link", { name: `The Odyssey ${PARENTHETICAL}` }),
     ).toBeInTheDocument();
 
-    const [left] = cardsUnder("Detached", 5);
     expect(within(left).getByText(/LEFT/)).toBeInTheDocument();
     expect(within(left).queryByText("Cast departure")).not.toBeInTheDocument();
 
-    const [axed] = cardsUnder("Canceled", 5);
+    const [axed] = cardsUnder("Film updates", 4);
     expect(within(axed).getByText(/AXED/)).toBeInTheDocument();
     expect(within(axed).queryByText("Canceled")).not.toBeInTheDocument();
 
-    const [dated] = cardsUnder("Other updates", 5);
-    expect(within(dated).getByText("Release date")).toBeInTheDocument();
-    expect(within(dated).queryByText("unconfirmed")).not.toBeInTheDocument();
+    const [odd] = cardsUnder("Other updates", 4);
+    expect(within(odd).getByText("First look")).toBeInTheDocument();
+    expect(within(odd).queryByText("unconfirmed")).not.toBeInTheDocument();
   });
 
   it("keeps both pills on a card under In the news", async () => {
@@ -359,8 +360,9 @@ describe("EntityActivitySection", () => {
     const [covered] = await screen.findAllByRole("listitem");
     expect(within(covered).getByText("Casting")).toBeInTheDocument();
     expect(within(covered).getByText("unconfirmed")).toBeInTheDocument();
-    // No update-type headings over In the news.
-    expect(headings(5)).toEqual([]);
+    // In the news carries no trust note: each line names its outlet.
+    expect(headings(4)).toEqual(["In the news"]);
+    expect(screen.queryByText(/TMDB/)).not.toBeInTheDocument();
   });
 
   it("shows a day that continues onto the next page once", async () => {
@@ -385,7 +387,7 @@ describe("EntityActivitySection", () => {
     ]);
     const saturday = screen.getByRole("heading", { name: "Saturday, September 19, 2026" })
       .parentElement as HTMLElement;
-    expect(headings(4, saturday)).toEqual(["In the news", "Not yet reported"]);
+    expect(headings(4, saturday)).toEqual(["In the news", "Cast and crew changes"]);
     expect(within(saturday).getAllByRole("listitem")).toHaveLength(2);
   });
 
@@ -469,7 +471,7 @@ describe("EntityActivitySection", () => {
     renderSection({ items: [], next_cursor: null }, "franchise");
     expect(await screen.findByText(ACTIVITY_EMPTY)).toBeInTheDocument();
     expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
-    // Nothing to explain the sections of.
-    expect(screen.queryByText(SECTION_SPLIT_EXPLAINER)).not.toBeInTheDocument();
+    // No group, so no trust note either.
+    expect(screen.queryByText(/TMDB/)).not.toBeInTheDocument();
   });
 });

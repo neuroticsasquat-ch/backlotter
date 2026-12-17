@@ -1,13 +1,6 @@
 import type { EntityEvent } from "@/api/types";
-import { ENTITY_UPDATE_TYPE_MAP, type EntityUpdateType } from "@/lib/feed-groups";
+import { type CardUpdateGroup, groupCardsByUpdateGroup } from "@/lib/feed-groups";
 import { dayKey, formatDayHeading } from "@/lib/format";
-
-/** One update type's cards under a day's Not yet reported, newest first. */
-export interface ActivityUpdateTypeGroup {
-  key: EntityUpdateType;
-  label: string;
-  events: EntityEvent[];
-}
 
 /** One day of an entity page's Recent activity (NEU-3051). */
 export interface ActivityDay {
@@ -16,11 +9,9 @@ export interface ActivityDay {
   dayKey: string;
   /** Human heading, e.g. "Sunday, September 20, 2026". */
   heading: string;
-  /** In the news: the cards an outlet has covered, newest first. Empty when there are none. */
-  news: EntityEvent[];
-  /** Not yet reported, by update type in `ENTITY_UPDATE_TYPE_MAP`'s order. Holds only the
-   *  update types with a card that day, so it is empty when the section is. */
-  notYetReported: ActivityUpdateTypeGroup[];
+  /** The day's update groups in `UPDATE_GROUPS` order (NEU-3082, D-5), In the news first. Holds
+   *  only the groups with a card that day; each keeps its cards newest first. */
+  groups: CardUpdateGroup<EntityEvent>[];
 }
 
 /**
@@ -37,8 +28,8 @@ export function isNewsBacked(event: EntityEvent): boolean {
 }
 
 /**
- * Lay an entity's cards out the way the timeline lays out its entity blocks: by day, then In
- * the news before Not yet reported, then, under Not yet reported, by update type.
+ * Lay an entity's cards out the way the timeline lays out its entity blocks: by day, then by
+ * update group — In the news, then each other card in the group its type picks.
  *
  * Takes every card the page has loaded, not one page of them. The list is keyset-paged, so a
  * day usually straddles the boundary between two pages, and laying out the whole list is what
@@ -46,38 +37,24 @@ export function isNewsBacked(event: EntityEvent): boolean {
  * by the API, as the film page's `FilmDayGroup` is.
  *
  * The day is the UTC day of `created_at`, the axis the list is ordered and paged on (ADR-0016).
- * Days, and the cards within whatever they are filed under, keep the order they came in, which
+ * Days, and the cards within whatever group they are in, keep the order they came in, which
  * from the API is newest first. No clock is read, so the server render and the first client
  * paint agree.
  */
 export function layoutEntityActivity(events: EntityEvent[]): ActivityDay[] {
-  const map = ENTITY_UPDATE_TYPE_MAP;
   const days = new Map<
     string,
-    { heading: string; news: EntityEvent[]; byType: Map<EntityUpdateType, EntityEvent[]> }
+    { heading: string; news: EntityEvent[]; unreported: EntityEvent[] }
   >();
   for (const event of events) {
     const key = dayKey(event.created_at);
     let day = days.get(key);
-    if (!day) {
-      days.set(key, (day = { heading: formatDayHeading(key), news: [], byType: new Map() }));
-    }
-    if (isNewsBacked(event)) {
-      day.news.push(event);
-      continue;
-    }
-    const type = map.byEventType.get(event.event_type) ?? map.fallback;
-    const filed = day.byType.get(type);
-    if (filed) filed.push(event);
-    else day.byType.set(type, [event]);
+    if (!day) days.set(key, (day = { heading: formatDayHeading(key), news: [], unreported: [] }));
+    (isNewsBacked(event) ? day.news : day.unreported).push(event);
   }
   return [...days].map(([key, day]) => ({
     dayKey: key,
     heading: day.heading,
-    news: day.news,
-    notYetReported: map.order.flatMap((type) => {
-      const filed = day.byType.get(type);
-      return filed ? [{ key: type, label: map.labels[type], events: filed }] : [];
-    }),
+    groups: groupCardsByUpdateGroup(day.news, day.unreported),
   }));
 }

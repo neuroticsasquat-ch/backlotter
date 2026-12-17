@@ -191,7 +191,7 @@ async def test_the_parenthetical_parts_are_batched_over_the_pages_cards(
 async def test_each_card_says_whether_a_story_is_linked_to_it(
     client, make_entity, make_film, add_event, kind
 ):
-    """NEU-3051: the page files a card under In the news or Not yet reported, and what decides
+    """NEU-3051: the page files a card under In the news or not, and what decides
     it is a linked story, never `provenance` (CONTEXT.md **News-backed**). Both provenances both
     ways, so a flag read off `provenance` fails on two of the four cards."""
     prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
