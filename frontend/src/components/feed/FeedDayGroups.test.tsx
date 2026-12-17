@@ -6,10 +6,22 @@ import { describe, expect, it } from "vitest";
 import { dayItem } from "@/test/feed-fixtures";
 import type { FeedDayItem, FilmEvent } from "@/api/types";
 import { FeedDayGroups } from "@/components/feed/FeedDayGroups";
+import { SMALLER_ROLES_LINK, SMALLER_ROLES_REST } from "@/components/feed/SmallerRolesLine";
+import { AuthProviders } from "@/test/auth-providers";
 
-/** All updates' day body on its own, inside a router for its links. */
+/** All updates' day body on its own, inside a router for its links and the account its
+ *  smaller-roles line asks about (NEU-3087). */
 function stub(items: FeedDayItem[]) {
-  return createRoutesStub([{ path: "/", Component: () => <FeedDayGroups items={items} /> }]);
+  return createRoutesStub([
+    {
+      path: "/",
+      Component: () => (
+        <AuthProviders>
+          <FeedDayGroups items={items} />
+        </AuthProviders>
+      ),
+    },
+  ]);
 }
 
 function renderDays(items: FeedDayItem[]) {
@@ -178,5 +190,43 @@ describe("the fold on All updates (NEU-3084)", () => {
       `Show all 8, Film updates, ${DAY}`,
       "Show all 8, Film updates, Monday, June 22, 2026",
     ]);
+  });
+});
+
+describe("the smaller-roles line (NEU-3087, UX-21)", () => {
+  const line = () => screen.queryAllByRole("link", { name: SMALLER_ROLES_LINK });
+
+  function sectionOf(day: string) {
+    return screen.getByText(day).closest("section")!;
+  }
+
+  it("shows once, under the Cast and crew changes group of the newest day that has one", () => {
+    renderDays([
+      ...films(1, "release_date", { day: "2026-06-25" }),
+      ...films(2, "casting", { day: "2026-06-24" }),
+      ...films(2, "casting", { day: "2026-06-23" }),
+    ]);
+    expect(line()).toHaveLength(1);
+    const group = within(sectionOf("Wednesday, June 24, 2026")).getByRole("heading", {
+      level: 3,
+      name: "Cast and crew changes",
+    }).parentElement!;
+    expect(within(group).getByRole("link", { name: SMALLER_ROLES_LINK })).toBeInTheDocument();
+    expect(group).toHaveTextContent(SMALLER_ROLES_LINK + SMALLER_ROLES_REST);
+  });
+
+  it("sits below the group's fold button", () => {
+    renderDays(films(8, "casting"));
+    const button = screen.getByRole("button", { name: /^Show all 8/ });
+    const [link] = line();
+    expect(button.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("does not show when no day has the group", () => {
+    renderDays([
+      ...films(2, "release_date", { day: "2026-06-24" }),
+      ...films(2, "trailer", { day: "2026-06-23", news_backed: true }),
+    ]);
+    expect(line()).toHaveLength(0);
   });
 });
