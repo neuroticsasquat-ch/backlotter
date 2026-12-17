@@ -1356,6 +1356,16 @@ _Avoid_: veracity heading, section badge, rumored (on screen), confirmed badge (
 
 ### Web: the home page and access
 
+**Bottom bar**:
+The row fixed to the bottom of the screen on a phone: the main pages the reader has, then Search. A
+reader with access has My feed, All updates and Calendar; anyone else has Updates and Calendar,
+because for them the two feeds are one page. It is on every public page and on the reader's own
+Follows, Import and Settings, and never on admin pages or on sign-in, signup and other account forms.
+Where it shows, the menu in the header holds only the account links. A wide screen has no bar: the
+same pages are in the header.
+_Avoid_: tab bar, tabs (the **calendar tabs** are tabs), footer (that is the text at the end of the
+page), mobile menu (that is the one in the header).
+
 **Timeline hint**:
 A first-party cookie (`timeline_hint=1`) on the site origin that the browser writes for itself
 when the account last resolved entitled, and clears when it resolves anonymous or unentitled,

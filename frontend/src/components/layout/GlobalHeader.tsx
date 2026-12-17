@@ -6,9 +6,10 @@ import HeaderAccount from "@/components/layout/HeaderAccount";
 
 /**
  * Site-wide header, sticky so it stays put while scrolling: the wordmark lockup on the
- * left, then navigation on the right. Wide viewports show the nav + account inline;
- * narrow viewports collapse them into the hamburger NavMenu. The search box renders
- * separately, in its own bar below the header (see PublicLayout).
+ * left, then navigation on the right. Wide viewports show the nav + account inline, and
+ * the public layout puts a search box in its own strip below the header. Narrow viewports
+ * fold the account into the hamburger NavMenu; the nav and search go to the bottom bar
+ * where the page has one, and into the menu, without search, where it does not (NEU-3079).
  *
  * SSR-safe: the account island manages its own client behavior; the server render emits
  * a usable (logged-out, closed-menu) shell.
