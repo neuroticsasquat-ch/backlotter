@@ -756,6 +756,19 @@ async def test_sweep_threads_quarantine_hours(session, monkeypatch):
     assert captured["credits"]["quarantine_hours"] == 72
 
 
+async def test_sweep_threads_quarantine_hours_to_the_field_phase(session, monkeypatch):
+    """NEU-3077: production starts wait out the same quarantine. The field phase defaults it
+    to 0, so a value that never arrives would publish every start at once, unnoticed."""
+    _, captured = _stub_phases(monkeypatch)
+    settings = get_settings().model_copy(update={"sweep_credit_quarantine_hours": 72})
+    run_id = await create_run(session, kind="sweep")
+    await session.commit()
+
+    await pipeline_run.run_sweep_stage(run_id, settings)
+
+    assert captured["events"]["quarantine_hours"] == 72
+
+
 async def test_sweep_threads_the_sanity_thresholds_and_a_client(session, monkeypatch):
     """NEU-1370: all three thresholds reach the credit phase, *and* a TMDB client does — the
     two date checks are inert without one, so a client that never arrives would leave two

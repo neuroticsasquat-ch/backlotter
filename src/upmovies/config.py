@@ -184,6 +184,10 @@ class Settings(BaseSettings):
     # dwell gate, which the removal backfill backstops, nothing recovers an attachment that ages
     # out unheld, which is why this constraint is *enforced* at boot
     # (`ingest.sweep.validate_sweep_configuration`) rather than only documented (NEU-1401).
+    # Also the hold on production starts (NEU-3077): a move to `In Production` publishes only
+    # once it has aged this long and is still the film's latest status change. One setting for
+    # everything that waits, so the boot check below covers both.
+    #
     # Default 72h. The M5 spike (D-4, NEU-1372) has since read the knee off `film_credit_change`;
     # whether to retune from its findings is a separate decision and a separate deploy.
     # Re-verify against prod.

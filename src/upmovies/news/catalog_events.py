@@ -22,8 +22,9 @@ each is documented at its own site.
 # where a film has got to, this one says it has stopped. Everything else about it is the
 # milestones' terms, which is why it lives here rather than in a phase of its own: `confirmed`
 # (ADR-0002 makes TMDB the record for its own scalar fields, so the change *is* the
-# corroboration), no quarantine (a scalar field, not a credit somebody could invent), and at most
-# one per film.
+# corroboration), no quarantine, and at most one per film. "No quarantine" holds for a wrap and a
+# cancellation only: since NEU-3077 a production start waits out `SWEEP_CREDIT_QUARANTINE_HOURS`,
+# because TMDB takes about one in ten of them back (`sweep.field_events.hold_production_starts`).
 STATUS_EVENT_TYPES: dict[str, str] = {
     "In Production": "production_start",
     "Post Production": "production_wrap",

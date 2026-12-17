@@ -341,11 +341,13 @@ async def run_sweep_stage(run_id: UUID, settings: Settings) -> None:
         # no HTTP calls. Unconditional for the same reason refresh is — a refresh whose
         # changes are never read produces exactly as much as no refresh at all — and it runs
         # last so this pass's own upserts are already in `film_field_change` (ADR-0014).
+        # Production starts wait out the attachment quarantine (NEU-3077).
         carded = await run_field_change_events(
             session_factory=_session_factory,
             run_id=run_id,
             now=now,
             lookback_days=settings.sweep_event_lookback_days,
+            quarantine_hours=settings.sweep_credit_quarantine_hours,
             failure_threshold=settings.ingest_consecutive_failure_threshold,
         )
         # The credit half, on the same terms and the same window as the field half — and
