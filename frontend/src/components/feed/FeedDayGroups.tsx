@@ -168,7 +168,8 @@ export function FilmGroupRows({
 }
 
 /** The "View more" control both paginated feeds share. Manual by design — never an infinite
- *  scroll — so the footer stays reachable. Renders nothing when there is no next page. */
+ *  scroll — so the footer stays reachable. Renders nothing when there is no next page. A main
+ *  target: 44 pixels tall below `md`, today's 36 above (NEU-3088 D-7). */
 export function ViewMoreButton({
   hasMore,
   loading,
@@ -185,7 +186,7 @@ export function ViewMoreButton({
         type="button"
         onClick={onClick}
         disabled={loading}
-        className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+        className="min-h-11 rounded-md border border-border px-4 py-2 text-sm md:min-h-0 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
       >
         {loading ? "Loading…" : "View more"}
       </button>

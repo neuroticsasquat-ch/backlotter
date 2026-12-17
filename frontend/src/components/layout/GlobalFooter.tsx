@@ -42,13 +42,13 @@ export function GlobalFooter() {
         <nav aria-label="Legal" className="flex gap-4">
           <Link
             to="/terms"
-            className="underline underline-offset-4 transition-colors hover:text-foreground"
+            className="inline-block py-0.5 underline underline-offset-4 transition-colors hover:text-foreground"
           >
             Terms
           </Link>
           <Link
             to="/privacy"
-            className="underline underline-offset-4 transition-colors hover:text-foreground"
+            className="inline-block py-0.5 underline underline-offset-4 transition-colors hover:text-foreground"
           >
             Privacy
           </Link>

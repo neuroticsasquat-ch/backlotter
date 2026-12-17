@@ -328,6 +328,17 @@ describe("entity rows", () => {
     expect(film?.closest("p")).toHaveTextContent(/Rendezvous with Rama.*Villeneuve will direct\./);
   });
 
+  it("stretches no link over an entity row: the name and each film keep their own (NEU-3088 D-4)", () => {
+    renderDays([row("dune-3", "Dune Part Three", villeneuve, [cancel])]);
+
+    const links = within(block("People")).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/person/137427-denis-villeneuve",
+      "/film/dune-3",
+    ]);
+    for (const link of links) expect(link.className).not.toContain("after:inset-0");
+  });
+
   it("merges one entity's cards across films into one row, a line per card", () => {
     renderDays([
       row("rama", "Rendezvous with Rama", villeneuve, [

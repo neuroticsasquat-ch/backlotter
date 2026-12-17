@@ -78,7 +78,7 @@ export function useShowFollowCue(): boolean {
 export function SignInToggle({ label, name }: { label: string; name: string }) {
   const { pathname, search } = useLocation();
   return (
-    <Button asChild size="sm" variant="outline">
+    <Button asChild size="tap" variant="outline">
       <Link to={`/login?next=${encodeURIComponent(pathname + search)}`} aria-label={name}>
         {label}
       </Link>
@@ -97,7 +97,13 @@ export function LockedToggle({ label, name }: { label: string; name: string }) {
   const describedBy = useId();
   return (
     <span title={LOCKED_COPY} className="inline-flex">
-      <Button size="sm" variant="outline" disabled aria-label={name} aria-describedby={describedBy}>
+      <Button
+        size="tap"
+        variant="outline"
+        disabled
+        aria-label={name}
+        aria-describedby={describedBy}
+      >
         {label}
       </Button>
       <span id={describedBy} className="sr-only">

@@ -60,10 +60,12 @@ export function EntityRow({
   );
 }
 
-/** The entity's name in `FeedRowTitle`'s weight, linked to its page; or, for an entity the
- *  catalog can no longer name, its type fallback unlinked — there is no `ref` to link (FB-10). */
+/** The entity's name in `FeedRowTitle`'s size and weight, linked to its page; or, for an entity
+ *  the catalog can no longer name, its type fallback unlinked — there is no `ref` to link (FB-10).
+ *  The row names several films, so the name does not stretch over it as a film row's title does
+ *  (NEU-3088 D-4): it is a link of its own, 24 pixels tall, and each film a link in its line. */
 function EntityHeadline({ via }: { via: FeedVia }) {
-  const className = "block font-medium text-foreground";
+  const className = "block text-update leading-6 font-medium text-foreground";
   if (via.name === null || via.ref === null) {
     return <span className={className}>{via.name ?? ENTITY_FALLBACK_NAMES[via.entity_type]}</span>;
   }

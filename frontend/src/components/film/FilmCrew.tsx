@@ -25,9 +25,9 @@ export function FilmCrew({ crew }: { crew: CrewMember[] }) {
               {group.people.map((person, i) => (
                 <li
                   key={`${person.name}-${i}`}
-                  className="flex items-center gap-2 rounded px-2 py-0.5 text-sm font-medium odd:bg-muted/40"
+                  className="flex items-center gap-2 rounded px-2 text-sm font-medium odd:bg-muted/40"
                 >
-                  <PersonName person={person} className="min-w-0 flex-1 truncate" />
+                  <PersonName person={person} className="min-w-0 flex-1 truncate py-0.5" />
                 </li>
               ))}
             </ul>

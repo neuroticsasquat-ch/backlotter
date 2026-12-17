@@ -97,7 +97,7 @@ function TimelineHeading() {
       </div>
       <Link
         to="/feed"
-        className="shrink-0 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        className="shrink-0 py-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
         All updates →
       </Link>

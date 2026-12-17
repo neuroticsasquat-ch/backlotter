@@ -6,6 +6,7 @@ import { useAuth } from "@/components/AuthContext";
 import { deleteEvent, delinkSource, editSummary, resetSummary } from "@/api/moderation";
 import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Pill } from "@/components/ui/pill";
 import { updateGroupOf } from "@/lib/feed-groups";
 import { type FilmParentheticalInput, formatEventDate } from "@/lib/format";
 import { RETRACTED_LABEL, TRUST_NOTES, confidenceLabel, eventAnchorId } from "./labels";
@@ -14,11 +15,9 @@ import { SourceLinks } from "./SourceLinks";
 import { TrailerEmbed } from "./TrailerEmbed";
 import { EditSummaryDialog } from "./EditSummaryDialog";
 
-const PILL =
-  "inline-block rounded px-1.5 py-0.5 align-middle text-[11px] font-medium uppercase leading-none tracking-wide";
-
-/** The confidence badge's colour. Only an unconfirmed event carries one (NEU-3074). */
-const UNCONFIRMED_PILL = "bg-amber-100 text-amber-800";
+/** An admin control under an update: at least 24 by 24 pixels (NEU-3088 D-6). */
+const ADMIN_CONTROL =
+  "inline-flex h-6 min-w-6 items-center justify-center text-xs text-muted-foreground disabled:opacity-50";
 
 /** The film an update is about, named above it where the page is not that film's own. */
 export interface UpdateFilm {
@@ -100,12 +99,14 @@ export function EventCard({
           <FilmTitleLink filmRef={film.ref} title={film.title} parts={film.parts} />
         </p>
       ) : null}
-      <p className="text-[15px] leading-relaxed text-foreground">
-        {unconfirmed && <span className={`mr-2 ${UNCONFIRMED_PILL} ${PILL}`}>unconfirmed</span>}
+      <p className="text-update text-foreground">
+        {unconfirmed && (
+          <Pill tone="unconfirmed" className="mr-2">
+            unconfirmed
+          </Pill>
+        )}
         {displaySummary}
-        {isEdited ? (
-          <span className={`ml-2 bg-muted text-muted-foreground ${PILL}`}>edited</span>
-        ) : null}
+        {isEdited ? <Pill className="ml-2">edited</Pill> : null}
         {event.status === "superseded" ? (
           event.superseded_by ? (
             // A `Link`, not a bare `<a href="#…">`: each click is then a navigation, which is
@@ -163,7 +164,7 @@ export function EventCard({
               <button
                 type="button"
                 disabled={busy}
-                className="text-xs text-muted-foreground hover:text-blue-500 disabled:opacity-50"
+                className={`${ADMIN_CONTROL} hover:text-blue-500`}
               >
                 Edit
               </button>
@@ -184,7 +185,7 @@ export function EventCard({
                 <button
                   type="button"
                   disabled={busy}
-                  className="text-xs text-muted-foreground hover:text-red-500 disabled:opacity-50"
+                  className={`${ADMIN_CONTROL} hover:text-red-500`}
                 >
                   Reset to AI
                 </button>
@@ -200,7 +201,7 @@ export function EventCard({
               <button
                 type="button"
                 disabled={busy}
-                className="text-xs text-muted-foreground hover:text-red-500 disabled:opacity-50"
+                className={`${ADMIN_CONTROL} hover:text-red-500`}
               >
                 Remove event
               </button>

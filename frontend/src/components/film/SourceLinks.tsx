@@ -7,7 +7,9 @@ import type { FilmSource } from "@/api/types";
  *
  *  When `admin` and `onDelink` are both provided, each link gets a × button beside it that calls
  *  `onDelink(source.url)`. An update with no outlets renders nothing, and the row's date line is
- *  then the date alone. `EventCard` is the only user: the feed draws its own. */
+ *  then the date alone. `EventCard` is the only user: the feed draws its own.
+ *
+ *  Each link is 24 pixels tall, and each × 24 by 24 (NEU-3088 D-6). */
 export function SourceLinks({
   sources,
   admin = false,
@@ -32,7 +34,7 @@ export function SourceLinks({
             target="_blank"
             rel="noopener noreferrer nofollow"
             title={source.title}
-            className="inline-flex items-center gap-0.5 text-foreground underline-offset-2 hover:text-blue-500 hover:underline"
+            className="inline-flex h-6 items-center gap-0.5 text-foreground underline-offset-2 hover:text-blue-500 hover:underline"
           >
             {source.source}
             <svg
@@ -55,7 +57,7 @@ export function SourceLinks({
               disabled={busy}
               aria-label={`delink ${source.source}`}
               onClick={() => onDelink(source.url)}
-              className="ml-0.5 rounded px-1 text-muted-foreground hover:text-red-500 disabled:opacity-50"
+              className="ml-0.5 inline-flex h-6 min-w-6 items-center justify-center rounded px-1 text-muted-foreground hover:text-red-500 disabled:opacity-50"
             >
               ×
             </button>

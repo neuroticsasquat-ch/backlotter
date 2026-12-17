@@ -24,6 +24,9 @@ const buttonVariants = cva(
         sm: "h-9 rounded-md px-3",
         lg: "h-11 rounded-md px-8",
         icon: "h-10 w-10",
+        // A main target on a public page (NEU-3088 D-7): 44 pixels tall below `md`, as `sm` is
+        // above it. `sm` itself stays as it is, for the admin pages.
+        tap: "h-11 rounded-md px-3 md:h-9",
       },
     },
     defaultVariants: {

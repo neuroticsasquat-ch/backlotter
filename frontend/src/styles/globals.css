@@ -27,6 +27,13 @@
   --color-input: hsl(217 33% 17%);
   --color-ring: hsl(213 27% 84%);
   --radius: 0.5rem;
+
+  /* Update text (NEU-3088 D-1): an update's sentence, and the film title or name that heads its
+     row, at every width (D-2). `text-update` gives both; a title adds `leading-6`, 24 pixels.
+     Labels (badges, outlets, dates, trust notes) are `text-xs`, 12 pixels. In rem, so it follows
+     the reader's browser font size. */
+  --text-update: 0.9375rem;
+  --text-update--line-height: 1.5;
 }
 
 /* The bottom bar's row (NEU-3079), and the space the whole bar takes: the row, its 1px top
