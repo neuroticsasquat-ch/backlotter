@@ -320,6 +320,17 @@ without the hint is ever cached. Every entity-path response says what happened i
 `X-Backlotter-Cache: HIT | MISS | BYPASS`. **Anything that makes an entity page's document vary per
 visitor** (another cookie, a query parameter, a `Set-Cookie`) must join the bypass or the key.
 
+### The image host
+
+The Worker also serves `images.backlotter.com` (NEU-3104, ADR-0036, `lib/image-host.ts`, bucket
+`IMAGES` = `backlotter-images`). `workers/app.ts` checks the hostname first, so no page is served on
+it and no image on `backlotter.com`. A stored file is returned as it is; one the bucket lacks is
+fetched from TMDB, stored through `waitUntil` and returned. A TMDB `404` is passed through, and a
+TMDB failure or a non-image answer is an uncached `502`, reported to Bugsink grouped as
+`["image-host", <cause>, <status>]`. A failed bucket read or write is reported too, but the image is
+still returned when TMDB has it. Setup (the bucket and its lifecycle rule exist before the first deploy), rollback and
+emptying: `docs/deploy/image-host.md`.
+
 ### SSR-safety invariant
 
 `publicQueryClient` (`routes/public-layout.tsx`) is a module-level `QueryClient` shared across the
