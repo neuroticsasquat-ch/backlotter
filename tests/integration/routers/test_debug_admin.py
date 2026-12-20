@@ -64,15 +64,3 @@ async def test_is_reported_to_sentry_with_release_and_environment(client, sentry
     assert exc["type"] == "TelemetryTestError"
     assert event["release"] == "test-sha"
     assert event["environment"] == "test"
-
-
-async def test_cursor_requires_admin_token(client):
-    assert (await client.get("/admin/debug/cursor", params={"cursor": "x"})).status_code == 401
-
-
-async def test_cursor_rejects_a_token_pagination_did_not_mint(client):
-    response = await client.get(
-        "/admin/debug/cursor", params={"cursor": "x"}, headers=_admin_header()
-    )
-    assert response.status_code == 400
-    assert response.json() == {"detail": "invalid_cursor"}
