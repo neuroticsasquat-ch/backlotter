@@ -11,7 +11,7 @@ resumes after, and the sort key's age. For reading a `next_cursor` out of a clie
 when a page looks stuck or skips rows.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -48,5 +48,5 @@ async def describe_cursor(cursor: str) -> CursorDescription:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_cursor"
         ) from exc
-    age = datetime.now() - sort_key
+    age = datetime.now(UTC) - sort_key
     return CursorDescription(sort_key=sort_key, row_id=row_id, age_seconds=age.total_seconds())

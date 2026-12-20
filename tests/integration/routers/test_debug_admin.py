@@ -1,5 +1,8 @@
 """POST /admin/debug/raise-test-error — the NEU-1590 test-error trigger."""
 
+from datetime import UTC, datetime
+from uuid import UUID
+
 import pytest
 import sentry_sdk
 from httpx import ASGITransport, AsyncClient
@@ -8,6 +11,7 @@ from sentry_sdk.integrations.starlette import StarletteIntegration
 
 from upmovies.config import get_settings
 from upmovies.main import app
+from upmovies.pagination import encode_cursor
 from upmovies.routers.debug_admin import TelemetryTestError
 
 
@@ -76,3 +80,22 @@ async def test_cursor_rejects_a_token_pagination_did_not_mint(client):
     )
     assert response.status_code == 400
     assert response.json() == {"detail": "invalid_cursor"}
+
+
+async def test_cursor_describes_a_token_pagination_minted(client):
+    """`decode_cursor` only returns aware sort keys, so the age is measured against an aware now
+    (a naive `datetime.now()` raised TypeError and answered 500)."""
+    sort_key = datetime(2026, 12, 1, tzinfo=UTC)
+    row_id = UUID("00000000-0000-4000-8000-000000000000")
+    response = await client.get(
+        "/admin/debug/cursor",
+        params={"cursor": encode_cursor(sort_key, row_id)},
+        headers=_admin_header(),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert datetime.fromisoformat(body["sort_key"]) == sort_key
+    assert body["row_id"] == str(row_id)
+    assert body["age_seconds"] == pytest.approx(
+        (datetime.now(UTC) - sort_key).total_seconds(), abs=60
+    )
