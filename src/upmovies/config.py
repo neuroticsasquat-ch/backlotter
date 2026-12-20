@@ -701,6 +701,17 @@ class Settings(BaseSettings):
     # A run stops cleanly here and the next carries on from the bucket listing. Short because a
     # live run holds the worker's deploys (AGENTS.md); the first fill is run by hand with more.
     images_run_budget_minutes: int = Field(default=60, ge=1, alias="IMAGES_RUN_BUDGET_MINUTES")
+    # Ages and the judgement on them (NEU-3107, IM-3, IM-7, spec §6.2). The bucket deletes a file
+    # at 150 days, so the job renews at 120, at most this many a run (the first fill comes due on
+    # one day; 20000 spreads it over about 8, before the 135-day check), and the run fails when
+    # a file the catalog names is older than 135. The coverage check ships at 0, which never
+    # fails, until the first fill is done; the validation ticket (NEU-3108) sets it to 0.99.
+    images_renew_after_days: int = Field(default=120, ge=0, alias="IMAGES_RENEW_AFTER_DAYS")
+    images_max_renewals_per_run: int = Field(
+        default=20000, ge=0, alias="IMAGES_MAX_RENEWALS_PER_RUN"
+    )
+    images_min_coverage: float = Field(default=0.0, ge=0, alias="IMAGES_MIN_COVERAGE")
+    images_max_age_days: int = Field(default=135, ge=0, alias="IMAGES_MAX_AGE_DAYS")
 
     session_cookie_name: str = Field(default="upmovies_session", alias="SESSION_COOKIE_NAME")
     csrf_cookie_name: str = Field(default="csrf_token", alias="CSRF_COOKIE_NAME")

@@ -10,14 +10,23 @@ the bucket, then download what is missing from TMDB and store it under the image
 content type. The bucket is the only record (IM-6): the run that follows one that ran out of
 budget carries on from the listing, with no state of its own.
 
+**Renewing** (NEU-3107, IM-3). A stored file is as old as its last write, and the bucket deletes
+it at 150 days to keep inside TMDB's 6 months. So after the missing files the run downloads again
+every file the catalog still names that is older than `IMAGES_RENEW_AFTER_DAYS`, oldest first, up
+to `IMAGES_MAX_RENEWALS_PER_RUN`: the first fill comes due all on one day, and the cap spreads it
+over about 8 so it is done before the 135-day check. A file the catalog no longer names is never
+renewed and expires on its own (IM-11): nothing here deletes.
+
 **Limits.** Downloads are paced at `IMAGES_RATE_PER_SECOND` across the run, and the run stops
 cleanly at `IMAGES_RUN_BUDGET_MINUTES`: a live run holds the worker's deploys. Stopping at the
 budget is an ordinary end, not a failure.
 
 **Failures.** A TMDB `404` is counted and skipped. A `429` pauses every download until its
 `Retry-After` has passed. Anything else is retried, then counted. A single failure never fails
-the run; the run fails only if it crashes or cannot list the bucket. The checks that fail it
-on coverage and age are the next ticket's (NEU-3107).
+the run. The run fails if it crashes or cannot list the bucket, and `images_failure` fails it
+when it ends with coverage under `IMAGES_MIN_COVERAGE` or with a file the catalog names older
+than `IMAGES_MAX_AGE_DAYS` (spec §6.4, IM-7). It judges the state the run leaves, not the day's
+downloads: a job that quietly fell behind for weeks would pass the second and fail the first.
 
 **Not `TMDB_IMAGE_BASE`.** The job downloads from TMDB's address as a constant of its own:
 `TMDB_IMAGE_BASE` points at the image host after the switch (IM-10), and a job that asked the
@@ -33,6 +42,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -105,13 +115,18 @@ class ImagesResult:
     stored_at_start: int = 0
     """Of those, how many the bucket already held when the run began."""
     stored: int = 0
-    """Files this run downloaded and stored."""
+    """Files this run downloaded and stored because the bucket lacked them."""
+    renewed: int = 0
+    """Files this run downloaded again because they were older than the renewal age."""
     not_found: int = 0
     """Files TMDB said it does not have."""
     failed: int = 0
     """Files that still failed after their retries."""
     skipped: int = 0
     """Distinct catalog paths that are not a `.jpg` or `.png` the image host serves."""
+    oldest_age_days: float | None = None
+    """The age, when the run ended, of the oldest stored file the catalog names. None when it
+    names none the bucket holds."""
     budget_exhausted: bool = False
     """The run stopped at its budget with files still to do."""
 
@@ -134,11 +149,34 @@ def _coverage(stored: int, wanted: int) -> float:
 def images_detail(result: ImagesResult) -> str:
     """The run's `ingest_run.detail` line."""
     budget = "budget used up" if result.budget_exhausted else "within budget"
+    oldest = "none" if result.oldest_age_days is None else f"{result.oldest_age_days:.1f} days"
     return (
-        f"images: wanted {result.wanted}, stored {result.stored}, "
+        f"images: wanted {result.wanted}, stored {result.stored}, renewed {result.renewed}, "
         f"not found {result.not_found}, failed {result.failed}, skipped {result.skipped}, "
-        f"coverage {result.coverage_at_start:.1%} -> {result.coverage:.1%}, {budget}"
+        f"coverage {result.coverage_at_start:.1%} -> {result.coverage:.1%}, "
+        f"oldest {oldest}, {budget}"
     )
+
+
+def images_failure(result: ImagesResult, *, min_coverage: float, max_age_days: float) -> str | None:
+    """Why a run that finished must still end `failed`, or None when it is healthy (spec §6.4).
+
+    Two checks, both on where the run left the bucket and neither on what it downloaded: coverage
+    under `min_coverage` (0 never fails, which is how the first fill runs before the check is
+    switched on), and a file the catalog names older than `max_age_days`. One line, because the
+    first line of a run's error is the deadman's message.
+    """
+    reasons: list[str] = []
+    if result.coverage < min_coverage:
+        reasons.append(
+            f"image coverage {result.coverage:.1%} is under IMAGES_MIN_COVERAGE {min_coverage:.1%}"
+        )
+    if result.oldest_age_days is not None and result.oldest_age_days > max_age_days:
+        reasons.append(
+            f"a file the catalog names is {result.oldest_age_days:.1f} days old, "
+            f"over IMAGES_MAX_AGE_DAYS {max_age_days}"
+        )
+    return "; ".join(reasons) or None
 
 
 class _Pacer:
@@ -186,6 +224,14 @@ def _retry_after(response: httpx.Response) -> float:
     return DEFAULT_RETRY_AFTER_SECONDS
 
 
+@dataclass(frozen=True)
+class _Download:
+    """One file to fetch: a missing one, or a stored one being renewed."""
+
+    key: str
+    renewing: bool
+
+
 class _Outcome:
     STORED = "stored"
     NOT_FOUND = "not_found"
@@ -205,22 +251,30 @@ class _Fill:
     deadline: float
     result: ImagesResult
     heartbeat: Heartbeat
+    now: Callable[[], datetime]
+    modified: dict[str, datetime]
+    """When each file was last written, kept current as the run writes, so the run can say how
+    old its files are now without listing the bucket again."""
 
-    async def worker(self, pending: Iterator[str]) -> None:
+    async def worker(self, pending: Iterator[_Download]) -> None:
         while True:
-            key = next(pending, None)
-            if key is None:
+            download = next(pending, None)
+            if download is None:
                 return
             if self.clock() >= self.deadline:
                 self.result.budget_exhausted = True
                 return
             await self.heartbeat.tick()
-            outcome = await self._one(key)
+            outcome = await self._one(download.key)
             if outcome == _Outcome.OUT_OF_BUDGET:
                 self.result.budget_exhausted = True
                 return
             if outcome == _Outcome.STORED:
-                self.result.stored += 1
+                self.modified[download.key] = self.now()
+                if download.renewing:
+                    self.result.renewed += 1
+                else:
+                    self.result.stored += 1
             elif outcome == _Outcome.NOT_FOUND:
                 self.result.not_found += 1
             else:
@@ -272,14 +326,19 @@ async def run_images_pass(
     http: httpx.AsyncClient,
     rate_per_second: int,
     budget_seconds: float,
+    renew_after_days: float,
+    max_renewals: int,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> ImagesResult:
-    """Store what the catalog names and the bucket lacks, until done or out of budget.
+    """Store what the catalog names and the bucket lacks, then renew what has aged, until done
+    or out of budget.
 
     Contract with the other passes: one session per read, `record_progress` against the run id,
-    and **no** `finalize_run`. The clock and the sleep are parameters so a test can run the
-    budget and the pacing without waiting for them.
+    and **no** `finalize_run`: the judgement in `images_failure` is the caller's too. The clock,
+    the sleep and the wall-clock `now` are parameters so a test can run the budget, the pacing
+    and a file's age without waiting for them.
     """
     deadline = clock() + budget_seconds
     result = ImagesResult()
@@ -292,14 +351,24 @@ async def run_images_pass(
     await heartbeat.tick()
 
     # A bucket that cannot be listed fails the run: nothing below could say what is missing.
-    held = await store.list_keys()
-    missing = sorted(wanted.keys - held)
+    modified = await store.list_files()
+    missing = sorted(wanted.keys - modified.keys())
     result.stored_at_start = result.wanted - len(missing)
+    # Oldest first, so a run that cannot renew them all (the cap, the budget) leaves the
+    # youngest, which have the most time left. Only files the catalog still names: a replaced
+    # image is left to expire (IM-11).
+    renewal_age = timedelta(days=renew_after_days)
+    started = now()
+    due = sorted(
+        (key for key in wanted.keys & modified.keys() if started - modified[key] >= renewal_age),
+        key=lambda key: (modified[key], key),
+    )[:max_renewals]
     log.info(
-        "images: %d wanted, %d stored, %d to fetch, %d path(s) skipped",
+        "images: %d wanted, %d stored, %d to fetch, %d to renew, %d path(s) skipped",
         result.wanted,
         result.stored_at_start,
         len(missing),
+        len(due),
         result.skipped,
     )
 
@@ -312,13 +381,31 @@ async def run_images_pass(
         deadline=deadline,
         result=result,
         heartbeat=heartbeat,
+        now=now,
+        modified=modified,
     )
-    pending = iter(missing)
+    # Storing what is missing comes first: a file a reader can see blank outranks one that is
+    # merely getting old.
+    pending = iter(
+        [_Download(key, renewing=False) for key in missing]
+        + [_Download(key, renewing=True) for key in due]
+    )
     workers = min(MAX_WORKERS, max(1, math.ceil(rate_per_second)))
     await asyncio.gather(*(fill.worker(pending) for _ in range(workers)))
 
+    ended = now()
+    ages = [
+        (ended - modified[key]).total_seconds() / 86400 for key in wanted.keys & modified.keys()
+    ]
+    result.oldest_age_days = max(ages, default=None)
+
     async with owned_session(session_factory) as s:
-        await record_progress(s, run_id, processed_delta=result.stored, failed_delta=result.failed)
+        await record_progress(
+            s,
+            run_id,
+            processed_delta=result.stored + result.renewed,
+            failed_delta=result.failed,
+        )
         await s.commit()
     log.info("%s", images_detail(result))
     return result

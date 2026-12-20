@@ -275,14 +275,38 @@ under the image host's key and content type. Specific to it:
   `IMAGES_RUN_BUDGET_MINUTES` (default 60), because a live run holds the worker's deploys. Running
   out of budget is a normal end, not a failure; the next run carries on from the bucket's listing,
   since the bucket is the only record. The first fill is run by hand with a larger budget.
-- **Single files do not fail the run.** A TMDB `404` is counted and skipped, a `429` pauses every
-  download for its `Retry-After`, and anything else is retried and then counted. Only a crash, or
-  a bucket that cannot be listed, fails it. The checks that fail it on coverage and age are
-  NEU-3107's, and so is renewing an ageing copy.
-- **The run's `detail`** reads `images: wanted <n>, stored <n>, not found <n>, failed <n>,
-  skipped <n>, coverage <start>% -> <end>%, budget used up | within budget`. `wanted` is the
-  catalog's distinct files, `skipped` its distinct paths that are not a `.jpg` or `.png`, and the
-  next run's starting coverage is this run's final one.
+- **It renews, then judges itself** (NEU-3107, IM-3, IM-7). The bucket deletes every file 150 days
+  after it was last written, so after storing what is missing the run downloads again each file
+  the catalog still names that is older than `IMAGES_RENEW_AFTER_DAYS` (120), oldest first, at most
+  `IMAGES_MAX_RENEWALS_PER_RUN` (20000) a run: the first fill comes due on one day, and the cap
+  spreads it over about 8, finishing before the 135-day check. A file's age is its last-modified
+  time in the bucket, and writing it again is the renewal. An image the catalog no longer names
+  is never renewed and expires on its own; nothing here deletes.
+- **When it fails, and what to do.** Single files never fail the run: a TMDB `404` is counted and
+  skipped, a `429` pauses every download for its `Retry-After`, anything else is retried and then
+  counted. The run ends `failed`, with the reason as its error and its Uptime Kuma monitor down,
+  in three cases:
+  - **It crashes, or cannot list the bucket.** Look at the worker's log and the R2 token
+    (`docs/deploy/image-host.md` §7).
+  - **Coverage ends under `IMAGES_MIN_COVERAGE`** (the share of wanted files the bucket holds).
+    It ships at `0`, which never fails, until the first fill is done. Then set it to `0.99`: the 1%
+    allows for files TMDB refuses. The run starts again from the bucket, so look at the detail's
+    `not found` and `failed`, and at `budget used up`; if TMDB is the cause, wait, and if the
+    budget is the cause, run it by hand with a larger `IMAGES_RUN_BUDGET_MINUTES`.
+  - **A file the catalog names is older than `IMAGES_MAX_AGE_DAYS`** (135, 15 days before the
+    bucket deletes it). The run is behind on renewals: read the detail's `renewed` and `oldest`.
+    If the cap is the limit, run it by hand with a larger `IMAGES_MAX_RENEWALS_PER_RUN` and
+    `IMAGES_RUN_BUDGET_MINUTES`; if a file is `not found`, TMDB no longer has it, so its age will
+    stand until the bucket deletes it at 150 and coverage takes the loss.
+
+  The next run that ends well brings the monitor back up. Act before 150 days: a file past it is
+  gone, and the image host fetches it on the next page view.
+- **The run's `detail`** reads `images: wanted <n>, stored <n>, renewed <n>, not found <n>,
+  failed <n>, skipped <n>, coverage <start>% -> <end>%, oldest <n> days | none, budget used up |
+  within budget`. `wanted` is the catalog's distinct files, `stored` those it lacked, `renewed`
+  those it wrote again, `skipped` its distinct paths that are not a `.jpg` or `.png`, `oldest`
+  the age of the oldest stored file the catalog names when the run ended (renewals included), and
+  the next run's starting coverage is this run's final one.
 
 #### Running a job by hand
 

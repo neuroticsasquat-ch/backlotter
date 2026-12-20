@@ -719,6 +719,12 @@ _PINNED_PROD_FALLBACKS = (
     ("IMAGES_BUCKET", "images_bucket"),
     ("IMAGES_RATE_PER_SECOND", "images_rate_per_second"),
     ("IMAGES_RUN_BUDGET_MINUTES", "images_run_budget_minutes"),
+    # Its ages (NEU-3107): a stale fallback would renew at the wrong day, or let a file reach the
+    # bucket's deletion without the run failing.
+    ("IMAGES_RENEW_AFTER_DAYS", "images_renew_after_days"),
+    ("IMAGES_MAX_RENEWALS_PER_RUN", "images_max_renewals_per_run"),
+    ("IMAGES_MIN_COVERAGE", "images_min_coverage"),
+    ("IMAGES_MAX_AGE_DAYS", "images_max_age_days"),
 )
 
 

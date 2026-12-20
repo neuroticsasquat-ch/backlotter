@@ -11,9 +11,9 @@ stored and returned in the same request.
   hostname first), `frontend/cloudflare.config.ts` (the domain and the `IMAGES` binding).
 - **Ages (IM-3):** the daily images job renews a stored image at 120 days, the bucket deletes it
   at 150, a browser keeps it 30: 180 at most, inside the 6 months TMDB's terms allow. The job
-  (NEU-3106, §7) stores what is missing; renewal is the next ticket's (NEU-3107). Until it
-  lands, nothing renews: an image the site keeps asking for is fetched again once the bucket has
-  deleted it. Do not lengthen any of them without reading the terms again.
+  (§7) stores what is missing, renews what is older than 120 days (NEU-3107), and fails when a
+  file the catalog names is older than 135 (`AGENTS.md` → *The scheduled jobs*). Do not lengthen
+  any of them without reading the terms again.
 
 ## 1. Set up the bucket
 
@@ -139,3 +139,9 @@ TMDB outage blanks only what was added since its last run. Prefect starts it dai
 The job refuses to start without the endpoint and both keys. The first fill, until coverage
 reaches 99%, is run by hand with a larger `IMAGES_RUN_BUDGET_MINUTES` and has its own validation
 ticket (NEU-3108).
+
+It also renews (`IMAGES_RENEW_AFTER_DAYS` 120, at most `IMAGES_MAX_RENEWALS_PER_RUN` 20000 a run,
+oldest first) and judges itself: a run ends `failed`, and the monitor goes down, when a file the
+catalog names is older than `IMAGES_MAX_AGE_DAYS` (135) or coverage ends under
+`IMAGES_MIN_COVERAGE`. That one ships at `0`, which never fails; NEU-3108 sets it to `0.99` once
+the first fill is done.
