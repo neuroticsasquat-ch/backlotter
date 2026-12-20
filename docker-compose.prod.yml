@@ -69,11 +69,12 @@ services:
       # validation refuses MAIL_PROVIDER=resend only on the *code* default (localhost), which
       # this fallback means prod never reaches — it guards other environments, not this one.
       API_BASE_URL: "${API_BASE_URL:-https://api.backlotter.com}"
-      # TMDB's image CDN, without a size segment — the base the *mail* builds absolute poster
-      # URLs from (NEU-1380), and it must agree with the frontend's VITE_TMDB_IMAGE_BASE. Here
+      # Our image host (images.backlotter.com, ADR-0036), without a size segment — the base the
+      # *mail* builds absolute poster URLs from (NEU-1380). The frontend's production build
+      # falls back to the same host (`src/env.ts`), and the two move together (NEU-3105). Here
       # for the Coolify reason the mail block below gives: a variable absent from the file at
       # first deploy is one somebody has to add by hand later.
-      TMDB_IMAGE_BASE: "${TMDB_IMAGE_BASE:-https://image.tmdb.org/t/p}"
+      TMDB_IMAGE_BASE: "${TMDB_IMAGE_BASE:-https://images.backlotter.com}"
       COOKIE_DOMAIN: "${COOKIE_DOMAIN}"
       COOKIE_SAMESITE: "lax"
       # Points at Bugsink, which speaks the Sentry protocol.

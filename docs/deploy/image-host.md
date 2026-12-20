@@ -100,7 +100,8 @@ Once the site and the digest point at it, nothing sends a reader to TMDB when ou
 2. Merge the revert. The frontend deploys on merge; the digest's `TMDB_IMAGE_BASE` default comes
    back with the backend deploy.
 3. If either `VITE_TMDB_IMAGE_BASE` (Workers Builds) or `TMDB_IMAGE_BASE` (the two Coolify
-   resources) was set by hand, put it back to TMDB's address too.
+   resources) was set by hand, put it back to TMDB's address too. A value set by hand pins
+   that half against the revert, which is why the switch deleted them.
 
 Mail already sent keeps pointing at the image host, so its images stop loading once the domain is
 removed (§6).

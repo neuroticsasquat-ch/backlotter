@@ -673,10 +673,12 @@ class Settings(BaseSettings):
     # the frontend origin, because the production proxy shape is not the backend's to know.
     # `validate_mail_configuration` refuses a transmitting provider on the default.
     api_base_url: str = Field(default=DEFAULT_API_BASE_URL, alias="API_BASE_URL")
-    # Where TMDB's image CDN serves poster paths from, without a size segment. The frontend
-    # builds its own URLs from `VITE_TMDB_IMAGE_BASE` and this is the same value; the backend
-    # needs its own because a *mail* carries absolute image URLs — there is no page around the
-    # `<img>` to resolve a relative path against, and no JS to build one at render time.
+    # Where poster paths are served from, without a size segment. Local development keeps TMDB's
+    # image CDN here; production's compose files default it to our own image host,
+    # `https://images.backlotter.com` (ADR-0036, NEU-3105), as the frontend's production build
+    # does for `VITE_TMDB_IMAGE_BASE`. The backend needs its own because a *mail* carries
+    # absolute image URLs — there is no page around the `<img>` to resolve a relative path
+    # against, and no JS to build one at render time.
     tmdb_image_base: str = Field(default="https://image.tmdb.org/t/p", alias="TMDB_IMAGE_BASE")
 
     session_cookie_name: str = Field(default="upmovies_session", alias="SESSION_COOKIE_NAME")
