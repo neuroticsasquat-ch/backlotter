@@ -19,7 +19,7 @@ def test_every_flow_name_starts_with_backlotter() -> None:
 
 
 def test_flow_names_are_unique() -> None:
-    assert len(BY_FLOW) == len(DEPLOYMENTS) == 8
+    assert len(BY_FLOW) == len(DEPLOYMENTS) == 9
 
 
 def test_every_row_has_a_timeout() -> None:

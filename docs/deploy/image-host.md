@@ -9,10 +9,11 @@ stored and returned in the same request.
   *stored image*, *image coverage* (`CONTEXT.md` → *Images*).
 - **Code:** `frontend/src/lib/image-host.ts` (the answers), `frontend/workers/app.ts` (checks the
   hostname first), `frontend/cloudflare.config.ts` (the domain and the `IMAGES` binding).
-- **Ages (IM-3):** the daily images job (a later ticket, NEU-3106) renews a stored image at 120
-  days, the bucket deletes it at 150, a browser keeps it 30. Until that job exists, nothing renews:
-  an image the site keeps asking for is fetched again once the bucket has deleted it. 180 at most, inside the 6 months TMDB's terms allow. Do not lengthen any of
-  them without reading the terms again.
+- **Ages (IM-3):** the daily images job renews a stored image at 120 days, the bucket deletes it
+  at 150, a browser keeps it 30: 180 at most, inside the 6 months TMDB's terms allow. The job
+  (NEU-3106, §7) stores what is missing; renewal is the next ticket's (NEU-3107). Until it
+  lands, nothing renews: an image the site keeps asking for is fetched again once the bucket has
+  deleted it. Do not lengthen any of them without reading the terms again.
 
 ## 1. Set up the bucket
 
@@ -116,3 +117,25 @@ When TMDB's terms need the copies gone, or the project ends. Deletes are free on
 3. In the bucket's **Settings** → **Object lifecycle rules**, change the rule to delete after
    `1` day.
 4. Wait a day, then open the bucket. Expected: it is empty.
+
+## 7. The images job (NEU-3106)
+
+`python -m upmovies.pipeline_run images` stores every image the catalog names, at every size, so a
+TMDB outage blanks only what was added since its last run. Prefect starts it daily at 12:00 UTC
+(`backlotter-images`); it stops after `IMAGES_RUN_BUDGET_MINUTES` (60) and the next run carries on.
+**Before the merge that adds it**, with the bucket from §1:
+
+1. In Cloudflare, **R2 object storage** → **Manage API tokens** → **Create API token**.
+2. Give it **Object Read & Write**, limited to the bucket `backlotter-images` only.
+3. Create it. Copy the **Access Key ID**, the **Secret Access Key** and the S3 endpoint
+   (`https://<account id>.r2.cloudflarestorage.com`, no bucket in the path).
+4. In Uptime Kuma, add a monitor of type **Push**, named `backlotter images job`, with a
+   heartbeat interval of 1 day plus a few hours' grace. Copy its push URL.
+5. In Coolify, on the `backlotter-worker` resource, set `IMAGES_S3_ENDPOINT`,
+   `IMAGES_ACCESS_KEY_ID`, `IMAGES_SECRET_ACCESS_KEY` and `HEALTHCHECK_IMAGES_URL`. Redeploy it.
+   The API's resource needs none of them to run, but its compose file passes them, so a
+   retune is made in both (`AGENTS.md` → *The worker resource*).
+
+The job refuses to start without the endpoint and both keys. The first fill, until coverage
+reaches 99%, is run by hand with a larger `IMAGES_RUN_BUDGET_MINUTES` and has its own validation
+ticket (NEU-3108).

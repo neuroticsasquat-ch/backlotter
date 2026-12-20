@@ -128,7 +128,7 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   `validate_mail_configuration(settings)` and `validate_rate_limit_configuration(settings)`,
   cancels runs orphaned by a crash, and opens the one process-wide `MailGateway` that
   `deps.get_mailer` hands to routes.
-- **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge}`**
+- **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge|images}`**
   — the scheduled jobs, a *separate process* that re-runs the stage and mail validation
   (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds →
   link → synthesize, sequential and fail-fast; `hourly` = the same feeds pass alone; `sweep` runs as its own
@@ -140,8 +140,10 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   user on that cadence the digest rows `notify` queued, with the "your slate" section weekly
   and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), as one job per cadence after `notify`;
   `purge` removes accounts past their pending-deletion date and expired sessions, as its own
-  daily job (AM-22, ADR-0030), and makes no model call and sends no mail. Prefect starts all
-  eight on the `backlotter-worker` resource (ADR-0031; cut over by NEU-2658 to NEU-2661), each on
+  daily job (AM-22, ADR-0030), and makes no model call and sends no mail; `images` stores every
+  image the catalog names in the image host's bucket, daily after the digests, within a time
+  budget (NEU-3106, ADR-0036). Prefect starts all
+  nine on the `backlotter-worker` resource (ADR-0031; cut over by NEU-2658 to NEU-2661), each on
   its row in `orchestration/flows/deployments.py`, the one place a schedule is written; Coolify
   schedules none. `daily` waits for the sweep, `notify` for `daily`, and each digest for
   `notify`, up to 45 minutes; the others wait for no job. The worker's deploys are gated on live

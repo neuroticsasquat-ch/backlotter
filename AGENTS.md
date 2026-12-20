@@ -64,7 +64,8 @@ exits non-zero, so the gate fails closed.
 - A backend merge during a run deploys the API and is refused on the worker: the hourly job's few
   minutes each hour, providers from 04:00 UTC, the purge at 07:00, the sweep from 07:30 to about
   09:00 UTC, then the daily job, notify and the digests, usually done by about 11:00 but, when a
-  job waits or runs long, until past noon. Redeploy the worker by hand once the run ends.
+  job waits or runs long, until past noon, then the images job at 12:00 for up to an hour.
+  Redeploy the worker by hand once the run ends.
 - **A run started from an admin trigger is not protected.** `POST /admin/ingest/tmdb`, `feeds`,
   `link` and `synthesize` run their stage inside the API process, and the API has no gate, so a
   merge during such a run ends it (spec §4.13). Its row stays `running`, and refuses the worker's
@@ -216,8 +217,8 @@ service](#the-inference-service)).
 
 ### The scheduled jobs
 
-Eight jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
-Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all eight, and
+Nine jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
+Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all nine, and
 [the worker](#the-worker-resource) runs them** (ADR-0031, `docs/specs/bl-prefect-adoption-project-spec.md`
 §4.16; the cutover's four stages were NEU-2658 to NEU-2661). Coolify schedules no backlotter job.
 
@@ -254,10 +255,34 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all e
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
 | `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
+| `images` | — (scheduled at 12:00, after the daily chain's timeout) | stores every image the catalog names, at every size, in the image host's bucket (IM-1, ADR-0036, NEU-3106) |
 | `daily` | `sweep` | tmdb → feeds → link → synthesize, fail-fast |
 | `notify` | `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
 | `digest weekly` | `notify`, weekly on `SLATE_WEEKDAY` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
+
+**The images job** (NEU-3106, ADR-0036, spec §6) waits for no other job and none waits for it.
+It lists the bucket, downloads what the catalog names and the bucket lacks, and writes the file
+under the image host's key and content type. Specific to it:
+
+- **It refuses to start without `IMAGES_S3_ENDPOINT`, `IMAGES_ACCESS_KEY_ID` and
+  `IMAGES_SECRET_ACCESS_KEY`**: R2's S3 endpoint and a token limited to the one bucket
+  (`docs/deploy/image-host.md` §7). Only the worker reads them. It makes no model call and
+  sends no mail, so it is in `_NO_MODEL_CALL_MODES`.
+- **It downloads from `https://image.tmdb.org/t/p`, a constant of its own** and never
+  `TMDB_IMAGE_BASE`, which points at the image host after the switch.
+- **A run is bounded**: `IMAGES_RATE_PER_SECOND` (default 10) downloads a second and
+  `IMAGES_RUN_BUDGET_MINUTES` (default 60), because a live run holds the worker's deploys. Running
+  out of budget is a normal end, not a failure; the next run carries on from the bucket's listing,
+  since the bucket is the only record. The first fill is run by hand with a larger budget.
+- **Single files do not fail the run.** A TMDB `404` is counted and skipped, a `429` pauses every
+  download for its `Retry-After`, and anything else is retried and then counted. Only a crash, or
+  a bucket that cannot be listed, fails it. The checks that fail it on coverage and age are
+  NEU-3107's, and so is renewing an ageing copy.
+- **The run's `detail`** reads `images: wanted <n>, stored <n>, not found <n>, failed <n>,
+  skipped <n>, coverage <start>% -> <end>%, budget used up | within budget`. `wanted` is the
+  catalog's distinct files, `skipped` its distinct paths that are not a `.jpg` or `.png`, and the
+  next run's starting coverage is this run's final one.
 
 #### Running a job by hand
 
