@@ -746,6 +746,11 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
 - **Prettier drift:** a few pre-existing files (`AuthContext.*`) are unformatted on `main`. Don't
   reformat unrelated files in a PR; format only what you touch. The `fe-format` pre-commit hook
   checks only the staged files under `frontend/src/`.
+- **The image host** (`images.backlotter.com`, NEU-3104, ADR-0036) is a second domain on the same
+  Worker: `workers/app.ts` checks the hostname first, and `lib/image-host.ts` answers from the R2
+  bucket `backlotter-images` or fetches from TMDB and stores. The bucket and its 150-day lifecycle
+  rule are created by hand **before** the merge that binds them, or the deploy fails. Setup,
+  rollback and emptying it: [`docs/deploy/image-host.md`](docs/deploy/image-host.md).
 - **Local dev:** the app is at `https://app.upmovies.localhost`. The browser calls the API
   same-origin through the dev server's `/api` proxy (`VITE_API_BASE_URL=/api` from
   `.env.development`, proxied to `http://upmovies-backend:8000` on the `proxy` network); SSR

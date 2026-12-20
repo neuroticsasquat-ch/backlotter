@@ -1,6 +1,7 @@
 import { createRequestHandler, RouterContextProvider } from "react-router";
 import * as Sentry from "@sentry/cloudflare";
 import { type PageCache, serveEntityPage } from "@/lib/edge-cache";
+import { imageHostFingerprint, isImageHost, serveImage } from "@/lib/image-host";
 import { cloudflareContext } from "@/lib/load-context";
 import { sentryRelease, workerSentryOptions } from "@/lib/sentry";
 import { SENTRY_TUNNEL_PATH, sentryTunnelUpstream } from "@/lib/sentry-tunnel";
@@ -52,6 +53,17 @@ async function handleSentryTunnel(request: Request, dsn: string): Promise<Respon
 const handler = {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext) {
     const url = new URL(request.url);
+    // The image host first: it serves images and nothing else, and no page is served on it
+    // (NEU-3104, ADR-0036). Failures are reported grouped by cause and status, not by file.
+    if (isImageHost(url)) {
+      return serveImage(request, {
+        bucket: env.IMAGES,
+        fetch: (input) => fetch(input),
+        waitUntil: ctx.waitUntil.bind(ctx),
+        report: (failure) =>
+          Sentry.captureException(failure.error, { fingerprint: imageHostFingerprint(failure) }),
+      });
+    }
     if (request.method === "POST" && url.pathname === SENTRY_TUNNEL_PATH) {
       return handleSentryTunnel(request, env.SENTRY_DSN ?? "");
     }
