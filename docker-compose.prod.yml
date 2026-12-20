@@ -125,6 +125,10 @@ services:
       IMAGES_SECRET_ACCESS_KEY: "${IMAGES_SECRET_ACCESS_KEY:-}"
       IMAGES_RATE_PER_SECOND: "${IMAGES_RATE_PER_SECOND:-10}"
       IMAGES_RUN_BUDGET_MINUTES: "${IMAGES_RUN_BUDGET_MINUTES:-60}"
+      IMAGES_RENEW_AFTER_DAYS: "${IMAGES_RENEW_AFTER_DAYS:-120}"
+      IMAGES_MAX_RENEWALS_PER_RUN: "${IMAGES_MAX_RENEWALS_PER_RUN:-20000}"
+      IMAGES_MIN_COVERAGE: "${IMAGES_MIN_COVERAGE:-0}"
+      IMAGES_MAX_AGE_DAYS: "${IMAGES_MAX_AGE_DAYS:-135}"
       # The slate day (DC-2, NEU-1462): the daily digest puts the slate in front of a daily
       # reader's cards on this weekday, and the weekly digest must be *scheduled* on it. Its
       # row in orchestration/flows/deployments.py is, and the app's suite holds that cron to

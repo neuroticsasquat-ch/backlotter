@@ -104,6 +104,7 @@ from upmovies.ingest.images import (
     IMAGES_RUN_KIND,
     http_client,
     images_detail,
+    images_failure,
     r2_store,
     run_images_pass,
     validate_images_configuration,
@@ -710,10 +711,12 @@ async def run_images_stage(run_id: UUID, settings: Settings) -> None:
     """The images slot against one run row (NEU-3106): store what the catalog names and the
     bucket lacks, until done or out of budget.
 
-    Ends `succeeded` whatever single files did, and `failed` only when the pass crashes (a
-    bucket that cannot be listed included): the coverage and age checks that fail a run are
-    NEU-3107's. Running out of budget is a normal end, said in the detail line. The pass does
-    not finalize, for the notify slot's reason.
+    Ends `succeeded` whatever single files did. It ends `failed` when the pass crashes (a
+    bucket that cannot be listed included), or when the pass finishes but `images_failure` finds
+    coverage under `IMAGES_MIN_COVERAGE` or a file the catalog names older than
+    `IMAGES_MAX_AGE_DAYS` (NEU-3107, spec §6.4): the reason is the run's error, so the deadman
+    goes down with it. The detail is written either way. Running out of budget is a normal end,
+    said in the detail line. The pass does not finalize, for the notify slot's reason.
     """
     try:
         async with http_client() as http:
@@ -724,11 +727,26 @@ async def run_images_stage(run_id: UUID, settings: Settings) -> None:
                 http=http,
                 rate_per_second=settings.images_rate_per_second,
                 budget_seconds=settings.images_run_budget_minutes * 60,
+                renew_after_days=settings.images_renew_after_days,
+                max_renewals=settings.images_max_renewals_per_run,
             )
         # Inside the `try`, for the reason `run_sweep_stage` gives: the write that finalizes
         # has to be covered by the same net as the work it reports on.
         async with SessionLocal() as s:
-            await finalize_run(s, run_id, status="succeeded", detail=images_detail(result))
+            failure = images_failure(
+                result,
+                min_coverage=settings.images_min_coverage,
+                max_age_days=settings.images_max_age_days,
+            )
+            if failure:
+                log.error("images run fails its own check: %s", failure)
+            await finalize_run(
+                s,
+                run_id,
+                status="failed" if failure else "succeeded",
+                error=failure,
+                detail=images_detail(result),
+            )
             await s.commit()
     except Exception as e:
         log.exception("images pass crashed")

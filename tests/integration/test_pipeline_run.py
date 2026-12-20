@@ -2021,13 +2021,64 @@ async def test_images_stage_finalizes_the_run_with_its_detail_line(session, monk
     assert captured["run_id"] == run_id
     assert captured["store"] == "the bucket"
     assert (captured["rate_per_second"], captured["budget_seconds"]) == (7, 120)
+    assert (captured["renew_after_days"], captured["max_renewals"]) == (120, 20000)
     row = await _run_row(session, run_id)
     assert row.status == "succeeded"
     assert row.error is None
     assert row.detail == (
-        "images: wanted 10, stored 3, not found 1, failed 0, skipped 0, "
-        "coverage 40.0% -> 70.0%, budget used up"
+        "images: wanted 10, stored 3, renewed 0, not found 1, failed 0, skipped 0, "
+        "coverage 40.0% -> 70.0%, oldest none, budget used up"
     )
+
+
+async def test_images_stage_passes_its_renewal_settings_to_the_pass(session, monkeypatch):
+    captured = _stub_images(monkeypatch)
+    settings = get_settings().model_copy(
+        update={"images_renew_after_days": 0, "images_max_renewals_per_run": 10}
+    )
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, settings)
+
+    assert (captured["renew_after_days"], captured["max_renewals"]) == (0, 10)
+
+
+async def test_images_stage_fails_a_run_whose_files_are_too_old(session, monkeypatch):
+    _stub_images(monkeypatch, ImagesResult(wanted=10, stored_at_start=10, oldest_age_days=136))
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, get_settings())
+
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error == "a file the catalog names is 136.0 days old, over IMAGES_MAX_AGE_DAYS 135"
+    assert row.detail and "oldest 136.0 days" in row.detail
+
+
+async def test_images_stage_fails_a_run_under_the_minimum_coverage(session, monkeypatch):
+    _stub_images(monkeypatch, ImagesResult(wanted=10, stored_at_start=9, oldest_age_days=1))
+    settings = get_settings().model_copy(update={"images_min_coverage": 0.99})
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, settings)
+
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error and "IMAGES_MIN_COVERAGE" in row.error
+
+
+async def test_images_stage_with_the_coverage_check_at_zero_only_logs(session, monkeypatch):
+    """The setting ships at 0 until the first fill is done: an empty bucket is not a failure."""
+    _stub_images(monkeypatch, ImagesResult(wanted=10))
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, get_settings())
+
+    assert (await _run_row(session, run_id)).status == "succeeded"
 
 
 async def test_images_stage_marks_run_failed_on_crash(session, monkeypatch):
@@ -2046,7 +2097,9 @@ async def test_images_stage_marks_run_failed_on_crash(session, monkeypatch):
     assert row.error and "cannot list the bucket" in row.error
 
 
-async def _run_images_with(monkeypatch, *, crash: bool) -> tuple[bool, list, list]:
+async def _run_images_with(
+    monkeypatch, *, crash: bool, result: ImagesResult | None = None
+) -> tuple[bool, list, list]:
     """`run_images` end to end over a stubbed pass: whether it succeeded, the kinds of the runs
     it opened and the pings it sent."""
     kinds: list[str] = []
@@ -2059,7 +2112,7 @@ async def _run_images_with(monkeypatch, *, crash: bool) -> tuple[bool, list, lis
             )
         if crash:
             raise RuntimeError("cannot list the bucket")
-        return ImagesResult()
+        return result or ImagesResult()
 
     async def fake_ping(url, status, msg, **kwargs):
         pings.append((secret_value(url), status))
@@ -2087,6 +2140,17 @@ async def test_run_images_pings_down_when_the_pass_crashes(session, monkeypatch)
 
     assert ok is False
     assert kinds == ["images"]
+    assert pings == [("https://hc/images", "down")]
+
+
+async def test_run_images_pings_down_when_a_file_is_too_old(session, monkeypatch):
+    ok, _, pings = await _run_images_with(
+        monkeypatch,
+        crash=False,
+        result=ImagesResult(wanted=1, stored_at_start=1, oldest_age_days=200),
+    )
+
+    assert ok is False
     assert pings == [("https://hc/images", "down")]
 
 
