@@ -112,6 +112,19 @@ services:
       # The purge (AM-22, NEU-2601) removes accounts past their pending-deletion date on its own
       # schedule, and gets its own check: if that job stops, nothing is ever purged.
       HEALTHCHECK_PURGE_URL: "${HEALTHCHECK_PURGE_URL:-}"
+      # The images job (NEU-3106, ADR-0036) stores every image the catalog names in the image
+      # host's bucket, daily, on the worker; it gets its own check for the reason the purge does.
+      HEALTHCHECK_IMAGES_URL: "${HEALTHCHECK_IMAGES_URL:-}"
+      # The bucket the job fills and the token it fills it with: R2's S3 endpoint and a token
+      # limited to that one bucket. Only the `images` mode reads them, and so only the worker's
+      # values count; the API passes them so the two files match. Unset, the mode refuses to
+      # start. The seeds repeat the code defaults, which `tests/unit/test_config.py` pins.
+      IMAGES_BUCKET: "${IMAGES_BUCKET:-backlotter-images}"
+      IMAGES_S3_ENDPOINT: "${IMAGES_S3_ENDPOINT:-}"
+      IMAGES_ACCESS_KEY_ID: "${IMAGES_ACCESS_KEY_ID:-}"
+      IMAGES_SECRET_ACCESS_KEY: "${IMAGES_SECRET_ACCESS_KEY:-}"
+      IMAGES_RATE_PER_SECOND: "${IMAGES_RATE_PER_SECOND:-10}"
+      IMAGES_RUN_BUDGET_MINUTES: "${IMAGES_RUN_BUDGET_MINUTES:-60}"
       # The slate day (DC-2, NEU-1462): the daily digest puts the slate in front of a daily
       # reader's cards on this weekday, and the weekly digest must be *scheduled* on it. Its
       # row in orchestration/flows/deployments.py is, and the app's suite holds that cron to

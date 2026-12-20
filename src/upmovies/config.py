@@ -653,6 +653,10 @@ class Settings(BaseSettings):
     # if it stops, nothing is ever purged, and nothing else would notice — the terms' 30-day
     # promise would break silently.
     healthcheck_purge_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_PURGE_URL")
+    # `images` fills the image host's bucket ahead of the visitors (NEU-3106, IM-1), on its own
+    # slot with its own deadman: if it stops, only images nobody has viewed since are missing,
+    # which nothing else would notice until TMDB had an outage.
+    healthcheck_images_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_IMAGES_URL")
     # The product's one slate day (DC-2). The daily slot reads it — on this weekday a daily
     # reader gets the slate after their cards — and it documents the day the weekly
     # Coolify slot must be scheduled on, which the repo cannot enforce (AGENTS.md). The weekly
@@ -680,6 +684,23 @@ class Settings(BaseSettings):
     # absolute image URLs — there is no page around the `<img>` to resolve a relative path
     # against, and no JS to build one at render time.
     tmdb_image_base: str = Field(default="https://image.tmdb.org/t/p", alias="TMDB_IMAGE_BASE")
+
+    # The images job (NEU-3106, ADR-0036, spec §6.2). The bucket is the image host's, and the
+    # token reads and writes that one bucket through R2's S3 endpoint. The `images` mode refuses
+    # to start without the endpoint and both keys (`ingest.images.validate_images_configuration`);
+    # no other mode and not the API reads them. Compose passes an unset one as "", which counts
+    # as unset.
+    images_bucket: str = Field(default="backlotter-images", alias="IMAGES_BUCKET")
+    images_s3_endpoint: str | None = Field(default=None, alias="IMAGES_S3_ENDPOINT")
+    images_access_key_id: SecretStr | None = Field(default=None, alias="IMAGES_ACCESS_KEY_ID")
+    images_secret_access_key: SecretStr | None = Field(
+        default=None, alias="IMAGES_SECRET_ACCESS_KEY"
+    )
+    # A ceiling on downloads from TMDB, whose limit is far above it: the job is not in a hurry.
+    images_rate_per_second: int = Field(default=10, ge=1, alias="IMAGES_RATE_PER_SECOND")
+    # A run stops cleanly here and the next carries on from the bucket listing. Short because a
+    # live run holds the worker's deploys (AGENTS.md); the first fill is run by hand with more.
+    images_run_budget_minutes: int = Field(default=60, ge=1, alias="IMAGES_RUN_BUDGET_MINUTES")
 
     session_cookie_name: str = Field(default="upmovies_session", alias="SESSION_COOKIE_NAME")
     csrf_cookie_name: str = Field(default="csrf_token", alias="CSRF_COOKIE_NAME")

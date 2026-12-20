@@ -112,7 +112,7 @@ keepalive, liveness probe, ping (that's the deadman).
 
 **Job**:
 One `pipeline_run` mode on its schedule: **hourly**, **providers**, **sweep**, **purge**,
-**daily**, **notify**, **digest daily** and **digest weekly**. A job is what is scheduled, what
+**daily**, **notify**, **digest daily**, **digest weekly** and **images**. A job is what is scheduled, what
 has a deadman, and what can be made to wait for another job. One execution of a job is a *run*,
 and a run is what `ingest_run` records, one row per pipeline the job drives, so the daily job's
 run is four rows. A job is not a stage: the daily job crosses all four stages, and the sweep
