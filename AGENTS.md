@@ -492,6 +492,9 @@ prerequisites, read from the worker's environment:
   exactly what a staging environment wants and exactly what production must not be left on.
   `PUBLIC_BASE_URL` and `TMDB_IMAGE_BASE` are load-bearing too: a mail carries absolute links
   and absolute image URLs, with no page around them to resolve a relative path against.
+  `TMDB_IMAGE_BASE` defaults to `https://images.backlotter.com` in both compose files (NEU-3105,
+  ADR-0036), but Coolify keeps the value it first read, so confirm it with `printenv` on the
+  worker; the frontend's `VITE_TMDB_IMAGE_BASE` is left unset in Workers Builds for the same reason.
   `MAIL_REPLY_TO` is optional but should be set in prod, since `MAIL_FROM` cannot receive and
   a reply to any mail bounces without it.
 - **A `failed` notification row is terminal.** The sender reads only `queued` rows and the

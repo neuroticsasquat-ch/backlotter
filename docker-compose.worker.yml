@@ -51,7 +51,7 @@ services:
       CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS}"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-https://backlotter.com}"
       API_BASE_URL: "${API_BASE_URL:-https://api.backlotter.com}"
-      TMDB_IMAGE_BASE: "${TMDB_IMAGE_BASE:-https://image.tmdb.org/t/p}"
+      TMDB_IMAGE_BASE: "${TMDB_IMAGE_BASE:-https://images.backlotter.com}"
       COOKIE_DOMAIN: "${COOKIE_DOMAIN}"
       COOKIE_SAMESITE: "lax"
       SENTRY_DSN: "${SENTRY_DSN:-}"
