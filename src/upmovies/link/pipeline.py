@@ -3,7 +3,7 @@ in batches, then cluster each film's unclustered linked stories into events. Ide
 only touches `pending` stories inside the recency window; re-runs with nothing pending are
 a no-op. One batch's failure never rolls back others.
 
-Both the hourly and the daily job run it (NEU-3057, ADR-0036). The daily run passes
+Both the hourly and the daily job run it (NEU-3057, ADR-0037). The daily run passes
 `recheck=True`, which first reopens the rejections whose candidates have gained a film
 (`link/recheck.py`), so they are judged with the rest of the pending stories. An hourly run
 holds about 10 stories, so the health checks judge it over a trailing window of link runs
@@ -658,7 +658,7 @@ async def run_link_ingest(
     async with _owned_session(session_factory) as s:
         index = await build_candidate_index(s)
 
-    # The daily run's recheck (NEU-3057, ADR-0036): before the pending stories are selected,
+    # The daily run's recheck (NEU-3057, ADR-0037): before the pending stories are selected,
     # so the stories it reopens are judged with them. On the index just built, so a film the
     # recheck finds is one the link call can be offered.
     reopened = None

@@ -252,7 +252,10 @@ describe("SearchBox dropdown", () => {
     await user.type(input, "od");
     await screen.findByRole("listbox");
     await user.keyboard("{ArrowDown}");
-    expect(input).toHaveAttribute("aria-activedescendant", "search-opt-0");
+    // The id comes from `useId`, since the phone's search can be in the document too (NEU-3079).
+    const first = screen.getAllByRole("option")[0];
+    expect(first.id).not.toBe("");
+    expect(input).toHaveAttribute("aria-activedescendant", first.id);
   });
 
   it("ArrowDown walks out of one group and into the next", async () => {
@@ -264,11 +267,9 @@ describe("SearchBox dropdown", () => {
     await screen.findByRole("listbox");
     // One film, so the second press crosses from Films into People.
     await user.keyboard("{ArrowDown}{ArrowDown}");
-    expect(input).toHaveAttribute("aria-activedescendant", "search-opt-1");
-    expect(screen.getByRole("option", { name: /Christopher Nolan/i })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    const nolan = screen.getByRole("option", { name: /Christopher Nolan/i });
+    expect(input).toHaveAttribute("aria-activedescendant", nolan.id);
+    expect(nolan).toHaveAttribute("aria-selected", "true");
   });
 
   it("pressing Enter on an active option in a later group navigates to that entity", async () => {

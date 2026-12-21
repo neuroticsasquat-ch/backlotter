@@ -24,6 +24,7 @@ from upmovies.app.services.notify_service import NotifyResult
 from upmovies.app.services.purge_service import PurgeResult
 from upmovies.catalog.models import Film
 from upmovies.config import get_settings, secret_value
+from upmovies.ingest.images import ImagesResult
 from upmovies.ingest.link_lock import link_lock
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.providers import ProvidersResult
@@ -44,6 +45,13 @@ from upmovies.llm import StageConfigurationError
 from upmovies.mail import MailConfigurationError
 from upmovies.news.models import Story
 from upmovies.schema_revision import MIGRATIONS_DIR, image_heads
+
+IMAGES_CREDENTIALS = {
+    "images_s3_endpoint": "https://account.r2.cloudflarestorage.com",
+    "images_access_key_id": SecretStr("access"),
+    "images_secret_access_key": SecretStr("secret"),
+}
+"""What the `images` mode refuses to start without (NEU-3106)."""
 
 
 async def _run_row(session, run_id) -> IngestRun:
@@ -808,6 +816,19 @@ async def test_sweep_threads_quarantine_hours(session, monkeypatch):
     assert captured["credits"]["quarantine_hours"] == 72
 
 
+async def test_sweep_threads_quarantine_hours_to_the_field_phase(session, monkeypatch):
+    """NEU-3077: production starts wait out the same quarantine. The field phase defaults it
+    to 0, so a value that never arrives would publish every start at once, unnoticed."""
+    _, captured = _stub_phases(monkeypatch)
+    settings = get_settings().model_copy(update={"sweep_credit_quarantine_hours": 72})
+    run_id = await create_run(session, kind="sweep")
+    await session.commit()
+
+    await pipeline_run.run_sweep_stage(run_id, settings)
+
+    assert captured["events"]["quarantine_hours"] == 72
+
+
 async def test_sweep_threads_the_sanity_thresholds_and_a_client(session, monkeypatch):
     """NEU-1370: all three thresholds reach the credit phase, *and* a TMDB client does — the
     two date checks are inert without one, so a client that never arrives would leave two
@@ -1026,7 +1047,7 @@ def test_main_rejects_an_unknown_mode_naming_every_exported_one(capsys):
     # The last line: logging's startup lines go to stderr too.
     assert capsys.readouterr().err.splitlines()[-1] == (
         "unknown mode 'weekly': expected 'daily', 'hourly', 'sweep', 'providers', 'notify', "
-        "'digest' or 'purge'"
+        "'digest', 'purge' or 'images'"
     )
 
 
@@ -1034,13 +1055,13 @@ def test_main_rejects_an_unknown_mode_naming_every_exported_one(capsys):
 def test_every_exported_mode_has_an_arm(monkeypatch, mode):
     """The deployments table is checked against `MODES` (NEU-2654), so a mode exported here
     and not dispatched in `_run_mode` would be a usage error at its first scheduled run."""
-    settings = get_settings().model_copy(update=DEFAULT_ROUTING)
+    settings = get_settings().model_copy(update={**DEFAULT_ROUTING, **IMAGES_CREDENTIALS})
     monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
 
     async def ok(*args):
         return True
 
-    for runner in ("daily", "hourly", "sweep", "providers", "notify", "digest", "purge"):
+    for runner in ("daily", "hourly", "sweep", "providers", "notify", "digest", "purge", "images"):
         monkeypatch.setattr(f"upmovies.pipeline_run.run_{runner}", ok)
     argv = [mode, "daily"] if mode == "digest" else [mode]
 
@@ -2017,3 +2038,223 @@ def test_a_check_that_cannot_reach_the_database_pings_down_and_escapes(monkeypat
         pipeline_run.main(["hourly"])
 
     assert pings == [("https://hc/hourly", "down", "OSError: connection refused")]
+
+
+# --- images: every catalog image stored ahead of a visitor, on the ninth slot (NEU-3106) ---
+
+
+def _stub_images(monkeypatch, result: ImagesResult | None = None) -> dict:
+    """Replace the pass, the bucket and the HTTP client. What `run_images_stage` owes is the run
+    row; what the pass stores is `tests/integration/ingest/images/test_fill.py`'s subject."""
+    captured: dict = {}
+
+    async def fake_pass(**kwargs):
+        captured.update(kwargs)
+        return result if result is not None else ImagesResult()
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_images_pass", fake_pass)
+    monkeypatch.setattr("upmovies.pipeline_run.r2_store", lambda settings: "the bucket")
+    return captured
+
+
+async def test_images_stage_finalizes_the_run_with_its_detail_line(session, monkeypatch):
+    captured = _stub_images(
+        monkeypatch,
+        ImagesResult(wanted=10, stored_at_start=4, stored=3, not_found=1, budget_exhausted=True),
+    )
+    settings = get_settings().model_copy(
+        update={"images_rate_per_second": 7, "images_run_budget_minutes": 2}
+    )
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, settings)
+
+    assert captured["run_id"] == run_id
+    assert captured["store"] == "the bucket"
+    assert (captured["rate_per_second"], captured["budget_seconds"]) == (7, 120)
+    assert (captured["renew_after_days"], captured["max_renewals"]) == (120, 20000)
+    row = await _run_row(session, run_id)
+    assert row.status == "succeeded"
+    assert row.error is None
+    assert row.detail == (
+        "images: wanted 10, stored 3, renewed 0, not found 1, failed 0, skipped 0, "
+        "coverage 40.0% -> 70.0%, oldest none, budget used up"
+    )
+
+
+async def test_images_stage_passes_its_renewal_settings_to_the_pass(session, monkeypatch):
+    captured = _stub_images(monkeypatch)
+    settings = get_settings().model_copy(
+        update={"images_renew_after_days": 0, "images_max_renewals_per_run": 10}
+    )
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, settings)
+
+    assert (captured["renew_after_days"], captured["max_renewals"]) == (0, 10)
+
+
+async def test_images_stage_fails_a_run_whose_files_are_too_old(session, monkeypatch):
+    _stub_images(monkeypatch, ImagesResult(wanted=10, stored_at_start=10, oldest_age_days=136))
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, get_settings())
+
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error == "a file the catalog names is 136.0 days old, over IMAGES_MAX_AGE_DAYS 135"
+    assert row.detail and "oldest 136.0 days" in row.detail
+
+
+async def test_images_stage_fails_a_run_under_the_minimum_coverage(session, monkeypatch):
+    _stub_images(monkeypatch, ImagesResult(wanted=10, stored_at_start=9, oldest_age_days=1))
+    settings = get_settings().model_copy(update={"images_min_coverage": 0.99})
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, settings)
+
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error and "IMAGES_MIN_COVERAGE" in row.error
+
+
+async def test_images_stage_with_the_coverage_check_at_zero_only_logs(session, monkeypatch):
+    """The setting ships at 0 until the first fill is done: an empty bucket is not a failure."""
+    _stub_images(monkeypatch, ImagesResult(wanted=10))
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, get_settings())
+
+    assert (await _run_row(session, run_id)).status == "succeeded"
+
+
+async def test_images_stage_marks_run_failed_on_crash(session, monkeypatch):
+    async def boom(**kwargs):
+        raise RuntimeError("cannot list the bucket")
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_images_pass", boom)
+    monkeypatch.setattr("upmovies.pipeline_run.r2_store", lambda settings: "the bucket")
+    run_id = await create_run(session, kind="images")
+    await session.commit()
+
+    await pipeline_run.run_images_stage(run_id, get_settings())  # must not raise
+
+    row = await _run_row(session, run_id)
+    assert row.status == "failed"
+    assert row.error and "cannot list the bucket" in row.error
+
+
+async def _run_images_with(
+    monkeypatch, *, crash: bool, result: ImagesResult | None = None
+) -> tuple[bool, list, list]:
+    """`run_images` end to end over a stubbed pass: whether it succeeded, the kinds of the runs
+    it opened and the pings it sent."""
+    kinds: list[str] = []
+    pings: list[tuple[str | None, str]] = []
+
+    async def fake_pass(*, session_factory, run_id, **kwargs):
+        async with session_factory() as s:
+            kinds.append(
+                (await s.execute(select(IngestRun.kind).where(IngestRun.id == run_id))).scalar_one()
+            )
+        if crash:
+            raise RuntimeError("cannot list the bucket")
+        return result or ImagesResult()
+
+    async def fake_ping(url, status, msg, **kwargs):
+        pings.append((secret_value(url), status))
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_images_pass", fake_pass)
+    monkeypatch.setattr("upmovies.pipeline_run.r2_store", lambda settings: "the bucket")
+    monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
+    settings = get_settings().model_copy(
+        update={**IMAGES_CREDENTIALS, "healthcheck_images_url": SecretStr("https://hc/images")}
+    )
+    ok = await pipeline_run.run_images(settings)
+    return ok, kinds, pings
+
+
+async def test_run_images_opens_its_own_run_kind_and_pings_its_own_deadman_up(session, monkeypatch):
+    ok, kinds, pings = await _run_images_with(monkeypatch, crash=False)
+
+    assert ok is True
+    assert kinds == ["images"]
+    assert pings == [("https://hc/images", "up")]
+
+
+async def test_run_images_pings_down_when_the_pass_crashes(session, monkeypatch):
+    ok, kinds, pings = await _run_images_with(monkeypatch, crash=True)
+
+    assert ok is False
+    assert kinds == ["images"]
+    assert pings == [("https://hc/images", "down")]
+
+
+async def test_run_images_pings_down_when_a_file_is_too_old(session, monkeypatch):
+    ok, _, pings = await _run_images_with(
+        monkeypatch,
+        crash=False,
+        result=ImagesResult(wanted=1, stored_at_start=1, oldest_age_days=200),
+    )
+
+    assert ok is False
+    assert pings == [("https://hc/images", "down")]
+
+
+def test_main_runs_the_images_arm_without_llm_or_mail_configuration(monkeypatch):
+    """The job only copies files from TMDB to a bucket, so it joins the modes exempt from the
+    LLM-routing and mail guards, as the purge does."""
+    settings = get_settings().model_copy(
+        update={
+            **DEFAULT_ROUTING,
+            **IMAGES_CREDENTIALS,
+            "summary_provider": "deepseek",
+            "summary_model": "deepseek-v4-flash",
+            "deepseek_api_key": None,
+            "mail_provider": "resend",
+            "resend_api_key": None,
+        }
+    )
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_images", _stub_daily(ok=True))
+
+    assert pipeline_run.main(["images"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("missing", "env_name"),
+    [
+        ("images_s3_endpoint", "IMAGES_S3_ENDPOINT"),
+        ("images_access_key_id", "IMAGES_ACCESS_KEY_ID"),
+        ("images_secret_access_key", "IMAGES_SECRET_ACCESS_KEY"),
+    ],
+)
+def test_main_refuses_to_start_the_images_job_without_its_credentials(
+    monkeypatch, missing, env_name
+):
+    """Before any run row: a job that started without them would fail at its first call, an
+    hour-long run's worth of rows later."""
+    settings = get_settings().model_copy(
+        update={**DEFAULT_ROUTING, **{**IMAGES_CREDENTIALS, missing: None}}
+    )
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("the images job must not start without its credentials")
+
+    monkeypatch.setattr("upmovies.pipeline_run.run_images", must_not_run)
+    with pytest.raises(ValueError, match=env_name):
+        pipeline_run.main(["images"])
+
+
+def test_the_other_modes_do_not_ask_for_the_images_credentials(monkeypatch):
+    settings = get_settings().model_copy(update=DEFAULT_ROUTING)
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=True))
+
+    assert pipeline_run.main(["purge"]) == 0

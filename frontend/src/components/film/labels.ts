@@ -1,23 +1,32 @@
 import type { ArcStage, FeedVia } from "@/api/types";
-import type { EntityUpdateType, FollowBlock, UpdateType } from "@/lib/feed-groups";
+import type { FollowBlock, UpdateGroup } from "@/lib/feed-groups";
 
-/** The canonical arc, ascending — mirrors the backend's derivation order. */
-export const ARC_STAGES: readonly ArcStage[] = ["announced", "shooting", "wrapped", "released"];
+/** The canonical arc, ascending — mirrors the backend's derivation order. These are the
+ *  stepper's steps: `canceled` is not one, so it is absent here (UX-9). A film before its shoot,
+ *  rumored or planned, is In development; "Announced" is an update, never a stage (NEU-3083). */
+export const ARC_STAGES: readonly ArcStage[] = [
+  "in_development",
+  "shooting",
+  "wrapped",
+  "released",
+];
 
 /** Display label for each arc stage. */
 export const ARC_STAGE_LABELS: Record<ArcStage, string> = {
-  announced: "Announced",
+  in_development: "In development",
   shooting: "Shooting",
   wrapped: "Wrapped",
   released: "Released",
+  canceled: "Canceled",
 };
 
 /** Display label for a film's arc stage, for use where a null release year would leave a
- *  hole. Falls back to "Announced" for a stage the frontend doesn't know — the backend
- *  derives the same default for an unmapped or absent TMDB status, and rendering nothing
- *  here would put an empty "()" on screen. */
+ *  hole. Falls back to "In development", the first step, for a stage the frontend doesn't
+ *  know, an older API's `announced` included — the backend derives the same default for an
+ *  unmapped or absent TMDB status, and rendering nothing here would put an empty "()" on
+ *  screen. */
 export function arcStageLabel(stage: ArcStage): string {
-  return ARC_STAGE_LABELS[stage] ?? ARC_STAGE_LABELS.announced;
+  return ARC_STAGE_LABELS[stage] ?? ARC_STAGE_LABELS.in_development;
 }
 
 /** What to call each beat on screen. Equal, key for key, to the backend's `DIGEST_BEAT_LABELS`
@@ -47,6 +56,7 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   // which names neither the right thing nor the right word for it.
   company_attached: "Studio attached",
   company_removed: "Studio removed",
+  company_replaced: "Studio replaced",
   collection_attached: "Franchise attached",
   collection_removed: "Franchise removed",
   production_start: "Production started",
@@ -60,41 +70,29 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   first_look: "First look",
 };
 
-/** Shared heading for the catalog-sourced section on both the grouped feed and the film page.
- *  It names provenance — no trade outlet has covered the beat yet. */
-export const NOT_YET_REPORTED_LABEL = "Not yet reported";
-
-/** Rendered after NOT_YET_REPORTED_LABEL in the section heading, and in place of a confidence
- *  badge on each event beneath it. Readers could not tell what put one catalog beat at
- *  "confirmed" and the next at "unconfirmed", and grouped by update type the badges ran in long
- *  identical blocks, so the section says it once. Kept out of the label itself so the
- *  explainer's quoted heading stays the bare name. */
-export const NOT_YET_REPORTED_QUALIFIER = "(unconfirmed)";
-
-/** The heading over each update type in the grouped feed's Not yet reported section (NR-3).
- *  A heading names a kind, not a beat, so these are not `EVENT_TYPE_LABELS`: "Trailer" here and
- *  a beat pill's own wording are free to differ. The order is `UPDATE_TYPES`'s, not this map's. */
-export const UPDATE_TYPE_LABELS: Record<UpdateType, string> = {
-  now_available: "Now available",
-  trailer: "Trailer",
-  release_date: "Release date",
-  production_status: "Production status",
-  cast: "Cast",
-  crew: "Crew",
-  studios: "Studios",
-  franchise: "Franchise",
+/** The heading over each update group (NEU-3082, D-1). The order is `UPDATE_GROUPS`'s, not this
+ *  map's. Equal, key for key, to the digest's `UPDATE_GROUP_LABELS` in `digest_sender.py`:
+ *  `labels.test.ts` pins this map to a literal copy, as `test_digest_ranking.py` pins that one,
+ *  so change the two together. */
+export const UPDATE_GROUP_LABELS: Record<UpdateGroup, string> = {
+  news: "In the news",
+  film: "Film updates",
+  cast_crew: "Cast and crew changes",
+  studio_franchise: "Studio and franchise changes",
   other: "Other updates",
 };
 
-/** The heading over each update type under an entity block's Not yet reported (FB-4). A second
- *  map beside `UPDATE_TYPE_LABELS`, never merged with it: `casting` is Cast under Films and
- *  Attached under People. "Attached" / "Detached" are the words the studio and franchise beats
- *  already use. The order is `ENTITY_UPDATE_TYPES`'s, not this map's. */
-export const ENTITY_UPDATE_TYPE_LABELS: Record<EntityUpdateType, string> = {
-  attached: "Attached",
-  detached: "Detached",
-  canceled: "Canceled",
-  other: "Other updates",
+/** The **trust note**: one small line under a group's heading saying where its updates come from
+ *  and how far to rely on them (D-1, D-3), and, on a film or entity page, the source at the end
+ *  of each update row with no linked story (NEU-3085 D-5). None under In the news, whose lines
+ *  each name their outlet. "From TMDB" says where a fact came from, not that it is right. Pinned to the digest's
+ *  `TRUST_NOTES` the same way as the labels above. */
+export const TRUST_NOTES: Record<UpdateGroup, string | null> = {
+  news: null,
+  film: "From TMDB",
+  cast_crew: "Listed on TMDB, not verified",
+  studio_franchise: "Listed on TMDB, not verified",
+  other: "Listed on TMDB, not verified",
 };
 
 /** The heading over each follow block on a timeline day (FB-1). The order is `FOLLOW_BLOCKS`'s.
@@ -123,13 +121,6 @@ export const ENTITY_ROUTE_SEGMENTS: Record<FeedVia["entity_type"], string> = {
   franchise: "/franchise",
 };
 
-/** The one line that says what the "In the news" / NOT_YET_REPORTED_LABEL split means, once per
- *  page: the global feed, the signed-in timeline, the film page and an entity page's Recent
- *  activity. Built from the heading constant so the two cannot drift. */
-export const SECTION_SPLIT_EXPLAINER =
-  "Each day leads with what the trades have covered. Changes TMDB has recorded that no outlet " +
-  `has reported yet sit under “${NOT_YET_REPORTED_LABEL}”.`;
-
 /** Display label for an event's beat (event_type). Unknown types fall back to title case. */
 export function eventTypeLabel(eventType: string): string {
   return (
@@ -141,11 +132,11 @@ export function eventTypeLabel(eventType: string): string {
   );
 }
 
-/** Display label for an event's confidence (D-9). The backend's vocabulary is `confirmed` |
- *  `rumored`; the card reads `confirmed` / `unconfirmed`. Badged on In the news events only —
- *  under NOT_YET_REPORTED_LABEL the heading's NOT_YET_REPORTED_QUALIFIER stands in for it.
- *  Anything that is not `confirmed` reads as unconfirmed — a value the frontend doesn't know must
- *  never be promoted to confirmed. */
+/** An event's confidence (D-9) in the card's words. The backend's vocabulary is `confirmed` |
+ *  `rumored`; the card says `unconfirmed` for the second and shows nothing for the first
+ *  (NEU-3074). Badged only where a trade story is linked: In the news on the feeds, and a row
+ *  with a linked story on a film or entity page (NEU-3085 D-7). Anything that is not `confirmed` reads as
+ *  unconfirmed — a value the frontend doesn't know must never be promoted to confirmed. */
 export function confidenceLabel(confidence: string): "confirmed" | "unconfirmed" {
   return confidence === "confirmed" ? "confirmed" : "unconfirmed";
 }

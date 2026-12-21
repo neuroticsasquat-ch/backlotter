@@ -1,4 +1,4 @@
-"""The trailing window a link run's health checks read (NEU-3057, ADR-0036).
+"""The trailing window a link run's health checks read (NEU-3057, ADR-0037).
 
 Retrieval health and classifier health each refuse to judge fewer than 50 stories, and an
 hourly link run brings about 10. Judged run by run, neither check would ever fire again. So a

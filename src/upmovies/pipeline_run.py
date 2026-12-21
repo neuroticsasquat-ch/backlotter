@@ -1,6 +1,6 @@
-"""In-process ingestion orchestration for the scheduled jobs, all eight of which Prefect starts
-on the worker (ADR-0031; cut over by NEU-2658 to NEU-2661), each on its row in
-`orchestration/flows/deployments.py`, the one place a schedule is written.
+"""In-process ingestion orchestration for the scheduled jobs, all nine of which Prefect starts
+on the worker (ADR-0031; cut over by NEU-2658 to NEU-2661, and `images` born on it, NEU-3106),
+each on its row in `orchestration/flows/deployments.py`, the one place a schedule is written.
 
 Each stage runner builds its own client + session, runs one pipeline to completion, and
 always finalizes its run (→ `failed` on an unexpected crash) — the same contract the
@@ -20,7 +20,7 @@ stage is awaited to completion before the next begins, `synthesize` cannot start
 `link` has fully finished — there is no HTTP poll window to time out. Both chains are
 fail-fast: the first stage that does not reach `succeeded` aborts the rest.
 
-Both run `link` and `synthesize` since NEU-3057 (ADR-0036): the hourly job is feeds → link →
+Both run `link` and `synthesize` since NEU-3057 (ADR-0037): the hourly job is feeds → link →
 synthesize, so a story is published within the hour it is fetched, and the daily job keeps its
 link run for the recheck, which reopens the rejections whose candidates have since gained a
 film. The two stages run under one advisory lock (`ingest/link_lock.py`): the daily job waits
@@ -59,6 +59,14 @@ has run out, and every expired session. Its own job and deadman rather than an a
 no model call and sends no mail. It was the first job Prefect started (NEU-2658), and it
 waits for no other.
 
+`run_images` is the ninth (NEU-3106, ADR-0036): it stores every image the catalog names in the
+image host's bucket, at every size, so a TMDB outage blanks only what was added since its last
+run. Its own job and deadman: it is not a stage in any chain, and a job that stopped running
+would leave every other check green. It makes no model call and sends no mail, refuses to
+start without the bucket's credentials, and stops cleanly at its time budget; the next run
+carries on from the bucket's listing. It runs after the daily chain's digests, and waits for no
+other job.
+
 Every mode reports a crash — and only a crash — to the error tracker: a stage that
 `_finalize_failed`s, or an exception that escapes `main`, is one event tagged `pipeline_mode`.
 Per-item failures the pipelines log and carry on past are breadcrumbs, not events (ADR-0025).
@@ -69,7 +77,7 @@ schema (NEU-2656, `upmovies.schema_revision`): it logs both revisions, pings its
 and exits 1, before any configuration guard and without opening a run row.
 
 Entry point: `python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest
-{daily|weekly}|purge|raise-test-error}`.
+{daily|weekly}|purge|images|raise-test-error}`.
 """
 
 import asyncio
@@ -99,6 +107,15 @@ from upmovies.app.services.notify_service import notify_detail, run_notify_pass
 from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
 from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
+from upmovies.ingest.images import (
+    IMAGES_RUN_KIND,
+    http_client,
+    images_detail,
+    images_failure,
+    r2_store,
+    run_images_pass,
+    validate_images_configuration,
+)
 from upmovies.ingest.link_lock import link_lock
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.providers import providers_detail, run_provider_poll
@@ -352,11 +369,13 @@ async def run_sweep_stage(run_id: UUID, settings: Settings) -> None:
         # no HTTP calls. Unconditional for the same reason refresh is — a refresh whose
         # changes are never read produces exactly as much as no refresh at all — and it runs
         # last so this pass's own upserts are already in `film_field_change` (ADR-0014).
+        # Production starts wait out the attachment quarantine (NEU-3077).
         carded = await run_field_change_events(
             session_factory=_session_factory,
             run_id=run_id,
             now=now,
             lookback_days=settings.sweep_event_lookback_days,
+            quarantine_hours=settings.sweep_credit_quarantine_hours,
             failure_threshold=settings.ingest_consecutive_failure_threshold,
         )
         # The credit half, on the same terms and the same window as the field half — and
@@ -699,6 +718,52 @@ async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
         await _finalize_failed(run_id, e)
 
 
+async def run_images_stage(run_id: UUID, settings: Settings) -> None:
+    """The images slot against one run row (NEU-3106): store what the catalog names and the
+    bucket lacks, until done or out of budget.
+
+    Ends `succeeded` whatever single files did. It ends `failed` when the pass crashes (a
+    bucket that cannot be listed included), or when the pass finishes but `images_failure` finds
+    coverage under `IMAGES_MIN_COVERAGE` or a file the catalog names older than
+    `IMAGES_MAX_AGE_DAYS` (NEU-3107, spec §6.4): the reason is the run's error, so the deadman
+    goes down with it. The detail is written either way. Running out of budget is a normal end,
+    said in the detail line. The pass does not finalize, for the notify slot's reason.
+    """
+    try:
+        async with http_client() as http:
+            result = await run_images_pass(
+                session_factory=_session_factory,
+                run_id=run_id,
+                store=r2_store(settings),
+                http=http,
+                rate_per_second=settings.images_rate_per_second,
+                budget_seconds=settings.images_run_budget_minutes * 60,
+                renew_after_days=settings.images_renew_after_days,
+                max_renewals=settings.images_max_renewals_per_run,
+            )
+        # Inside the `try`, for the reason `run_sweep_stage` gives: the write that finalizes
+        # has to be covered by the same net as the work it reports on.
+        async with SessionLocal() as s:
+            failure = images_failure(
+                result,
+                min_coverage=settings.images_min_coverage,
+                max_age_days=settings.images_max_age_days,
+            )
+            if failure:
+                log.error("images run fails its own check: %s", failure)
+            await finalize_run(
+                s,
+                run_id,
+                status="failed" if failure else "succeeded",
+                error=failure,
+                detail=images_detail(result),
+            )
+            await s.commit()
+    except Exception as e:
+        log.exception("images pass crashed")
+        await _finalize_failed(run_id, e)
+
+
 class StageOutcome(NamedTuple):
     """A tracked stage's terminal `status` (`succeeded` / `failed` / `cancelled`) and the
     `error` its runner recorded, if any."""
@@ -796,15 +861,25 @@ async def _ping_up(url: SecretStr | None, started: float) -> None:
 # the Prefect deployments table names a mode in every row, and the app's suite checks each one
 # is here (`tests/unit/test_orchestration_deployments.py`, project spec §4.7). Not
 # `raise-test-error`, which no schedule runs: it is the runbook's proof of the crash path.
-MODES: tuple[str, ...] = ("daily", "hourly", "sweep", "providers", "notify", "digest", "purge")
+MODES: tuple[str, ...] = (
+    "daily",
+    "hourly",
+    "sweep",
+    "providers",
+    "notify",
+    "digest",
+    "purge",
+    "images",
+)
 
 # The modes that reach no model and send no mail, and so are exempted from the LLM-routing and
 # mail guards in `main` — see the comment there. Membership is a property of what a mode *does*,
 # not of its schedule: `providers` joins the sweep because the D-27 poll is TMDB reads and
 # catalog writes end to end (NEU-1374), and `notify` because it only decides and queues since
-# ADR-0021 retired the alert mail, and `purge` because it only deletes rows (AM-22). The `digest`
-# slots do not join it: they are what mails.
-_NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify", "purge"})
+# ADR-0021 retired the alert mail, and `purge` because it only deletes rows (AM-22), and `images`
+# because it only copies files from TMDB to a bucket (NEU-3106). The `digest` slots do not join
+# it: they are what mails.
+_NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify", "purge", "images"})
 
 # Every scheduled job's deadman, by mode and cadence: what the schema check pings, since it runs
 # before a job's own runner has read its setting (NEU-2656). Only `digest` has a cadence.
@@ -817,6 +892,7 @@ _DEADMANS: dict[tuple[str, DigestCadence | None], Callable[[Settings], SecretStr
     ("digest", "daily"): lambda s: s.healthcheck_digest_daily_url,
     ("digest", "weekly"): lambda s: s.healthcheck_digest_weekly_url,
     ("purge", None): lambda s: s.healthcheck_purge_url,
+    ("images", None): lambda s: s.healthcheck_images_url,
 }
 
 
@@ -826,7 +902,7 @@ def _deadman(settings: Settings, mode: str, cadence: DigestCadence | None) -> Se
 
 # Daily chain: TMDB refresh → feeds → LLM link/cluster → summarize. The `feeds` step is the
 # same pass `run_hourly` makes (AF-13); the daily chain keeps it so link sees fresh stories.
-# Its link run carries the recheck (NEU-3057, ADR-0036).
+# Its link run carries the recheck (NEU-3057, ADR-0037).
 # Lambdas (not bare references) so each runner is resolved from module globals at call time
 # — keeps the sequence uniformly monkeypatchable.
 _DAILY_STAGES: list[tuple[str, StageRunner]] = [
@@ -1024,6 +1100,24 @@ async def run_purge(settings: Settings) -> bool:
         return True
 
 
+async def run_images(settings: Settings) -> bool:
+    """Run the images job on its own run kind. Returns True iff it succeeded.
+    Pings the images deadman up on success, down on failure."""
+    started = time.monotonic()
+    async with _pings_down_on_crash(settings.healthcheck_images_url):
+        await _clear_stale_runs(settings)
+        outcome = await _run_tracked_stage(
+            IMAGES_RUN_KIND, lambda rid, s: run_images_stage(rid, s), settings
+        )
+        if outcome.status != "succeeded":
+            log.error("images failed: ended %s", outcome.status)
+            await _ping(settings.healthcheck_images_url, "down", outcome.failure_message)
+            return False
+        log.info("images succeeded")
+        await _ping_up(settings.healthcheck_images_url, started)
+        return True
+
+
 # The schema check's deadman message, the same words on every job's monitor (spec §4.3).
 SCHEMA_MISMATCH = "the image and the schema disagree: redeploy the worker"
 
@@ -1140,6 +1234,11 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
     # surfaces within the hour as a failed job and a silent hourly push monitor, which is the
     # alerting path, with the site still up.
     validate_sweep_configuration(settings)
+    # The images job's own, and only its: the endpoint and keys are read by no other mode and
+    # not by the API. Here, with the guards above, so a worker started without them fails at
+    # once and loudly, not at the first call of an hour-long run.
+    if mode == "images":
+        validate_images_configuration(settings)
     if mode == "daily":
         job = run_daily(settings)
     elif mode == "hourly":
@@ -1155,6 +1254,8 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
         job = run_digest(settings, cadence)
     elif mode == "purge":
         job = run_purge(settings)
+    elif mode == "images":
+        job = run_images(settings)
     else:  # the usage check above admits only the modes in `MODES`
         raise AssertionError(f"no arm for mode {mode!r}")
     # One span per scheduled task, current before `asyncio.run` so every task it starts

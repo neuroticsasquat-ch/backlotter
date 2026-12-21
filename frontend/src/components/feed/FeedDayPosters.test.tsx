@@ -35,7 +35,7 @@ function renderStrip(items: FeedDayItem[]) {
 }
 
 describe("FeedDayPosters", () => {
-  it("leads with the film the reader meets first, In the news before Not yet reported", () => {
+  it("leads with the film the reader meets first, In the news before the other groups", () => {
     // Backend order is by significance, so the TMDB-only film arrives first.
     renderStrip([item("primetime"), item("animals", { news_backed: true })]);
     expect(screen.getAllByRole("img")[0]).toHaveAccessibleName("animals poster");
@@ -71,7 +71,8 @@ describe("FeedDayPosters", () => {
   });
 
   it("caps the strip rather than loading a backfill day's worth of images", () => {
-    renderStrip(Array.from({ length: 40 }, (_, i) => item(`film-${i}`)));
+    // In the news, which never folds, so only the cap stops the strip.
+    renderStrip(Array.from({ length: 40 }, (_, i) => item(`film-${i}`, { news_backed: true })));
     expect(screen.getAllByRole("img")).toHaveLength(MAX_DAY_POSTERS);
   });
 
@@ -87,6 +88,13 @@ describe("FeedDayPosters", () => {
     const imgs = screen.getAllByRole("img");
     expect(imgs).toHaveLength(1);
     expect(imgs[0]).toHaveAccessibleName("has-art poster");
+  });
+
+  it("shows only films that show while folded, and none from behind a fold (NEU-3084)", () => {
+    renderStrip(Array.from({ length: 9 }, (_, i) => item(`film-${i}`)));
+    expect(screen.getAllByRole("img").map((img) => img.getAttribute("alt"))).toEqual(
+      [0, 1, 2, 3, 4].map((i) => `film-${i} poster`),
+    );
   });
 
   it("renders nothing when no film in the day has a poster", () => {

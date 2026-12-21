@@ -24,7 +24,12 @@ export default {
     env: {
       // Local dev overrides it from .dev.vars.
       API_BASE_URL: bindings.text("https://api.backlotter.com"),
+      // The image host's bucket (NEU-3104, ADR-0036). It must exist before the first deploy that
+      // binds it, or that deploy fails: docs/deploy/image-host.md.
+      IMAGES: bindings.r2({ name: "backlotter-images" }),
     },
-    domains: ["backlotter.com"],
+    // `images.backlotter.com` is served by this Worker too; `workers/app.ts` checks the hostname
+    // first, so no page is served on it and no image on `backlotter.com`.
+    domains: ["backlotter.com", "images.backlotter.com"],
   },
 } satisfies CloudflareConfig;

@@ -69,11 +69,12 @@ services:
       # validation refuses MAIL_PROVIDER=resend only on the *code* default (localhost), which
       # this fallback means prod never reaches — it guards other environments, not this one.
       API_BASE_URL: "${API_BASE_URL:-https://api.backlotter.com}"
-      # TMDB's image CDN, without a size segment — the base the *mail* builds absolute poster
-      # URLs from (NEU-1380), and it must agree with the frontend's VITE_TMDB_IMAGE_BASE. Here
+      # Our image host (images.backlotter.com, ADR-0036), without a size segment — the base the
+      # *mail* builds absolute poster URLs from (NEU-1380). The frontend's production build
+      # falls back to the same host (`src/env.ts`), and the two move together (NEU-3105). Here
       # for the Coolify reason the mail block below gives: a variable absent from the file at
       # first deploy is one somebody has to add by hand later.
-      TMDB_IMAGE_BASE: "${TMDB_IMAGE_BASE:-https://image.tmdb.org/t/p}"
+      TMDB_IMAGE_BASE: "${TMDB_IMAGE_BASE:-https://images.backlotter.com}"
       COOKIE_DOMAIN: "${COOKIE_DOMAIN}"
       COOKIE_SAMESITE: "lax"
       # Points at Bugsink, which speaks the Sentry protocol.
@@ -111,6 +112,23 @@ services:
       # The purge (AM-22, NEU-2601) removes accounts past their pending-deletion date on its own
       # schedule, and gets its own check: if that job stops, nothing is ever purged.
       HEALTHCHECK_PURGE_URL: "${HEALTHCHECK_PURGE_URL:-}"
+      # The images job (NEU-3106, ADR-0036) stores every image the catalog names in the image
+      # host's bucket, daily, on the worker; it gets its own check for the reason the purge does.
+      HEALTHCHECK_IMAGES_URL: "${HEALTHCHECK_IMAGES_URL:-}"
+      # The bucket the job fills and the token it fills it with: R2's S3 endpoint and a token
+      # limited to that one bucket. Only the `images` mode reads them, and so only the worker's
+      # values count; the API passes them so the two files match. Unset, the mode refuses to
+      # start. The seeds repeat the code defaults, which `tests/unit/test_config.py` pins.
+      IMAGES_BUCKET: "${IMAGES_BUCKET:-backlotter-images}"
+      IMAGES_S3_ENDPOINT: "${IMAGES_S3_ENDPOINT:-}"
+      IMAGES_ACCESS_KEY_ID: "${IMAGES_ACCESS_KEY_ID:-}"
+      IMAGES_SECRET_ACCESS_KEY: "${IMAGES_SECRET_ACCESS_KEY:-}"
+      IMAGES_RATE_PER_SECOND: "${IMAGES_RATE_PER_SECOND:-10}"
+      IMAGES_RUN_BUDGET_MINUTES: "${IMAGES_RUN_BUDGET_MINUTES:-60}"
+      IMAGES_RENEW_AFTER_DAYS: "${IMAGES_RENEW_AFTER_DAYS:-120}"
+      IMAGES_MAX_RENEWALS_PER_RUN: "${IMAGES_MAX_RENEWALS_PER_RUN:-20000}"
+      IMAGES_MIN_COVERAGE: "${IMAGES_MIN_COVERAGE:-0}"
+      IMAGES_MAX_AGE_DAYS: "${IMAGES_MAX_AGE_DAYS:-135}"
       # The slate day (DC-2, NEU-1462): the daily digest puts the slate in front of a daily
       # reader's cards on this weekday, and the weekly digest must be *scheduled* on it. Its
       # row in orchestration/flows/deployments.py is, and the app's suite holds that cron to
@@ -210,6 +228,8 @@ services:
       # above: an added credit cards only once it has survived this window and is still in
       # `catalog.film_credit`, so a TMDB edit that was never true publishes nothing rather
       # than publishing and needing a correction. 0 disables and reverts to immediate carding.
+      # It also holds production starts: "Shooting has started" publishes only once the move
+      # to In Production has stood this long (NEU-3077).
       # The fallback repeats the code default deliberately: unset would pass an empty string
       # and fail to boot. Must fit inside SWEEP_EVENT_LOOKBACK_DAYS *with room for the sweep
       # pass that observes it* — the hold rounds up to the next pass, so the ceiling is the

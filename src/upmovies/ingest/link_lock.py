@@ -1,4 +1,4 @@
-"""One link and synthesize run at a time (NEU-3057, ADR-0036).
+"""One link and synthesize run at a time (NEU-3057, ADR-0037).
 
 The hourly and the daily job both run `link` then `synthesize`. Two link runs at once would
 select the same pending stories and judge each twice, and two cluster calls on one film

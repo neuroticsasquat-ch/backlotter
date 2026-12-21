@@ -165,7 +165,11 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   `rumored` confidence as a credit attachment and the same supersession of the attach card by
   the detach card (D-2). `subject_key` carries `company:<id>` / `collection:<id>` tokens the
   way credit cards carry people. *New; D-10 named these follow types but nothing observed
-  them.*
+  them.* **Since NEU-3076** a studio half has a third type, `company_replaced`: one
+  observation that both adds and removes companies is one "B replaces A as a production
+  company" card naming every company on both sides (each that left also carries a
+  `company_left:<id>` marker), and changes between companies of one company group cancel out
+  before any card forms (`NEU-3076-company-swap.md`). A franchise move is still two cards.
 - **EF-6 Cancellation is a card.** `STATUS_EVENT_TYPES` gains `Canceled → canceled`, a
   `confirmed` catalog-sourced event (ADR-0002 makes TMDB the record for its own scalar
   fields), at most one per film, registered like EF-5's types. It is delivered to the film's
@@ -175,6 +179,8 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   would mislead. `Canceled` stays terminal: `ALERT_WINDOW_DEAD_STATUSES` and `in_play_clause`
   already exclude it, so nothing further cards. *Amends `catalog_events.py`'s "no event type
   in scope" comment; the `Released` transition stays uncarded.*
+  **Amended 2026-12-16 (NEU-3077):** a cancellation is still never held, but a move to
+  `In Production` now waits out the 72-hour quarantine, because TMDB often takes it back.
 
 ### Delivery
 
@@ -273,6 +279,9 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   cross-type ranking). Sitemap: person, studio and franchise pages join it. Each film row
   carries the **title parenthetical**'s parts, `production_countries`, `directors`,
   `release_year` and `arc_stage` (NEU-3050), and the page writes the title as the feed does.
+  *(Amended by NEU-3070, 2026-12-16: the two lists hold the same films between them, but each
+  film is filed by the date its row shows, not by in play. Films with no date get a section of
+  their own on the page.)*
 - **EF-18 An entity page shows what a follow delivers.** Beside the follow button and the
   film list (no tier badges), each entity page lists the entity's own recent attach, detach
   and `canceled` cards, newest first, from `GET /people/{ref}/events`,
@@ -288,6 +297,11 @@ Numbered `EF-n` so tickets can cite them. Each names the accepted decision it co
   `news_backed` at all, which is one from an API older than NEU-3051, in the minutes between
   the API's deploy and the Worker's. The grouping is done in the browser over the cards loaded
   so far, because the list is keyset-paged and a day can straddle two pages.
+  *(Amended by NEU-3070, 2026-12-16: the cards come first, above the film lists, and every list
+  folds. An empty list does not show. See `NEU-3070-entity-page-order.md`.)*
+  *(Amended by NEU-3085, 2026-12-16: the cards are one flat list with no day, section or type
+  headings. Each row gives the day the update happened, not the day we published it, and its source.
+  `news_backed` picks the source. See `NEU-3085-flat-update-list.md`.)*
 - **EF-19 Vocabulary on screen:** a `company` is a **Studio**, a `franchise` (a TMDB
   collection) is a **Franchise**, a `title` is a **Film**. Code keeps `company` / `franchise`
   / `title`.

@@ -40,9 +40,9 @@ describe("FeedDayCard", () => {
   it("falls back to the arc-stage label only when country, director, and year are all absent", () => {
     // The last resort for the 2% of films carrying none of the three — a bare title with no
     // parenthetical at all would read as a rendering bug (NEU-1215).
-    renderCard({ release_year: null, arc_stage: "announced" });
+    renderCard({ release_year: null, arc_stage: "in_development" });
     expect(screen.queryByText(/\(\d{4}\)/)).toBeNull();
-    expect(screen.getByText("(Announced)")).toBeInTheDocument();
+    expect(screen.getByText("(In development)")).toBeInTheDocument();
   });
 
   it("composes country, director, and year into one parenthetical", () => {
@@ -59,12 +59,12 @@ describe("FeedDayCard", () => {
     // The 78% case: no year, but the parenthetical still places the film.
     renderCard({
       release_year: null,
-      arc_stage: "announced",
+      arc_stage: "in_development",
       production_countries: ["Japan"],
       directors: ["Ryusuke Hamaguchi"],
     });
     expect(screen.getByText("(Japan, Dir: Ryusuke Hamaguchi)")).toBeInTheDocument();
-    expect(screen.queryByText(/Announced/)).toBeNull();
+    expect(screen.queryByText(/In development/)).toBeNull();
   });
 
   it("caps a co-production's countries and reports the remainder", () => {
@@ -327,41 +327,35 @@ describe("FeedDayCard", () => {
     expect(screen.getByText("The official trailer was released.")).toBeInTheDocument();
   });
 
-  it("badges every event's confidence (D-9)", () => {
+  it("badges only the events that are not confirmed (NEU-3074)", () => {
+    const line = (event_id: string, confidence: string, summary: string) => ({
+      event_id,
+      event_type: "casting",
+      confidence,
+      created_at: "2026-06-23T12:00:00Z",
+      occurred_at: "2026-06-23T12:00:00Z",
+      summary,
+      summary_edited: false,
+      status: "published" as const,
+      superseded_by: null,
+      video_key: null,
+      provenance: "story" as const,
+      sources: [],
+    });
     renderCard({
       events: [
-        {
-          event_id: "evt-c",
-          event_type: "trailer",
-          confidence: "confirmed",
-          created_at: "2026-06-23T12:00:00Z",
-          occurred_at: "2026-06-23T12:00:00Z",
-          summary: "Trailer released.",
-          summary_edited: false,
-          status: "published",
-          superseded_by: null,
-          video_key: null,
-          provenance: "story",
-          sources: [],
-        },
-        {
-          event_id: "evt-r",
-          event_type: "casting",
-          confidence: "rumored",
-          created_at: "2026-06-23T12:00:00Z",
-          occurred_at: "2026-06-23T12:00:00Z",
-          summary: "Actor cast.",
-          summary_edited: false,
-          status: "published",
-          superseded_by: null,
-          video_key: null,
-          provenance: "story",
-          sources: [],
-        },
+        line("evt-c", "confirmed", "Trailer released."),
+        line("evt-r", "rumored", "Actor cast."),
+        // A value the frontend does not know is never promoted to confirmed.
+        line("evt-u", "verified", "Director attached."),
       ],
     });
-    expect(screen.getByText("confirmed")).toBeInTheDocument();
-    expect(screen.getByText("unconfirmed")).toBeInTheDocument();
+    expect(screen.queryByText("confirmed")).toBeNull();
+    expect(within(screen.getByText(/Trailer released/)).queryByText("unconfirmed")).toBeNull();
+    expect(within(screen.getByText(/Actor cast/)).getByText("unconfirmed")).toBeInTheDocument();
+    expect(
+      within(screen.getByText(/Director attached/)).getByText("unconfirmed"),
+    ).toBeInTheDocument();
   });
 
   it("links a superseded event's 'later retracted' marker to the retraction on the film page", () => {
@@ -441,6 +435,66 @@ describe("FeedDayCard", () => {
       ],
     });
     expect(screen.getByText("Deadline")).toBeInTheDocument();
+  });
+
+  it("is one link to the film, stretched over the row, with outlets and the retraction above it (NEU-3088 D-4)", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <FeedDayCard
+          item={{
+            ...item,
+            events: [
+              {
+                event_id: "evt-s",
+                event_type: "casting",
+                confidence: "confirmed",
+                created_at: "2026-06-23T12:00:00Z",
+                occurred_at: "2026-06-23T12:00:00Z",
+                summary: "Actor cast.",
+                summary_edited: false,
+                status: "superseded",
+                superseded_by: "evt-removal",
+                video_key: null,
+                provenance: "story",
+                sources: [
+                  {
+                    url: "https://deadline.com/a",
+                    source: "Deadline",
+                    title: "A",
+                    published_at: null,
+                  },
+                  {
+                    url: "https://variety.com/b",
+                    source: "Variety",
+                    title: "B",
+                    published_at: null,
+                  },
+                ],
+              },
+            ],
+          }}
+        />
+      </MemoryRouter>,
+    );
+    const row = container.firstElementChild as HTMLElement;
+    const film = screen.getByRole("link", { name: /^The Odyssey/ });
+
+    // The film has one link, named by the title and its parenthetical alone; its cover spans
+    // the row, which is what it is placed against.
+    expect(row.querySelectorAll('a[href="/film/the-odyssey-2026"]')).toHaveLength(1);
+    expect(film.className).toContain("after:inset-0");
+    expect(row.className).toContain("relative");
+
+    // No other target sits inside it, and each sits above its cover.
+    const others = [
+      screen.getByRole("link", { name: /Deadline/ }),
+      screen.getByRole("link", { name: /Variety/ }),
+      screen.getByRole("link", { name: /later retracted/i }),
+    ];
+    for (const link of others) {
+      expect(film.contains(link)).toBe(false);
+      expect(link.className).toContain("z-10");
+    }
   });
 
   // D-28 bodies name providers on the feed and the timeline alike — both render through this

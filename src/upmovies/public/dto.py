@@ -19,10 +19,9 @@ class EventOut(BaseModel):
     event_type: str
     confidence: str
     created_at: datetime
-    # When the beat itself happened, as against `created_at` when we carded it. Ordering is
-    # unaffected on either surface — `created_at` stays the feed axis (ADR-0016) and the film
-    # page still orders by `occurred_at` (NEU-1204). This ships it so the card can disclose a
-    # "first seen" line (D-9).
+    # When the beat itself happened, as against `created_at` when we carded it. `created_at`
+    # stays the feed axis (ADR-0016) and the film page orders by `occurred_at` (NEU-1204). The
+    # film and entity pages date each row by it and list their rows in its order (NEU-3085).
     occurred_at: datetime
     summary: str
     summary_edited: bool
@@ -32,7 +31,9 @@ class EventOut(BaseModel):
     provenance: str
     # "published" | "superseded", and the event that supersedes this one (D-2). A superseded
     # card still renders in place; the client marks it and links to `superseded_by` rather
-    # than dropping it.
+    # than dropping it. On the film page and the grouped feeds `superseded_by` is null when the
+    # correction is follower-only (NEU-3066, D-5), since the film page would not show it — so
+    # null no longer always means "not superseded"; `status` says that.
     status: str
     superseded_by: UUID | None
     # The YouTube key of the trailer this card is about, for a card that embeds a player
@@ -46,10 +47,10 @@ class EventOut(BaseModel):
 class EntityEventOut(EventOut):
     """A card on an entity page: `EventOut`, and the film it is about (NEU-3049).
 
-    A summary is written to sit under its film — "Jeremy Saulnier joins the crew.", "The film
-    has been canceled." — and the feed and the film page both give it that heading from the
-    row or page the card is nested in. An entity's list is the one surface whose cards are on
-    different films with nothing above them, so here the film travels on the card itself.
+    A summary is written to sit under its film — "Jeremy Saulnier is now listed in the crew.",
+    "The film has been canceled." — and the feed and the film page both give it that heading
+    from the row or page the card is nested in. An entity's list is the one surface whose cards
+    are on different films with nothing above them, so here the film travels on the card itself.
 
     A subclass, not two more fields on `EventOut`: the other surfaces already carry the film one
     level up, and a ref on every one of their cards would be the same string repeated per card.
@@ -57,8 +58,8 @@ class EntityEventOut(EventOut):
     The title is drawn as the feed draws it, with its **title parenthetical** (NEU-3050), so the
     card carries that row's four parts too, on `FeedDayItem`'s contract (NEU-1215).
 
-    The page groups its cards by day and then into In the news and Not yet reported (NEU-3051),
-    in the browser, because the list is keyset-paged and a day can straddle two pages. The film
+    The page groups its cards by day and then into **update groups** (NEU-3051, NEU-3082), in
+    the browser, because the list is keyset-paged and a day can straddle two pages. The film
     page's cards arrive already split (`FilmDayGroup`); these carry the fact the split needs.
     """
 
@@ -249,9 +250,9 @@ class PersonFilmOut(BaseModel):
 class CompanyDetailResponse(BaseModel):
     """A studio's page (EF-17): who they are, and the films a follow could reach.
 
-    Same two lists as `PersonDetailResponse` and for the same reason — `upcoming` is the
-    in-play set, `recent` is the alert window less it, and the back catalogue is absent by
-    design. The rows are bare `FilmRowOut`s: a studio credit has no job to name, so the person
+    Same two lists as `PersonDetailResponse` and for the same reason — between them the alert
+    window, each film filed by the date its row shows, and the back catalogue absent by design.
+    The rows are bare `FilmRowOut`s: a studio credit has no job to name, so the person
     row's `credits` would be empty ceremony on every row.
 
     `id` is the TMDB company id; stringified, it is the `entity_id` a `company` follow is keyed
@@ -285,11 +286,13 @@ class CollectionDetailResponse(BaseModel):
 class PersonDetailResponse(BaseModel):
     """A person's page (D-1416.6): who they are, and the films a follow could reach.
 
-    **Upcoming and recently released only.** `upcoming` is the in-play set and `recent` is the
-    alert window less the in-play set, which between them are exactly what a follow can reach
-    (D-46) — so the page shows the user what following this person would get them and nothing
-    else. A film is in one list or the other, never both, and their back catalogue is absent by
-    design rather than by pagination.
+    **Upcoming and recently released only.** Between them the two lists are the alert window,
+    exactly what a follow can reach (D-46) — so the page shows the user what following this
+    person would get them and nothing else. A film is in one list or the other, never both,
+    filed by the date its row shows (NEU-3070): `upcoming` holds today or later, soonest first,
+    then the films with no date, furthest along first; `recent` holds the rest, newest first,
+    then any undated film whose stage is Released. Their back catalogue is absent by design
+    rather than by pagination.
 
     `id` is the TMDB person id; stringified, it is the `entity_id` a `person` follow is keyed
     on. `ref` is canonical — the client redirects when the one it asked with differs, as the
@@ -341,6 +344,18 @@ class DayGroup(BaseModel):
     tmdb_events: list[EventOut]
 
 
+class OpeningOut(BaseModel):
+    """The film page's opens line (NEU-3064): the day a film first reaches theaters, while that
+    day is still ahead.
+
+    `place` is prose ("the US", "Japan") and null when the opening needs no place named: a US
+    opening of a film made in the US or of unknown origin. The server decides whether the line
+    shows at all; a client renders what it is given."""
+
+    date: date
+    place: str | None
+
+
 class FilmDetailResponse(BaseModel):
     ref: str
     # `catalog.film`'s UUID — the `title` entity id the follow graph keys on (D-10). Opaque,
@@ -376,6 +391,9 @@ class FilmDetailResponse(BaseModel):
     alternative_titles: list[str] = []
     cast: list[CastMemberOut] = []
     crew: list[CrewMemberOut] = []
+    # Set only while the film's opening is ahead and it is not canceled (NEU-3064). Defaulted so
+    # the frontend and this service deploy in either order (UX-6).
+    opening: OpeningOut | None = None
 
 
 class FeedItem(BaseModel):

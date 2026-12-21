@@ -7,7 +7,7 @@ and the app's environment has no Prefect.
 **This table is the one place in the repository a job's schedule is written.** Ported
 from tvbf's `orchestration/flows/deployments.py` (its NEU-2553), except that a row
 carries `args` where tvbf's carries a module: backlotter has one module,
-`upmovies.pipeline_run`, and eight argument lists. No deployment takes a parameter
+`upmovies.pipeline_run`, and nine argument lists. No deployment takes a parameter
 (spec §4.7): the one argument a job has, the digest's cadence, is fixed in its row.
 
 The crons, commands and timeouts are Coolify's scheduled tasks as read from
@@ -22,7 +22,7 @@ knew the job and started none of it, and Coolify still did. `active` defaults to
 so a row added later registers paused until it is set. Stage 1 set the purge (NEU-2658),
 stage 2 the hourly job and providers (NEU-2659), stage 3 the sweep and the daily job
 (NEU-2660), stage 4 notify and the two digests (NEU-2661). Every row is now active, and
-Coolify schedules no backlotter job.
+Coolify schedules no backlotter job. The images job (NEU-3106) was born on Prefect, active.
 """
 
 from collections.abc import Mapping
@@ -80,7 +80,7 @@ class Deployment:
 
 
 DEPLOYMENTS: tuple[Deployment, ...] = (
-    # Follows nothing. Feeds, then link and synthesize since NEU-3057 (ADR-0036). It and
+    # Follows nothing. Feeds, then link and synthesize since NEU-3057 (ADR-0037). It and
     # the daily job overlap from 09:00; their link runs take turns on a lock, not on a
     # wait, so the hour's run skips them while the daily job holds it. Prefect starts it
     # since cutover stage 2 (NEU-2659).
@@ -168,6 +168,19 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=1800,
         deadman_env="HEALTHCHECK_DIGEST_WEEKLY_URL",
         runs_after=("backlotter-notify",),
+        active=True,
+    ),
+    # Stores every image the catalog names in the image host's bucket (NEU-3106, ADR-0036). At
+    # 12:00, after the daily chain (09:00, two hours at most) and the notify and digest slots
+    # behind it, so the films and people they ran on are in the catalog when this reads it. It
+    # waits for no other job and none waits for it. The run's own budget is an hour, as a
+    # live run holds the worker's deploys; the timeout is the same two hours as the daily's.
+    Deployment(
+        flow="backlotter-images",
+        args=("images",),
+        cron="0 12 * * *",
+        timeout_seconds=7200,
+        deadman_env="HEALTHCHECK_IMAGES_URL",
         active=True,
     ),
 )

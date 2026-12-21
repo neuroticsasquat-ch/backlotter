@@ -168,7 +168,9 @@ export interface IngestRun {
   llm_usage: LlmStageUsage[];
 }
 
-export type ArcStage = "announced" | "shooting" | "wrapped" | "released";
+/** `canceled` is terminal and not a step: the film page shows it as a banner in place of the
+ *  stepper (UX-8, NEU-3063). */
+export type ArcStage = "in_development" | "shooting" | "wrapped" | "released" | "canceled";
 
 export interface FilmSource {
   url: string;
@@ -190,15 +192,18 @@ export interface FilmEvent {
   event_type: string;
   confidence: string; // "confirmed" | "rumored" (backend free text; rendered via confidenceLabel)
   created_at: string;
-  // When the beat itself happened, as against `created_at` when it was carded. The film page
-  // discloses it as a "first seen" line when it falls outside the day heading (D-9, ADR-0016).
+  // When the beat itself happened, as against `created_at` when it was carded. The film and
+  // entity pages date each row by it and list the rows in its order (NEU-3085 D-2); the feeds
+  // and the digest keep `created_at`'s day (ADR-0016).
   occurred_at: string;
   summary: string;
   summary_edited: boolean;
   provenance: EventProvenance;
   status: EventStatus;
-  // The event_id of the retraction that superseded this one; null unless `status` is
-  // "superseded". The card anchors its "later retracted" marker to that event.
+  // The event_id of the retraction that superseded this one, or null. The card anchors its
+  // "later retracted" marker to that event. Null when `status` is "published", and also on the
+  // film page and the grouped feeds when the retraction is a follower-only studio or franchise
+  // change the film page does not show (NEU-3066): the marker then renders as plain text.
   superseded_by: string | null;
   // The YouTube key of the trailer this card is about, for the inline player (D-35). Set only
   // on a `trailer` event the backend's video poll raised from a video it can name; null on
@@ -320,6 +325,17 @@ export interface FilmDetail {
   alternative_titles: string[];
   cast: CastMember[];
   crew: CrewMember[];
+  // The film page's opens line (NEU-3064): present only while the film's opening is ahead and
+  // it is not canceled, so the page renders it whenever it is given one. Optional because an
+  // older API sends none (UX-6).
+  opening?: FilmOpening | null;
+}
+
+/** A film's opening, while it is ahead: its first theatrical day for this site's readers.
+ *  `place` is prose ("the US", "Japan") and null when a US film opens in the US. */
+export interface FilmOpening {
+  date: string; // "YYYY-MM-DD"
+  place: string | null;
 }
 
 export interface FeedDayItem {
@@ -558,10 +574,12 @@ export interface PersonFilm {
 /**
  * `GET /people/{ref}` — who someone is, and the films a follow of them could reach.
  *
- * Upcoming and recently released only, and never both for one film: `upcoming` is the in-play
- * set and `recent` the alert window less that set, which between them are exactly what a
- * follow delivers (D-46). Their back catalogue is absent by design, not by pagination — the
- * page's job is to show what following this person would get you.
+ * Upcoming and recently released only, and never both for one film: between them the two
+ * lists are the alert window, exactly what a follow delivers (D-46). Each film is filed by the
+ * date its row shows (NEU-3070): `upcoming` holds today or later, soonest first, then the films
+ * with no date, furthest along first; `recent` the rest, newest first, then any undated film
+ * that is Released. Their back catalogue is absent by design, not by pagination — the page's
+ * job is to show what following this person would get you.
  *
  * `id` is the TMDB person id; stringified it is the `entity_id` a `person` follow is keyed on.
  * `ref` is canonical, and the route redirects to it when the one asked with differs.
@@ -636,7 +654,7 @@ export interface EntityEventsPage {
  * A card on an entity page: a {@link FilmEvent}, and the film it is about (NEU-3049). Mirrors
  * the backend `EntityEventOut`.
  *
- * A summary is written to sit under its film — "Jeremy Saulnier joins the crew." — and the feed
+ * A summary is written to sit under its film — "Jeremy Saulnier is now listed in the crew." — and the feed
  * and the film page give it that heading from the row or page the card sits in. An entity's
  * list is the one surface whose cards are on different films with nothing above them, so here
  * the film travels on the card.
@@ -655,8 +673,8 @@ export interface EntityEvent extends FilmEvent {
   release_year?: number | null;
   arc_stage?: ArcStage;
   // True when the card has a linked story. The backend derives it from EXISTS(event_story),
-  // not from `provenance`, as it does a feed row's. Files the card under In the news or Not
-  // yet reported on the entity page (NEU-3051); read it through `isNewsBacked`.
+  // not from `provenance`, as it does a feed row's. Picks the row's source, its outlets or its
+  // trust note, and its "Unconfirmed" pill (NEU-3085 D-5, D-7); read it through `isNewsBacked`.
   news_backed?: boolean;
 }
 

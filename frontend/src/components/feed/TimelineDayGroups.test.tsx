@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { dayItem } from "@/test/feed-fixtures";
 import type { FeedDayItem, FeedVia, FilmEvent } from "@/api/types";
+import { SMALLER_ROLES_LINK } from "@/components/feed/SmallerRolesLine";
 import { TimelineDayGroups } from "@/components/feed/TimelineDayGroups";
 import { MAX_DAY_POSTERS } from "@/lib/feed-groups";
 import { dayFilmLinks, stripFromBody } from "@/test/poster-strip";
@@ -92,7 +93,7 @@ function block(label: string) {
 }
 
 describe("timeline day by follow block", () => {
-  it("renders all four blocks in order, with the heading ladder h2 → h3 → h4 → h5", () => {
+  it("renders all four blocks in order, with the heading ladder h2 → h3 → h4", () => {
     renderDays([
       row("heat-2", "Heat 2", null, [evt("heat-date", "release_date", "Date slipped.")]),
       row("dune-3", "Dune Part Three", villeneuve, [
@@ -109,15 +110,18 @@ describe("timeline day by follow block", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/June 23, 2026/);
     expect(blockHeadings()).toEqual(["Films", "People", "Studios", "Franchises"]);
     expect(within(block("People")).getByRole("heading", { level: 4 })).toHaveTextContent(
-      "Not yet reported (unconfirmed)",
+      /^Cast and crew changes$/,
     );
-    expect(within(block("People")).getByRole("heading", { level: 5 })).toHaveTextContent(
-      "Attached",
+    expect(within(block("Studios")).getByRole("heading", { level: 4 })).toHaveTextContent(
+      /^Studio and franchise changes$/,
     );
-    // The Films block's update types are the feed's, a level down.
-    expect(within(block("Films")).getByRole("heading", { level: 5 })).toHaveTextContent(
-      "Release date",
+    // The Films block's groups are the feed's, a level down.
+    expect(within(block("Films")).getByRole("heading", { level: 4 })).toHaveTextContent(
+      "Film updates",
     );
+    // Nothing below h4: the groups replaced the type headings (D-2).
+    expect(screen.queryAllByRole("heading", { level: 5 })).toEqual([]);
+    expect(screen.queryByText(/not yet reported/i)).toBeNull();
   });
 
   it("shows the Films heading on a day of title rows only", () => {
@@ -141,6 +145,33 @@ describe("timeline day by follow block", () => {
       "/film/odyssey",
     );
     expect(within(films).getByRole("heading", { level: 4, name: "In the news" })).toBeTruthy();
+  });
+
+  it("lists the Films block's films in the order the API sent, not by title", () => {
+    // NEU-3069: the backend sends film order (most popular first), the feed's own; the page
+    // sorts nothing, under In the news and in each other group alike.
+    renderDays([
+      row("zodiac", "Zodiac", null, [evt("z-news", "trailer", "Z trailer.")], {
+        news_backed: true,
+      }),
+      row("arrival", "Arrival", null, [evt("a-news", "trailer", "A trailer.")], {
+        news_backed: true,
+      }),
+      row("zodiac", "Zodiac", null, [evt("z-date", "release_date", "Z moved.")]),
+      row("arrival", "Arrival", null, [evt("a-date", "release_date", "A moved.")]),
+    ]);
+
+    const films = block("Films");
+    const filmLinks = (heading: HTMLElement) =>
+      [...heading.parentElement!.querySelectorAll("a[href^='/film/']")].map((a) =>
+        a.getAttribute("href"),
+      );
+    expect(
+      filmLinks(within(films).getByRole("heading", { level: 4, name: "In the news" })),
+    ).toEqual(["/film/zodiac", "/film/arrival"]);
+    expect(
+      filmLinks(within(films).getByRole("heading", { level: 4, name: "Film updates" })),
+    ).toEqual(["/film/zodiac", "/film/arrival"]);
   });
 
   it("keeps a film reached only through an entity out of the Films block", () => {
@@ -183,11 +214,24 @@ describe("timeline day by follow block", () => {
 describe("timeline poster strip (NEU-1533)", () => {
   const poster = (film_ref: string) => ({ poster_path: `/${film_ref}.jpg` });
 
+  it("never folds a group: eight films show whole, all in the strip (NEU-3084 D-4)", () => {
+    const refs = Array.from({ length: 8 }, (_, i) => `film-${i}`);
+    renderDays(
+      refs.map((ref) => row(ref, ref, null, [evt(`${ref}-c`, "casting", "Joins.")], poster(ref))),
+    );
+    const day = screen.getByText(/June 23, 2026/).closest("section")!;
+
+    expect(within(day).queryByRole("button")).toBeNull();
+    const { strip, body } = dayFilmLinks(day);
+    expect(body).toEqual(refs.map((ref) => `/film/${ref}`));
+    expect(strip).toEqual(body);
+  });
+
   it("orders the strip as the day reads, block by block, and the body agrees", () => {
     renderDays([
-      // Films, Not yet reported: Release date, then Production status, then Cast — not by title.
+      // Films: Film updates, then Cast and crew changes — not by title.
       row("alpha", "Alpha", null, [evt("al-cast", "casting", "A joins.")], poster("alpha")),
-      // Under Release date and Cast: one poster, at Release date.
+      // In Film updates and Cast and crew changes: one poster, at Film updates.
       row(
         "zeta",
         "Zeta",
@@ -284,6 +328,17 @@ describe("entity rows", () => {
     expect(film?.closest("p")).toHaveTextContent(/Rendezvous with Rama.*Villeneuve will direct\./);
   });
 
+  it("stretches no link over an entity row: the name and each film keep their own (NEU-3088 D-4)", () => {
+    renderDays([row("dune-3", "Dune Part Three", villeneuve, [cancel])]);
+
+    const links = within(block("People")).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/person/137427-denis-villeneuve",
+      "/film/dune-3",
+    ]);
+    for (const link of links) expect(link.className).not.toContain("after:inset-0");
+  });
+
   it("merges one entity's cards across films into one row, a line per card", () => {
     renderDays([
       row("rama", "Rendezvous with Rama", villeneuve, [
@@ -310,17 +365,22 @@ describe("entity rows", () => {
         "rama",
         "Rendezvous with Rama",
         villeneuve,
-        [evt("rama-crew", "crew_attached", "Villeneuve will direct.", { provenance: "story" })],
+        [
+          evt("rama-crew", "crew_attached", "Villeneuve will direct.", {
+            provenance: "story",
+            confidence: "rumored",
+          }),
+        ],
         { news_backed: true },
       ),
     ]);
 
     const people = block("People");
     expect(within(people).getByText("Crew attached")).toBeInTheDocument();
-    expect(within(people).getByText("confirmed")).toBeInTheDocument();
+    expect(within(people).getByText("unconfirmed")).toBeInTheDocument();
   });
 
-  it("lays Not yet reported out as Attached, Detached, Canceled, dropping the pills", () => {
+  it("puts a person's role and a cancellation in two groups, dropping the pills (D-4)", () => {
     renderDays([
       row("dune-3", "Dune Part Three", villeneuve, [
         cancel,
@@ -332,33 +392,78 @@ describe("entity rows", () => {
     const people = block("People");
     expect(
       within(people)
-        .getAllByRole("heading", { level: 5 })
+        .getAllByRole("heading", { level: 4 })
         .map((h) => h.textContent),
-    ).toEqual(["Attached", "Detached", "Canceled"]);
-    for (const pill of ["Casting", "Crew departure", "confirmed", "unconfirmed"]) {
+    ).toEqual(["Film updates", "Cast and crew changes"]);
+    for (const pill of ["Casting", "Crew departure", "Canceled", "confirmed", "unconfirmed"]) {
       expect(within(people).queryByText(pill)).toBeNull();
     }
-    // Each heading holds only its own type's line.
-    const detached = within(people).getByRole("heading", {
-      level: 5,
-      name: "Detached",
+    // Each group holds only its own lines, joins and leaves together; the cancellation is a
+    // confirmed film update, never under "not verified".
+    const cast = within(people).getByRole("heading", {
+      level: 4,
+      name: "Cast and crew changes",
     }).parentElement!;
-    expect(within(detached).getByText(/Villeneuve leaves the film\./)).toBeInTheDocument();
-    expect(within(detached).queryByText(/The film has been canceled\./)).toBeNull();
+    expect(within(cast).getByText(/Villeneuve leaves the film\./)).toBeInTheDocument();
+    expect(within(cast).getByText(/Villeneuve joins the cast/)).toBeInTheDocument();
+    expect(within(cast).getByText("Listed on TMDB, not verified")).toBeInTheDocument();
+    expect(within(cast).queryByText(/The film has been canceled\./)).toBeNull();
+    const film = within(people).getByRole("heading", {
+      level: 4,
+      name: "Film updates",
+    }).parentElement!;
+    expect(within(film).getByText(/The film has been canceled\./)).toBeInTheDocument();
+    expect(within(film).getByText("From TMDB")).toBeInTheDocument();
   });
 
   it("keeps the beat pill under Other updates", () => {
     renderDays([
       row("dune-3", "Dune Part Three", villeneuve, [
-        evt("dune-trailer", "trailer", "A new trailer is out."),
+        evt("dune-look", "first_look", "A first look is out."),
       ]),
     ]);
 
     const other = within(block("People")).getByRole("heading", {
-      level: 5,
+      level: 4,
       name: "Other updates",
     }).parentElement!;
-    expect(within(other).getByText("New trailer")).toBeInTheDocument();
+    expect(within(other).getByText("First look")).toBeInTheDocument();
+  });
+
+  it("puts a followed studio's change in Studio and franchise changes", () => {
+    renderDays([
+      row("dune-3", "Dune Part Three", legendary, [
+        evt("dune-co-left", "company_removed", "Legendary leaves."),
+      ]),
+    ]);
+
+    expect(
+      within(block("Studios"))
+        .getAllByRole("heading", { level: 4 })
+        .map((h) => h.textContent),
+    ).toEqual(["Studio and franchise changes"]);
+  });
+
+  it("credits JustWatch on the Films block's row that names providers, and only there (D-8)", () => {
+    renderDays([
+      row("dune-3", "Dune Part Three", null, [
+        evt("dune-avail", "now_available", "Now streaming on Max."),
+        evt("dune-cast", "casting", "Zendaya joins."),
+      ]),
+    ]);
+
+    const films = block("Films");
+    const filmUpdates = within(films).getByRole("heading", {
+      level: 4,
+      name: "Film updates",
+    }).parentElement!;
+    expect(within(filmUpdates).getByText(/Availability from JustWatch/)).toBeInTheDocument();
+    const cast = within(films).getByRole("heading", {
+      level: 4,
+      name: "Cast and crew changes",
+    }).parentElement!;
+    expect(within(cast).queryByText(/JustWatch/)).toBeNull();
+    expect(screen.getAllByText(/Availability from JustWatch/)).toHaveLength(1);
   });
 
   it("never credits JustWatch under an entity block", () => {
@@ -370,5 +475,20 @@ describe("entity rows", () => {
 
     expect(within(block("People")).getByText(/Now streaming on Max\./)).toBeInTheDocument();
     expect(screen.queryByText(/justwatch/i)).toBeNull();
+  });
+});
+
+describe("the smaller-roles line (NEU-3087, UX-21)", () => {
+  it("is never on My feed, even under Cast and crew changes", () => {
+    renderDays([
+      row("dune-3", "Dune Part Three", villeneuve, [
+        evt("dune-casting", "casting", "Villeneuve attached as director."),
+      ]),
+      row("heat-2", "Heat 2", null, [evt("heat-cast", "casting", "Adam Driver joins the cast.")]),
+    ]);
+    expect(
+      screen.getAllByRole("heading", { name: "Cast and crew changes" }).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: SMALLER_ROLES_LINK })).toBeNull();
   });
 });

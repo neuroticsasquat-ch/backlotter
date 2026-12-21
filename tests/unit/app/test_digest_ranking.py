@@ -1,6 +1,6 @@
 """The digest's pure functions (NEU-1460, NEU-1462, NEU-1528, NEU-1529, NEU-1530): how the lines a
 batch's reaches deliver are laid out — the daily as timeline days, the weekly by entry; follow
-blocks, sections, update types, film and entity rows — how films rank for the subject, what
+blocks, update groups, film and entity rows — how films rank for the subject, what
 the subject and preheader say, which day the daily carries the slate, how the slate nests as the
 calendar does, and which marker a slate row wears.
 
@@ -15,7 +15,11 @@ import pytest
 
 from upmovies.app.services.digest_sender import (
     DAY_LINE_ORDER,
+    DIGEST_BEAT_LABELS,
     MAX_DAY_POSTERS,
+    TRUST_NOTES,
+    UPDATE_GROUP_LABELS,
+    UPDATE_GROUPS,
     DigestBatch,
     DigestBeat,
     DigestFilm,
@@ -36,13 +40,12 @@ from upmovies.app.services.digest_sender import (
     group_days,
     group_rows,
     group_slate,
-    group_update_types,
     group_week,
-    natural_title,
     rank_films,
     short_date,
     slate_films,
     slate_marker,
+    update_group_of,
 )
 from upmovies.config import get_settings
 from upmovies.public.dto import CalendarItem
@@ -57,9 +60,19 @@ RECIPIENT = DigestRecipient(
 _films: dict[str, DigestFilm] = {}
 
 
-def _film(title: str, *, tmdb_id: int | None = None, poster: bool = True) -> DigestFilm:
-    """One `DigestFilm` per title, so two beats on "Heat 2" are on the same film."""
-    if title not in _films:
+def _film(
+    title: str,
+    *,
+    tmdb_id: int | None = None,
+    poster: bool = True,
+    popularity: float | None = None,
+) -> DigestFilm:
+    """One `DigestFilm` per title, so two beats on "Heat 2" are on the same film. A test that
+    needs a popularity calls this first, before any `_beat` on the title; asking for another
+    popularity once the film exists fails rather than being ignored."""
+    if title in _films:
+        assert popularity is None or _films[title].popularity == popularity, title
+    else:
         n = tmdb_id if tmdb_id is not None else len(_films) + 1
         _films[title] = DigestFilm(
             film_id=uuid4(),
@@ -68,6 +81,7 @@ def _film(title: str, *, tmdb_id: int | None = None, poster: bool = True) -> Dig
             film_url=f"https://app.example.test/film/{n}",
             poster_url=f"https://image.test/w154/{n}.jpg" if poster else None,
             parenthetical="2026",
+            popularity=popularity,
         )
     return _films[title]
 
@@ -184,9 +198,8 @@ def test_a_weekly_reads_by_entry_one_film_entry_across_the_week():
     week = group_week([_title(old_news), _title(first), _title(second)])
 
     (films,) = week.blocks
-    (section,) = films.sections
-    (trailer,) = section.update_types
-    (entry,) = trailer.rows
+    (film_updates,) = films.groups
+    (entry,) = film_updates.rows
     assert entry.beats == (first, second, old_news)
 
 
@@ -200,30 +213,35 @@ def test_an_entity_with_cards_on_two_films_is_one_entry_with_its_lines_in_public
     week = group_week([_via(ada, abyss), _via(ada, zodiac)])
 
     (people,) = week.blocks
-    (attached,) = people.sections[0].update_types
-    (entry,) = attached.rows
+    (cast_crew,) = people.groups
+    (entry,) = cast_crew.rows
     assert entry.reach == ada
     assert [b.film.title for b in entry.beats] == ["Zodiac", "The Abyss"]
 
 
-def test_a_film_with_cards_in_both_sections_is_an_entry_in_both():
+def test_a_film_with_cards_in_two_groups_is_an_entry_in_both():
     week = group_week(
         [
             _title(_beat("Heat 2", "casting", news=True, created_at=T0 - timedelta(days=2))),
             _title(_beat("Heat 2", "release_date", created_at=T0)),
+            _title(_beat("Heat 2", "casting", created_at=T0 - timedelta(days=1))),
         ]
     )
 
     (films,) = week.blocks
-    news, catalog = films.sections
-    assert _titles(news.rows) == ["Heat 2"]
-    (release_date,) = catalog.update_types
-    assert _titles(release_date.rows) == ["Heat 2"]
+    assert [(g.key, _titles(g.rows)) for g in films.groups] == [
+        ("news", ["Heat 2"]),
+        ("film", ["Heat 2"]),
+        ("cast_crew", ["Heat 2"]),
+    ]
 
 
-def test_film_entries_rank_by_significance_then_title_and_entity_entries_by_name():
-    """DC-3 kept within the Films block; FB-6's name order for the entity blocks — across
-    every day of the week."""
+def test_film_entries_run_in_film_order_and_entity_entries_by_name():
+    """NEU-3069 within the Films block, whatever the beat; FB-6's name order for the entity
+    blocks — across every day of the week."""
+    _film("Arrival", popularity=4.0)
+    _film("Zodiac", popularity=1.0)
+    _film("Cobra", popularity=9.0)
     week = group_week(
         [
             _title(_beat("Arrival", "casting", news=True, created_at=T0)),
@@ -238,12 +256,12 @@ def test_film_entries_rank_by_significance_then_title_and_entity_entries_by_name
     )
 
     films, people = week.blocks
-    assert _titles(films.sections[0].rows) == ["Zodiac", "Arrival", "Cobra"]
-    assert _titles(people.sections[0].rows) == ["Bea", "Zed"]
+    assert _titles(films.groups[0].rows) == ["Cobra", "Arrival", "Zodiac"]
+    assert _titles(people.groups[0].rows) == ["Bea", "Zed"]
 
 
 def test_the_week_has_one_poster_strip_in_its_reading_order():
-    """NEU-1533: a film with cards on two days is one entry under each update type it touched,
+    """NEU-1533: a film with cards on two days is one entry in each update group it touched,
     and one poster, at its first; a People news film follows every Films entry."""
     week = group_week(
         [
@@ -275,7 +293,7 @@ def test_blocks_come_in_their_fixed_order_and_an_empty_one_is_left_out():
     ]
 
 
-def test_each_block_splits_into_in_the_news_then_not_yet_reported():
+def test_each_block_leads_with_in_the_news_then_the_groups_types_pick():
     lines = [
         _title(_beat("Heat 2", "casting", news=False)),
         _title(_beat("Heat 2", "trailer", news=True)),
@@ -283,16 +301,20 @@ def test_each_block_splits_into_in_the_news_then_not_yet_reported():
 
     (films,) = group_blocks(lines, order=DAY_LINE_ORDER)
 
-    news, catalog = films.sections
-    assert (news.news_backed, catalog.news_backed) == (True, False)
-    assert _titles(news.rows) == ["Heat 2"] and news.update_types == ()
-    assert catalog.rows == () and [t.key for t in catalog.update_types] == ["cast"]
+    news, cast_crew = films.groups
+    assert (news.key, news.label, news.note) == ("news", "In the news", None)
+    assert (cast_crew.key, cast_crew.label, cast_crew.note) == (
+        "cast_crew",
+        "Cast and crew changes",
+        "Listed on TMDB, not verified",
+    )
+    assert _titles(news.rows) == ["Heat 2"] and _titles(cast_crew.rows) == ["Heat 2"]
 
 
-def test_a_block_with_only_one_section_has_only_that_section():
+def test_a_block_with_only_one_group_has_only_that_group():
     (films,) = group_blocks([_title(_beat(news=True))], order=DAY_LINE_ORDER)
 
-    assert [s.news_backed for s in films.sections] == [True]
+    assert [g.key for g in films.groups] == ["news"]
 
 
 def test_a_card_two_follows_reached_is_a_line_in_each_of_their_blocks():
@@ -309,27 +331,52 @@ def test_a_card_two_follows_reached_is_a_line_in_each_of_their_blocks():
 
     assert [b.key for b in blocks] == ["films", "people", "studios"]
     for block in blocks:
-        (section,) = block.sections
-        (update_type,) = section.update_types
-        (row,) = update_type.rows
+        (group,) = block.groups
+        assert group.key == "film"
+        (row,) = group.rows
         assert row.beats == (cancel,)
 
 
 # --- rows (FB-3, FB-6) -------------------------------------------------------------------
 
 
-def test_film_rows_rank_by_significance_then_natural_title():
-    """The release date outranks two castings; between those, "The Abyss" sorts as "Abyss"."""
+def test_film_rows_run_in_film_order_whatever_the_beat():
+    """Popularity first: a popular film's casting outranks a lesser film's release date, and
+    a film with none comes last, where "The Abyss" sorts as "Abyss", ahead of "Cobra"."""
+    _film("Popular", popularity=30.0)
+    _film("Zed", popularity=2.0)
     rows = group_rows(
         [
             _title(_beat("Cobra", "casting")),
             _title(_beat("The Abyss", "casting")),
             _title(_beat("Zed", "release_date")),
+            _title(_beat("Popular", "casting")),
         ],
         order=DAY_LINE_ORDER,
     )
 
-    assert _titles(rows) == ["Zed", "The Abyss", "Cobra"]
+    assert _titles(rows) == ["Popular", "Zed", "The Abyss", "Cobra"]
+
+
+def test_a_film_keeps_its_place_in_every_group():
+    """One film, one place in a day: the order in Film updates and in Cast and crew changes is
+    the same, though the rows in each hold different beats."""
+    _film("Big", popularity=40.0)
+    _film("Small", popularity=1.0)
+    (films,) = group_blocks(
+        [
+            _title(_beat("Small", "release_date")),
+            _title(_beat("Small", "casting")),
+            _title(_beat("Big", "casting")),
+            _title(_beat("Big", "release_date")),
+        ],
+        order=DAY_LINE_ORDER,
+    )
+
+    assert [(g.key, _titles(g.rows)) for g in films.groups] == [
+        ("film", ["Big", "Small"]),
+        ("cast_crew", ["Big", "Small"]),
+    ]
 
 
 def test_a_film_row_holds_every_beat_of_its_film_in_the_feeds_event_order():
@@ -367,6 +414,20 @@ def test_entity_rows_merge_their_films_and_sort_by_name():
     assert _titles(studios) == ["Universal", "The Weinstein Company"]
 
 
+def test_an_entity_rows_lines_stay_in_title_order_whatever_the_films_popularity():
+    """D-5 of NEU-3069: film order is for film rows. An entity row's lines run film by film in
+    title order, so the popular film does not jump ahead of the lesser one."""
+    _film("Aardvark", popularity=0.5)
+    _film("Zeppelin", popularity=90.0)
+    ada = _reach("person", "Ada")
+    (row,) = group_rows(
+        [_via(ada, _beat("Zeppelin", "crew_attached")), _via(ada, _beat("Aardvark", "casting"))],
+        order=DAY_LINE_ORDER,
+    )
+
+    assert [b.film.title for b in row.beats] == ["Aardvark", "Zeppelin"]
+
+
 def test_an_entity_the_catalog_cannot_name_trails_under_its_fallback_headline():
     rows = group_rows(
         [
@@ -380,67 +441,120 @@ def test_an_entity_the_catalog_cannot_name_trails_under_its_fallback_headline():
     assert rows[1].reach is not None and rows[1].reach.url is None
 
 
-def test_natural_title_strips_a_leading_article_and_casefolds():
-    assert natural_title("The Batman") == "batman"
-    assert natural_title("An Affair") == "affair"
-    assert natural_title("Theater") == "theater"
+# --- update groups (NEU-3082) ----------------------------------------------------------
 
 
-# --- update types (NR-3, FB-4) -----------------------------------------------------------
+D1_TABLE = [
+    ("news", "In the news", None),
+    ("film", "Film updates", "From TMDB"),
+    ("cast_crew", "Cast and crew changes", "Listed on TMDB, not verified"),
+    ("studio_franchise", "Studio and franchise changes", "Listed on TMDB, not verified"),
+    ("other", "Other updates", "Listed on TMDB, not verified"),
+]
+"""D-1's table as the frontend holds it (`labels.test.ts`'s `DIGEST_UPDATE_GROUPS`). The mail
+and the page show the same groups, in the same order, under the same headings and notes (UX-3):
+change this copy, that one and both sources together."""
+
+D1_GROUP_OF_TYPE = {
+    "now_available": "film",
+    "trailer": "film",
+    "release_date": "film",
+    "production_start": "film",
+    "production_wrap": "film",
+    "canceled": "film",
+    "casting": "cast_crew",
+    "cast_removed": "cast_crew",
+    "crew_attached": "cast_crew",
+    "crew_removed": "cast_crew",
+    "company_attached": "studio_franchise",
+    "company_removed": "studio_franchise",
+    "company_replaced": "studio_franchise",
+    "collection_attached": "studio_franchise",
+    "collection_removed": "studio_franchise",
+}
+"""Which group each type is in without a story — `feed-groups.test.ts` holds the same literal."""
 
 
-def test_films_use_the_feeds_update_types_in_their_order():
+def test_the_groups_order_labels_and_notes_are_d1s():
+    assert [(g, UPDATE_GROUP_LABELS[g], TRUST_NOTES[g]) for g in UPDATE_GROUPS] == D1_TABLE
+
+
+@pytest.mark.parametrize(("event_type", "group"), sorted(D1_GROUP_OF_TYPE.items()))
+def test_each_type_without_a_story_is_in_d1s_group(event_type: str, group: str):
+    assert update_group_of(event_type, news_backed=False) == group
+
+
+def test_a_covered_card_is_in_the_news_whatever_its_type_and_an_unknown_one_is_other():
+    assert update_group_of("casting", news_backed=True) == "news"
+    assert update_group_of("first_look", news_backed=False) == "other"
+    assert update_group_of("credit_removed", news_backed=False) == "other"
+
+
+def test_films_use_the_groups_in_their_order_one_row_per_film_per_group():
+    """D-2: a film's date change and cancellation are one row in Film updates; its casting a
+    row in Cast and crew changes; an unknown type trails in Other updates."""
     beats = [
         _beat("Heat 2", "casting"),
         _beat("Heat 2", "release_date"),
         _beat("Heat 2", "first_look"),
         _beat("Heat 2", "now_available"),
         _beat("Heat 2", "canceled"),
+        _beat("Heat 2", "company_attached"),
     ]
-    rows = group_rows([_title(b) for b in beats], order=DAY_LINE_ORDER)
 
-    types = group_update_types(rows, block="films")
+    (films,) = group_blocks([_title(b) for b in beats], order=DAY_LINE_ORDER)
 
-    assert [(t.key, t.label) for t in types] == [
-        ("now_available", "Now available"),
-        ("release_date", "Release date"),
-        ("production_status", "Production status"),
-        ("cast", "Cast"),
+    assert [(g.key, g.label) for g in films.groups] == [
+        ("film", "Film updates"),
+        ("cast_crew", "Cast and crew changes"),
+        ("studio_franchise", "Studio and franchise changes"),
         ("other", "Other updates"),
     ]
-    assert all(len(t.rows) == 1 and len(t.rows[0].beats) == 1 for t in types)
+    assert all(len(g.rows) == 1 for g in films.groups)
+    assert {b.event_type for b in films.groups[0].rows[0].beats} == {
+        "release_date",
+        "now_available",
+        "canceled",
+    }
 
 
-def test_entities_use_attached_detached_canceled_other():
-    """FB-4: `casting` is Attached under People, not Cast."""
+def test_entities_use_the_same_groups():
+    """D-4: a followed person's role is a cast and crew change and a cancellation a film update;
+    an entity with updates in two groups has a row in each."""
     ada = _reach("person", "Ada")
-    rows = group_rows(
+    (people,) = group_blocks(
         [
             _via(ada, _beat("A", "canceled")),
             _via(ada, _beat("B", "crew_removed")),
             _via(ada, _beat("C", "casting")),
-            _via(ada, _beat("D", "trailer")),
+            _via(ada, _beat("D", "first_look")),
         ],
         order=DAY_LINE_ORDER,
     )
 
-    types = group_update_types(rows, block="people")
-
-    assert [(t.key, t.label) for t in types] == [
-        ("attached", "Attached"),
-        ("detached", "Detached"),
-        ("canceled", "Canceled"),
-        ("other", "Other updates"),
+    assert [(g.key, [b.film.title for b in g.rows[0].beats]) for g in people.groups] == [
+        ("film", ["A"]),
+        ("cast_crew", ["B", "C"]),
+        ("other", ["D"]),
     ]
-    assert [t.rows[0].beats[0].film.title for t in types] == ["C", "B", "A", "D"]
+    assert all(g.rows[0].reach == ada for g in people.groups)
+
+
+def test_a_followed_studios_change_is_a_studio_and_franchise_change():
+    (studios,) = group_blocks(
+        [_via(_reach("company", "A24"), _beat("Heat 2", "company_removed"))],
+        order=DAY_LINE_ORDER,
+    )
+
+    assert [g.label for g in studios.groups] == ["Studio and franchise changes"]
 
 
 # --- the poster strip (FB-7) -------------------------------------------------------------
 
 
 def test_the_strip_follows_the_days_reading_order_de_duplicated_and_capped():
-    """NEU-1533: each film at its first appearance as the day reads — a Films-block Not yet
-    reported film ahead of a People-block news film, Release date ahead of Cast whatever the
+    """NEU-1533: each film at its first appearance as the day reads — a Films-block film ahead
+    of a People-block news film, Film updates ahead of Cast and crew changes whatever the
     titles, a film reached twice once."""
     _film("No Poster", poster=False)
     ada = _reach("person", "Ada")
@@ -480,7 +594,17 @@ def test_films_rank_by_their_most_significant_beat_on_the_arc():
     assert ranked[0].lead_type == "release_date"
 
 
-def test_a_stage_tie_is_broken_by_casefolded_title_then_by_tmdb_id():
+def test_a_stage_tie_is_broken_by_film_order():
+    """D-7: significance names the lead film; popularity, not the title, breaks its ties."""
+    _film("Aardvark", popularity=0.5)
+    _film("Zeppelin", popularity=12.0)
+
+    ranked = rank_films([_beat("Aardvark"), _beat("Zeppelin")])
+
+    assert [r.film.title for r in ranked] == ["Zeppelin", "Aardvark"]
+
+
+def test_with_no_popularity_a_stage_tie_falls_to_the_title_then_tmdb_id():
     _film("beta", tmdb_id=5)
     _film("Alpha", tmdb_id=9)
     _film("alpha", tmdb_id=2)
@@ -536,14 +660,25 @@ def test_the_short_date_carries_the_year_only_when_it_is_not_the_runs():
     assert short_date(date(2025, 9, 22), today=TODAY) == "22 Sep 2025"
 
 
-def test_the_arc_stage_labels_are_the_frontends_four():
-    assert [arc_stage_label(s) for s in ("announced", "shooting", "wrapped", "released")] == [
-        "Announced",
+def test_the_arc_stage_labels_are_the_frontends():
+    stages = ("in_development", "shooting", "wrapped", "released", "canceled")
+    assert [arc_stage_label(s) for s in stages] == [
+        "In development",
         "Shooting",
         "Wrapped",
         "Released",
+        "Canceled",
     ]
-    assert arc_stage_label("in_production") == "Announced"
+    # A stage this map does not know, the retired `announced` included, reads as the first step
+    # (NEU-3083).
+    assert arc_stage_label("in_production") == "In development"
+    assert arc_stage_label("announced") == "In development"
+
+
+def test_an_announced_update_still_reads_announced():
+    """NEU-3083 retires `announced` as a stage only. As an update it is still news, and the
+    digest calls it Announced, as the card does."""
+    assert DIGEST_BEAT_LABELS["announced"] == "Announced"
 
 
 # --- subject (DC-7) ----------------------------------------------------------------------
@@ -557,7 +692,7 @@ def test_the_subject_counts_the_other_films_singular_and_plural():
     one_more = _batch(_title(_beat("Heat 2")), _title(_beat("Dune")))
     two_more = _batch(_title(_beat("Heat 2")), _title(_beat("Dune")), _title(_beat("Ran")))
 
-    # A stage tie, so the casefolded title leads.
+    # A stage tie and no popularity, so film order falls to the title.
     assert digest_subject(one_more) == "Dune — casting, + 1 more film"
     assert digest_subject(two_more) == "Dune — casting, + 2 more films"
 
@@ -574,6 +709,20 @@ def test_the_subject_counts_films_not_rows():
 
     assert digest_subject(batch) == "Cleopatra — canceled, + 1 more film"
     assert len(batch.item_ids) == 2
+
+
+def test_the_lead_film_need_not_be_the_first_row():
+    """D-7: the subject names the most significant beat; film order alone decides the rows."""
+    _film("Blockbuster", popularity=80.0)
+    _film("Sleeper", popularity=0.4)
+    batch = _batch(
+        _title(_beat("Blockbuster", "casting", news=True)),
+        _title(_beat("Sleeper", "release_date", news=True)),
+    )
+    (day,) = group_days(batch.lines)
+
+    assert _titles(day.blocks[0].groups[0].rows) == ["Blockbuster", "Sleeper"]
+    assert digest_subject(batch) == "Sleeper — release date, + 1 more film"
 
 
 def test_a_film_reached_only_through_a_studio_can_lead():
@@ -723,9 +872,9 @@ def test_in_the_news_lines_carry_the_label_and_the_marker_and_their_source():
 
     (day,) = _days(context)
     (block,) = day["blocks"]
-    (section,) = block["sections"]
-    assert (section["label"], section["qualifier"]) == ("In the news", None)
-    (row,) = section["rows"]
+    (group,) = block["groups"]
+    assert (group["label"], group["note"]) == ("In the news", None)
+    (row,) = group["rows"]
     assert row["film"]["title"] == "Heat 2" and row["entity"] is None
     (line,) = row["lines"]
     assert line == {
@@ -737,27 +886,31 @@ def test_in_the_news_lines_carry_the_label_and_the_marker_and_their_source():
     }
 
 
-def test_not_yet_reported_drops_the_marker_and_the_label_under_a_named_type_only():
+def test_the_other_groups_drop_the_marker_and_keep_the_label_under_other_updates_only():
+    """D-6: the trust note speaks for the lines; Other updates' heading names nothing."""
     context = _context(
         _title(_beat("Heat 2", "casting", confidence="rumored")),
         _title(_beat("Heat 2", "first_look", confidence="rumored")),
     )
 
     (day,) = _days(context)
-    (section,) = day["blocks"][0]["sections"]
-    assert (section["label"], section["qualifier"]) == ("Not yet reported", "(unconfirmed)")
-    cast_type, other = section["update_types"]
-    assert cast_type["rows"][0]["lines"][0]["prefix"] is None
+    cast_crew, other = day["blocks"][0]["groups"]
+    assert (cast_crew["label"], cast_crew["note"]) == (
+        "Cast and crew changes",
+        "Listed on TMDB, not verified",
+    )
+    assert (other["label"], other["note"]) == ("Other updates", "Listed on TMDB, not verified")
+    assert cast_crew["rows"][0]["lines"][0]["prefix"] is None
     assert other["rows"][0]["lines"][0]["prefix"] == "First look"
-    for update_type in (cast_type, other):
-        assert update_type["rows"][0]["lines"][0]["unconfirmed"] is False
+    for group in (cast_crew, other):
+        assert group["rows"][0]["lines"][0]["unconfirmed"] is False
 
 
 def test_an_entity_line_names_and_links_its_film():
     context = _context(_via(_reach("person", "Ada", "7"), _beat("Heat 2", "casting")))
 
     (day,) = _days(context)
-    (row,) = day["blocks"][0]["sections"][0]["update_types"][0]["rows"]
+    (row,) = day["blocks"][0]["groups"][0]["rows"]
     assert row["entity"] == {"name": "Ada", "url": "https://app.example.test/person/7"}
     assert row["film"] is None
     (line,) = row["lines"]
@@ -777,11 +930,11 @@ def test_the_daily_omits_the_date_and_the_weekly_keeps_it():
     assert daily["week"] is None
     (day,) = _days(daily)
     assert day["heading"] == "Tuesday, September 22, 2026"
-    assert day["blocks"][0]["sections"][0]["rows"][0]["lines"][0]["prefix"] == "New trailer"
+    assert day["blocks"][0]["groups"][0]["rows"][0]["lines"][0]["prefix"] == "New trailer"
     assert weekly["days"] == []
     week = cast(dict, weekly["week"])
     assert "heading" not in week
-    assert week["blocks"][0]["sections"][0]["rows"][0]["lines"][0]["prefix"] == (
+    assert week["blocks"][0]["groups"][0]["rows"][0]["lines"][0]["prefix"] == (
         "22 Sep · New trailer"
     )
 
@@ -795,7 +948,7 @@ def test_an_entity_entrys_lines_each_carry_their_date():
     )
 
     week = cast(dict, context["week"])
-    (entry,) = week["blocks"][0]["sections"][0]["update_types"][0]["rows"]
+    (entry,) = week["blocks"][0]["groups"][0]["rows"]
     assert [(line["prefix"], line["film"]["title"]) for line in entry["lines"]] == [
         ("20 Sep", "Zodiac"),
         ("22 Sep", "Heat 2"),
@@ -810,9 +963,9 @@ def test_a_weekly_with_only_a_slate_has_no_week():
     assert (context["days"], context["week"]) == ([], None)
 
 
-def test_justwatch_is_credited_per_news_film_row_and_once_under_now_available():
-    """DC-17 under In the news; NR-8 under Not yet reported — the heading credits it, not each
-    row; and never on an entity row."""
+def test_justwatch_is_credited_on_each_film_row_that_names_providers_and_never_on_an_entity():
+    """DC-17 and D-8: the credit sits on the row of the film it applies to, in In the news and
+    in Film updates alike; never on an entity row, and never on a row naming no provider."""
     context = _context(
         _title(_beat("Zodiac", "now_available", news=True)),
         _title(_beat("Arrival", "now_available")),
@@ -822,14 +975,12 @@ def test_justwatch_is_credited_per_news_film_row_and_once_under_now_available():
 
     (day,) = _days(context)
     films, studios = day["blocks"]
-    news, catalog = films["sections"]
+    news, film_updates = films["groups"]
     assert [r["credits_justwatch"] for r in news["rows"]] == [True]
-    (now_available,) = catalog["update_types"]
-    assert now_available["credits_justwatch"] is True
-    assert [r["credits_justwatch"] for r in now_available["rows"]] == [False, False]
-    (other,) = studios["sections"][0]["update_types"]
-    assert other["credits_justwatch"] is False
-    assert other["rows"][0]["credits_justwatch"] is False
+    assert (film_updates["label"], film_updates["note"]) == ("Film updates", "From TMDB")
+    assert [r["credits_justwatch"] for r in film_updates["rows"]] == [True, True]
+    (studio_group,) = studios["groups"]
+    assert studio_group["rows"][0]["credits_justwatch"] is False
 
 
 # --- the slate day and the slate markers (NEU-1462) --------------------------------------
@@ -877,7 +1028,19 @@ def test_a_slate_marker_is_new_when_any_change_set_the_date_and_moved_otherwise(
 @pytest.mark.parametrize(
     ("summary", "bucket", "expected"),
     [
+        ("US: wide release date set to 14 October 2026.", "wide", "set"),
+        # NEU-3067 added the colon; cards written before it stay inside the marker window.
         ("US wide release date set to 14 October 2026.", "wide", "set"),
+        ("US: wide release date slipped from 1 October 2026 to 14 October 2026.", "wide", "moved"),
+        # Another market's "set to" is not the US's, in either spelling.
+        ("India: wide release date set to 14 October 2026.", "wide", "moved"),
+        ("IN wide release date set to 14 October 2026.", "wide", "moved"),
+        (
+            "India: wide release date set to 2 October 2026. "
+            "US: wide release date moved from 9 October 2026 to 16 October 2026.",
+            "wide",
+            "moved",
+        ),
         ("US wide release date slipped from 1 October 2026 to 14 October 2026.", "wide", "moved"),
         ("US wide release date moved from 14 October 2026 to 1 October 2026.", "wide", "moved"),
         # One card, two markets: each reads its own clause.

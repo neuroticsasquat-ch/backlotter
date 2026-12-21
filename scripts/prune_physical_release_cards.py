@@ -60,7 +60,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.models import Notification
-from upmovies.catalog.models import Film, FilmReleaseDateChange
+from upmovies.catalog.models import Film, FilmReleaseDateChange, ProductionCountry
 from upmovies.catalog.release_grade import RELEASE_TYPE_BUCKETS, release_bucket
 from upmovies.db import SessionLocal
 from upmovies.ingest.sweep.release_events import EVENT_TYPE, ReleaseDateMove, render_change
@@ -116,6 +116,11 @@ async def _surviving_moves(
                 FilmReleaseDateChange.new_date,
                 FilmReleaseDateChange.change,
                 FilmReleaseDateChange.changed_at,
+                ProductionCountry.name,
+            )
+            .outerjoin(
+                ProductionCountry,
+                ProductionCountry.iso_3166_1 == FilmReleaseDateChange.iso_3166_1,
             )
             .where(
                 FilmReleaseDateChange.film_id == film_id,

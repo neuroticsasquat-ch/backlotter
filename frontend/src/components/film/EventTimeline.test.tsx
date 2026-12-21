@@ -1,15 +1,18 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider, createMemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { Link, RouterProvider, createMemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "@/components/AuthContext";
 import { EventTimeline } from "@/components/film/EventTimeline";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
+import { UPDATE_SOURCES_LABEL, UPDATE_SOURCES_TITLE } from "@/components/feed/UpdateSourcesInfo";
 import type { FilmDayGroup, FilmEvent } from "@/api/types";
+
+let seq = 0;
 
 function makeEvent(overrides: Partial<FilmEvent>): FilmEvent {
   return {
-    event_id: "evt-default",
+    event_id: `evt-${++seq}`,
     event_type: "casting",
     confidence: "confirmed",
     created_at: "2025-01-01T00:00:00Z",
@@ -25,6 +28,9 @@ function makeEvent(overrides: Partial<FilmEvent>): FilmEvent {
   };
 }
 
+/** An update that happened, and was carded, at `iso`. */
+const at = (iso: string) => ({ created_at: iso, occurred_at: iso });
+
 function makeDayGroup(day: string, heading: string, events: FilmEvent[]): FilmDayGroup {
   return {
     day,
@@ -34,13 +40,25 @@ function makeDayGroup(day: string, heading: string, events: FilmEvent[]): FilmDa
   };
 }
 
-/** Renders EventTimeline inside the full provider stack. */
-function renderTimeline(dayGroups: FilmDayGroup[]) {
+/** Renders EventTimeline inside the full provider stack, at `path` (which may carry a hash),
+ *  under a link to `linkHash` when one is given. */
+function renderTimeline(dayGroups: FilmDayGroup[], path = "/", linkHash?: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter([
-    { path: "/", element: <EventTimeline dayGroups={dayGroups} /> },
-  ]);
-  render(
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/",
+        element: (
+          <>
+            {linkHash && <Link to={{ hash: linkHash }}>Go to update</Link>}
+            <EventTimeline dayGroups={dayGroups} />
+          </>
+        ),
+      },
+    ],
+    { initialEntries: [path] },
+  );
+  return render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
         <RouterProvider router={router} />
@@ -50,213 +68,270 @@ function renderTimeline(dayGroups: FilmDayGroup[]) {
 }
 
 describe("EventTimeline", () => {
-  it("renders the empty state when there are no day groups", async () => {
-    renderTimeline([]);
-    expect(await screen.findByText(/no updates yet/i)).toBeInTheDocument();
+  it("renders no section at all when there are no updates (D-9)", async () => {
+    const { container } = renderTimeline([]);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
-  it("groups events by day, newest day first", async () => {
-    renderTimeline([
-      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [
-        makeEvent({
-          summary: "Trailer dropped.",
-          event_type: "trailer",
-          created_at: "2026-06-01T00:00:00Z",
-          occurred_at: "2026-06-01T00:00:00Z",
-        }),
-      ]),
-      makeDayGroup("2025-01-01", "Wednesday, January 1, 2025", [
-        makeEvent({ summary: "Casting announced.", created_at: "2025-01-01T00:00:00Z" }),
-      ]),
+  it("is an open section with its count in the heading (D-7)", async () => {
+    const { container } = renderTimeline([
+      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [makeEvent({ summary: "One." })]),
     ]);
-    await waitFor(() => {
-      const summaries = screen.getAllByText(/announced|dropped/);
-      expect(summaries[0].textContent).toContain("Trailer dropped.");
-      expect(summaries[1].textContent).toContain("Casting announced.");
-    });
+    expect(await screen.findByRole("heading", { level: 2, name: "Latest updates" })).toBeVisible();
+    expect(screen.getByText("(1)")).toBeInTheDocument();
+    expect(container.querySelector("details")).toBeNull();
   });
 
-  it("renders a day heading for each day", async () => {
-    renderTimeline([
-      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [
-        makeEvent({
-          summary: "Trailer dropped.",
-          event_type: "trailer",
-          created_at: "2026-06-01T00:00:00Z",
-          occurred_at: "2026-06-01T00:00:00Z",
-        }),
-      ]),
-      makeDayGroup("2025-01-01", "Wednesday, January 1, 2025", [
-        makeEvent({ summary: "Casting announced.", created_at: "2025-01-01T00:00:00Z" }),
-      ]),
-    ]);
-    expect(await screen.findByText(/June 1, 2026/)).toBeInTheDocument();
-    expect(screen.getByText(/January 1, 2025/)).toBeInTheDocument();
-  });
-
-  it("orders events within a day newest-first", async () => {
-    renderTimeline([
-      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [
-        makeEvent({ summary: "Earlier today.", created_at: "2026-06-01T08:00:00Z" }),
-        makeEvent({ summary: "Later today.", created_at: "2026-06-01T20:00:00Z" }),
-      ]),
-    ]);
-    await waitFor(() => {
-      // The backend returns events in created_at ASC order; the component renders them
-      // in the order received (ASC), keeping consistent with day_groups structure.
-      // Earlier = 08:00, Later = 20:00. With ASC order: earlier first, later second.
-      const summaries = screen.getAllByText(/today/);
-      expect(summaries[0].textContent).toContain("Earlier today.");
-      expect(summaries[1].textContent).toContain("Later today.");
-    });
-  });
-
-  it("renders news and tmdb sections when both present", async () => {
+  it("lists every update in one flat list, newest first by the day it happened (NEU-3085)", async () => {
+    // The API files each day's updates by `occurred_at` already; the page joins the days and
+    // both lists, so a TMDB update that happened later sorts above an older trade story.
     renderTimeline([
       {
-        day: "2026-06-01",
-        heading: "Monday, June 1, 2026",
-        news_events: [makeEvent({ summary: "News event.", created_at: "2026-06-01T08:00:00Z" })],
-        tmdb_events: [makeEvent({ summary: "TMDB event.", created_at: "2026-06-01T12:00:00Z" })],
-      },
-    ]);
-    expect(await screen.findByText(/In the news/i)).toBeInTheDocument();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
-    expect(screen.getByText(/TMDB event/)).toBeInTheDocument();
-  });
-
-  it("renders tmdb events inline without collapse on a tmdb-only day", async () => {
-    renderTimeline([
-      {
-        day: "2026-06-01",
-        heading: "Monday, June 1, 2026",
-        news_events: [],
-        tmdb_events: [
-          makeEvent({ summary: "Only TMDB event.", created_at: "2026-06-01T12:00:00Z" }),
+        day: "2026-06-03",
+        heading: "Wednesday, June 3, 2026",
+        news_events: [
+          makeEvent({ summary: "Older story.", ...at("2026-06-03T08:00:00Z") }),
+          makeEvent({ summary: "Newest story.", ...at("2026-06-03T20:00:00Z") }),
         ],
+        tmdb_events: [makeEvent({ summary: "Midday TMDB.", ...at("2026-06-03T12:00:00Z") })],
       },
+      makeDayGroup("2026-05-01", "Friday, May 1, 2026", [
+        makeEvent({ summary: "Last month.", ...at("2026-05-01T12:00:00Z") }),
+      ]),
     ]);
-    expect(await screen.findByText(/Only TMDB event/)).toBeInTheDocument();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /not yet reported/i })).not.toBeInTheDocument();
+    await screen.findByText("Newest story.");
+    expect(screen.getAllByRole("listitem").map((li) => li.querySelector("p")?.textContent)).toEqual(
+      ["Newest story.", "Midday TMDB.", "Older story.", "Last month."],
+    );
   });
 
-  it("qualifies the Not yet reported heading instead of badging its events", async () => {
-    // Per-event badges under Not yet reported read as an unexplained mix, so the heading says
-    // "(unconfirmed)" once; In the news keeps its badges.
+  it("puts the later-published of two updates with the same time first", async () => {
     renderTimeline([
       {
         day: "2026-06-01",
         heading: "Monday, June 1, 2026",
         news_events: [
           makeEvent({
-            summary: "Rumored casting.",
-            confidence: "rumored",
-            created_at: "2026-06-01T08:00:00Z",
+            summary: "Published later.",
+            occurred_at: "2026-06-01T00:00:00Z",
+            created_at: "2026-06-05T00:00:00Z",
           }),
         ],
         tmdb_events: [
           makeEvent({
-            summary: "Release date set.",
-            event_type: "release_date",
-            confidence: "confirmed",
-            provenance: "catalog",
-            created_at: "2026-06-01T12:00:00Z",
+            summary: "Published first.",
+            occurred_at: "2026-06-01T00:00:00Z",
+            created_at: "2026-06-04T00:00:00Z",
           }),
         ],
       },
     ]);
-    const tmdbHeading = await screen.findByRole("heading", {
-      level: 4,
-      name: "Not yet reported (unconfirmed)",
-    });
-    const tmdbSection = tmdbHeading.parentElement!;
-    expect(within(tmdbSection).queryByText("confirmed")).toBeNull();
-    expect(within(tmdbSection).queryByText("unconfirmed")).toBeNull();
-    const newsSection = screen.getByText("In the news").parentElement!;
-    expect(within(newsSection).getByText("unconfirmed")).toBeInTheDocument();
-    // Same type on both sides: the heading and the order are the whole demotion (NEU-1467).
-    expect(screen.getByText("Release date set.", { exact: false }).className).toBe(
-      screen.getByText("Rumored casting.", { exact: false }).className,
+    await screen.findByText("Published first.");
+    expect(screen.getAllByRole("listitem").map((li) => li.querySelector("p")?.textContent)).toEqual(
+      ["Published later.", "Published first."],
     );
   });
 
-  it("renders no In the news heading on a TMDB-only day and no Not yet reported heading on a news-only day", async () => {
+  it("has no heading in the section but its h2: no day, no group, no note", async () => {
     renderTimeline([
       {
         day: "2026-06-02",
         heading: "Tuesday, June 2, 2026",
-        news_events: [],
-        tmdb_events: [makeEvent({ summary: "Catalog only.", created_at: "2026-06-02T12:00:00Z" })],
+        news_events: [makeEvent({ summary: "News.", ...at("2026-06-02T08:00:00Z") })],
+        tmdb_events: [
+          makeEvent({
+            summary: "Date.",
+            event_type: "release_date",
+            ...at("2026-06-02T09:00:00Z"),
+          }),
+        ],
       },
-      {
-        day: "2026-06-01",
-        heading: "Monday, June 1, 2026",
-        news_events: [makeEvent({ summary: "News only.", created_at: "2026-06-01T08:00:00Z" })],
-        tmdb_events: [],
-      },
+      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [
+        makeEvent({ summary: "Older.", ...at("2026-06-01T08:00:00Z") }),
+      ]),
     ]);
-    await screen.findByText(/Catalog only/);
-    expect(screen.getAllByText("In the news")).toHaveLength(1);
-    expect(screen.getAllByText("Not yet reported")).toHaveLength(1);
-    expect(screen.queryByText("None today")).toBeNull();
+    await screen.findByText("Older.");
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Latest updates"]);
+    expect(screen.queryByText(/Tuesday, June 2, 2026|Monday, June 1, 2026/)).toBeNull();
+    expect(screen.queryByText("In the news")).toBeNull();
+    expect(screen.queryByText("Film updates")).toBeNull();
   });
 
-  it("explains the section split once, above the day groups", async () => {
+  it("dates each row, gives its source, and names no film", async () => {
+    renderTimeline([
+      {
+        day: "2026-06-02",
+        heading: "Tuesday, June 2, 2026",
+        news_events: [
+          makeEvent({
+            summary: "Cast in the lead.",
+            confidence: "rumored",
+            ...at("2026-06-02T08:00:00Z"),
+            sources: [
+              { url: "https://v.test/a", source: "Variety", title: "A", published_at: null },
+            ],
+          }),
+        ],
+        tmdb_events: [
+          makeEvent({
+            summary: "Shooting has wrapped.",
+            event_type: "production_wrap",
+            confidence: "rumored",
+            provenance: "catalog",
+            ...at("2026-06-01T08:00:00Z"),
+          }),
+        ],
+      },
+    ]);
+    const [news, tmdb] = await screen.findAllByRole("listitem");
+    expect(news).toHaveTextContent("unconfirmedCast in the lead.Jun 2, 2026 · Variety");
+    expect(within(news).getByRole("link", { name: "Variety" })).toBeInTheDocument();
+    expect(tmdb).toHaveTextContent(/^Shooting has wrapped\.Jun 1, 2026 · From TMDB$/);
+    expect(document.querySelectorAll("a[href^='/film/']")).toHaveLength(0);
+  });
+
+  it("explains the update groups from one info button after the count (NEU-3086, D-2)", async () => {
     renderTimeline([
       makeDayGroup("2026-06-02", "Tuesday, June 2, 2026", [makeEvent({ summary: "One." })]),
       makeDayGroup("2026-06-01", "Monday, June 1, 2026", [makeEvent({ summary: "Two." })]),
     ]);
-    expect(await screen.findAllByText(SECTION_SPLIT_EXPLAINER)).toHaveLength(1);
+    const heading = await screen.findByRole("heading", { level: 2, name: "Latest updates" });
+    const buttons = screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL });
+    expect(buttons).toHaveLength(1);
+    expect(heading.parentElement).toContainElement(buttons[0]);
+    expect(screen.getByText("(2)").nextElementSibling).toBe(buttons[0]);
+
+    // No In the news heading here to name the first entry after (NEU-3085 D-10).
+    await userEvent.click(buttons[0]);
+    const panel = screen.getByRole("dialog", { name: UPDATE_SOURCES_TITLE });
+    expect(
+      within(panel)
+        .getAllByRole("term")
+        .map((t) => t.textContent),
+    ).toEqual(["A linked outlet", "From TMDB", "Listed on TMDB, not verified"]);
   });
 
-  it("has no split to explain when there are no updates", async () => {
-    renderTimeline([]);
-    expect(await screen.findByText(/no updates yet/i)).toBeInTheDocument();
-    expect(screen.queryByText(SECTION_SPLIT_EXPLAINER)).toBeNull();
-  });
-
-  it("renders both subgroups visible on initial render", async () => {
+  it("prints no help paragraph (D-7)", async () => {
     renderTimeline([
-      {
-        day: "2026-06-01",
-        heading: "Monday, June 1, 2026",
-        news_events: [makeEvent({ summary: "News event.", created_at: "2026-06-01T08:00:00Z" })],
-        tmdb_events: [makeEvent({ summary: "TMDB event.", created_at: "2026-06-01T12:00:00Z" })],
-      },
+      makeDayGroup("2026-06-02", "Tuesday, June 2, 2026", [makeEvent({ summary: "One." })]),
     ]);
-    expect(await screen.findByText(/News event/)).toBeInTheDocument();
-    expect(screen.getByText(/TMDB event/)).toBeInTheDocument();
-    expect(screen.getByText(/In the news/i)).toBeInTheDocument();
-    expect(screen.getByText("Not yet reported")).toBeInTheDocument();
+    await screen.findByText("One.");
+    expect(screen.queryByText(/lead with what the trades|no outlet has reported/i)).toBeNull();
   });
+});
 
-  it("hands each card its day, so only a backdated beat discloses first seen", async () => {
-    renderTimeline([
-      {
-        day: "2026-06-01",
-        heading: "Monday, June 1, 2026",
-        news_events: [
-          makeEvent({ summary: "Same-day beat.", occurred_at: "2026-06-01T08:00:00Z" }),
-        ],
-        tmdb_events: [
-          makeEvent({ summary: "Backdated beat.", occurred_at: "2026-05-25T12:00:00Z" }),
-        ],
-      },
-    ]);
-    await screen.findByText(/Backdated beat/);
-    const lines = screen.getAllByText(/first seen/);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toHaveTextContent("first seen May 25, 2026");
-  });
+/** Nine updates over three days, as the API sends them: newest day first, each list oldest
+ *  first, news and TMDB apart. In date order they are n1…n9, so the fold shows n1…n5. */
+const NINE: FilmDayGroup[] = [
+  {
+    day: "2026-06-03",
+    heading: "Wednesday, June 3, 2026",
+    news_events: [
+      makeEvent({ event_id: "n3", summary: "Update n3.", ...at("2026-06-03T08:00:00Z") }),
+      makeEvent({ event_id: "n1", summary: "Update n1.", ...at("2026-06-03T20:00:00Z") }),
+    ],
+    tmdb_events: [
+      makeEvent({ event_id: "n2", summary: "Update n2.", ...at("2026-06-03T09:00:00Z") }),
+    ],
+  },
+  {
+    day: "2026-06-02",
+    heading: "Tuesday, June 2, 2026",
+    news_events: [
+      makeEvent({ event_id: "n7", summary: "Update n7.", ...at("2026-06-02T08:00:00Z") }),
+      makeEvent({ event_id: "n5", summary: "Update n5.", ...at("2026-06-02T12:00:00Z") }),
+    ],
+    tmdb_events: [
+      makeEvent({ event_id: "n6", summary: "Update n6.", ...at("2026-06-02T10:00:00Z") }),
+      makeEvent({ event_id: "n4", summary: "Update n4.", ...at("2026-06-02T20:00:00Z") }),
+    ],
+  },
+  {
+    day: "2026-06-01",
+    heading: "Monday, June 1, 2026",
+    news_events: [
+      makeEvent({ event_id: "n9", summary: "Update n9.", ...at("2026-06-01T08:00:00Z") }),
+      makeEvent({ event_id: "n8", summary: "Update n8.", ...at("2026-06-01T20:00:00Z") }),
+    ],
+    tmdb_events: [],
+  },
+];
 
-  it("renders section label even when only one subgroup is present", async () => {
-    renderTimeline([
-      makeDayGroup("2026-06-01", "Monday, June 1, 2026", [
-        makeEvent({ summary: "Only news event.", created_at: "2026-06-01T08:00:00Z" }),
+/** The summaries a reader can see, in page order. */
+function visibleUpdates() {
+  return screen
+    .queryAllByText(/Update n\d\./)
+    .filter((el) => el.closest("[hidden]") === null)
+    .map((el) => el.textContent?.match(/Update n\d\./)?.[0]);
+}
+
+describe("EventTimeline fold", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("folds to the five newest updates in date order", async () => {
+    renderTimeline(NINE);
+    await waitFor(() =>
+      expect(visibleUpdates()).toEqual([
+        "Update n1.",
+        "Update n2.",
+        "Update n3.",
+        "Update n4.",
+        "Update n5.",
       ]),
-    ]);
-    expect(await screen.findByText(/Only news event/)).toBeInTheDocument();
-    expect(screen.getByText(/In the news/i)).toBeInTheDocument();
+    );
+    expect(screen.getByRole("button", { name: "Show all 9" })).toBeInTheDocument();
+  });
+
+  it("opens every update in place", async () => {
+    renderTimeline(NINE);
+    await userEvent.click(await screen.findByRole("button", { name: "Show all 9" }));
+    expect(visibleUpdates()).toHaveLength(9);
+    expect(screen.getByRole("button", { name: "Show fewer" })).toBeInTheDocument();
+  });
+
+  it("does not fold seven updates", async () => {
+    renderTimeline([NINE[0], NINE[1]]);
+    await waitFor(() => expect(visibleUpdates()).toHaveLength(7));
+    expect(screen.queryByRole("button", { name: /show all/i })).toBeNull();
+  });
+
+  it("opens the fold and lands on a folded update named in the URL on load (D-8)", async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    renderTimeline(NINE, "/#event-n9");
+    await waitFor(() => expect(visibleUpdates()).toHaveLength(9));
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts[0]).toBe(document.getElementById("event-n9"));
+  });
+
+  it("opens the fold from a link on the page, and again after Show fewer", async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    renderTimeline(NINE, "/", "event-n8");
+    const link = await screen.findByRole("link", { name: "Go to update" });
+
+    await userEvent.click(link);
+    await waitFor(() => expect(visibleUpdates()).toHaveLength(9));
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts[0]).toBe(document.getElementById("event-n8"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(visibleUpdates()).toHaveLength(5);
+
+    // The same link, the same hash: still a navigation, so the fold opens again.
+    await userEvent.click(link);
+    await waitFor(() => expect(visibleUpdates()).toHaveLength(9));
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ["an update already shown", "/#event-n2"],
+    ["an update not on the page", "/#event-gone"],
+    ["an anchor that is not an update", "/#top"],
+    ["a hash that is not valid percent-encoding", "/#%E0"],
+  ])("leaves the fold alone for %s", async (_label, path) => {
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    renderTimeline(NINE, path);
+    await screen.findByRole("button", { name: "Show all 9" });
+    expect(visibleUpdates()).toHaveLength(5);
+    expect(scroll).not.toHaveBeenCalled();
   });
 });

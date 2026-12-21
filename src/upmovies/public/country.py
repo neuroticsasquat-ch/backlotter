@@ -30,3 +30,26 @@ def country_display_name(iso_3166_1: str, catalog_name: str | None) -> str:
     if mapped is not None:
         return mapped
     return catalog_name or iso_3166_1
+
+
+# The countries whose name takes "the" in running prose ("Opens Dec 25, 2026 in the UK"). A map
+# of its own rather than an edit of `COUNTRY_DISPLAY_NAMES`, which title parentheticals use and
+# where "the USA" would be wrong (NEU-3064).
+_PLACE_NAMES: dict[str, str] = {
+    "US": "the US",
+    "GB": "the UK",
+    "AE": "the UAE",
+    "NL": "the Netherlands",
+    "PH": "the Philippines",
+    "CZ": "the Czech Republic",
+    "DO": "the Dominican Republic",
+}
+
+
+def country_place_name(iso_3166_1: str, catalog_name: str | None) -> str:
+    """A country as it reads after "in" in a sentence: "the US", "the UK", "Japan".
+
+    Anything without a prose form of its own falls back to `country_display_name`, so it
+    shortens the same long names a title parenthetical does.
+    """
+    return _PLACE_NAMES.get(iso_3166_1) or country_display_name(iso_3166_1, catalog_name)

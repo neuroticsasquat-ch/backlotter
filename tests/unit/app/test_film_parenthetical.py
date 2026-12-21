@@ -1,7 +1,7 @@
 """`film_parenthetical` (NEU-1460, DC-4): the digest's film header spells the feed row's
 parenthetical exactly as the frontend's `filmParenthetical` does.
 
-These are the nine fixtures of `describe("filmParenthetical")` in the frontend's
+These are the ten fixtures of `describe("filmParenthetical")` in the frontend's
 `lib/format.test.ts`, ported verbatim. If one of them changes there, it changes here: the two
 are one rule written twice, and a reader who sees a film in the mail and on the feed must read
 the same words."""
@@ -28,7 +28,7 @@ def _parenthetical(
     production_countries: list[str] | None = None,
     directors: list[str] | None = None,
     release_year: int | None = None,
-    arc_stage: str = "announced",
+    arc_stage: str = "in_development",
 ) -> str:
     return film_parenthetical(
         production_countries=production_countries or [],
@@ -62,6 +62,9 @@ def _parenthetical(
             {"arc_stage": "shooting"}, "Shooting", id="arc-stage label only when all are absent"
         ),
         pytest.param(
+            {"arc_stage": "canceled"}, "Canceled", id="a canceled film falls back to Canceled"
+        ),
+        pytest.param(
             {"directors": ["Ethan Coen", "Joel Coen"]},
             "Dir: Ethan Coen/Joel Coen",
             id="co-directors join with a slash",
@@ -82,5 +85,10 @@ def test_the_frontend_fixtures(kwargs, expected):
     assert _parenthetical(**kwargs) == expected
 
 
-def test_an_unknown_arc_stage_reads_as_announced():
-    assert _parenthetical(arc_stage="bogus") == "Announced"
+def test_an_unknown_arc_stage_reads_as_in_development():
+    assert _parenthetical(arc_stage="bogus") == "In development"
+
+
+def test_a_film_in_development_reads_in_development():
+    """NEU-3083: a Rumored or Planned film with nothing else to show reads its stage."""
+    assert _parenthetical(arc_stage="in_development") == "In development"

@@ -14,7 +14,7 @@ normalized name or an id token in `subject_key` — because that is what the del
 matches on.
 """
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete as sa_delete
@@ -844,3 +844,195 @@ async def test_the_timeline_is_scoped_to_its_own_user(
 
     items = (await entitled_client.get("/me/timeline")).json()["items"]
     assert [i["film_ref"] for i in items] == [ref(mine)]
+
+
+async def test_a_rows_stage_reads_the_films_opening_through_either_follow(
+    entitled_client,
+    session,
+    make_film,
+    add_release_date,
+    attach_companies,
+    catalog_card,
+    follow,
+):
+    """NEU-3064, on both of the timeline's builders: a title follow's rows and a studio
+    follow's rows judge the stage by the film's opening, not its TMDB status alone. A
+    `Released` film whose US date is ahead reads Wrapped; a `Post Production` film whose US
+    date has passed reads Released."""
+    from upmovies.catalog.models import FilmProductionCompany
+
+    now = datetime.now(UTC)
+    early = await make_film(slug="early", title="Early", status="Released", release_date=None)
+    await add_release_date(film=early, release_type=3, release_date=now + timedelta(days=30))
+    opened = await make_film(
+        slug="opened", title="Opened", status="Post Production", release_date=None
+    )
+    await add_release_date(film=opened, release_type=2, release_date=now - timedelta(days=30))
+    await attach_companies(early, [(508, "Regency")])
+    session.add(FilmProductionCompany(film_id=opened.id, company_id=508))
+    await session.commit()
+    for film in (early, opened):
+        await catalog_card(
+            film, event_type="company_attached", tokens=(company_subject_token(508),)
+        )
+        # The studio card is follower-only (NEU-3066), so the title row needs its own card.
+        await catalog_card(film, event_type="release_date")
+        await follow("title", film.id)
+    await follow("company", 508)
+
+    items = (await entitled_client.get("/me/timeline")).json()["items"]
+    stages = {(i["film_ref"], i["via"] is None): i["arc_stage"] for i in items}
+    assert stages == {
+        (ref(early), True): "wrapped",
+        (ref(early), False): "wrapped",
+        (ref(opened), True): "released",
+        (ref(opened), False): "released",
+    }
+
+
+# --- follower-only cards (NEU-3066) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["company", "franchise"])
+@pytest.mark.parametrize(
+    "follows",
+    [("title",), ("entity",), ("title", "entity")],
+    ids=["film-only", "entity-only", "both"],
+)
+async def test_a_follower_only_card_reaches_only_its_followers(
+    entitled_client,
+    make_film,
+    attach_companies,
+    make_collection,
+    catalog_card,
+    follow,
+    kind,
+    follows,
+):
+    """D-2: someone who follows only the film does not get a follower-only studio or franchise
+    change; someone who follows the entity does, under that entity; someone who follows both
+    gets one line, under the entity. The film's release date is the title follow's control."""
+    if kind == "company":
+        film = await make_film(slug="dune", title="Dune")
+        await attach_companies(film, [(508, "Regency")])
+        event_type, token, entity_id = "company_attached", company_subject_token(508), 508
+    else:
+        await make_collection(id=10, name="A Collection")
+        film = await make_film(slug="dune", title="Dune", collection_id=10)
+        event_type, token, entity_id = "collection_attached", collection_subject_token(10), 10
+    await catalog_card(film, event_type=event_type, tokens=(token,))
+    await catalog_card(film, event_type="release_date")
+    if "title" in follows:
+        await follow("title", film.id)
+    if "entity" in follows:
+        await follow(kind, entity_id)
+
+    items = (await entitled_client.get("/me/timeline")).json()["items"]
+    lines = sorted(
+        (
+            e["event_type"],
+            None if i["via"] is None else (i["via"]["entity_type"], i["via"]["entity_id"]),
+        )
+        for i in items
+        for e in i["events"]
+    )
+
+    expected = []
+    if "title" in follows:
+        expected.append(("release_date", None))
+    if "entity" in follows:
+        expected.append((event_type, (kind, str(entity_id))))
+    assert lines == sorted(expected)
+
+
+async def test_a_reported_studio_joining_reaches_a_title_follower(
+    entitled_client, make_film, add_event, follow
+):
+    """The other side of D-2: once a trade reports it, it is the film's news."""
+    film = await make_film(slug="dune", title="Dune")
+    await add_event(
+        film=film,
+        event_type="company_attached",
+        subject_key=[company_subject_token(508)],
+        sources=({"url": "https://deadline.com/joins"},),
+    )
+    await follow("title", film.id)
+
+    (item,) = (await entitled_client.get("/me/timeline")).json()["items"]
+    assert item["via"] is None
+    assert item["news_backed"] is True
+    assert item["event_types"] == ["company_attached"]
+
+
+async def test_a_title_row_links_a_retraction_only_when_everyone_can_see_it(
+    entitled_client, make_film, add_event, follow
+):
+    """D-5 on My feed's title rows: a reported studio joining that a follower-only removal
+    corrected keeps its mark and loses its link."""
+    film = await make_film(slug="dune", title="Dune")
+    removal = await add_event(
+        film=film,
+        event_type="company_removed",
+        provenance="catalog",
+        subject_key=[company_subject_token(508)],
+    )
+    await add_event(
+        film=film,
+        event_type="company_attached",
+        subject_key=[company_subject_token(508)],
+        status="superseded",
+        superseded_by=removal.id,
+        sources=({"url": "https://deadline.com/joins"},),
+    )
+    await follow("title", film.id)
+
+    (item,) = (await entitled_client.get("/me/timeline")).json()["items"]
+    (attachment,) = item["events"]
+    assert attachment["status"] == "superseded"
+    assert attachment["superseded_by"] is None
+
+
+@pytest.mark.parametrize(
+    "follows",
+    [("title",), ("arrived",), ("left",), ("arrived", "left")],
+    ids=["film-only", "arrived-only", "left-only", "both-studios"],
+)
+async def test_a_company_swap_reaches_both_studios_followers_and_not_the_film_s(
+    entitled_client, make_film, attach_companies, make_company, catalog_card, follow, follows
+):
+    """NEU-3076 D-5: a swap card is follower-only and names two studios. Each studio's
+    follower gets it under that studio; someone following both gets it under each, as any card
+    naming two followed studios does (ADR-0022); someone following only the film does not."""
+    film = await make_film(slug="dune", title="Dune")
+    await attach_companies(film, [(508, "Regency")])
+    await make_company(id=509, name="Platt")  # left the film, so no live row
+    await catalog_card(
+        film,
+        event_type="company_replaced",
+        tokens=(company_subject_token(508), company_subject_token(509), "company_left:509"),
+    )
+    await catalog_card(film, event_type="release_date")
+    studios = {"arrived": 508, "left": 509}
+    for kind in follows:
+        if kind == "title":
+            await follow("title", film.id)
+        else:
+            await follow("company", studios[kind])
+
+    items = (await entitled_client.get("/me/timeline")).json()["items"]
+    lines = sorted(
+        (
+            e["event_type"],
+            None if i["via"] is None else (i["via"]["entity_type"], i["via"]["entity_id"]),
+        )
+        for i in items
+        for e in i["events"]
+    )
+
+    expected = [
+        ("release_date", None)
+        if kind == "title"
+        else ("company_replaced", ("company", str(studios[kind])))
+        for kind in follows
+    ]
+    assert lines == sorted(expected)

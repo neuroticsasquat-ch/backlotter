@@ -184,6 +184,10 @@ class Settings(BaseSettings):
     # dwell gate, which the removal backfill backstops, nothing recovers an attachment that ages
     # out unheld, which is why this constraint is *enforced* at boot
     # (`ingest.sweep.validate_sweep_configuration`) rather than only documented (NEU-1401).
+    # Also the hold on production starts (NEU-3077): a move to `In Production` publishes only
+    # once it has aged this long and is still the film's latest status change. One setting for
+    # everything that waits, so the boot check below covers both.
+    #
     # Default 72h. The M5 spike (D-4, NEU-1372) has since read the knee off `film_credit_change`;
     # whether to retune from its findings is a separate decision and a separate deploy.
     # Re-verify against prod.
@@ -649,6 +653,10 @@ class Settings(BaseSettings):
     # if it stops, nothing is ever purged, and nothing else would notice — the terms' 30-day
     # promise would break silently.
     healthcheck_purge_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_PURGE_URL")
+    # `images` fills the image host's bucket ahead of the visitors (NEU-3106, IM-1), on its own
+    # slot with its own deadman: if it stops, only images nobody has viewed since are missing,
+    # which nothing else would notice until TMDB had an outage.
+    healthcheck_images_url: SecretStr | None = Field(default=None, alias="HEALTHCHECK_IMAGES_URL")
     # The product's one slate day (DC-2). The daily slot reads it — on this weekday a daily
     # reader gets the slate after their cards — and it documents the day the weekly
     # Coolify slot must be scheduled on, which the repo cannot enforce (AGENTS.md). The weekly
@@ -669,11 +677,41 @@ class Settings(BaseSettings):
     # the frontend origin, because the production proxy shape is not the backend's to know.
     # `validate_mail_configuration` refuses a transmitting provider on the default.
     api_base_url: str = Field(default=DEFAULT_API_BASE_URL, alias="API_BASE_URL")
-    # Where TMDB's image CDN serves poster paths from, without a size segment. The frontend
-    # builds its own URLs from `VITE_TMDB_IMAGE_BASE` and this is the same value; the backend
-    # needs its own because a *mail* carries absolute image URLs — there is no page around the
-    # `<img>` to resolve a relative path against, and no JS to build one at render time.
+    # Where poster paths are served from, without a size segment. Local development keeps TMDB's
+    # image CDN here; production's compose files default it to our own image host,
+    # `https://images.backlotter.com` (ADR-0036, NEU-3105), as the frontend's production build
+    # does for `VITE_TMDB_IMAGE_BASE`. The backend needs its own because a *mail* carries
+    # absolute image URLs — there is no page around the `<img>` to resolve a relative path
+    # against, and no JS to build one at render time.
     tmdb_image_base: str = Field(default="https://image.tmdb.org/t/p", alias="TMDB_IMAGE_BASE")
+
+    # The images job (NEU-3106, ADR-0036, spec §6.2). The bucket is the image host's, and the
+    # token reads and writes that one bucket through R2's S3 endpoint. The `images` mode refuses
+    # to start without the endpoint and both keys (`ingest.images.validate_images_configuration`);
+    # no other mode and not the API reads them. Compose passes an unset one as "", which counts
+    # as unset.
+    images_bucket: str = Field(default="backlotter-images", alias="IMAGES_BUCKET")
+    images_s3_endpoint: str | None = Field(default=None, alias="IMAGES_S3_ENDPOINT")
+    images_access_key_id: SecretStr | None = Field(default=None, alias="IMAGES_ACCESS_KEY_ID")
+    images_secret_access_key: SecretStr | None = Field(
+        default=None, alias="IMAGES_SECRET_ACCESS_KEY"
+    )
+    # A ceiling on downloads from TMDB, whose limit is far above it: the job is not in a hurry.
+    images_rate_per_second: int = Field(default=10, ge=1, alias="IMAGES_RATE_PER_SECOND")
+    # A run stops cleanly here and the next carries on from the bucket listing. Short because a
+    # live run holds the worker's deploys (AGENTS.md); the first fill is run by hand with more.
+    images_run_budget_minutes: int = Field(default=60, ge=1, alias="IMAGES_RUN_BUDGET_MINUTES")
+    # Ages and the judgement on them (NEU-3107, IM-3, IM-7, spec §6.2). The bucket deletes a file
+    # at 150 days, so the job renews at 120, at most this many a run (the first fill comes due on
+    # one day; 20000 spreads it over about 8, before the 135-day check), and the run fails when
+    # a file the catalog names is older than 135. The coverage check ships at 0, which never
+    # fails, until the first fill is done; the validation ticket (NEU-3108) sets it to 0.99.
+    images_renew_after_days: int = Field(default=120, ge=0, alias="IMAGES_RENEW_AFTER_DAYS")
+    images_max_renewals_per_run: int = Field(
+        default=20000, ge=0, alias="IMAGES_MAX_RENEWALS_PER_RUN"
+    )
+    images_min_coverage: float = Field(default=0.0, ge=0, alias="IMAGES_MIN_COVERAGE")
+    images_max_age_days: int = Field(default=135, ge=0, alias="IMAGES_MAX_AGE_DAYS")
 
     session_cookie_name: str = Field(default="upmovies_session", alias="SESSION_COOKIE_NAME")
     csrf_cookie_name: str = Field(default="csrf_token", alias="CSRF_COOKIE_NAME")

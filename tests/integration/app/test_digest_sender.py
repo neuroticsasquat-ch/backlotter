@@ -245,7 +245,7 @@ async def test_the_weekly_digest_carries_the_slate_and_the_timeline_under_follow
     session, subscriber, make_film, add_event, add_release_date, queue_digest, watchlist, send
 ):
     """One mail: the timeline first — the trailer outranks the production start, so Dune leads
-    and names the subject — laid out under Films by update type, with no day headings and every
+    and names the subject — laid out under Films by update group, with no day headings and every
     line dated (the weekly reads by entry, FB-19); then the slate (the two upcoming US dates
     for the watchlisted film, one per kind, NEU-1543)."""
     user = await subscriber()
@@ -288,12 +288,14 @@ async def test_the_weekly_digest_carries_the_slate_and_the_timeline_under_follow
     assert "AT HOME\n\nWednesday, September 23, 2026\n    Dune: Part Three (2026)" in slate
     assert "Digital" not in text
     assert "SEPTEMBER\n" not in text
-    # The timeline: Not yet reported's headings in the feed's order (NR-3), each line dated
-    # and with no beat label under a heading that names its type.
+    # The timeline: the update groups in the feed's order, each with its trust note, each line
+    # dated and with no beat label under a heading that names its kind (NEU-3082).
     timeline = _timeline(text)
-    assert "FILMS\n\nNot yet reported (unconfirmed)\n" in timeline
-    assert timeline.index("-- Trailer --") < timeline.index("-- Production status --")
-    assert timeline.index("-- Production status --") < timeline.index("-- Cast --")
+    assert "FILMS\n\nFilm updates\nFrom TMDB\n" in timeline
+    cast_crew = timeline.index("Cast and crew changes\nListed on TMDB, not verified\n")
+    assert timeline.index("A trailer landed.") < cast_crew
+    assert timeline.index("Cameras are rolling.") < cast_crew
+    assert timeline.index("Ada joined the cast.") > cast_crew
     assert "  15 Sep · A trailer landed.\n" in timeline
     assert "  17 Sep · Cameras are rolling.\n" in timeline
     assert "  17 Sep · Ada joined the cast.\n" in timeline
@@ -619,16 +621,16 @@ async def test_only_a_published_us_release_date_card_marks_a_slate_row(
 # --- the timeline in mail (NEU-1528) -------------------------------------------
 
 
-async def test_films_rank_for_the_subject_by_their_lead_beat_then_title(
+async def test_the_subject_ranks_by_lead_beat_and_the_body_by_film_order(
     session, subscriber, make_film, add_event, queue_digest, send
 ):
-    """DC-7: the release date outranks two castings, and the tie between those is the
-    casefolded title's. In the body each sits under its own update type, in the feed's
-    heading order."""
+    """DC-7, D-7 of NEU-3069: the release date names the subject, though Zed is the least
+    popular film. In the body each sits in its own update group, in the feed's group order,
+    and in Cast and crew changes the more popular Cobra leads, whatever the titles say."""
     user = await subscriber()
-    cobra = await make_film(slug="cobra", title="Cobra")
-    alpha = await make_film(slug="alpha", title="alpha")
-    zed = await make_film(slug="zed", title="Zed")
+    cobra = await make_film(slug="cobra", title="Cobra", popularity=9.0)
+    alpha = await make_film(slug="alpha", title="alpha", popularity=1.0)
+    zed = await make_film(slug="zed", title="Zed", popularity=0.5)
     for film, event_type in ((cobra, "casting"), (alpha, "casting"), (zed, "release_date")):
         event = await add_event(film=film, event_type=event_type, created_at=NEWER_DAY)
         await queue_digest(user_id=user.id, event_id=event.id)
@@ -637,11 +639,10 @@ async def test_films_rank_for_the_subject_by_their_lead_beat_then_title(
 
     (envelope,) = mailbox.sent
     assert envelope.subject == "Zed — release date, + 2 more films"
-    # The HTML from the Films heading on: the poster strip above it names films in its own
-    # (natural title) order.
+    # The HTML from the Films heading on: the poster strip above it names films too.
     html = envelope.html[envelope.html.index(">Films</h4>") :]
     for part in (_timeline(envelope.text), html):
-        assert part.index("Zed") < part.index("alpha") < part.index("Cobra")
+        assert part.index("Zed") < part.index("Cobra") < part.index("alpha")
 
 
 async def test_the_daily_is_one_timeline_day_per_publication_day_newest_first(
@@ -678,7 +679,7 @@ async def test_a_story_covered_card_is_in_the_news_with_its_marker_and_first_out
     """The feed's split (`EXISTS(event_story)`, not provenance): a story-covered card is In the
     news, with its beat label, its Unconfirmed marker when rumored and the first source in
     `EventOut.sources` order — newest distinct outlet — linked by its URL. A catalog
-    card is Not yet reported, where neither the marker nor "via TMDB" is repeated (FB-20)."""
+    card is in its type's group, where neither the marker nor "via TMDB" is repeated (FB-20)."""
     user = await subscriber()
     film = await make_film(slug="heat-2", title="Heat 2")
     story = await add_event(
@@ -716,7 +717,8 @@ async def test_a_story_covered_card_is_in_the_news_with_its_marker_and_first_out
     (envelope,) = mailbox.sent
     text = _timeline(envelope.text)
     assert text.index("In the news") < text.index("Ada is in talks.")
-    assert text.index("Ada is in talks.") < text.index("Not yet reported (unconfirmed)")
+    assert text.index("Ada is in talks.") < text.index("Film updates\nFrom TMDB\n")
+    assert "not yet reported" not in envelope.text.lower()
     assert (
         "  17 Sep · Casting [unconfirmed] · Ada is in talks.\n"
         "    via Variety — https://variety.example/b\n"
@@ -763,6 +765,53 @@ async def test_a_film_row_is_headed_by_its_parenthetical_and_no_status_line(
         assert "See the film page" not in part
 
 
+async def test_a_film_rows_stage_reads_its_opening_not_its_status_alone(
+    session, subscriber, make_film, add_event, add_release_date, queue_digest, send
+):
+    """NEU-3064: the stage the parenthetical falls back to follows the film's opening, judged on
+    today's Eastern day rather than the run's `today`. A `Released` film whose US date is ahead
+    reads Wrapped; a `Post Production` film whose US date has passed reads Released. Neither
+    has a year, country or director, so the stage is the whole parenthetical."""
+    user = await subscriber()
+    now = datetime.now(UTC)
+    early = await make_film(slug="early", title="Early", status="Released", release_date=None)
+    await add_release_date(film=early, release_type=3, release_date=now + timedelta(days=30))
+    opened = await make_film(
+        slug="opened", title="Opened", status="Post Production", release_date=None
+    )
+    await add_release_date(film=opened, release_type=2, release_date=now - timedelta(days=30))
+    for film in (early, opened):
+        event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)
+        await queue_digest(user_id=user.id, event_id=event.id)
+
+    _result, mailbox = await send("weekly")
+
+    (envelope,) = mailbox.sent
+    assert f"Early (Wrapped) — {BASE_URL}/film/{early.tmdb_id}-early\n" in envelope.text
+    assert f"Opened (Released) — {BASE_URL}/film/{opened.tmdb_id}-opened\n" in envelope.text
+
+
+async def test_a_rumored_or_planned_film_row_reads_in_development(
+    session, subscriber, make_film, add_event, queue_digest, send
+):
+    """NEU-3083: a Rumored and a Planned film with no year, country or director read
+    "(In development)", never "(Announced)"."""
+    user = await subscriber()
+    rumored = await make_film(slug="rumored", title="Rumored", status="Rumored", release_date=None)
+    planned = await make_film(slug="planned", title="Planned", status="Planned", release_date=None)
+    for film in (rumored, planned):
+        event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)
+        await queue_digest(user_id=user.id, event_id=event.id)
+
+    _result, mailbox = await send("weekly")
+
+    (envelope,) = mailbox.sent
+    for film in (rumored, planned):
+        url = f"{BASE_URL}/film/{film.tmdb_id}-{film.slug}"
+        assert f"{film.title} (In development) — {url}\n" in envelope.text
+    assert "(Announced)" not in envelope.text
+
+
 async def test_a_card_three_follows_reached_is_a_line_in_each_of_their_blocks(
     session,
     subscriber,
@@ -777,9 +826,10 @@ async def test_a_card_three_follows_reached_is_a_line_in_each_of_their_blocks(
 ):
     """FB-5, FB-25: a film followed by title whose director and studio are followed too. The
     director's attachment is a line under the film's row in Films *and* under the director's
-    row in People; the studio's attachment under the film and under the studio in Studios. Each
-    entity row is headed by the entity, linked to its page, and names the film on the line.
-    No "Following:" line; two rows queued, two rows sent."""
+    row in People. The studio's attachment, which no trade reported, is follower-only
+    (NEU-3066): one line, under the studio in Studios, and none under Films. Each entity row is
+    headed by the entity, linked to its page, and names the film on the line. No "Following:"
+    line; two rows queued, two rows sent."""
     user = await subscriber()
     await set_cadence(user.id, "daily")
     heat = await make_film(slug="heat-2", title="Heat 2")
@@ -814,7 +864,8 @@ async def test_a_card_three_follows_reached_is_a_line_in_each_of_their_blocks(
     studios = text.index("\nSTUDIOS\n")
     assert films < people < studios
     assert text[films:people].count("A Director will direct.") == 1
-    assert text[films:people].count("A Studio joins.") == 1
+    assert "A Studio joins." not in text[films:people]
+    assert text.count("A Studio joins.") == 1
     assert (
         f"A Director — {BASE_URL}/person/900-a-director\n"
         f"  Heat 2 (Dir: A Director, 2026) · A Director will direct. — {film_url}\n"
@@ -839,8 +890,8 @@ async def test_a_film_reached_only_through_a_studio_is_an_entity_row_and_can_lea
     send,
 ):
     """FB-22: the lead film is ranked over every reach. A cancellation reaching the reader only
-    through a followed studio names the subject, and sits under Studios → Canceled, not under
-    Films."""
+    through a followed studio names the subject, and sits under Studios → Film updates, not
+    under Films."""
     user = await subscriber()
     heat = await make_film(slug="heat-2", title="Heat 2")
     zodiac = await make_film(slug="zodiac", title="Zodiac")
@@ -863,7 +914,7 @@ async def test_a_film_reached_only_through_a_studio_is_an_entity_row_and_can_lea
     text = _timeline(envelope.text)
     studios = text.index("\nSTUDIOS\n")
     assert text.index("Zodiac") > studios
-    assert text.index("-- Canceled --", studios) < text.index("The film has been canceled.")
+    assert text.index("Film updates", studios) < text.index("The film has been canceled.")
 
 
 async def test_a_card_no_follow_reaches_any_more_fails_with_the_reason(
@@ -884,10 +935,89 @@ async def test_a_card_no_follow_reaches_any_more_fails_with_the_reason(
     assert (row.status, row.error) == ("failed", "no follow reaches the event any more")
 
 
+async def test_a_follower_only_card_queued_for_a_film_follower_fails_at_send(
+    session, subscriber, make_film, add_event, queue_digest, send
+):
+    """NEU-3066, D-2, and the deploy note: a storyless studio card queued before the rule
+    shipped for someone who follows only the film no longer reaches them, so the row fails with
+    the no-follow reason and nothing is mailed."""
+    user = await subscriber()
+    film = await make_film(slug="heat-2", title="Heat 2")
+    event = await add_event(
+        film=film,
+        event_type="company_attached",
+        provenance="catalog",
+        created_at=NEWER_DAY,
+        subject_key=[company_subject_token(711)],
+    )
+    await queue_digest(user_id=user.id, event_id=event.id)
+
+    result, mailbox = await send("weekly")
+
+    assert (result.mails_sent, result.failed) == (0, 1)
+    assert mailbox.sent == []
+    (row,) = await _rows(session)
+    assert (row.status, row.error) == ("failed", "no follow reaches the event any more")
+
+
+async def test_a_follower_only_card_is_a_line_under_the_studio_for_its_follower(
+    session, subscriber, make_film, add_event, attach_companies, follow, queue_digest, send
+):
+    """NEU-3066, D-2: someone who follows only the studio gets the storyless studio card, as a
+    line under Studios and not under Films."""
+    user = await subscriber()
+    heat = await make_film(slug="heat-2", title="Heat 2")
+    await attach_companies(heat, [(711, "A Studio")])
+    event = await add_event(
+        film=heat,
+        event_type="company_attached",
+        provenance="catalog",
+        created_at=NEWER_DAY,
+        subject_key=[company_subject_token(711)],
+        summary="A Studio joins.",
+    )
+    await queue_digest(user_id=user.id, event_id=event.id, follow_title=False)
+    await follow(user_id=user.id, entity_type="company", entity_id="711")
+
+    result, mailbox = await send("weekly")
+
+    assert result.sent == 1
+    text = _timeline(mailbox.sent[0].text)
+    assert "\nFILMS\n" not in text
+    assert text.index("A Studio joins.") > text.index("\nSTUDIOS\n")
+
+
+async def test_a_company_swap_is_a_line_under_the_studio_that_left(
+    session, subscriber, make_film, add_event, attach_companies, follow, queue_digest, send
+):
+    """NEU-3076 D-5: the swap card reaches the followers of the studio that left, not only of
+    the one that arrived, as a line under Studios with its own label's group."""
+    user = await subscriber()
+    heat = await make_film(slug="heat-2", title="Heat 2")
+    await attach_companies(heat, [(712, "B Studio")])
+    event = await add_event(
+        film=heat,
+        event_type="company_replaced",
+        provenance="catalog",
+        created_at=NEWER_DAY,
+        subject_key=[company_subject_token(712), company_subject_token(711), "company_left:711"],
+        summary="B Studio replaces A Studio as a production company.",
+    )
+    await queue_digest(user_id=user.id, event_id=event.id, follow_title=False)
+    await follow(user_id=user.id, entity_type="company", entity_id="711")
+
+    result, mailbox = await send("weekly")
+
+    assert result.sent == 1
+    text = _timeline(mailbox.sent[0].text)
+    assert "\nFILMS\n" not in text
+    assert text.index("B Studio replaces A Studio") > text.index("\nSTUDIOS\n")
+
+
 async def test_a_now_available_beat_credits_justwatch(
     session, subscriber, make_film, add_event, queue_digest, send
 ):
-    """NR-8: TMDB's condition on the provider data, once at the foot of Now available, in both
+    """D-8: TMDB's condition on the provider data, on the row of the film it applies to, in both
     parts."""
     user = await subscriber()
     zodiac = await make_film(slug="zodiac", title="Zodiac")
@@ -1702,6 +1832,7 @@ def test_every_visible_event_type_has_a_digest_label_and_an_unknown_one_still_re
         "collection_removed",
         "company_attached",
         "company_removed",
+        "company_replaced",
         "crew_attached",
         "crew_removed",
         "now_available",

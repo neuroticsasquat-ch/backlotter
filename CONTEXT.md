@@ -112,7 +112,7 @@ keepalive, liveness probe, ping (that's the deadman).
 
 **Job**:
 One `pipeline_run` mode on its schedule: **hourly**, **providers**, **sweep**, **purge**,
-**daily**, **notify**, **digest daily** and **digest weekly**. A job is what is scheduled, what
+**daily**, **notify**, **digest daily**, **digest weekly** and **images**. A job is what is scheduled, what
 has a deadman, and what can be made to wait for another job. One execution of a job is a *run*,
 and a run is what `ingest_run` records, one row per pipeline the job drives, so the daily job's
 run is four rows. A job is not a stage: the daily job crosses all four stages, and the sweep
@@ -292,7 +292,7 @@ _Avoid_: classifier accuracy (nothing here knows the right answer), drift alert 
 sent).
 
 **Recheck**:
-The daily link run's first step since the hourly cadence (NEU-3057, ADR-0036): it puts a
+The daily link run's first step since the hourly cadence (NEU-3057, ADR-0037): it puts a
 **recheckable rejection** back to `pending` when retrieval now finds it a film that entered the
 catalog after its verdict, so a story judged before its film existed is judged again. Never a
 **classifier rejection**, a **rule rejection** by the reject rule, a cluster-stage rejection or a
@@ -523,6 +523,26 @@ to. A film with no displayable row and no primary date has none.
 _Avoid_: next release date (wrong for a released film), release date (ambiguous between the
 primary scalar and the per-row TMDB value), US date (origin-country dates qualify too).
 
+**Opening**:
+The day a film first reaches theaters for this site's readers: its earliest US theatrical date,
+limited or wide, or, for a film with no US one, the earliest in a country of its own. A premiere is
+not an opening, and neither is a digital, disc or TV date. It decides when a film's stage reads
+Released: not before its opening, and always from that day on, unless the film is canceled. A film
+with no opening keeps the stage TMDB's status gives it. The day is counted in US Eastern time.
+Unlike the **headline release** it is always the *first* date, never the next one.
+_Avoid_: release (covers home and premiere dates too), premiere, US release date (an own-country
+date can be the opening).
+
+**Film stage**:
+How far along a film is, as one of five: **In development**, **Shooting**, **Wrapped**, **Released**
+or **Canceled**. The first four are steps in order. Canceled is not a step: it replaces them. The
+stage comes from TMDB's status and the film's **opening** alone, never from news, so an update can
+say something the stage does not show yet. In development covers everything before the shoot,
+whether TMDB calls the film rumored or planned, and any film whose status is unknown. "Announced"
+is a kind of update, not a stage.
+_Avoid_: stage on its own (that is the pipeline **stage**), status (TMDB's stored word, which the
+stage is worked out from), announced, rumored or planned as a stage.
+
 **Slip**:
 A release-date move whose new date is strictly later than the previous one, judged per
 `(region, bucket)` clause — never per card, since one observation can slip US wide while
@@ -536,17 +556,17 @@ direction-neutral verb the copy reserves for an earlier date).
 
 **Title parenthetical**:
 The bracketed run after a film's title on a public surface. Composed of up to three elements —
-**production countries**, director (prefixed `Dir: `), and release year — in that order, joined
-with `", "`, with absent elements contributing nothing rather than an empty slot. Multi-value
-elements join with `"/"`, never a comma, so the comma always means "next element" (NEU-1215).
-Its shape is per-surface and deliberately so: the feed row carries all three, while the film page
-carries the year alone because its spec sheet already lists the director in a labelled row. An
-entity page carries all three too, on its Upcoming and Recently released rows and on the film
-title above each Recent activity card (NEU-3050): it names the films the feed names, so it names
-them the same way. That includes `Dir: ` on that director's own person page, as on the timeline's
-**entity row**. It is no longer the *year* parenthetical, though `catalog.release_grade` and
-`ingest.sweep.field_events` still describe the **primary release date** that way — accurately,
-since the year element is that column's whole remaining surface.
+**production countries**, director (prefixed `Dir: `), and release year — in that order, joined with
+`", "`, with absent elements contributing nothing rather than an empty slot. Multi-value elements
+join with `"/"`, never a comma, so the comma always means "next element" (NEU-1215). Its shape is
+per-surface and deliberately so: the feed row carries all three, while the film page carries the
+year alone because the director is already listed in a labelled row beside its poster (NEU-3071). An
+entity page carries all three too, on every film row and on the film title above each Recent
+activity card (NEU-3050): it names the films the feed names, so it names them the
+same way. That includes `Dir: ` on that director's own person page, as on the timeline's **entity
+row**. It is no longer the *year* parenthetical, though `catalog.release_grade` and
+`ingest.sweep.field_events` still describe the **primary release date** that way — accurately, since
+the year element is that column's whole remaining surface.
 _Avoid_: year parenthetical (only true of the film page), title suffix, byline.
 
 ### Undated film discovery
@@ -643,7 +663,10 @@ plus every credit of a person somebody follows, and — the one exception to "fi
 is a baseline" — the credits, studio rows and collection a followed entity already holds on a
 film the moment it is first observed (EF-4). Seed grade is a property of the credit; recorded
 grade is seed grade *or* a property of who is watching. Both sides of a film's diff are judged
-by the same rule at the same moment, so a new follow never fabricates an attachment.
+by the same rule at the same moment, so a new follow never fabricates an attachment. One row
+falls outside the rule (NEU-3078): a cast member the history already names who leaves the cast
+from below the top five, after a **billing move** took them out of it, gets a `removed` row for
+the exit, so a real departure after a slip can still be told.
 _Avoid_: followed grade, tracked credit, widened seed grade (seed grade does not widen).
 
 **Seed grade**:
@@ -657,13 +680,12 @@ _Avoid_: role tier, credit weight, billing.
 An event created by a change in TMDB's own data — a release date assigned or moved, a status
 transition, a credit attached — with **no story behind it**. It carries a deterministic
 `EventSummary` (a template, never a model call: `model` is the sentinel `"deterministic"`).
-On the grouped feed and film page it is filed under the **"Not yet reported"** heading
-(formerly "unconfirmed updates", before that "via TMDB"); the per-card "via TMDB" attribution line
-has been removed. The section heading is the *provenance* signal — no trade outlet has covered the
-beat yet — and the card's confidence badge (D-9) is the *veracity* signal; the two are independent,
-so a `confirmed` badge under "Not yet reported" is normal (NEU-1406). Confidence follows the field: a release-date or
+On every surface its type picks its **update group** (Film updates, Cast and crew changes, Studio
+and franchise changes), and the group's **trust note** says how far to rely on it (NEU-3082). A
+**follower-only** one is on neither the feed nor the film page. Confidence follows the field: a release-date or
 status change is `confirmed`, because ADR-0002 already makes TMDB the system of record for its
 own scalar fields, while a credit — which any editor can add — sits below a trade-sourced beat.
+Confirmed does not mean immediate: a production start waits out **quarantine** (NEU-3077).
 When a trade story later clusters onto it, the LLM summary supersedes the deterministic one and
 real sources appear — the card upgrades in place. It exists because story supply is fixed at 8
 trade feeds while the catalog is about to multiply: without it, most admitted films would be
@@ -684,7 +706,10 @@ exists for. A re-attachment after a **credit detachment event** is carded rather
 the timeline on the next attachment. It is held by **quarantine** before it cards at all
 (`SWEEP_CREDIT_QUARANTINE_HOURS`, NEU-1368): the attachment-side mirror of the forward-dwell
 gate on the detachment event, and the reason a reverted edit now publishes nothing rather than
-publishing and being superseded.
+publishing and being superseded. A cast **billing move** into the top five is not one: a rise
+cards only for somebody who joined the cast after the film was first observed, read from the
+TMDB credit id's creation time with 48 hours' allowance for TMDB's caching (NEU-3078). It cards anyway for an admission (EF-4), and for
+somebody whose latest card is a departure.
 _Avoid_: casting event (that is one of the two types, not the pair), crew change, credit diff
 (that is the history row it reads).
 
@@ -693,15 +718,21 @@ The catalog-sourced card raised when a seed-grade credit leaves a film's credit 
 `rumored`. It comes in two types that mirror the attachment pair: `cast_removed` for a cast
 credit and `crew_removed` for a director, writer or other crew credit (NEU-1518). Until
 then it was one type, `credit_removed`, for every role; the split exists
-because the feed files a removal under the same **update type** heading as the attachment it
-corrects (Cast or Crew), and one card covering both roles has nowhere to go. It is the
+because the feed then filed cast and crew under separate headings, and one card covering both
+roles had nowhere to go. Both are now in one **update group**, Cast and crew changes, beside the
+attachment they correct. A detachment is the
 correction half of the credit-attachment beat: a brief attachment that TMDB later retracts would
 otherwise live uncorrected forever, and a future notification system needs a removal event to
 tell a user the attachment they were told about is gone. It is gated on a **prior visible
 attachment card** of the matching role class (`casting` for `cast_removed`, `crew_attached` for
 `crew_removed`; any provenance, `occurred_at` before the
 detachment): a first-observation baseline credit that was never carded has no published beat to
-correct, so its departure emits no card. **Forward-dwell gate (NEU-1205):** a removal also cards
+correct, so its departure emits no card. The gate reads the person's *latest* card of the pair
+before the detachment, which must be the attachment, so leaving, returning below the top five
+and leaving again is one departure (NEU-3078). A `cast_removed` card names only somebody out of
+the cast at any billing: a slip out of the top five is a **billing move**, not a departure. A
+removal row with a later removal row for the same credit is skipped, so a slip followed by the
+exit cards once, dated by the exit. **Forward-dwell gate (NEU-1205):** a removal also cards
 only if the person does *not* re-attach within `SWEEP_CREDIT_DWELL_DAYS` (default 3, 0 disables)
 *after* it, so a **credit oscillation** flap (removed then rapidly re-added) is suppressed rather
 than carded as a real departure; the removal is held until it is ≥ N days old so the forward
@@ -710,13 +741,13 @@ re-attach window is fully observed. The forward gate reads raw `catalog.film_cre
 and so is never carded; it is scoped to the same seed-grade role so a cast→director move is two
 events, not a flap. Like attachments it is keyed on the observation — one card per `(film, changed_at,
 role class)`, every person of that class in one body — and it sits beside the attachment card (which
-stays visible) in the "Not yet reported" section, so the later "no longer attached" card *is*
+stays visible) under Cast and crew changes, so the later "no longer listed" card *is*
 the correction. Both removal types are deliberately unmapped in `_EVENT_STAGE` (a removal is not
 forward progress and should not headline a day) and excluded from the LLM and story-dedup
 vocabularies: the model cannot emit them, and a trade "X exits" story does not yet attach to
 them. Reverses the original ADR-0014 decision that detachments were "recorded as history but never
-carded" — NEU-1201's collapsed catalog section (now headed "Not yet reported"; it did not exist
-when that decision was made) made the clutter concern moot.
+carded" — NEU-1201's separate catalog section (since replaced by the **update groups**; it did
+not exist when that decision was made) made the clutter concern moot.
 _Avoid_: crew detached, cast departed (the on-screen labels are **Cast departure** / **Crew
 departure**; in code use the type names), `credit_removed` (the retired single type; existing
 cards were retyped or split by the migration), credit removal (too generic — a release date disappearing is also a
@@ -735,11 +766,21 @@ mostly real departures and re-create the stale-attachment bug. A held flap that 
 still cards a real final departure later; one that ends in `added` self-corrects (the re-attachment
 is suppressed by removal-aware suppression during the hold). The transient ≤N-day hold window is
 the one cost — the latest *carded* event is briefly "attached" while TMDB says "removed" — bounded
-and self-correcting. On both the feed and the film page it sits under the **"Not yet
-reported"** heading, carries an `unconfirmed` confidence badge (`rumored`), and is ordered after
-trade news (NEU-1467); it is no longer hidden behind a collapse.
+and self-correcting. On both the feed and the film page it sits under Cast and crew changes, whose
+**trust note** says it is not verified, and after In the news.
 _Avoid_: flicker, churn (too vague — a credit changing departments is churn but not a flap),
 vandalism (that is the *cause*, not the observable pattern), bounce.
+
+**Billing move**:
+A cast member changing position in a film's billing while staying in its cast. It is a **slip**
+when it takes them out of the top five and a **rise** when it brings them in. Because **seed grade**
+for cast is top-five billing, the credit history records both, as a removal and an addition, but
+neither says that anyone left or joined. A slip is never news (NEU-3078). A rise is news only for
+somebody who joined the cast after the film was first observed, and whom nothing has announced yet.
+One real change commonly causes a billing move by somebody else: a new third-billed name pushes the
+fifth out of the top five.
+_Avoid_: credit removal or departure (nobody left), demotion (a retired name for how a feed section read),
+**credit oscillation** (that is one credit really coming and going), reorder.
 
 **Double-carding**:
 The failure mode where the story path and the catalog path both raise an event for one TMDB
@@ -760,7 +801,7 @@ the LLM has no `crew_attached` in its vocabulary, so the story side searches bot
 _Avoid_: duplicate event (too generic — a dedup within one path is also that), double-posting.
 
 **Day-grouped events** (of a film page):
-The film detail response groups a film's events into per-day `DayGroup` entries, each with `news_events` and `tmdb_events` — split by the same `EXISTS(event_story)` predicate the grouped feed uses (`_has_story()`). A `catalog`-provenance event that later gains a linked story migrates to `news_events`; this is the same contract as `news_backed` on `FeedDayItem`. The TMDB section is **rendered expanded on both surfaces** (NEU-1467, reversing NEU-1208's collapsed titles-only feed rows): `news_backed=false` feed items ship their catalog events like news items do, with empty `sources`, under a static "Not yet reported (N movies)" heading, and a section with no items is not rendered at all. The row's `event_types` badges (NEU-1212) survive only as a fallback for a row that arrives with no events. The **"Not yet reported"** label (formerly "unconfirmed updates", before that "via TMDB") heads it on both surfaces; the demotion is order (In the news leads) and that heading — the event text reads the same in both sections, and nothing is hidden. The label is a provenance signal; veracity is the card's confidence badge (NEU-1406). The film page is an **event log**, not a publication log: day groups are keyed by `Event.occurred_at` (when the change happened), and within each day events order by `occurred_at ASC, created_at ASC, id ASC` (NEU-1204). This diverges from the grouped feed, which keys day groups on `created_at` because the feed is a publication log (ADR-0016); the same event can therefore appear under different day headings on the two surfaces, by design.
+The film detail response groups a film's events into per-day `DayGroup` entries, each with `news_events` and `tmdb_events` — split by the same `EXISTS(event_story)` predicate the grouped feed uses (`_has_story()`). A `catalog`-provenance event that later gains a linked story migrates to `news_events`; this is the same contract as `news_backed` on `FeedDayItem`. The TMDB section is **rendered expanded on both surfaces** (NEU-1467, reversing NEU-1208's collapsed titles-only feed rows): `news_backed=false` feed items ship their catalog events like news items do, with empty `sources`, and a group with no items is not rendered at all. The row's `event_types` badges (NEU-1212) survive only as a fallback for a row that arrives with no events. On the feed `news_events` are In the news, and each of `tmdb_events` is in the **update group** its type picks (NEU-3082). The film page does not draw the days or the split: it joins them into one list of **update rows**, and the split only picks each row's source (NEU-3085). The film page is an **event log**, not a publication log: day groups are keyed by `Event.occurred_at` (when the change happened), and within each day events order by `occurred_at ASC, created_at ASC, id ASC` (NEU-1204). This diverges from the grouped feed, which keys day groups on `created_at` because the feed is a publication log (ADR-0016); the same event can therefore have different dates on the two surfaces, by design. Since NEU-3085 an entity page's Recent activity is an event log too.
 _Avoid_: in-the-news section (that's `news_events`), TMDB section (that's `tmdb_events`), two-timeline display, split events.
 
 **News-backed** (of a film-day):
@@ -775,7 +816,8 @@ counting five, never the same film listed twice under one date heading. So `even
 `top_event_type` stay computed over *all* of the film-day's events — the section answers "is
 there reporting behind this film's activity today", not "is every item here reported".
 An entity page's **Recent activity** lists cards, not film-days, so there the same property is
-of one card (`EntityEventOut.news_backed`): that card has a linked story.
+of one card (`EntityEventOut.news_backed`): that card has a linked story, so its **update row**
+names outlets and not a **trust note**.
 _Avoid_: story-sourced (that is one event's provenance, not a day's rollup), sourced, reported.
 
 **First observation**:
@@ -863,6 +905,12 @@ catalog publishes at once and is a rumor; the change row TMDB later writes is st
 immediately, and only once that row has cleared this same window — and the attachment is still
 standing — does the card become `confirmed`. One setting, one meaning, for all three kinds: the
 question is always "has this survived long enough to be believed".
+It also holds **one status change**, a film's move to `In Production` (NEU-3077), because TMDB often
+takes that one back. It publishes "Shooting has started" only if the move is still the film's latest
+status change when the window ends. Wraps and cancellations are rarely undone and are not held, and a
+move back from `Post Production` or `Released` is a correction that never publishes as a start.
+Held starts are counted as **held** in the detail line's `events` clause, in the sweep's field
+phase rather than its credit phase.
 _Avoid_: delay, embargo, dwell (that is the removal-specific gate), review (nobody reviews it),
 moderation.
 
@@ -913,9 +961,22 @@ A published event whose beat a later published event has corrected — a casting
 credit's removal has carded. It stays exactly where it was published, marked, and linked to its
 correction; it is never hidden and never deleted, because a silent deletion is
 indistinguishable to the reader from nothing having happened. Supersession is a status on the
-*original*; the correction is an ordinary event in its own right.
+*original*; the correction is an ordinary event in its own right. Where the correction is
+**follower-only**, the mark stays and the link goes, because the film page does not show it.
+A **company swap**'s event corrects the departing studio's earlier one and is never superseded
+itself, because it is also the record that the old studio left.
 _Avoid_: retracted (the world retracted the credit; the event is superseded), hidden, deleted,
 withdrawn, cancelled.
+
+**Follower-only** (of an event):
+A studio or franchise change that no trade has reported: a card saying a company or a collection
+joined or left a film, or that one company replaced another, with no linked story (NEU-3066). It
+reaches the followers of that studio or franchise, and that entity's own page, and nobody else: not
+the feed, not the film page, not someone who follows only the film. It stops
+being follower-only the moment a story joins it, and then shows everywhere under its original
+**publication** day. Credits and a cancellation are never follower-only.
+_Avoid_: hidden (its followers see it), private, unreported (most unreported cards are shown to
+everyone), studio-only (franchises follow the same rule).
 
 **Tier-A source**:
 A **trade feed**, which is every source of stories: each one comes from a feed an admin
@@ -959,8 +1020,8 @@ _Avoid_: alias table, name index.
 A user's standing interest in an entity — a **person**, a **studio**, a **franchise**, or a
 **title** — and the only thing a user maintains. It is binary: on or off, no tiers (EF-1,
 ADR-0019). What it delivers depends on the kind. A **title** follow delivers every published
-beat on that film. A person, studio or franchise follow delivers that entity's **attachment**
-stream — the cards in which it joins or leaves a film — and the film's cancellation, and
+beat on that film except the **follower-only** ones. A person, studio or franchise follow
+delivers that entity's **attachment** stream — the cards in which it joins or leaves a film — and the film's cancellation, and
 nothing else about those films (EF-3). Its point is still that the user hears about a film
 they had never heard of, because someone they follow just signed on to it; from there they
 follow the film.
@@ -991,6 +1052,21 @@ delivers the studio's attachments: the films it joins or leaves, by the rebuilt
 `film_production_company` rows (EF-5). On screen always "studio"; in code always `company`.
 _Avoid_: distributor (TMDB does not distinguish), label, producer (that is a person's job).
 
+**Company swap**:
+A film gaining one or more production companies and losing one or more in the same TMDB edit. It is
+one event, "B replaces A as a production company", and reaches the followers of every studio it
+names. Between companies of one **company group** it is no event at all. Two changes seen on
+different days are not a swap, however close (NEU-3076).
+_Avoid_: rename, relabel (those are the swaps inside a group, which publish nothing), move (a
+franchise change), merger.
+
+**Company group**:
+Production companies treated as one when deciding whether a **company swap** happened: the same name
+apart from words like "Pictures" or "Entertainment", or both in a short list we keep, such as Sony
+Pictures and Columbia Pictures. It does nothing else. A **follow** is still of one studio, and its
+page lists only that studio's films.
+_Avoid_: parent company (TMDB's field, almost always empty), conglomerate, studio family.
+
 **Franchise**:
 A TMDB collection, and nothing more for now (`entity_type = franchise`). Following one
 delivers the collection's attachments: a film filed under it, or moved out of it, by the
@@ -1001,9 +1077,9 @@ _Avoid_: series, universe, saga, collection (on screen; fine in code).
 **Timeline**:
 The signed-in home surface: the publication log filtered to the user's follows. Same axis as
 the feed (**publication**), same day grouping, same "what's new since I last looked" reading.
-The where-clause is `film IN (titles you follow) OR event IN (attachments of entities you
-follow)` (EF-3); it is the same clause the digest and the notify pass read. Unlike the feed,
-a timeline row remembers its **reach**: a day is laid out in **follow blocks**, and a card
+The where-clause is `(film IN (titles you follow) AND NOT follower-only) OR event IN
+(attachments of entities you follow)` (EF-3, NEU-3066); it is the same clause the digest and the notify pass
+read. Unlike the feed, a timeline row remembers its **reach**: a day is laid out in **follow blocks**, and a card
 that reached the reader two ways appears in each of them. A story mention reaches an entity
 follower only as the entity's first association with, or first detachment from, the film
 (EF-13, `first_association_clause`); every other mention is nothing to them. Anonymous readers
@@ -1024,12 +1100,12 @@ line), source (that is an outlet), origin, provenance (that is where an event wa
 One of the four groups a timeline day is laid out in, by the kind of follow that reached its
 rows: **Films** (title follows, the film's whole day as the feed shows it), **People**,
 **Studios** and **Franchises** (one **entity row** per followed entity). Always in that order;
-a block with nothing in it is silence. Each block splits into In the news and Not yet reported
-exactly as a feed day does. The same four blocks shape the digest. On the page the Films
+a block with nothing in it is silence. Each block splits into **update groups** exactly as a feed
+day does. The same four blocks shape the digest. On the page the Films
 heading renders even on a day it is the only block, and a card that reached the reader two ways
 is in both blocks: a cancellation of a film whose director you follow and which you follow by
 title is under Films and under People.
-_Avoid_: section (that is In the news / Not yet reported, one level finer), group, tab, filter
+_Avoid_: section, group (an **update group** is one level finer), tab, filter
 (nothing is hidden; every block renders), entity section.
 
 **Entity row** (on the timeline) / **entity entry** (in a digest):
@@ -1046,8 +1122,8 @@ film row (that is a Films-block row, headed by the film).
 
 **Last activity** (of a follow):
 The publication time of the newest card that would reach this user through this follow — any
-beat on a followed film, an attachment or detachment or cancellation for a followed entity —
-and the third sort on the follows page (EF-15). NULL when nothing has reached them yet.
+beat on a followed film that is not **follower-only**, an attachment or detachment or
+cancellation for a followed entity — and the third sort on the follows page (EF-15). NULL when nothing has reached them yet.
 _Avoid_: updated_at (that is the row), recent, latest event.
 
 **Alert window**:
@@ -1055,7 +1131,8 @@ How long a film stays *interesting* after release: from announcement until
 `PROVIDER_POLL_MAX_AGE_DAYS` after its primary release date, in any TMDB status but
 `Canceled` (D-46; `catalog.queries.ALERT_WINDOW_DEAD_STATUSES`). It no longer governs what an
 entity follow covers — nothing does, an entity follow covers events, not films (EF-3). It
-still bounds the provider poll, an entity page's "recently released" list and which films an
+still bounds the provider poll, which films an entity page lists (its **Upcoming, Recently
+released, No release date yet** lists file them, NEU-3070) and which films an
 **import** may propose (EF-21; a film outside it is declined before it is fetched, NEU-1505). A **title** follow ignores it entirely — the user asked for
 that film, in any state, at any age. The name outlived the alerts it once bounded (ADR-0021):
 it is kept because the poll, the entity page and the import all key on it.
@@ -1137,9 +1214,9 @@ The one delivery of a user's timeline by mail — daily or weekly, their choice,
 nothing arrives outside it (ADR-0021). It carries every card the timeline carries, `rumored`
 ones included (EF-7; NEU-1437), and nothing is cut: there is no cap and no lead card. The
 **daily is the timeline day, reproduced in mail** — the day heading, its poster strip, its
-**follow blocks**, their sections and update types, its film and entity rows — one feed day
+**follow blocks**, their **update groups**, its film and entity rows — one feed day
 per publication day the batch spans. The **weekly reads by entry, not by day**: the same
-blocks and sections, but one **film entry** or **entity entry** per film or entity across
+blocks and groups, but one **film entry** or **entity entry** per film or entity across
 the week, its lines in publication order. On the **slate day** either cadence carries the
 **slate** after the timeline. How soon a reader hears about a beat is the cadence they chose; there is
 no faster channel.
@@ -1167,9 +1244,10 @@ send day, and the daily cadence's one slate-bearing morning. Thursday.
 _Avoid_: digest day, send day.
 
 **Lead film** (of a digest):
-The film carrying the most significant beat in the mail, by the feed's beat significance,
-title breaking ties. It names the subject line and the preheader, and nothing else: it is
-not rendered differently from any other film, and the mail has no lead card.
+The film carrying the most significant beat in the mail, by beat significance, **film order**
+breaking ties. It names the subject line and the preheader, and nothing else: it is
+not rendered differently from any other film, and the mail has no lead card. It need not be the
+mail's first row, which film order alone decides.
 _Avoid_: hero, headline (that is a release date), top story, lead card (retired).
 
 **Film entry** (in a digest):
@@ -1204,11 +1282,11 @@ _Avoid_: availability change, provider change, streaming update, pre-order (a he
 not an event of any kind).
 
 **Where to watch** (retired):
-D-29's film-page box of a film's *current* US carriers, from a snapshot the provider poll
-rebuilt daily. Removed with its table by ADR-0023 (NEU-1542): it promised an accuracy across time
-the site does not provide. The phrase survives only as the label of the film page's
-**Where to watch (TMDB)** chip, beside IMDb and TMDB, which links out to TMDB's own watch page
-once the film has a US date behind it. `now_available` cards keep their JustWatch credit.
+D-29's film-page box of a film's *current* US carriers, from a snapshot the provider poll rebuilt
+daily. Removed with its table by ADR-0023 (NEU-1542): it promised an accuracy across time the site
+does not provide. The phrase survives only as the label of the film page's **Where to watch (TMDB)**
+button, beside Follow and Trailer under the title (NEU-3071), which links out to TMDB's own watch
+page once the film has a US date behind it. `now_available` cards keep their JustWatch credit.
 _Avoid_: describing anything on the site as "where to watch" data; providers box; availability
 box.
 
@@ -1234,84 +1312,141 @@ on the client), locked tab.
 
 ### Web: the feed and the film page
 
-**Not yet reported** (section):
-The heading over the beats only TMDB has recorded, on the grouped feed, the timeline, the film
-page and an entity page's Recent activity. It answers one question, whether a trade outlet has
-covered the beat, and pairs with **In the news**, which holds the beats an outlet has. It says
-nothing about whether the beat is true: that is the **confidence badge** on the card, which
-renders `confirmed` or `unconfirmed` and is independent of the section. A `confirmed` release
-date under "Not yet reported" is the normal case, not a contradiction. A beat moves from this
-section to "In the news" the day a story attaches, without changing day. On the grouped feed,
-the timeline and an entity page the section is laid out by **update type**, not by film; In the
-news, and the film page's section, stay laid out by film. On the timeline the pair of sections
-repeats under every **follow block** of the day. An entity page has no follow blocks: its cards
-are all one entity's, so a day there is the pair of sections alone (NEU-3051).
-_Avoid_: unconfirmed updates (the old heading, retired by NEU-1406 because it borrowed the
-badge's word for a different axis), via TMDB (older still), catalog section (the codebase's
-word, not the reader's), TMDB-only (fine in code, not on screen).
+**Update group**:
+The heading a beat sits under, which says what kind of update it is. There are five, always in
+this order: **In the news** (a trade outlet has covered it, whatever it is), **Film updates** (the
+film itself: release dates, production status, cancellation, trailers, where to watch), **Cast and
+crew changes** (people joining or leaving), **Studio and franchise changes** (companies and
+collections joining or leaving, which only their followers see) and **Other updates** (a type the
+reader's surface does not know). A beat is in exactly one: In the news if it has a linked story,
+otherwise the one its type picks, and never the one its confidence would suggest. It moves to In
+the news the day a story joins it, without changing day. The groups are the same on the feed, the
+timeline and the digest. Film, person, studio and franchise pages have no group headings: they list
+**update rows**, and the group only picks a row's **trust note** (NEU-3085). On the timeline and in
+the digest the groups repeat under every **follow block**. A film (or entity) has one row per group
+per day, holding everything of that kind that happened to it. An empty group is silence, never a
+placeholder line. In the news leads, and that is the only way the other groups read as lighter:
+the text has the same size, weight and colour in all of them. In the news lines name their beat
+with a badge. The other groups' lines do not, except under Other updates, whose heading names
+nothing.
+_Avoid_: Not yet reported (the old heading, retired by NEU-3082 because it promised a story that
+almost never came), unconfirmed updates, via TMDB (older headings still), update type (the finer
+headings inside Not yet reported, such as Cast, Release date and Attached, retired with it),
+demotion (the old name for how that section read as lighter), section, category, event type (that
+is the beat's own classification, one level finer).
 
-**Demotion** (of Not yet reported):
-How a Not yet reported beat reads as lighter than an In the news beat without being hidden or
-cut down. It has exactly two parts: **order** (within a day, In the news leads) and the
-**heading** (the section is named). Nothing else differs: the same event text at the same size,
-weight and colour, the same confidence badge, the same link. The feed's **update type** layout
-is not a third part: it is a different arrangement, not a lighter one, and the beat badge it
-drops is redundant with the update-type heading above it rather than withheld.
-A section with nothing in it is not rendered at all, so an empty "Not yet reported" is silence,
-never a placeholder line. Collapsing, titles-only rows and "None today" were earlier forms of
-demotion and are retired (NEU-1467).
-_Avoid_: hidden, collapsed, muted (reads as colour, which is not one of the two parts), smaller
-(a type-size step was tried and dropped in NEU-1467), titles-only, None today.
+**Update row**:
+One beat in the flat list on a film, person, studio or franchise page: the film's title (not on the
+film's own page), the sentence, then one line with the day it happened and its source. The source is
+the outlets that covered it or, if none has, the **trust note** of the **update group** its type is
+in. The date is when the beat happened and never when we published it, so a row and My feed can date
+the same beat days apart (ADR-0016). Rows run newest first, with no day or group headings, and the
+list has a **fold** (NEU-3085).
+_Avoid_: card (the feed's and the API's word for a published event), line (one sentence of a feed
+row), feed row (one film's day in one group), first seen (the old second date).
 
-**Update type**:
-A reader-facing grouping of beats that heads a block of the Not yet reported section on the
-feed, the timeline and an entity page's Recent activity. Under the feed, and under the
-timeline's Films block: Now available, Trailer, Release date, Production status, Cast, Crew,
-Studios, Franchise, and a trailing Other updates for any beat the grouping does not know. Under
-the timeline's People, Studios and Franchises blocks, and on an entity page, where every card
-is about the entity joining, leaving or losing a film: **Attached**, **Detached**,
-**Canceled**, and the same trailing Other updates. Each update type gathers one or more
-`event_type`s (Cast is `casting` + `cast_removed`; Production status is `production_start` +
-`production_wrap` + `canceled`; Attached is every `*_attached` type plus `casting`), runs in
-that fixed order within a day, and holds one film row (or entity row) per film (or entity) it
-touched that day. A film with changes of two types appears under both. On an entity page it
-holds that day's cards themselves, newest first, each under its film's title.
-Under an update-type heading an event line carries no beat badge; under Other updates it keeps
-one, since that heading names nothing.
-_Avoid_: category, event type (that is the beat's own classification, one level finer), beat
-(a beat is one development; an update type is a heading over many), section (that is the
-provenance split, In the news / Not yet reported, one level coarser), subgroup.
+**Trust note**:
+The words under an update group's heading, or on an **update row** that names no outlet, that say
+where the update comes from and how far to rely on it: "From TMDB" under Film updates, and "Listed
+on TMDB, not verified" under Cast and crew changes, Studio and franchise changes and Other updates.
+In the news has none, because each line names its outlet. It speaks for the whole group, where the **confidence badge** speaks for one In
+the news card. "Not verified" means anyone can edit that part of TMDB and nobody has checked it.
+"From TMDB" says where a fact came from, not that it is right.
+The **info panel** explains it at more length.
+_Avoid_: unconfirmed (the badge's word), rumored, disclaimer, source (that is an outlet), help text
+(that is the info panel; this is part of the heading).
+
+**Info panel**:
+A short explanation a reader opens from a small "i" beside a title, and which stays closed until they
+do. There are two. "Where updates come from" says how far to trust each kind of update, once per page
+that lists updates. "Which dates we show" says which countries' dates a film page lists. It explains
+what is on the page and never holds the only warning: the **trust note** is always printed.
+_Avoid_: tooltip (that opens by hover, which a phone does not have), help text, legend, popover.
+
+**Follow cue**:
+The sentence under a film's Follow button that says what following gets you. It is for people who
+follow nothing: signed-out visitors, accounts without access, and readers with access whose follow
+list is empty. It goes by what someone follows now, not by what they ever followed.
+_Avoid_: tooltip, locked copy (that says why the button is disabled), call to action.
+
+**Film order**:
+The one order a day's films come in: most popular first, by TMDB's popularity today, the title
+breaking ties. It holds under every heading of All updates, in the timeline's Films block and
+among the digest's film entries, so a film has one place in a day wherever the day is read. What
+happened to a film, and how many outlets covered it, play no part. Popularity moves daily, so a
+past day may reorder. Entity rows are outside it: they run by the followed entity's name.
+_Avoid_: significance (that ranks a film's beats, not films), importance, ranking, trending, sort
+order.
 
 **Poster strip**:
 The row of posters under a day heading on the grouped feed and the timeline, and over a day
 (or the week) of the digest: one poster per film that has one, at most eight, each linking to
 its film. Its order is the day's **reading order**: a film's poster sits where the film first
-appears when the day is read top to bottom, follow block by follow block, In the news before
-Not yet reported, update type by update type, row by row, and line by line within an entity
-row. A film that appears twice has one poster, at its first appearance. The strip has no order
-of its own: whatever rearranges the rows rearranges the strip.
+appears when the day is read top to bottom, follow block by follow block, **update group** by
+update group, row by row, and line by line within an entity row. A film that appears twice has one
+poster, at its first appearance. On All updates it passes over films behind a **fold**, and opening
+one does not change it. The strip has no order of its own: whatever rearranges the rows rearranges
+the strip.
 _Avoid_: lead posters, day leads (the code's old name for a rule the strip no longer has),
-news-first (true on the grouped feed only as a consequence of section order, and not on the
+news-first (true on the grouped feed only as a consequence of group order, and not on the
 timeline), thumbnail row, carousel (it clips; it does not scroll).
+
+**Fold** (of a list):
+A long list cut to its first few rows, with a **Show all** button under them that opens the rest in
+place and then reads "Show fewer". A list folds to five rows unless its page says otherwise, and
+only when that hides at least three: a button that reveals one name is not worth its height. The
+folded rows are still on the page, only hidden, so search engines see them and a link to one opens
+the fold and lands on it. One rule for film, person, studio and franchise pages (NEU-3071) and for
+All updates, where each **update group** of a day is a list of its own (NEU-3084). **In the news**
+never folds on All updates, and nothing folds on the timeline or in the digest, which hold only what
+the reader follows. It shortens by position alone and says nothing about a row's worth.
+_Avoid_: collapse (a closed section, such as Crew, hides everything under its heading), truncate
+(the plot's "More" cuts text, not rows), load more (that fetches rows the page does not have yet),
+pagination.
+
+**Upcoming, Recently released, No release date yet**:
+The three lists of films on a person, studio or franchise page. A film is in exactly one, by the
+single date its row shows, its **headline release**: today or later is Upcoming, earlier is Recently
+released, none is No release date yet. The exception is a film with no date whose **film stage** is
+Released, which is Recently released. The lists sort the films a page reaches and don't decide which
+those are; the **alert window** and **in play** do that. So a film already open abroad, with its US
+date still ahead, is Upcoming here though it is no longer in play (NEU-3070).
+_Avoid_: coming soon (the list runs years ahead), in development (a film stage, and a film with no
+date may be shooting or wrapped), undated as an on-screen word.
 
 ### Web: the timeline
 
 **Confidence badge**:
-The `confirmed` / `unconfirmed` pill on every event card. The backend says `rumored`; the
-badge says `unconfirmed`, and anything the frontend does not recognise also reads
-`unconfirmed`. It is the card's only truth signal and the only place "unconfirmed" means
-"we are not sure this is true", together with the "(unconfirmed)" release-date parenthetical.
-_Avoid_: veracity heading, section badge, rumored (on screen).
+The `unconfirmed` marker on an In the news event card, shown only when the event is not
+`confirmed`; a confirmed card carries none (NEU-3074, which retired the `confirmed` pill on every
+card because nearly every news item is confirmed). The backend says `rumored`; the badge says
+`unconfirmed`, and anything the frontend does not recognise also reads `unconfirmed`. Cards in the
+other **update groups** carry no badge: their **trust note** speaks for them. On an **update row**
+the rule is the same, though no heading says In the news: only a beat with a linked story has one.
+"Unconfirmed" means a trade reported it and we are not sure it is true. It appears only here and in the
+"(unconfirmed)" release-date parenthetical.
+_Avoid_: veracity heading, section badge, rumored (on screen), confirmed badge (there is none).
 
 ### Web: the home page and access
+
+**Bottom bar**:
+The row fixed to the bottom of the screen on a phone: the main pages the reader has, then Search. A
+reader with access has My feed, All updates and Calendar; anyone else has Updates and Calendar,
+because for them the two feeds are one page. It is on every public page and on the reader's own
+Follows, Import and Settings, and never on admin pages or on sign-in, signup and other account forms.
+Where it shows, the menu in the header holds only the account links. A wide screen has no bar: the
+same pages are in the header.
+_Avoid_: tab bar, tabs (the **calendar tabs** are tabs), footer (that is the text at the end of the
+page), mobile menu (that is the one in the header).
 
 **Timeline hint**:
 A first-party cookie (`timeline_hint=1`) on the site origin that the browser writes for itself
 when the account last resolved entitled, and clears when it resolves anonymous or unentitled,
 or on logout (NEU-1468, ADR-0026). It predicts that `/` will be the reader's timeline so the
 server can render the timeline skeleton, and the nav its two-item form, before `/me` has
-answered. It proves nothing and grants nothing: the API never sees it, and a stale one only
-costs a skeleton-to-feed swap. The session cookie is a different thing on a different origin.
+answered. A film page leaves out the **follow cue** for it. It proves nothing and grants nothing:
+the API never sees it, and a stale one only costs a skeleton-to-feed swap or a late cue. The
+session cookie is a different thing on a different origin.
 _Avoid_: session hint, auth cookie, logged-in flag (it is set only for entitled readers and is
 not evidence of anything), login cookie.
 
@@ -1319,8 +1454,8 @@ not evidence of anything), login cookie.
 What `useFollowAccess()` answers about the viewer: **anonymous** (no account, which is also what
 the server render sees), **locked** (signed in, no grant), **ready** (signed in and entitled),
 and **hinted** (no account yet, the timeline hint is present, and an account read is in
-flight). Hinted is a waiting state, never a resolved one: only the home page and the nav act on
-it; every other surface treats it as anonymous until `/me` answers.
+flight). Hinted is a waiting state, never a resolved one: only the home page, the nav and the
+**follow cue** act on it; every other surface treats it as anonymous until `/me` answers.
 _Avoid_: auth state (that is signed in or not; access is the three-way split plus the wait),
 pending/loading (hinted is not "still loading" in general, it is loading _with_ a prediction),
 entitlement (one of its inputs, not the state).
@@ -1395,3 +1530,23 @@ another session, or lapses after 30 days. The owner sees their live sessions on 
 page and can end any of them except by ending the one they are using, which is signing out.
 _Avoid_: device (one device can hold several sessions), login (the act, not the thing it
 opens), token.
+
+### Images
+
+**Image host**:
+Where every poster, person photo and studio logo on the site and in the digest is served from:
+ours, not TMDB's. A reader's browser asks it and nobody else. It answers from its **stored
+images**, and gets one it lacks from TMDB on the spot.
+_Avoid_: CDN, image proxy (it keeps what it fetches), image server, mirror (a mirror is meant to
+last, and TMDB's terms do not allow that).
+
+**Stored image**:
+Our own copy of one TMDB image at one of the sizes the site shows, exactly as TMDB made it. It is
+temporary: it is **renewed** from TMDB while the catalog still names it, and otherwise expires
+inside the six months TMDB's terms allow.
+_Avoid_: cached image (a browser's copy is that), asset, thumbnail, mirrored image.
+
+**Image coverage**:
+The share of the images the catalog names, counted once per size, that are **stored images** right
+now. It is what says whether the site would keep its pictures through a TMDB outage.
+_Avoid_: hit rate (that measures requests, not images), completeness.

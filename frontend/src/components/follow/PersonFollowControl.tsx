@@ -36,7 +36,7 @@ export function PersonFollowControl({ target }: { target: FollowTarget }) {
       {access === "locked" && <LockedToggle label={label} name={name} />}
       {access === "ready" && (
         <Button
-          size="sm"
+          size="tap"
           variant={following ? "secondary" : "outline"}
           aria-label={name}
           aria-pressed={following}

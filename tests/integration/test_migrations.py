@@ -904,13 +904,13 @@ async def test_the_split_retypes_single_class_cards_and_splits_a_mixed_one(
                     _MIXED,
                     "cast_removed",
                     ["alan bell", "jack black"],
-                    "Alan Bell and Jack Black depart the cast.",
+                    "Alan Bell and Jack Black are no longer listed in the cast.",
                 ),
                 (
                     rows[1].id,
                     "crew_removed",
                     ["d.c. shen"],
-                    "D.C. Shen is no longer attached to write.",
+                    "D.C. Shen is no longer listed as writer.",
                 ),
                 (_CAST_ONLY, "cast_removed", ["alan bell"], "Alan Bell departs the cast."),
                 (
@@ -1213,5 +1213,119 @@ async def test_the_onboarded_at_migration_marks_only_accounts_with_a_live_grant(
             "never@example.com": False,
             "lapsed@example.com": False,
         }
+    finally:
+        await engine.dispose()
+
+
+# --- the event_story join time (NEU-3066) ---------------------------------------------------
+
+_BEFORE_EVENT_STORY_CREATED_AT = "9f592dc703f6"
+"""The revision immediately before `a3066e1c5b7d`, which adds `news.event_story.created_at` and
+fills it for the rows already there (spec D-4)."""
+
+
+@pytest.fixture
+async def event_story_created_at_db_url() -> AsyncIterator[str]:
+    """A scratch database stopped one revision short of the column, on the
+    `onboarded_at_db_url` pattern: the thing under test is the fill."""
+    test_url = make_url(os.environ["TEST_DATABASE_URL"])
+    scratch_url = test_url.set(database=f"{test_url.database}_event_story_created_at")
+    scratch_db = scratch_url.database
+    admin = create_async_engine(test_url).execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        async with admin.connect() as conn:
+            await conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
+            await conn.execute(text(f'CREATE DATABASE "{scratch_db}"'))
+        url = scratch_url.render_as_string(hide_password=False)
+        try:
+            await _alembic(url, "upgrade", _BEFORE_EVENT_STORY_CREATED_AT)
+            yield url
+        finally:
+            async with admin.connect() as conn:
+                await conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
+    finally:
+        await admin.dispose()
+
+
+async def test_the_event_story_migration_dates_old_joins_from_the_story_not_from_today(
+    event_story_created_at_db_url: str,
+):
+    """An existing join takes its story's `linked_at`, or the event's `created_at` where the
+    story has none — never the migration's own time, which would make the next notify run mail
+    every reported studio card as newly reported. A row inserted afterwards takes the default.
+    The downgrade drops the column again."""
+    url = event_story_created_at_db_url
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("""
+                WITH film AS (
+                  INSERT INTO catalog.film (tmdb_id, title) VALUES (1, 'Dune') RETURNING id
+                ), event AS (
+                  INSERT INTO news.event (film_id, event_type, confidence, occurred_at, created_at)
+                  SELECT id, 'company_attached', 'confirmed', '2026-01-01', '2026-01-02'
+                  FROM film RETURNING id
+                ), stories AS (
+                  INSERT INTO news.story (source, url, title, linked_at) VALUES
+                    ('Deadline', 'https://deadline.test/linked', 'Linked', '2026-01-05'),
+                    ('Deadline', 'https://deadline.test/unlinked', 'Unlinked', NULL)
+                  RETURNING id
+                )
+                INSERT INTO news.event_story (event_id, story_id)
+                SELECT event.id, stories.id FROM event, stories
+                """)
+            )
+
+        await _alembic(url, "upgrade", "a3066e1c5b7d")
+
+        async with engine.begin() as conn:
+            joined = {
+                row.url: row.created_at.date().isoformat()
+                for row in await conn.execute(
+                    text(
+                        "SELECT s.url, es.created_at FROM news.event_story es "
+                        "JOIN news.story s ON s.id = es.story_id"
+                    )
+                )
+            }
+            assert joined == {
+                "https://deadline.test/linked": "2026-01-05",
+                "https://deadline.test/unlinked": "2026-01-02",
+            }
+            await conn.execute(
+                text(
+                    "DELETE FROM news.event_story WHERE story_id = "
+                    "(SELECT id FROM news.story WHERE url = 'https://deadline.test/linked')"
+                )
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO news.event_story (event_id, story_id) "
+                    "SELECT e.id, s.id FROM news.event e, news.story s "
+                    "WHERE s.url = 'https://deadline.test/linked'"
+                )
+            )
+            defaulted = await conn.scalar(
+                text(
+                    "SELECT es.created_at > now() - interval '1 minute' FROM news.event_story es "
+                    "JOIN news.story s ON s.id = es.story_id "
+                    "WHERE s.url = 'https://deadline.test/linked'"
+                )
+            )
+            assert defaulted is True
+
+        await _alembic(url, "downgrade", _BEFORE_EVENT_STORY_CREATED_AT)
+
+        async with engine.connect() as conn:
+            assert (
+                await conn.scalar(
+                    text(
+                        "SELECT count(*) FROM information_schema.columns WHERE table_schema = "
+                        "'news' AND table_name = 'event_story' AND column_name = 'created_at'"
+                    )
+                )
+                == 0
+            )
     finally:
         await engine.dispose()

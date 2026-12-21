@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { ArcStage } from "@/api/types";
+import { UPDATE_GROUPS } from "@/lib/feed-groups";
 import {
   EVENT_TYPE_LABELS,
-  NOT_YET_REPORTED_LABEL,
-  SECTION_SPLIT_EXPLAINER,
+  TRUST_NOTES,
+  UPDATE_GROUP_LABELS,
   arcStageLabel,
   confidenceLabel,
   eventTypeLabel,
@@ -24,6 +25,7 @@ const DIGEST_BEAT_LABELS = {
   crew_removed: "Crew departure",
   company_attached: "Studio attached",
   company_removed: "Studio removed",
+  company_replaced: "Studio replaced",
   collection_attached: "Franchise attached",
   collection_removed: "Franchise removed",
   canceled: "Canceled",
@@ -58,6 +60,7 @@ describe("eventTypeLabel", () => {
     // title-case fallback would render "Company Attached", which is wrong twice over.
     expect(eventTypeLabel("company_attached")).toBe("Studio attached");
     expect(eventTypeLabel("company_removed")).toBe("Studio removed");
+    expect(eventTypeLabel("company_replaced")).toBe("Studio replaced");
     expect(eventTypeLabel("collection_attached")).toBe("Franchise attached");
     expect(eventTypeLabel("collection_removed")).toBe("Franchise removed");
   });
@@ -79,16 +82,19 @@ describe("eventTypeLabel", () => {
 
 describe("arcStageLabel", () => {
   it("returns the label for each known stage", () => {
-    expect(arcStageLabel("announced")).toBe("Announced");
+    expect(arcStageLabel("in_development")).toBe("In development");
     expect(arcStageLabel("shooting")).toBe("Shooting");
     expect(arcStageLabel("wrapped")).toBe("Wrapped");
     expect(arcStageLabel("released")).toBe("Released");
+    expect(arcStageLabel("canceled")).toBe("Canceled");
   });
 
-  it("falls back to Announced for a stage the frontend does not know", () => {
-    // The backend derives "announced" for an unmapped or absent TMDB status, and this
+  it("falls back to In development for a stage the frontend does not know", () => {
+    // The backend derives "in_development" for an unmapped or absent TMDB status, and this
     // label fills the release year's slot — returning undefined would render a bare "()".
-    expect(arcStageLabel("in_limbo" as ArcStage)).toBe("Announced");
+    // An older API's `announced` is no stage any more and reads the same (NEU-3083).
+    expect(arcStageLabel("in_limbo" as ArcStage)).toBe("In development");
+    expect(arcStageLabel("announced" as ArcStage)).toBe("In development");
   });
 });
 
@@ -107,13 +113,28 @@ describe("confidenceLabel", () => {
   });
 });
 
-describe("the catalog section heading", () => {
-  // Provenance, not truth: "unconfirmed" belongs to the confidence badge alone (NEU-1406).
-  it("reads Not yet reported", () => {
-    expect(NOT_YET_REPORTED_LABEL).toBe("Not yet reported");
+/** D-1's table as the digest holds it: `UPDATE_GROUPS`, `UPDATE_GROUP_LABELS` and `TRUST_NOTES` in
+ *  `app/services/digest_sender.py`, pinned there by `test_digest_ranking.py`. The mail and the page
+ *  show the same groups in the same order under the same headings and notes (UX-3), so when one
+ *  side changes, change this copy, that test's copy and both sources together. */
+const DIGEST_UPDATE_GROUPS = [
+  ["news", "In the news", null],
+  ["film", "Film updates", "From TMDB"],
+  ["cast_crew", "Cast and crew changes", "Listed on TMDB, not verified"],
+  ["studio_franchise", "Studio and franchise changes", "Listed on TMDB, not verified"],
+  ["other", "Other updates", "Listed on TMDB, not verified"],
+];
+
+describe("the update groups", () => {
+  it("equal the digest's: order, labels and notes", () => {
+    expect(UPDATE_GROUPS.map((key) => [key, UPDATE_GROUP_LABELS[key], TRUST_NOTES[key]])).toEqual(
+      DIGEST_UPDATE_GROUPS,
+    );
   });
 
-  it("is named by the explainer, so the two cannot drift", () => {
-    expect(SECTION_SPLIT_EXPLAINER).toContain(`“${NOT_YET_REPORTED_LABEL}”`);
+  it("never say Not yet reported", () => {
+    // NEU-3082 retired the heading: it promised a story that almost never came.
+    const text = [...Object.values(UPDATE_GROUP_LABELS), ...Object.values(TRUST_NOTES)].join(" ");
+    expect(text).not.toMatch(/not yet reported/i);
   });
 });

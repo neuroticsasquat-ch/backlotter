@@ -5,7 +5,9 @@ from uuid import uuid4
 
 from upmovies.ingest.sweep.company_events import (
     CompanyChangeRow,
+    drop_same_group_changes,
     group_company_changes,
+    mark_returns,
     mark_window_attachments,
 )
 from upmovies.ingest.tmdb.company_history import COMPANY_ADDED, COMPANY_REMOVED
@@ -52,7 +54,10 @@ def test_the_group_is_dated_by_its_latest_change():
 
 
 def test_attachments_and_detachments_are_separate_groups_on_one_film():
-    groups = group_company_changes([_row(1, "A"), _row(2, "B", change=COMPANY_REMOVED)])
+    """Observed apart. In one observation the two are a swap (NEU-3076), below."""
+    groups = group_company_changes(
+        [_row(1, "A", changed_at=NOW - timedelta(days=1)), _row(2, "B", change=COMPANY_REMOVED)]
+    )
 
     assert {g.event_type for g in groups} == {"company_attached", "company_removed"}
 
@@ -123,3 +128,94 @@ def test_an_attachment_after_a_removal_does_not_mark_it():
     )
 
     assert marked[0].attached_in_window is False
+
+
+# --- company swaps (NEU-3076) -----------------------------------------------------
+
+
+def test_both_directions_in_one_observation_are_one_swap_group():
+    groups = group_company_changes(
+        [_row(1, "Marc Platt Productions"), _row(2, "New Regency", change=COMPANY_REMOVED)]
+    )
+
+    assert [g.event_type for g in groups] == ["company_replaced"]
+    assert [c.company_id for c in groups[0].arrived] == [1]
+    assert [c.company_id for c in groups[0].left] == [2]
+
+
+def test_changes_from_different_observations_are_never_a_swap():
+    """D-6: no time window. A day apart is two cards, however close."""
+    groups = group_company_changes(
+        [
+            _row(1, "A", changed_at=NOW - timedelta(days=1)),
+            _row(2, "B", change=COMPANY_REMOVED),
+        ]
+    )
+
+    assert {g.event_type for g in groups} == {"company_attached", "company_removed"}
+
+
+def test_a_swap_beside_a_plain_change_of_another_observation_is_two_groups():
+    groups = group_company_changes(
+        [
+            _row(1, "A"),
+            _row(2, "B", change=COMPANY_REMOVED),
+            _row(3, "C", changed_at=NOW - timedelta(days=2)),
+        ]
+    )
+
+    assert sorted(g.event_type for g in groups) == ["company_attached", "company_replaced"]
+
+
+def test_same_group_changes_in_one_observation_are_dropped():
+    kept, dropped = drop_same_group_changes(
+        [
+            _row(5, "Columbia Pictures"),
+            _row(34, "Sony Pictures", change=COMPANY_REMOVED),
+            _row(900001, "Plan B Entertainment"),
+        ]
+    )
+
+    assert [c.company_id for c in kept] == [900001]
+    assert sorted(c.company_id for c in dropped) == [5, 34]
+
+
+def test_same_group_changes_in_different_observations_are_kept():
+    changes = [
+        _row(5, "Columbia Pictures", changed_at=NOW - timedelta(days=1)),
+        _row(34, "Sony Pictures", change=COMPANY_REMOVED),
+    ]
+
+    assert drop_same_group_changes(changes) == (changes, [])
+
+
+def test_same_group_changes_on_different_films_are_kept():
+    changes = [
+        _row(5, "Columbia Pictures"),
+        _row(34, "Sony Pictures", change=COMPANY_REMOVED, film_id=OTHER_FILM),
+    ]
+
+    assert drop_same_group_changes(changes) == (changes, [])
+
+
+def test_an_arrival_after_a_departure_is_a_return():
+    marked = mark_returns(
+        [
+            _row(1, "A", change=COMPANY_REMOVED, changed_at=NOW - timedelta(days=2)),
+            _row(1, "A"),
+        ]
+    )
+
+    assert [c.returned_in_window for c in marked] == [False, True]
+
+
+def test_an_arrival_with_no_departure_before_it_is_not_a_return():
+    marked = mark_returns(
+        [
+            _row(1, "A", changed_at=NOW - timedelta(days=2)),
+            _row(1, "A", change=COMPANY_REMOVED, changed_at=NOW - timedelta(days=1)),
+            _row(1, "A"),
+        ]
+    )
+
+    assert [c.returned_in_window for c in marked] == [False, False, False]

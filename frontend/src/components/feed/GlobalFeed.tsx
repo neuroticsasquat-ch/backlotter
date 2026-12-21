@@ -6,7 +6,7 @@ import { env } from "@/env";
 import { groupByDay } from "@/lib/feed-groups";
 import { DAYS_PER_PAGE } from "@/lib/global-feed";
 import { FeedDayGroups, ViewMoreButton } from "@/components/feed/FeedDayGroups";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
+import { UpdateSourcesInfo } from "@/components/feed/UpdateSourcesInfo";
 
 /** The page's name, matching the nav item that leads to it (NEU-1410). */
 export const GLOBAL_FEED_HEADING = "All updates";
@@ -14,13 +14,13 @@ export const GLOBAL_FEED_HEADING = "All updates";
 /**
  * The line under the heading.
  *
- * It carries the phrase the old home-page `<h1>` existed to put in front of a crawler — that
- * heading was "Latest Updates for Upcoming Movies" precisely because only the anonymous render
- * of `/` is indexed. Naming the page after its nav item costs that `<h1>`, so the words move
- * here, where they are still indexable body copy on the same document.
+ * It stands in for the old home-page `<h1>`, "Latest Updates for Upcoming Movies", which existed
+ * to put the page's subject in front of a crawler, because only the anonymous render of `/` is
+ * indexed. Naming the page after its nav item costs that `<h1>`, so this line, indexable body
+ * copy on the same document, says what the page holds. It promises the day's biggest news
+ * (NEU-3069): the feed leads with the most popular films and does not carry every credit change.
  */
-export const GLOBAL_FEED_STANDFIRST =
-  "Every casting change, trailer and release date across every film we track.";
+export const GLOBAL_FEED_STANDFIRST = "The day's biggest film news and updates.";
 
 /**
  * The global grouped feed: every film we track, newest day first.
@@ -57,10 +57,13 @@ export function GlobalFeed({ feed }: { feed: FeedDayResponse }) {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
-      <h1 className="text-2xl font-semibold">{GLOBAL_FEED_HEADING}</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {GLOBAL_FEED_STANDFIRST} {SECTION_SPLIT_EXPLAINER}
-      </p>
+      {/* The info button beside the title explains the notes under the group headings
+          (NEU-3086, D-2). It is there with no updates too: the page is the same page. */}
+      <div className="flex items-baseline gap-2">
+        <h1 className="text-2xl font-semibold">{GLOBAL_FEED_HEADING}</h1>
+        <UpdateSourcesInfo />
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">{GLOBAL_FEED_STANDFIRST}</p>
       {groups.length === 0 ? (
         <p className="mt-6 text-sm text-muted-foreground">No updates yet — check back soon.</p>
       ) : (

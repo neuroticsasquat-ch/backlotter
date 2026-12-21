@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
@@ -22,6 +23,8 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from upmovies.app.deletion import not_pending_deletion_clause
 from upmovies.app.dto import headline_release_out
@@ -52,6 +55,7 @@ from upmovies.catalog.models import (
     ProductionCompany,
     ProductionCountry,
 )
+from upmovies.catalog.opening import Opening, opening_today, openings
 from upmovies.catalog.queries import alert_window_clause, in_play_clause
 from upmovies.catalog.ref import (
     collection_ref,
@@ -75,15 +79,20 @@ from upmovies.catalog.seed_grade import DIRECTOR_JOB, is_seed_grade
 from upmovies.config import get_settings
 from upmovies.news.catalog_events import video_key_of
 from upmovies.news.models import Event, EventStory, EventSummary, Story
-from upmovies.news.visibility import feed_visible, region_visible, visible_events
+from upmovies.news.visibility import (
+    feed_visible,
+    for_everyone,
+    has_story,
+    region_visible,
+    visible_events,
+)
 from upmovies.pagination import decode_cursor, encode_cursor
 from upmovies.public.arc import (
     derive_arc_stage,
-    event_stage_rank,
     most_significant_event_type,
     ordered_event_types,
 )
-from upmovies.public.country import country_display_name
+from upmovies.public.country import country_display_name, country_place_name
 from upmovies.public.dto import (
     CalendarItem,
     CalendarKind,
@@ -111,6 +120,7 @@ from upmovies.public.dto import (
     FilmIndexItem,
     FilmIndexResponse,
     FilmRowOut,
+    OpeningOut,
     PersonCreditOut,
     PersonDetailResponse,
     PersonFilmOut,
@@ -120,6 +130,7 @@ from upmovies.public.dto import (
     ReleaseDateOut,
     SourceOut,
 )
+from upmovies.public.film_order import film_order_key
 from upmovies.public.ical import CalendarFeedEvent
 from upmovies.public.release import release_label_for_tmdb_type
 from upmovies.public.sources import cap_sources, outlet_label, source_url
@@ -186,29 +197,23 @@ def _crew_sort_key(row: Any) -> tuple:
     )
 
 
-def _natural_title_col() -> ColumnElement[str]:
-    """SQL expression for natural English title sort: strip leading 'A ', 'An ', 'The ' (case-
-    insensitive) before comparing. Non-matching titles sort unchanged, so 'Batman' sorts
-    before 'The Batman' as 'Batman' vs 'Batman' — the second word decides."""
-    title = func.lower(Film.title)
-    return func.regexp_replace(title, r"^(a|an|the)\s+", "", "i")
+def _shown_superseded_by() -> ScalarSelect[UUID]:
+    """`event.superseded_by` as the film page and the grouped feeds may link it: null when the
+    correction is **follower-only** (NEU-3066, D-5).
 
+    The card keeps its "later retracted" mark, from `status`, and loses only the link, because
+    the link opens the film page and the film page does not show a follower-only correction.
+    The entity pages list both cards, so they read the raw column instead.
 
-def _has_story() -> ColumnElement[bool]:
-    """SQL predicate: this event has picked up at least one story. The news-backed classifier
-    (NEU-1137) — deliberately not `Event.provenance == "story"`, which records where the event
-    was *born* and is never mutated when a story attaches to it later.
-
-    A correlated EXISTS rather than a join to `event_story`, because the grouped feed already
-    aggregates per (film, day): joining would multiply a multi-source event's row and inflate
-    `event_count`.
-
-    `correlate(Event)` is explicit rather than left to SQLAlchemy's auto-correlation: embedded
-    somewhere `Event` is not already in the enclosing FROM, this would silently widen into
-    "does *any* event anywhere have a story" — true for every row, and a wrong answer rather
-    than an error.
-    """
-    return exists(select(1).where(EventStory.event_id == Event.id).correlate(Event))
+    A correlated scalar subquery over an aliased `Event`, so the page's one statement answers it
+    rather than a lookup per card."""
+    correction = aliased(Event)
+    return (
+        select(correction.id)
+        .where(correction.id == Event.superseded_by, for_everyone(correction))
+        .correlate(Event)
+        .scalar_subquery()
+    )
 
 
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -236,8 +241,11 @@ def _day_heading(d: date) -> str:
     return f"{_WEEKDAYS[d.weekday()]}, {_MONTHS[d.month - 1]} {d.day}, {d.year}"
 
 
-def _film_index_items(films: list[Film]) -> list[FilmIndexItem]:
-    """Build FilmIndexItem list for a page of Film rows."""
+def _film_index_items(
+    films: list[Film], *, film_openings: dict[UUID, Opening], today: date
+) -> list[FilmIndexItem]:
+    """Build FilmIndexItem list for a page of Film rows, given their openings and the Eastern
+    day (`catalog.opening`), looked up once for the page."""
     items: list[FilmIndexItem] = []
     for film in films:
         items.append(
@@ -246,10 +254,18 @@ def _film_index_items(films: list[Film]) -> list[FilmIndexItem]:
                 title=film.title,
                 release_year=_release_year(film.release_date),
                 poster_path=film.poster_path,
-                arc_stage=derive_arc_stage(film.status),
+                arc_stage=_arc_stage(film.id, film.status, film_openings, today=today),
             )
         )
     return items
+
+
+def _arc_stage(
+    film_id: UUID, status: str | None, film_openings: dict[UUID, Opening], *, today: date
+) -> str:
+    """`derive_arc_stage` for one film of a batch whose openings were looked up together."""
+    opening = film_openings.get(film_id)
+    return derive_arc_stage(status, opening=None if opening is None else opening.date, today=today)
 
 
 _PY_DIACRITIC = str.maketrans(DIACRITIC_FROM, DIACRITIC_TO)
@@ -320,7 +336,11 @@ async def get_film_search(
         .scalars()
         .all()
     )
-    items = _film_index_items(list(films))
+    items = _film_index_items(
+        list(films),
+        film_openings=await openings(session, [film.id for film in films]),
+        today=opening_today(),
+    )
     return FilmIndexResponse(items=items, total=total or 0, limit=limit, offset=offset)
 
 
@@ -421,11 +441,14 @@ async def get_popular_people(session: AsyncSession, *, limit: int) -> PopularPeo
 @dataclass(frozen=True)
 class _FilmRowLookups:
     """What an entity page looks up once for all of its films, so no row costs a query: the
-    headline release each cites, and the two lists of its title parenthetical (NEU-3050)."""
+    headline release each cites, the two lists of its title parenthetical (NEU-3050), and the
+    openings its stage reads with the Eastern day they are judged against (NEU-3064)."""
 
     headlines: dict[UUID, HeadlineRelease]
     countries: dict[UUID, list[str]]
     directors: dict[UUID, list[str]]
+    openings: dict[UUID, Opening]
+    stage_today: date
 
 
 async def _film_row_lookups(
@@ -435,6 +458,8 @@ async def _film_row_lookups(
         headlines=await headline_releases(session, list(film_ids), today=today),
         countries=await _production_countries_for_films(session, film_ids),
         directors=await _directors_for_films(session, film_ids),
+        openings=await openings(session, film_ids),
+        stage_today=opening_today(),
     )
 
 
@@ -453,24 +478,63 @@ def _film_row_out(film: Film, lookups: _FilmRowLookups) -> FilmRowOut:
         production_countries=lookups.countries.get(film.id, []),
         directors=lookups.directors.get(film.id, []),
         release_year=_release_year(film.release_date),
-        arc_stage=derive_arc_stage(film.status),
+        arc_stage=_arc_stage(film.id, film.status, lookups.openings, today=lookups.stage_today),
     )
 
 
-def _film_row_order_key(row: FilmRowOut, *, sign: int) -> tuple[bool, float, str]:
+_UNDATED_STAGE_RANK: dict[str, int] = {"wrapped": 0, "shooting": 1, "in_development": 2}
+"""How films with no date run on an entity page (NEU-3070 D-3): furthest along first, so the
+ones shown before the fold are the likeliest to get a date next. Any other stage (`canceled`,
+or `released` at the end of the recent list) sorts after these three."""
+
+
+def _film_row_order_key(row: FilmRowOut, *, sign: int) -> tuple[bool, int, int, str]:
     """The order every entity page's two lists run in.
 
     Sorted in Python rather than in SQL: the headline release is two statements of its own
     (`catalog.headline_release`), so the dates are only in hand once the films are. Undated
     films sort last in both lists — the `is None` term leads the key — because a film with no
-    displayable date is the least certain thing on the page whichever direction the dates run.
-    `sign` flips the date alone (`-1` for `recent`, newest first), so the title tiebreak stays
-    alphabetical in both.
+    displayable date is the least certain thing on the page whichever direction the dates run,
+    and the page splits them off `upcoming` by that position (NEU-3070). Among themselves they
+    run by stage, furthest along first (`_UNDATED_STAGE_RANK`). `sign` flips the date alone
+    (`-1` for `recent`, newest first), so the title tiebreak stays alphabetical in both.
     """
+    headline = row.headline_release
     return (
-        row.headline_release is None,
-        sign * (row.headline_release.date.toordinal() if row.headline_release else 0),
+        headline is None,
+        sign * (headline.date.toordinal() if headline else 0),
+        0 if headline else _UNDATED_STAGE_RANK.get(row.arc_stage, len(_UNDATED_STAGE_RANK)),
         row.title,
+    )
+
+
+def _split_film_rows[T](
+    items: list[T], row_of: Callable[[T], FilmRowOut], *, today: date
+) -> tuple[list[T], list[T]]:
+    """The `(upcoming, recent)` pair of an entity page, each sorted (NEU-3070 D-4).
+
+    **A film is filed by the one date its row shows**, its headline release: today or later is
+    `upcoming`, earlier is `recent`, whether or not the date is confirmed. A film with no date is
+    `upcoming` (it sorts last there, where the page splits it into "No release date yet"),
+    unless its stage is Released, when it is last in `recent`. `today` is the UTC day
+    `headline_releases` was given, so a row's date and its list are judged on the same day.
+
+    The lists used to split on in play, which reads TMDB's earliest date in any country. A row
+    shows the US date where there is one, so a film open abroad sat under "Recently released"
+    with a US date still ahead of it. Which films the page reaches is still the alert window's
+    business; only the filing changed.
+    """
+
+    def is_upcoming(row: FilmRowOut) -> bool:
+        if row.headline_release is None:
+            return row.arc_stage != "released"
+        return row.headline_release.date >= today
+
+    upcoming = [i for i in items if is_upcoming(row_of(i))]
+    recent = [i for i in items if not is_upcoming(row_of(i))]
+    return (
+        sorted(upcoming, key=lambda i: _film_row_order_key(row_of(i), sign=1)),
+        sorted(recent, key=lambda i: _film_row_order_key(row_of(i), sign=-1)),
     )
 
 
@@ -492,12 +556,12 @@ against an `int`. Crew rows and the long tail of a cast list both arrive without
 async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResponse | None:
     """A person's page (D-1416.6), or None for an unknown or tombstoned person.
 
-    **Two lists, and between them exactly what a follow can reach.** `upcoming` is the in-play
-    set (`in_play_clause`, the D-11 timeline's bound) and `recent` is the alert window
-    (`alert_window_clause`, D-46) less the in-play set, so every film is in one or the other
-    and never both. Nothing older is returned at all: the page's job is to show what following
-    this person would deliver, and a filmography stretching back thirty years answers a
-    different question — one `/films/search` already answers.
+    **Two lists, and between them exactly what a follow can reach**: the films in the alert
+    window (`alert_window_clause`, D-46), split by `_split_film_rows` on the date each row
+    shows, so every film is in one or the other and never both. Nothing older is returned at
+    all: the page's job is to show what following this person would deliver, and a filmography
+    stretching back thirty years answers a different question — one `/films/search` already
+    answers.
 
     **Tombstoned people 404 rather than rendering empty.** `tmdb_missing_at` means TMDB has
     deleted the person; they are not a follow target anywhere else (`_LIVE_PERSON`, used by
@@ -529,7 +593,6 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
                 FilmCredit.job,
                 FilmCredit.character,
                 FilmCredit.credit_order,
-                in_play.label("in_play"),
             )
             .join(FilmCredit, FilmCredit.film_id == Film.id)
             .where(FilmCredit.person_id == person.id, or_(in_play, window))
@@ -538,7 +601,6 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
 
     films: dict[UUID, Film] = {}
     credits: dict[UUID, list[PersonCreditOut]] = {}
-    upcoming_ids: set[UUID] = set()
     for row in rows:
         film = row[0]
         films[film.id] = film
@@ -550,17 +612,15 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
                 credit_order=row.credit_order,
             )
         )
-        if row.in_play:
-            upcoming_ids.add(film.id)
     lookups = await _film_row_lookups(session, set(films), today=today)
-
-    def rows_for(film_ids: set[UUID], *, descending: bool) -> list[PersonFilmOut]:
-        items = [
-            _person_film_out(films[fid], _ordered_credits(credits[fid]), lookups)
-            for fid in film_ids
-        ]
-        sign = -1 if descending else 1
-        return sorted(items, key=lambda i: _film_row_order_key(i.film, sign=sign))
+    upcoming, recent = _split_film_rows(
+        [
+            _person_film_out(film, _ordered_credits(credits[fid]), lookups)
+            for fid, film in films.items()
+        ],
+        lambda item: item.film,
+        today=today,
+    )
 
     return PersonDetailResponse(
         ref=person_ref(person.id, person.name),
@@ -570,8 +630,8 @@ async def get_person_detail(session: AsyncSession, ref: str) -> PersonDetailResp
         known_for_department=person.known_for_department,
         birthday=person.birthday,
         deathday=person.deathday,
-        upcoming=rows_for(upcoming_ids, descending=False),
-        recent=rows_for(set(films) - upcoming_ids, descending=True),
+        upcoming=upcoming,
+        recent=recent,
     )
 
 
@@ -615,38 +675,25 @@ async def _entity_film_lists(
     """The `(upcoming, recent)` pair every entity page returns, given a statement selecting that
     entity's films.
 
-    **Two lists, and between them exactly what a follow can reach.** `upcoming` is the in-play
-    set (`in_play_clause`, the D-11 timeline's bound) and `recent` is the alert window
-    (`alert_window_clause`, D-46) less the in-play set, so every film is in one or the other and
-    never both. Nothing older is returned at all: the page's job is to show what following this
-    entity would deliver, and a back catalogue stretching back thirty years answers a different
-    question — one `/films/search` already answers.
+    **Two lists, and between them exactly what a follow can reach**: the films in the alert
+    window (`alert_window_clause`, D-46), split by `_split_film_rows` on the date each row shows,
+    so every film is in one or the other and never both. Nothing older is returned at all: the
+    page's job is to show what following this entity would deliver, and a back catalogue
+    stretching back thirty years answers a different question — one `/films/search` already
+    answers.
 
     The caller passes only the membership half of the query (which company, which collection),
-    because that is the only thing the studio and franchise pages disagree about. The window
-    split, the headline dates and the ordering are this project's rule, spelled once.
+    because that is the only thing the studio and franchise pages disagree about. The window,
+    the headline dates, the split and the ordering are this project's rule, spelled once.
     """
     settings = get_settings()
     today = datetime.now(UTC).date()
     in_play = in_play_clause(today=today, excluded_statuses=settings.tmdb_excluded_statuses)
     window = alert_window_clause(today=today, max_age_days=settings.provider_poll_max_age_days)
-    rows = (
-        await session.execute(
-            films_of_entity.add_columns(in_play.label("in_play")).where(or_(in_play, window))
-        )
-    ).all()
-
-    films: dict[UUID, Film] = {row[0].id: row[0] for row in rows}
-    upcoming_ids = {row[0].id for row in rows if row.in_play}
-    lookups = await _film_row_lookups(session, set(films), today=today)
-
-    def rows_for(film_ids: set[UUID], *, descending: bool) -> list[FilmRowOut]:
-        items = [_film_row_out(films[fid], lookups) for fid in film_ids]
-        sign = -1 if descending else 1
-        return sorted(items, key=lambda row: _film_row_order_key(row, sign=sign))
-
-    return rows_for(upcoming_ids, descending=False), rows_for(
-        set(films) - upcoming_ids, descending=True
+    films = (await session.execute(films_of_entity.where(or_(in_play, window)))).scalars().all()
+    lookups = await _film_row_lookups(session, {film.id for film in films}, today=today)
+    return _split_film_rows(
+        [_film_row_out(film, lookups) for film in films], lambda row: row, today=today
     )
 
 
@@ -752,8 +799,9 @@ def _entity_events_page(
     the title parenthetical. The join was already there, so they cost four columns and no
     query. Columns, not the `Film` entity: that would carry `tmdb_raw` on every row.
 
-    `has_story` is the film page's classifier, `_has_story()`, one correlated EXISTS per card
-    (NEU-3051): the entity page files each card under In the news or Not yet reported on it."""
+    `has_story` is the film page's classifier, `has_story()`, one correlated EXISTS per card
+    (NEU-3051): the entity page picks each row's source on it, its outlets or the trust note of
+    its type's update group (NEU-3085)."""
     filters: list[ColumnElement[bool]] = [
         Event.id.in_(entity_event_statement(entity_type)),
         *feed_visible(),
@@ -775,7 +823,7 @@ def _entity_events_page(
             Film.title,
             Film.release_date,
             Film.status,
-            _has_story().label("has_story"),
+            has_story().label("has_story"),
         )
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
@@ -806,11 +854,12 @@ async def get_entity_events(
     Public, like the rest of this router: the page renders for an anonymous visitor and the
     follow button is the thing that asks for an account.
 
-    Newest first by `created_at`, which is the feed's axis (ADR-0016) and not the film page's
-    `occurred_at`: this list answers "what has happened with them lately", so it orders by when
-    we carded a beat rather than by when the beat is dated. Ties break on `id` so the keyset
-    cannot drop or repeat a card, and one row beyond the page is fetched to learn whether there
-    is a next one without counting a list that is still growing.
+    Paged newest first by `created_at`, the feed's axis (ADR-0016): the keyset needs an order
+    that never moves once an event is carded. The page shows the updates by `occurred_at`, as
+    the film page does, sorting what it has loaded (NEU-3085 D-2); the largest entity sampled on
+    2026-12-16 had 23, well inside one page. Ties break on `id` so the keyset cannot drop or
+    repeat an event, and one row beyond the page is fetched to learn whether there is a next one
+    without counting a list that is still growing.
     """
     model, parse_ref, extra = _ENTITY_EVENT_LOOKUPS[entity_type]
     entity_id = parse_ref(ref)
@@ -835,6 +884,8 @@ async def get_entity_events(
     film_ids = {row[0].film_id for row in page}
     countries = await _production_countries_for_films(session, film_ids)
     directors = await _directors_for_films(session, film_ids)
+    film_openings = await openings(session, film_ids)
+    stage_today = opening_today()
     next_cursor = None
     if len(rows) > limit and page:
         last = page[-1][0]
@@ -842,16 +893,22 @@ async def get_entity_events(
     return EntityEventsResponse(
         items=[
             EntityEventOut(
-                **_event_out(event, summary, edited_at, sources.get(event.id, [])).model_dump(),
+                **_event_out(
+                    event,
+                    summary,
+                    edited_at,
+                    sources.get(event.id, []),
+                    superseded_by=event.superseded_by,
+                ).model_dump(),
                 film_ref=film_ref(tmdb_id, title),
                 film_title=title,
                 production_countries=countries.get(event.film_id, []),
                 directors=directors.get(event.film_id, []),
                 release_year=_release_year(release_date),
-                arc_stage=derive_arc_stage(status),
-                news_backed=has_story,
+                arc_stage=_arc_stage(event.film_id, status, film_openings, today=stage_today),
+                news_backed=news_backed,
             )
-            for event, summary, edited_at, tmdb_id, title, release_date, status, has_story in page
+            for event, summary, edited_at, tmdb_id, title, release_date, status, news_backed in page
         ],
         next_cursor=next_cursor,
     )
@@ -949,9 +1006,18 @@ async def _sources_by_event(
 
 
 def _event_out(
-    event: Any, summary: str | None, edited_at: datetime | None, sources: list[Story]
+    event: Any,
+    summary: str | None,
+    edited_at: datetime | None,
+    sources: list[Story],
+    *,
+    superseded_by: UUID | None,
 ) -> EventOut:
     """One card as the API renders it, wherever it is rendered.
+
+    `superseded_by` is the caller's, not read off `event`, because what a card may link to
+    depends on the surface (NEU-3066, D-5): the film page and the grouped feeds pass
+    `_shown_superseded_by()`, the entity pages the raw column.
 
     `summary` is typed nullable because the column is, and is never null here: every caller
     joins `news.event_summary` inner, which is what makes the join part of "the feed's
@@ -967,7 +1033,7 @@ def _event_out(
         summary_edited=edited_at is not None,
         provenance=event.provenance,
         status=event.status,
-        superseded_by=event.superseded_by,
+        superseded_by=superseded_by,
         video_key=video_key_of(event.event_type, event.subject_key),
         sources=[
             SourceOut(
@@ -997,7 +1063,13 @@ async def get_film_detail(session: AsyncSession, ref: str) -> FilmDetailResponse
     if film is None:
         return None
 
-    arc_stage = derive_arc_stage(film.status)
+    film_opening = (await openings(session, [film.id])).get(film.id)
+    stage_today = opening_today()
+    arc_stage = derive_arc_stage(
+        film.status,
+        opening=None if film_opening is None else film_opening.date,
+        today=stage_today,
+    )
 
     summarized = (
         await session.execute(
@@ -1005,28 +1077,35 @@ async def get_film_detail(session: AsyncSession, ref: str) -> FilmDetailResponse
                 Event,
                 EventSummary.summary,
                 EventSummary.edited_at,
-                _has_story().label("has_story"),
+                has_story().label("has_story"),
+                _shown_superseded_by().label("superseded_by"),
             )
             .join(EventSummary, EventSummary.event_id == Event.id)
             .join(Film, Film.id == Event.film_id)
-            .where(Event.film_id == film.id, visible_events(), region_visible())
+            .where(Event.film_id == film.id, visible_events(), region_visible(), for_everyone())
             .order_by(Event.occurred_at.asc(), Event.created_at.asc(), Event.id.asc())
         )
     ).all()
 
     sources_by_event = await _sources_by_event(
-        session, [event.id for event, _summary, _edited_at, _has_story in summarized]
+        session, [event.id for event, _summary, _edited_at, _news_backed, _sup in summarized]
     )
 
     # Group events by UTC day key, split by has_story (NEU-1201).
     day_groups: list[DayGroup] = []
     day_events: dict[date, tuple[list[EventOut], list[EventOut]]] = {}
-    for event, summary, edited_at, has_story in summarized:
+    for event, summary, edited_at, news_backed, superseded_by in summarized:
         utc = event.occurred_at.astimezone(UTC)
         day_key = date(utc.year, utc.month, utc.day)
-        eout = _event_out(event, summary, edited_at, sources_by_event.get(event.id, []))
+        eout = _event_out(
+            event,
+            summary,
+            edited_at,
+            sources_by_event.get(event.id, []),
+            superseded_by=superseded_by,
+        )
         news_list, tmdb_list = day_events.setdefault(day_key, ([], []))
-        (news_list if has_story else tmdb_list).append(eout)
+        (news_list if news_backed else tmdb_list).append(eout)
     for day_key in sorted(day_events, reverse=True):
         news, tmdb = day_events[day_key]
         day_groups.append(
@@ -1219,7 +1298,27 @@ async def get_film_detail(session: AsyncSession, ref: str) -> FilmDetailResponse
         alternative_titles=alternative_titles,
         cast=cast_out,
         crew=crew_out,
+        opening=await _opening_out(session, film, film_opening, today=stage_today),
     )
+
+
+async def _opening_out(
+    session: AsyncSession, film: Film, opening: Opening | None, *, today: date
+) -> OpeningOut | None:
+    """The film page's opens line (NEU-3064), or None when it should not show: no opening, an
+    opening on or before `today` (the stage reads Released from that day), or a canceled film.
+
+    The place is named unless a film made in the US, or of unknown origin, opens in the US.
+    """
+    if opening is None or opening.date <= today or film.status == "Canceled":
+        return None
+    origins = {code for code in film.origin_country or () if code}
+    if opening.country == PRIMARY_REGION and (not origins or PRIMARY_REGION in origins):
+        return OpeningOut(date=opening.date, place=None)
+    catalog_name = await session.scalar(
+        select(ProductionCountry.name).where(ProductionCountry.iso_3166_1 == opening.country)
+    )
+    return OpeningOut(date=opening.date, place=country_place_name(opening.country, catalog_name))
 
 
 @dataclass
@@ -1244,8 +1343,8 @@ async def get_sitemap_entities(session: AsyncSession) -> list[SitemapEntity]:
     **An entity is listed when it has at least one film in reach** — in play, or inside the
     alert window — which is exactly the set its page renders. The alternative, listing every
     row in three catalog tables, would submit hundreds of thousands of pages whose whole content
-    is "No upcoming films", and a crawler is entitled to read a sitemap as a claim that the URLs
-    on it are worth fetching.
+    is one line saying there are no films, and a crawler is entitled to read a sitemap as a claim
+    that the URLs on it are worth fetching.
 
     **No `lastmod`, unlike the film rows.** A film page's freshness is the news on it and
     `event.created_at` states it exactly; an entity page changes when any of its films moves,
@@ -1308,7 +1407,9 @@ async def get_sitemap_films(session: AsyncSession) -> list[SitemapFilm]:
             select(Film.tmdb_id, Film.title, func.max(Event.created_at))
             .join(Event, Event.film_id == Film.id)
             .join(EventSummary, EventSummary.event_id == Event.id)
-            .where(visible_events(), region_visible())
+            # A follower-only card neither lists a film nor moves its `lastmod` (NEU-3066):
+            # the film page it would point a crawler at does not show it.
+            .where(visible_events(), region_visible(), for_everyone())
             .group_by(Film.id, Film.tmdb_id, Film.title)
             .order_by(Film.slug.asc())
         )
@@ -1325,14 +1426,14 @@ async def get_feed(session: AsyncSession, *, limit: int, offset: int) -> FeedRes
         .select_from(Event)
         .join(EventSummary, EventSummary.event_id == Event.id)
         .join(Film, Film.id == Event.film_id)
-        .where(*feed_visible())
+        .where(*feed_visible(), for_everyone())
     )
     rows = (
         await session.execute(
             select(Event, EventSummary.summary, Film.tmdb_id, Film.title)
             .join(EventSummary, EventSummary.event_id == Event.id)
             .join(Film, Film.id == Event.film_id)
-            .where(*feed_visible())
+            .where(*feed_visible(), for_everyone())
             .order_by(Event.created_at.desc(), Event.id.asc())
             .limit(limit)
             .offset(offset)
@@ -1389,14 +1490,14 @@ def _feed_event_columns() -> tuple[Any, ...]:
         Event.confidence,
         Event.provenance,
         Event.status,
-        Event.superseded_by,
+        _shown_superseded_by().label("superseded_by"),
         Event.created_at,
         Event.occurred_at,
         Event.subject_key,
         _publication_day().label("event_day"),
         EventSummary.summary,
         EventSummary.edited_at,
-        _has_story().label("has_story"),
+        has_story().label("has_story"),
     )
 
 
@@ -1408,17 +1509,20 @@ def _feed_day_item(
     news_backed: bool,
     countries_by_film: dict[UUID, list[str]],
     directors_by_film: dict[UUID, list[str]],
+    openings_by_film: dict[UUID, Opening],
+    stage_today: date,
     via: FeedVia | None = None,
 ) -> FeedDayItem:
     """One grouped-feed row. `film` is any row carrying `film_id`, `tmdb_id`, `title`,
     `release_date`, `poster_path` and `film_status`; `event_count`, `event_types` and
-    `top_event_type` are computed over `events` and nothing else (NEU-1199)."""
+    `top_event_type` are computed over `events` and nothing else (NEU-1199). The stage reads
+    the film's opening against `stage_today`, the Eastern day (NEU-3064)."""
     return FeedDayItem(
         film_ref=film_ref(film.tmdb_id, film.title),
         film_title=film.title,
         release_year=_release_year(film.release_date),
         poster_path=film.poster_path,
-        arc_stage=derive_arc_stage(film.film_status),
+        arc_stage=_arc_stage(film.film_id, film.film_status, openings_by_film, today=stage_today),
         production_countries=countries_by_film.get(film.film_id, []),
         directors=directors_by_film.get(film.film_id, []),
         day=day,
@@ -1477,6 +1581,7 @@ async def _film_day_items(
                 Film.release_date.label("release_date"),
                 Film.poster_path.label("poster_path"),
                 Film.status.label("film_status"),
+                Film.popularity.label("popularity"),
                 day.label("day"),
             )
             .select_from(Event)
@@ -1484,12 +1589,18 @@ async def _film_day_items(
             .join(Film, Film.id == Event.film_id)
             .where(*visible, *scope, day.in_(days))
             .group_by(Film.id, Film.tmdb_id, Film.title, Film.release_date, Film.poster_path, day)
-            .order_by(day.desc(), _natural_title_col().asc(), Film.slug.asc())
         )
     ).all()
 
     if not rows:
         return []
+
+    # Within a day, **film order** (NEU-3069): most popular first, the title breaking ties —
+    # the digest's `film_row_key`, so the page and the mail list a day's films alike. Sorted
+    # here rather than in SQL so the rule has one copy, `film_order_key`. Two stable sorts:
+    # film order, then the day, newest first. A film's two section rows share its place.
+    rows = sorted(rows, key=lambda r: film_order_key(r.popularity, r.title, r.tmdb_id))
+    rows.sort(key=lambda r: r.day, reverse=True)
 
     # Fetch full events (with summaries and sources) for each (film_id, day) group.
     event_rows = (
@@ -1514,7 +1625,13 @@ async def _film_day_items(
     for e in event_rows:
         target = news_events_by_film_day if e.has_story else catalog_events_by_film_day
         target.setdefault((e.film_id, e.event_day), []).append(
-            _event_out(e, e.summary, e.edited_at, sources_by_event.get(e.id, []))
+            _event_out(
+                e,
+                e.summary,
+                e.edited_at,
+                sources_by_event.get(e.id, []),
+                superseded_by=e.superseded_by,
+            )
         )
 
     # Two batched lookups per page, not per row — the title parenthetical's country and
@@ -1522,6 +1639,8 @@ async def _film_day_items(
     feed_film_ids = {r.film_id for r in rows}
     countries_by_film = await _production_countries_for_films(session, feed_film_ids)
     directors_by_film = await _directors_for_films(session, feed_film_ids)
+    openings_by_film = await openings(session, feed_film_ids)
+    stage_today = opening_today()
 
     items: list[FeedDayItem] = []
     for row in rows:
@@ -1538,16 +1657,10 @@ async def _film_day_items(
                         news_backed=news_backed,
                         countries_by_film=countries_by_film,
                         directors_by_film=directors_by_film,
+                        openings_by_film=openings_by_film,
+                        stage_today=stage_today,
                     )
                 )
-
-    # Within a day, the bigger beat leads (D-7): a casting burst outranks a status change,
-    # and a trailer outranks both. Sorted here rather than in SQL because the ranking is
-    # `_EVENT_STAGE`'s, and a CASE expression restating it is a second copy to keep in step.
-    # A *stable* sort over rows SQL already returned in title order, so significance ranks
-    # first and title still breaks its ties — the day axis is untouched, it is only re-keyed
-    # here because every row of every windowed day is already in hand.
-    items.sort(key=lambda item: (item.day, event_stage_rank(item.top_event_type)), reverse=True)
     return items
 
 
@@ -1595,6 +1708,8 @@ async def _entity_day_items(
     film_ids = {e.film_id for e in event_rows}
     countries_by_film = await _production_countries_for_films(session, film_ids)
     directors_by_film = await _directors_for_films(session, film_ids)
+    openings_by_film = await openings(session, film_ids)
+    stage_today = opening_today()
     names = await entity_names(session, {(e.entity_type, e.entity_id) for e in event_rows})
 
     groups: dict[tuple[str, str, UUID, date, bool], list[Any]] = {}
@@ -1603,19 +1718,27 @@ async def _entity_day_items(
         groups.setdefault(key, []).append(e)
 
     items: list[FeedDayItem] = []
-    for (entity_type, entity_id, _film_id, event_day, has_story), grouped in groups.items():
+    for (entity_type, entity_id, _film_id, event_day, news_backed), grouped in groups.items():
         resolved = names[(entity_type, entity_id)]
         items.append(
             _feed_day_item(
                 grouped[0],
                 day=event_day,
                 events=[
-                    _event_out(e, e.summary, e.edited_at, sources_by_event.get(e.id, []))
+                    _event_out(
+                        e,
+                        e.summary,
+                        e.edited_at,
+                        sources_by_event.get(e.id, []),
+                        superseded_by=e.superseded_by,
+                    )
                     for e in grouped
                 ],
-                news_backed=has_story,
+                news_backed=news_backed,
                 countries_by_film=countries_by_film,
                 directors_by_film=directors_by_film,
+                openings_by_film=openings_by_film,
+                stage_today=stage_today,
                 # Validated rather than constructed: `entity_type` is the pair builder's text,
                 # and the model's `Literal` is what holds it to the three entity words.
                 via=FeedVia.model_validate(
@@ -1649,9 +1772,13 @@ async def _entity_day_items(
 async def get_feed_grouped(session: AsyncSession, *, limit: int, offset: int) -> FeedDayResponse:
     """The grouped feed: one row per (film, publication day, section), a page of days at a time
     (ADR-0016, NEU-1199). Every row's `via` is null — the feed reaches nobody through a follow
-    (FB-12)."""
-    total, days = await _feed_day_window(session, (), limit=limit, offset=offset)
-    items = await _film_day_items(session, days)
+    (FB-12).
+
+    Scoped to `for_everyone()` (NEU-3066): a follower-only card is on no row, so a day holding
+    only such cards is not a day and `total` does not count it."""
+    scope = (for_everyone(),)
+    total, days = await _feed_day_window(session, scope, limit=limit, offset=offset)
+    items = await _film_day_items(session, days, scope)
     return FeedDayResponse(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -1664,9 +1791,10 @@ async def get_timeline(
     A timeline row is a feed row with a reach: (reach, film, day, section). A follow delivers at
     two grains (ADR-0019), and each grain gives its own rows:
 
-    - **Title rows** (`via` null) — a title follow delivers every beat on its film, so these are
-      the feed's own rows for the followed films, built by the same `_film_day_items` the feed's
-      are, in the feed's order.
+    - **Title rows** (`via` null) — a title follow delivers every beat on its film that is for
+      everyone (NEU-3066), so these are the feed's own rows for the followed films, built by the
+      same `_film_day_items` the feed's are, in the feed's order. A follower-only card reaches
+      the user only through an entity row, if they follow that studio or franchise.
     - **Entity rows** (`via` names the entity) — a person, studio or franchise follow delivers the
       cards in which that entity attaches to or detaches from a film, plus that film's
       cancellation (`entity_attribution_pairs`). An entity row holds only the cards that reached
@@ -1684,7 +1812,9 @@ async def get_timeline(
     those days; a day reached only through a followed director is a page of the timeline holding
     only entity rows. Rows run `day DESC`, title rows before entity rows within a day.
 
-    **Nothing subtracts from either half** (EF-14). The only way off this timeline is to unfollow
+    **No user setting subtracts from either half** (EF-14). The title half leaves out
+    follower-only cards (NEU-3066), but that is what a title follow delivers, not a mute: the
+    only way off this timeline is to unfollow
     — which takes the film or the entity out of the builders themselves, so the digest that
     reproduces this timeline still cannot disagree with it about what the user asked for.
 

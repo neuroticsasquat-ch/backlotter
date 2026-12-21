@@ -2250,7 +2250,7 @@ async def test_story_about_a_carded_casting_joins_the_catalog_event(session):
 async def test_story_about_a_carded_crew_attachment_joins_that_card(session):
     """The LLM has no `crew_attached` in its vocabulary, so a story about a director
     attaching comes back classified `casting`. The card it belongs on is still the one the
-    credit change raised — otherwise the film shows "attached to direct" twice."""
+    credit change raised — otherwise the film shows the director's attachment twice."""
     film = Film(tmdb_id=1, title="Runner", status="In Production")
     session.add(film)
     await session.flush()

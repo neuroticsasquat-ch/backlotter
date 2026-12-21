@@ -1,48 +1,74 @@
+import type { ReactNode } from "react";
 import type { FeedDayItem } from "@/api/types";
-import { type FilmSectionLayout, groupByDay, layoutFeedDay } from "@/lib/feed-groups";
-import { FeedDayCard } from "@/components/feed/FeedDayCard";
+import {
+  type FeedUpdateGroup,
+  type FilmGroupLayout,
+  groupByDay,
+  layoutFeedDay,
+  rowKey,
+  showsBeat,
+  showsConfidence,
+} from "@/lib/feed-groups";
+import { FEED_ROW, FeedDayCard, FeedEvents, FeedRowTitle } from "@/components/feed/FeedDayCard";
 import { FeedDayPosters } from "@/components/feed/FeedDayPosters";
-import { FilmUpdateTypeRows, UpdateTypeGroups } from "@/components/feed/UpdateTypeGroups";
-import { NOT_YET_REPORTED_LABEL, NOT_YET_REPORTED_QUALIFIER } from "@/components/film/labels";
-import { SectionHeading } from "@/components/film/SectionHeading";
-
-// Space before every section after the first. The filled heading bar is the divider itself, so
-// the rule that used to open each section would only draw a second line above it.
-const SECTION_BREAK = "[&:not(:first-child)]:mt-6";
+import { SmallerRolesLine } from "@/components/feed/SmallerRolesLine";
+import { UpdateGroupList } from "@/components/feed/UpdateGroupList";
+import { JustWatchAttribution } from "@/components/film/JustWatchAttribution";
+import { ShowAllButton } from "@/components/fold/ShowAllButton";
+import { useFold } from "@/components/fold/use-fold";
 
 /**
- * The day-by-day body of a grouped feed: one section per day, each split into its news-backed
- * and not-yet-reported halves under a strip of that day's posters. In the news is one row per
- * film; Not yet reported is laid out by update type (NR-1).
+ * The day-by-day body of a grouped feed: one section per day, its update groups under a strip
+ * of that day's posters (NEU-3082). Every group is one row per film; In the news's rows are the
+ * whole `FeedDayCard`, the others' hold only that group's lines.
  *
  * Each day is `layoutFeedDay`'s one Films block, whose heading the feed does not draw. The strip
- * and the sections render that same layout, so the strip reads in the sections' order
+ * and the groups render that same layout, so the strip reads in the groups' order
  * (NEU-1533). The global feed's alone: the signed-in timeline renders the same DTO but lays each
- * day out by follow block, through `TimelineDayGroups` (FB-8); it borrows `SectionWrapper` from
- * here, a heading level down.
+ * day out by follow block, through `TimelineDayGroups` (FB-8); it borrows `FilmGroupRows` from
+ * here.
+ *
+ * Each group but In the news **folds** to its first five films (NEU-3084): `FeedUpdateGroupFold`
+ * holds one group's fold, keyed under its day and its group, so an open group stays open when
+ * "View more" adds days.
+ *
+ * The newest loaded day with a Cast and crew changes group carries the {@link SmallerRolesLine}
+ * under that group, and no other day does (NEU-3087, UX-21). Days come newest first, and "View
+ * more" only adds older ones, so the line never moves once it is drawn.
  */
 export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
-  const groups = groupByDay(items);
+  const days = groupByDay(items).map((group) => ({ group, day: layoutFeedDay(group.items) }));
+  const smallerRolesDay = days.find(({ day }) =>
+    day.blocks.some((block) => block.groups.some((g) => g.key === "cast_crew")),
+  )?.group.dayKey;
   return (
     <div className="mt-6 space-y-8">
-      {groups.map((group) => {
-        const day = layoutFeedDay(group.items);
+      {days.map(({ group, day }) => {
         return (
           <section key={group.dayKey}>
             <h2 className="text-sm font-medium text-muted-foreground">
               <time dateTime={group.dayKey}>{group.heading}</time>
             </h2>
             <div className="mt-2 flex flex-col gap-3 border-l-2 border-border pl-3">
-              {/* One strip per day, not per section — it anchors the date. Above the list at
+              {/* One strip per day, not per group — it anchors the date. Above the list at
                   every width: beside it, a poster lined up with whatever row happened to sit
                   next to it and read as a label for an unrelated film. */}
               <FeedDayPosters day={day} />
               <div className="min-w-0 flex-1">
-                {/* The layout holds only sections with rows — an empty one is silence, never a
+                {/* The layout holds only groups with rows — an empty one is silence, never a
                     placeholder line (NEU-1467). */}
                 {day.blocks.flatMap((block) =>
-                  block.sections.map((section) => (
-                    <FeedSection key={section.section} section={section} />
+                  block.groups.map((updateGroup) => (
+                    <FeedUpdateGroupFold
+                      key={updateGroup.key}
+                      group={updateGroup}
+                      dayHeading={group.heading}
+                      after={
+                        updateGroup.key === "cast_crew" && group.dayKey === smallerRolesDay ? (
+                          <SmallerRolesLine />
+                        ) : undefined
+                      }
+                    />
                   )),
                 )}
               </div>
@@ -54,47 +80,96 @@ export function FeedDayGroups({ items }: { items: FeedDayItem[] }) {
   );
 }
 
-function FeedSection({ section }: { section: FilmSectionLayout }) {
-  return section.section === "news" ? (
-    <SectionWrapper label="In the news">
-      {section.rows.map((item) => (
-        <FeedDayCard key={item.film_ref} item={item} />
-      ))}
-    </SectionWrapper>
-  ) : (
-    <SectionWrapper label={NOT_YET_REPORTED_LABEL} qualifier={NOT_YET_REPORTED_QUALIFIER}>
-      <UpdateTypeGroups groups={section.groups} renderGroup={FilmUpdateTypeRows} />
-    </SectionWrapper>
+/**
+ * One update group of an All updates day, folded to the rows its layout shows (`shown`, NEU-3084
+ * D-1). Every row is rendered and the folded ones are marked `hidden` (D-5), so the server
+ * render holds them all and the first client paint matches it. Its button names the group and
+ * the day to screen readers (D-8): a page of three days can hold six of them. `after` sits below
+ * the rows and the button, inside the group.
+ */
+function FeedUpdateGroupFold({
+  group,
+  dayHeading,
+  after,
+}: {
+  group: FilmGroupLayout;
+  dayHeading: string;
+  after?: ReactNode;
+}) {
+  const total = group.rows.length;
+  const fold = useFold(total, group.shown);
+  return (
+    <UpdateGroupList group={group} headingAs="h3">
+      <FilmGroupRows group={group} id={fold.listId} isFolded={fold.isFolded} />
+      {fold.folds && (
+        <ShowAllButton
+          total={total}
+          open={fold.open}
+          controls={fold.listId}
+          onToggle={fold.toggle}
+          listName={`${group.label}, ${dayHeading}`}
+        />
+      )}
+      {after}
+    </UpdateGroupList>
   );
 }
 
-/** Wraps a day section: a static heading, then the rows, always expanded. Only a section with
- *  rows reaches it — the day layout leaves an empty one out, so there is no "None today"
- *  (NEU-1467). The heading carries no movie count (NR-6): under update types a film can appear
- *  more than once, so a count of rows would no longer be a count of films. An h3 under the feed's
- *  day, an h4 under the timeline's follow block (FB-1) and under a day of an entity page's Recent
- *  activity, where the day is the h3 (NEU-3051). */
-export function SectionWrapper({
-  label,
-  qualifier,
-  headingAs = "h3",
-  children,
+/**
+ * One update group's film rows, in an element of their own: it is what a fold's button names in
+ * `aria-controls`, and it starts the zebra stripe at the first row whatever sits above it. Under
+ * In the news, the whole `FeedDayCard`: both pills on every
+ * line, and its own JustWatch credit. Elsewhere, a `FeedDayCard` header without its badges, then
+ * only this group's lines, with no confidence badge and no beat pill except under Other updates,
+ * whose heading names nothing (D-6). A row whose lines name providers (`now_available`) credits
+ * JustWatch on the row itself, where the reader sees the providers (D-8); a no-events fallback
+ * row names none, so it carries no credit.
+ *
+ * `isFolded(i)` hides row `i`. In the news never folds, so its cards take none.
+ */
+export function FilmGroupRows({
+  group,
+  id,
+  isFolded = () => false,
 }: {
-  label: string;
-  qualifier?: string;
-  headingAs?: "h3" | "h4";
-  children: React.ReactNode;
+  group: FeedUpdateGroup;
+  id?: string;
+  isFolded?: (index: number) => boolean;
 }) {
+  if (group.key === "news") {
+    return (
+      <div id={id}>
+        {group.rows.map(({ item }) => (
+          <FeedDayCard key={rowKey(item)} item={item} />
+        ))}
+      </div>
+    );
+  }
   return (
-    <div className={SECTION_BREAK}>
-      <SectionHeading as={headingAs} label={label} qualifier={qualifier} />
-      {children}
+    <div id={id}>
+      {group.rows.map(({ item, events }, i) => (
+        <div key={rowKey(item)} className={FEED_ROW} hidden={isFolded(i)}>
+          <FeedRowTitle item={item} />
+          <FeedEvents
+            events={events}
+            filmRef={item.film_ref}
+            showBeat={showsBeat(group.key)}
+            showConfidence={showsConfidence(group.key)}
+          />
+          {events.some((event) => event.event_type === "now_available") && (
+            <div className="mt-1 pl-3">
+              <JustWatchAttribution />
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
 
 /** The "View more" control both paginated feeds share. Manual by design — never an infinite
- *  scroll — so the footer stays reachable. Renders nothing when there is no next page. */
+ *  scroll — so the footer stays reachable. Renders nothing when there is no next page. A main
+ *  target: 44 pixels tall below `md`, today's 36 above (NEU-3088 D-7). */
 export function ViewMoreButton({
   hasMore,
   loading,
@@ -111,7 +186,7 @@ export function ViewMoreButton({
         type="button"
         onClick={onClick}
         disabled={loading}
-        className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+        className="min-h-11 rounded-md border border-border px-4 py-2 text-sm md:min-h-0 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
       >
         {loading ? "Loading…" : "View more"}
       </button>

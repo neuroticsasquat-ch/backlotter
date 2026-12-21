@@ -36,7 +36,7 @@ ROWS = table.DEPLOYMENTS
 
 
 def test_the_table_has_a_row_for_every_job() -> None:
-    assert len(ROWS) == 8
+    assert len(ROWS) == 9
 
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda row: row.flow)

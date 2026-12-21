@@ -714,6 +714,17 @@ _PINNED_PROD_FALLBACKS = (
     # The credits-snapshot window (NEU-2651). A stale fallback would make a resumed sweep
     # reuse for longer or shorter than the code says, silently.
     ("SWEEP_ENUMERATE_REUSE_HOURS", "sweep_enumerate_reuse_hours"),
+    # The images job's bucket and limits (NEU-3106). A stale fallback would point a fresh
+    # environment at another bucket, or run the first fill at a rate or length nobody chose.
+    ("IMAGES_BUCKET", "images_bucket"),
+    ("IMAGES_RATE_PER_SECOND", "images_rate_per_second"),
+    ("IMAGES_RUN_BUDGET_MINUTES", "images_run_budget_minutes"),
+    # Its ages (NEU-3107): a stale fallback would renew at the wrong day, or let a file reach the
+    # bucket's deletion without the run failing.
+    ("IMAGES_RENEW_AFTER_DAYS", "images_renew_after_days"),
+    ("IMAGES_MAX_RENEWALS_PER_RUN", "images_max_renewals_per_run"),
+    ("IMAGES_MIN_COVERAGE", "images_min_coverage"),
+    ("IMAGES_MAX_AGE_DAYS", "images_max_age_days"),
 )
 
 
@@ -969,6 +980,8 @@ def test_the_secret_pattern_still_finds_every_known_secret():
         "healthcheck_digest_daily_url",
         "healthcheck_digest_weekly_url",
         "healthcheck_purge_url",
+        "healthcheck_images_url",
+        "images_secret_access_key",
         "ssr_origin_secret",
         "turnstile_secret",
         "resend_api_key",

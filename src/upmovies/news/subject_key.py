@@ -114,6 +114,31 @@ def company_ids_in(subject_key: list[str] | None) -> list[int]:
     return _prefixed_ids_in(subject_key, COMPANY_SUBJECT_PREFIX)
 
 
+COMPANY_LEFT_SUBJECT_PREFIX = "company_left:"
+"""The side marker a **company swap** card carries for each company that left (NEU-3076).
+
+Beside, never instead of, the company's `company:<id>` token: that token is what the delivery
+join and the entity page match a studio on, and a swap card reaches both studios' followers. The
+prefix does not start with `company:`, so `company_ids_in` never reads it as a company."""
+
+
+def company_left_subject_token(company_id: int) -> str:
+    """The `company_left:<tmdb_id>` marker a swap card carries for a company that left."""
+    return f"{COMPANY_LEFT_SUBJECT_PREFIX}{company_id}"
+
+
+def swap_sides(subject_key: list[str] | None) -> tuple[list[int], list[int]]:
+    """A swap card's companies by side: `(arrived, left)`, each in the order the key holds them.
+
+    Every company the card names is on exactly one side. A company with a `company_left:`
+    marker left; any other `company:` token arrived. On a card that is not a swap there are no
+    markers, so every company reads as arrived, which is why callers ask only of swap cards."""
+    left = _prefixed_ids_in(subject_key, COMPANY_LEFT_SUBJECT_PREFIX)
+    left_set = set(left)
+    arrived = [c for c in company_ids_in(subject_key) if c not in left_set]
+    return arrived, left
+
+
 def collection_subject_token(collection_id: int) -> str:
     """The `Event.subject_key` token one TMDB collection carries: `collection:<tmdb_id>`.
 

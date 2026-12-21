@@ -1,4 +1,4 @@
-"""The hourly cadence's two link-stage changes (NEU-3057, ADR-0036): the daily run's recheck,
+"""The hourly cadence's two link-stage changes (NEU-3057, ADR-0037): the daily run's recheck,
 which reopens a rejection whose candidates have gained a film, and the health checks' trailing
 window, which judges a run too small to judge alone with the link runs before it."""
 

@@ -65,7 +65,7 @@ async function rowNames(): Promise<string[]> {
   const list = await followsList();
   return within(list)
     .getAllByRole("listitem")
-    .map((li) => (li.querySelector("p > span")?.textContent ?? "").trim());
+    .map((li) => (li.querySelector("p > :first-child")?.textContent ?? "").trim());
 }
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();

@@ -105,3 +105,9 @@ def backlotter_digest_daily() -> State:
 def backlotter_digest_weekly() -> State:
     """The weekly digest, with the reader's slate (D-33, DC-2)."""
     return run_job(BY_FLOW["backlotter-digest-weekly"])
+
+
+@flow(name="backlotter-images", retries=0)
+def backlotter_images() -> State:
+    """The images job: every image the catalog names, stored in the image host's bucket."""
+    return run_job(BY_FLOW["backlotter-images"])

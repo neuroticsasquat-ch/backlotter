@@ -8,7 +8,7 @@ import { groupByDay } from "@/lib/feed-groups";
 import { DAYS_PER_PAGE } from "@/lib/global-feed";
 import { ViewMoreButton } from "@/components/feed/FeedDayGroups";
 import { TimelineDayGroups } from "@/components/feed/TimelineDayGroups";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
+import { UpdateSourcesInfo } from "@/components/feed/UpdateSourcesInfo";
 import { PendingImportNotice } from "@/components/onboarding/PendingImportNotice";
 
 /**
@@ -72,7 +72,6 @@ export function TimelinePage() {
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
       <TimelineHeading />
-      {total > 0 && <SectionSplitExplainer />}
       <PendingImportNotice />
       {total === 0 ? (
         <EmptyTimeline />
@@ -86,26 +85,24 @@ export function TimelinePage() {
   );
 }
 
-/** The heading row: the page's own title, and the way back to everything it filtered out. */
+/** The heading row: the page's own title with its info button (NEU-3086, D-2), and the way back
+ *  to everything it filtered out at the far side. Shared by the skeleton and the empty state, so
+ *  the button is there from the first paint and never moves. */
 function TimelineHeading() {
   return (
     <div className="flex items-baseline justify-between gap-4">
-      <h1 className="text-2xl font-semibold">My feed</h1>
+      <div className="flex items-baseline gap-2">
+        <h1 className="text-2xl font-semibold">My feed</h1>
+        <UpdateSourcesInfo />
+      </div>
       <Link
         to="/feed"
-        className="shrink-0 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        className="shrink-0 py-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
         All updates →
       </Link>
     </div>
   );
-}
-
-/** What the two sections under each day mean, once per page. Rendered in the skeleton too, so the
- *  swap to the loaded timeline does not reflow around it; not on the empty timeline, which has no
- *  sections to explain and its own copy. */
-function SectionSplitExplainer() {
-  return <p className="mt-1 text-sm text-muted-foreground">{SECTION_SPLIT_EXPLAINER}</p>;
 }
 
 /** Shown while the first page is in flight, and while a hinted account is. Occupies the content area only — the header, search
@@ -115,7 +112,6 @@ function TimelineSkeleton() {
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
       <TimelineHeading />
-      <SectionSplitExplainer />
       <div aria-busy="true" aria-label="Loading your timeline" className="mt-6 space-y-8">
         {[0, 1, 2].map((n) => (
           <div key={n} className="animate-pulse space-y-2">

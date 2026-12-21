@@ -13,6 +13,7 @@ import { EMPTY_ACTIVITY } from "@/api/public";
 import { cloudflareContext, type AppEnv } from "@/lib/load-context";
 import FranchisePage, { ErrorBoundary, loader, meta } from "@/routes/franchise";
 import type { CollectionDetail, FilmRow, Follow } from "@/api/types";
+import { ENTITY_PAGE_EMPTY } from "@/components/entity/EntityPageBody";
 
 const BACKEND = "https://api.upmovies.localhost";
 
@@ -188,7 +189,9 @@ describe("franchise page", () => {
   it("heads the page with the name and calls it a Franchise", async () => {
     expect.hasAssertions();
     renderPage();
-    expect(await screen.findByRole("heading", { name: "Dune Collection" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dune Collection" })).toHaveClass(
+      "name-heading",
+    );
     expect(screen.getByText("Franchise")).toBeInTheDocument();
   });
 
@@ -232,17 +235,41 @@ describe("franchise page", () => {
     expect(await screen.findByText(/SECOND_CARD/)).toBeInTheDocument();
   });
 
-  it("says nothing has happened yet rather than hiding the activity section", async () => {
-    renderPage();
+  it("leads with recent activity, then the film lists", async () => {
+    const undated = filmRow({
+      id: "33333333-3333-4333-8333-333333333333",
+      ref: "605-dune-messiah",
+      title: "Dune Messiah",
+      headline_release: null,
+      production_countries: ["USA"],
+      arc_stage: "in_development",
+    });
+    renderPage(
+      { ...collection, upcoming: [...collection.upcoming, undated] },
+      { activity: { items: [makeEvent()], next_cursor: null } },
+    );
+    await screen.findByRole("heading", { name: /^Recent activity/ });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Recent activity (1)",
+      "Upcoming (1)",
+      "Recently released (1)",
+      "No release date yet (1)",
+    ]);
+    // One flat list: no day or group heading inside the section (NEU-3085 D-1).
+    const activity = screen
+      .getByRole("heading", { name: "Recent activity (1)" })
+      .closest("section") as HTMLElement;
     expect(
-      await screen.findByText("Nothing yet — you'll hear when they join or leave a film"),
-    ).toBeInTheDocument();
+      within(activity)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Recent activity (1)"]);
   });
 
-  it("says so rather than hiding a section with nothing in it", async () => {
+  it("says once that a franchise with nothing at all has nothing (NEU-3070 D-9)", async () => {
     renderPage({ ...collection, upcoming: [], recent: [] });
-    expect(await screen.findByText("No upcoming films in the catalog")).toBeInTheDocument();
-    expect(screen.getByText("No recent releases")).toBeInTheDocument();
+    expect(await screen.findByText(ENTITY_PAGE_EMPTY)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
   });
 
   it("follows the franchise as a franchise, keyed on the TMDB collection id", async () => {

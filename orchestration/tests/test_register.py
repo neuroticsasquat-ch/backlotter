@@ -124,11 +124,11 @@ def pool_twice() -> TwoRegisters:
         )
 
 
-def test_registering_creates_the_eight_jobs_with_the_tables_schedules(
+def test_registering_creates_the_nine_jobs_with_the_tables_schedules(
     pool_twice: TwoRegisters,
 ) -> None:
     assert pool_twice.pool_type == "process"
-    assert len(pool_twice.deployments) == len(ROWS) == 8
+    assert len(pool_twice.deployments) == len(ROWS) == 9
     assert {d.id for d in pool_twice.deployments} == {d.id for d in pool_twice.by_name.values()}
     for row in ROWS:
         deployment = pool_twice.by_name[row.name]

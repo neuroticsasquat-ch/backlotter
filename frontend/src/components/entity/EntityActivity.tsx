@@ -1,51 +1,46 @@
 import { useState } from "react";
 import type { EntityEvent, EntityEventsPage } from "@/api/types";
 import { ENTITY_EVENTS_PAGE_SIZE, getEntityEvents, type EntityEventsKind } from "@/api/public";
-import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
-import { SectionWrapper } from "@/components/feed/FeedDayGroups";
-import { UpdateTypeGroups } from "@/components/feed/UpdateTypeGroups";
-import { EventCard } from "@/components/film/EventCard";
-import {
-  NOT_YET_REPORTED_LABEL,
-  NOT_YET_REPORTED_QUALIFIER,
-  SECTION_SPLIT_EXPLAINER,
-} from "@/components/film/labels";
+import { LINKED_OUTLET_LABEL, UpdateSourcesInfo } from "@/components/feed/UpdateSourcesInfo";
+import type { UpdateFilm } from "@/components/film/EventCard";
+import { type UpdateListRow, UpdateList } from "@/components/film/UpdateList";
 import { env } from "@/env";
-import { layoutEntityActivity } from "@/lib/entity-activity";
+import { entityUpdatesInOrder } from "@/lib/update-order";
 
-/** The line under the heading, in the second person because the section is an argument for the
- *  button above it: this is what the follow would have delivered. */
-export const ACTIVITY_EMPTY = "Nothing yet — you'll hear when they join or leave a film";
+/** The film an update is about, for its row's title (NEU-3049, NEU-3050). Both or neither: an
+ *  update from an API older than NEU-3049 has no film fields at all, and a title with no ref
+ *  would have nowhere to link. */
+function filmOf(event: EntityEvent): UpdateFilm | undefined {
+  if (!event.film_ref || !event.film_title) return undefined;
+  return { ref: event.film_ref, title: event.film_title, parts: event };
+}
 
 /**
  * An entity page's **Recent activity**: the attach, detach and `canceled` cards this entity's
  * own follow would deliver (EF-18), newest first.
  *
- * The same {@link EventCard} the film page's timeline draws, over the same event fields — the
- * point of the section is that the reader sees the card they would get, not a preview of one.
+ * The same row the film page's Latest updates draws ({@link UpdateList}), over the same event
+ * fields, so the reader sees the update they would get, not a preview of one.
  *
- * Laid out as the timeline lays out an entity block (NEU-3051): by day, then In the news
- * before Not yet reported, then, under Not yet reported, by update type (Attached, Detached,
- * Canceled, Other updates). Pills follow the timeline's rule too: both under In the news; no
- * confidence pill under Not yet reported, whose heading says "(unconfirmed)"; and no beat pill
- * under an update-type heading that names the beat, which is all of them but Other updates
- * (NR-5). The layout is `layoutEntityActivity`'s, over every card loaded so far, so a day that
- * straddles two pages is one day after Load more. An earlier version gave each card its own
- * date line and no grouping, on the reasoning that one entity's stream is thin; a studio's is
- * not, and twenty cards read as twenty date lines and forty pills.
+ * **One flat list, newest first by the day each update happened** (NEU-3085 D-1, D-2), with no
+ * day or group headings: each row carries its own date and source. The order is
+ * `entityUpdatesInOrder`'s, over every update loaded so far, so a row from "Load more" lands in
+ * date order. Each row also names its film, linked, with its title parenthetical (NEU-3049,
+ * NEU-3050): a sentence is written to sit under its film ("… is now listed in the crew."), and this
+ * is the one list whose rows are on different films.
  *
- * Each card also gets its film's title above it, linked to the film's page (NEU-3049) and
- * written as the feed writes it, with its title parenthetical (NEU-3050). A summary is written
- * to sit under its film ("… joins the crew.", "The film has been canceled."), and this is the
- * one list whose cards are on different films with no film heading over them. The title is
- * drawn here rather than in `EventCard`, which the film page shares and which must not start
- * naming the film the reader is already on.
+ * **First on the page, and folded** (NEU-3070): the five newest rows, then "Show all N", which
+ * opens the rest in place. Every loaded row is in the HTML, the folded ones `hidden`. An entity
+ * with no updates gets no section (D-9). A link to one row (`#event-<id>`) opens the fold and
+ * lands on it, as on a film page (D-8).
  *
  * Paging is keyset, so it appends rather than replacing: the first page is server-rendered by
  * the route's loader and "Load more" fetches the next cursor browser-side (unsigned — the
- * request already carries the visitor's own IP, `lib/ssr-origin.ts`). A page that comes back
- * null means the entity 404'd between the two requests, which ends the list rather than
- * throwing over a card stream.
+ * request already carries the visitor's own IP, `lib/ssr-origin.ts`). A page holds 100, the
+ * API's maximum, so "Show all" nearly always opens everything (D-6). Past that the total is
+ * unknown: the heading gives no count, the button reads "Show all", and "Load more" shows under
+ * the cards while the list is open. A page that comes back null means the entity 404'd between
+ * the two requests, which ends the list rather than throwing over a card stream.
  */
 export function EntityActivitySection({
   kind,
@@ -88,107 +83,50 @@ export function EntityActivitySection({
     }
   }
 
+  if (items.length === 0) return null;
+  const rows: UpdateListRow[] = entityUpdatesInOrder(items).map((row) => ({
+    ...row,
+    film: filmOf(row.event),
+  }));
+  // With a next page the total is unknown, so neither the heading nor the button gives one.
+  const total = cursor ? undefined : items.length;
+
   return (
     <section className="mt-8">
-      <h2 className="text-sm font-semibold text-foreground">Recent activity</h2>
-      {items.length === 0 ? (
-        <p className="mt-1 text-sm text-muted-foreground">{ACTIVITY_EMPTY}</p>
-      ) : (
-        <>
-          <p className="mt-1 text-sm text-muted-foreground">{SECTION_SPLIT_EXPLAINER}</p>
-          <div className="mt-4 space-y-6">
-            {layoutEntityActivity(items).map((day) => (
-              <section key={day.dayKey}>
-                <h3 className="text-sm font-medium text-muted-foreground">
-                  <time dateTime={day.dayKey}>{day.heading}</time>
-                </h3>
-                <div className="mt-2">
-                  {day.news.length > 0 && (
-                    <SectionWrapper label="In the news" headingAs="h4">
-                      <ActivityCards events={day.news} day={day.dayKey} showBeat showConfidence />
-                    </SectionWrapper>
-                  )}
-                  {day.notYetReported.length > 0 && (
-                    <SectionWrapper
-                      label={NOT_YET_REPORTED_LABEL}
-                      qualifier={NOT_YET_REPORTED_QUALIFIER}
-                      headingAs="h4"
-                    >
-                      <UpdateTypeGroups
-                        groups={day.notYetReported}
-                        headingAs="h5"
-                        renderGroup={(group) => (
-                          <ActivityCards
-                            events={group.events}
-                            day={day.dayKey}
-                            showBeat={group.key === "other"}
-                            showConfidence={false}
-                          />
-                        )}
-                      />
-                    </SectionWrapper>
-                  )}
-                </div>
-              </section>
-            ))}
-          </div>
-          {cursor && (
+      <div className="mb-4 flex items-baseline gap-2">
+        <h2 className="text-sm font-semibold text-foreground">
+          Recent activity
+          {total !== undefined && (
+            <>
+              {" "}
+              <span className="font-normal text-muted-foreground">({total})</span>
+            </>
+          )}
+        </h2>
+        {/* After the count, outside the heading so its name is unchanged (NEU-3086, D-2). */}
+        <UpdateSourcesInfo newsLabel={LINKED_OUTLET_LABEL} />
+      </div>
+      <UpdateList
+        rows={rows}
+        total={total}
+        after={(fold) =>
+          // Only while every loaded row shows: appending under a folded list would add rows
+          // nobody can see. A list too short to fold is always open.
+          cursor &&
+          (fold.open || !fold.folds) && (
             <div className="mt-6 text-center">
               <button
                 type="button"
                 onClick={loadMore}
                 disabled={loading}
-                className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+                className="min-h-11 rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50 md:min-h-0"
               >
                 {loading ? "Loading…" : "Load more"}
               </button>
             </div>
-          )}
-        </>
-      )}
+          )
+        }
+      />
     </section>
-  );
-}
-
-/**
- * The cards under one heading: an In the news section, or one update type of Not yet reported.
- *
- * `day` is the heading the cards sit under, the UTC day of `created_at`, which is when we
- * published them (ADR-0016). Each card takes it, so a beat that happened on another day
- * discloses "first seen".
- */
-function ActivityCards({
-  events,
-  day,
-  showBeat,
-  showConfidence,
-}: {
-  events: EntityEvent[];
-  day: string;
-  showBeat: boolean;
-  showConfidence: boolean;
-}) {
-  return (
-    <ol className="mt-2 space-y-4">
-      {events.map((event) => (
-        <li key={event.event_id} className="border-l-2 border-border pl-3">
-          {/* Both or neither: a card from an API older than NEU-3049 has no film fields at
-              all, and a title with no ref would have nowhere to link. */}
-          {event.film_ref && event.film_title ? (
-            <p>
-              <FilmTitleLink filmRef={event.film_ref} title={event.film_title} parts={event} />
-            </p>
-          ) : null}
-          <div className="mt-1">
-            <EventCard
-              event={event}
-              day={day}
-              showBeat={showBeat}
-              showConfidence={showConfidence}
-            />
-          </div>
-        </li>
-      ))}
-    </ol>
   );
 }

@@ -1,52 +1,71 @@
 import { useState } from "react";
-import { useRevalidator } from "react-router";
+import { Link, useLocation, useRevalidator } from "react-router";
 import { toast } from "sonner";
 import type { FilmEvent } from "@/api/types";
 import { useAuth } from "@/components/AuthContext";
 import { deleteEvent, delinkSource, editSummary, resetSummary } from "@/api/moderation";
+import { FilmTitleLink } from "@/components/entity/FilmTitleLink";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { dayKey, formatEventDate } from "@/lib/format";
-import { RETRACTED_LABEL, confidenceLabel, eventAnchorId, eventTypeLabel } from "./labels";
+import { Pill } from "@/components/ui/pill";
+import { updateGroupOf } from "@/lib/feed-groups";
+import { type FilmParentheticalInput, formatEventDate } from "@/lib/format";
+import { RETRACTED_LABEL, TRUST_NOTES, confidenceLabel, eventAnchorId } from "./labels";
 import { JustWatchAttribution } from "./JustWatchAttribution";
 import { SourceLinks } from "./SourceLinks";
 import { TrailerEmbed } from "./TrailerEmbed";
 import { EditSummaryDialog } from "./EditSummaryDialog";
 
-const PILL =
-  "inline-block rounded px-1.5 py-0.5 align-middle text-[11px] font-medium uppercase leading-none tracking-wide";
+/** An admin control under an update: at least 24 by 24 pixels (NEU-3088 D-6). */
+const ADMIN_CONTROL =
+  "inline-flex h-6 min-w-6 items-center justify-center text-xs text-muted-foreground disabled:opacity-50";
 
-const CONFIDENCE_PILL = {
-  confirmed: "bg-muted text-muted-foreground",
-  unconfirmed: "bg-amber-100 text-amber-800",
-} as const;
+/** The film an update is about, named above it where the page is not that film's own. */
+export interface UpdateFilm {
+  ref: string;
+  title: string;
+  /** The title parenthetical's parts (NEU-3050); an API older than that sends none. */
+  parts: Partial<FilmParentheticalInput>;
+}
 
-/** One event on the film page's timeline.
- *  `day` is the "YYYY-MM-DD" heading the card sits under. When the beat's `occurred_at` falls
- *  outside it the card discloses "first seen <date>" (D-9, the ADR-0016 residual) — a backdated
- *  beat otherwise carries no hint of the gap. Omitted, nothing is disclosed.
- *  `showConfidence` is off under Not yet reported, whose heading says "(unconfirmed)" instead.
- *  `showBeat` is off under an update-type heading that already names the beat (NR-5): an entity
- *  page's Attached, Detached and Canceled (NEU-3051). The film page never turns it off. */
+/**
+ * One row of a page's update list (NEU-3085 D-3, D-8), on a film page and on a studio,
+ * franchise or person page alike:
+ *
+ * 1. `film`'s title with its parenthetical, linked. A film page passes none.
+ * 2. The sentence, after an "Unconfirmed" pill on a trade story that is not confirmed (D-7), and
+ *    before its "edited" and "later retracted" markers.
+ * 3. One small grey line: the day the update happened, with its year (D-4), then its source
+ *    (D-5). A trade story names its outlets, each a link; an update with no linked story gives
+ *    the trust note of the group its type is in, "From TMDB" or "Listed on TMDB, not verified".
+ *    A trade story the API sent no outlets for gives the date alone.
+ *
+ * Then the JustWatch credit, the trailer player and the admin controls, as before. No type label
+ * (D-6): nearly every one repeated the sentence.
+ *
+ * `newsBacked` says whether a trade story is linked to the update: a film page's `news_events`,
+ * an entity page's `news_backed`. The anchor (`#event-<id>`) wraps the whole row, title included,
+ * so a link to one update lands on its film's name.
+ */
 export function EventCard({
   event,
-  day,
-  showBeat = true,
-  showConfidence = true,
+  newsBacked,
+  film,
 }: {
   event: FilmEvent;
-  day?: string;
-  showBeat?: boolean;
-  showConfidence?: boolean;
+  newsBacked: boolean;
+  film?: UpdateFilm;
 }) {
   const { user } = useAuth();
   const revalidator = useRevalidator();
+  const { search } = useLocation();
   const [busy, setBusy] = useState(false);
   const [summaryOverride, setSummaryOverride] = useState<string | null>(null);
   const isAdmin = Boolean(user?.is_admin);
   const displaySummary = summaryOverride ?? event.summary;
   const isEdited = event.summary_edited || summaryOverride !== null;
-  const confidence = confidenceLabel(event.confidence);
-  const showFirstSeen = day !== undefined && dayKey(event.occurred_at) !== day;
+  const unconfirmed = newsBacked && confidenceLabel(event.confidence) === "unconfirmed";
+  // An update with no linked story is never in In the news, so its note is never null.
+  const trustNote = newsBacked ? null : TRUST_NOTES[updateGroupOf(event.event_type)];
   // A now_available body names the providers a poll found the film on (D-28), which makes this
   // card a surface where provider names render — and TMDB's terms want JustWatch credited on
   // every one of them. No link: an event carries no watch-page field (the film page's header
@@ -75,37 +94,57 @@ export function EventCard({
 
   return (
     <article id={eventAnchorId(event.event_id)}>
-      <p className="text-[15px] leading-relaxed text-foreground">
-        {showBeat && (
-          <span className={`mr-2 bg-muted text-muted-foreground ${PILL}`}>
-            {eventTypeLabel(event.event_type)}
-          </span>
-        )}
-        {showConfidence && (
-          <span className={`mr-2 ${CONFIDENCE_PILL[confidence]} ${PILL}`}>{confidence}</span>
+      {film ? (
+        <p className="mb-0.5">
+          <FilmTitleLink filmRef={film.ref} title={film.title} parts={film.parts} />
+        </p>
+      ) : null}
+      <p className="text-update text-foreground">
+        {unconfirmed && (
+          <Pill tone="unconfirmed" className="mr-2">
+            unconfirmed
+          </Pill>
         )}
         {displaySummary}
-        {isEdited ? (
-          <span className={`ml-2 bg-muted text-muted-foreground ${PILL}`}>edited</span>
-        ) : null}
+        {isEdited ? <Pill className="ml-2">edited</Pill> : null}
         {event.status === "superseded" ? (
           event.superseded_by ? (
-            <a
-              href={`#${eventAnchorId(event.superseded_by)}`}
+            // A `Link`, not a bare `<a href="#…">`: each click is then a navigation, which is
+            // what opens the film page's fold when the retraction is folded (NEU-3071 D-8). The
+            // query string is kept, as the bare anchor kept it, so the move stays on this page.
+            <Link
+              to={{ search, hash: eventAnchorId(event.superseded_by) }}
               className="ml-2 text-xs italic text-muted-foreground underline-offset-2 hover:underline"
             >
               {RETRACTED_LABEL}
-            </a>
+            </Link>
           ) : (
             <span className="ml-2 text-xs italic text-muted-foreground">{RETRACTED_LABEL}</span>
           )
         ) : null}
       </p>
-      {showFirstSeen ? (
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          first seen <time dateTime={event.occurred_at}>{formatEventDate(event.occurred_at)}</time>
-        </p>
-      ) : null}
+      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+        <time dateTime={event.occurred_at}>{formatEventDate(event.occurred_at)}</time>
+        {newsBacked ? (
+          event.sources.length > 0 && (
+            <>
+              {" · "}
+              <SourceLinks
+                sources={event.sources}
+                admin={isAdmin}
+                busy={busy}
+                onDelink={
+                  isAdmin
+                    ? (url) => run(() => delinkSource(event.event_id, url), "Source delinked")
+                    : undefined
+                }
+              />
+            </>
+          )
+        ) : (
+          <> · {trustNote}</>
+        )}
+      </p>
       {showAttribution ? <JustWatchAttribution /> : null}
       {/* Truthiness, not `!== null`: nothing validates these payloads at runtime (`api/public.ts`
           casts the JSON straight across), so an API older than NEU-1385 omits `video_key`
@@ -116,16 +155,6 @@ export function EventCard({
           <TrailerEmbed videoKey={event.video_key} label="Watch trailer" title={displaySummary} />
         </div>
       ) : null}
-      <SourceLinks
-        sources={event.sources}
-        admin={isAdmin}
-        busy={busy}
-        onDelink={
-          isAdmin
-            ? (url) => run(() => delinkSource(event.event_id, url), "Source delinked")
-            : undefined
-        }
-      />
       {isAdmin ? (
         <div className="mt-1 flex flex-wrap items-center gap-3">
           <EditSummaryDialog
@@ -135,7 +164,7 @@ export function EventCard({
               <button
                 type="button"
                 disabled={busy}
-                className="text-xs text-muted-foreground hover:text-blue-500 disabled:opacity-50"
+                className={`${ADMIN_CONTROL} hover:text-blue-500`}
               >
                 Edit
               </button>
@@ -156,7 +185,7 @@ export function EventCard({
                 <button
                   type="button"
                   disabled={busy}
-                  className="text-xs text-muted-foreground hover:text-red-500 disabled:opacity-50"
+                  className={`${ADMIN_CONTROL} hover:text-red-500`}
                 >
                   Reset to AI
                 </button>
@@ -172,7 +201,7 @@ export function EventCard({
               <button
                 type="button"
                 disabled={busy}
-                className="text-xs text-muted-foreground hover:text-red-500 disabled:opacity-50"
+                className={`${ADMIN_CONTROL} hover:text-red-500`}
               >
                 Remove event
               </button>

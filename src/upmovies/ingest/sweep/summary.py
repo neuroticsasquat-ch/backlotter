@@ -24,7 +24,9 @@ same reason the credits and holds clauses are two numbers rather than one: quara
 dominated by rows that will never card and is not a health signal, while every row counted as a
 burst is a specific claim about a named company. It is the *only* place a company burst is ever
 visible — the check keeps no rows, unlike `ingest.credit_hold`, so a run withheld on this line
-and nowhere else is the whole record that it happened.
+and nowhere else is the whole record that it happened. It carries **same group** too
+(NEU-3076): the changes a company group cancelled, which is the only trace a wrong entry in the
+group list leaves.
 
 The collections clause (EF-5, NEU-1434) carries **held** for the companies clause's reason,
 and carries no burst count because the franchise phase runs no burst check — filing a slate of
@@ -183,7 +185,12 @@ def sweep_detail(
     collections: CollectionEventResult,
     confirmed: ConfirmEventResult,
 ) -> str:
-    """One line reporting all phases distinctly, for `finalize_run(detail=...)`."""
+    """One line reporting all phases distinctly, for `finalize_run(detail=...)`.
+
+    The `events` clause counts the production starts the hold withheld (`held`, NEU-3077).
+    Without it, a pass that read starts and carded none would look like one that found nothing
+    to card.
+    """
     # Only when non-zero, so an ordinary run's line is unchanged and a resumed one reads as
     # what it is on `/admin/runs` (NEU-2651).
     reused = f" ({enumerated.people_reused} reused)" if enumerated.people_reused else ""
@@ -200,7 +207,7 @@ def sweep_detail(
         f"({refreshed.dormant_selected} dormant), {refreshed.missing} missing, "
         f"{refreshed.failures} failed",
         f"events: {carded.events_created} carded from {carded.changes_read} changes, "
-        f"{carded.skipped} already carded, {carded.failures} failed",
+        f"{carded.skipped} already carded, {carded.held} held, {carded.failures} failed",
         f"credits: {attached.events_created} carded from "
         f"{attached.attachments_read} attachments, "
         f"{attached.skipped} already carded, {attached.held} held, "
@@ -215,7 +222,8 @@ def sweep_detail(
         f"{released.skipped} already carded, {released.past} past, {released.failures} failed",
         f"companies: {companies.events_created} carded from "
         f"{companies.changes_read} changes, "
-        f"{companies.skipped} already carded, {companies.held} held, "
+        f"{companies.skipped} already carded, {companies.same_group} same group, "
+        f"{companies.held} held, "
         f"{companies.bursts_held} burst held, {companies.failures} failed",
         f"collections: {collections.events_created} carded from "
         f"{collections.changes_read} changes, "

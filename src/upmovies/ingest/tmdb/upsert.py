@@ -40,9 +40,11 @@ from upmovies.ingest.tmdb.company_history import (
 )
 from upmovies.ingest.tmdb.credit_history import (
     admission_attachments,
+    cast_exits_below_recorded_grade,
     diff_recorded_credits,
     load_followed_person_ids,
     load_recorded_credits,
+    load_stored_cast_people,
     mark_credits_observed,
     record_credit_changes,
     recorded_credits_from_details,
@@ -605,6 +607,12 @@ async def _upsert_credits(
 
     # Read the stored side before the delete below wipes it.
     previous_recorded_credits = await load_recorded_credits(session, film_id, followed=followed)
+    # And the whole stored cast, for an exit from below recorded grade (D-3078.3).
+    stored_cast = (
+        await load_stored_cast_people(session, film_id)
+        if previous_recorded_credits is not None
+        else set()
+    )
 
     # Step 1 — People: union of cast + crew, deduped by TMDB person id.
     await upsert_people(session, [*details.credits.cast, *details.credits.crew])
@@ -659,6 +667,15 @@ async def _upsert_credits(
     else:
         changes = diff_recorded_credits(
             previous=previous_recorded_credits, current=current_recorded_credits
+        )
+        # A cast member who slipped below the top five and now leaves the cast entirely
+        # (NEU-3078, D-3078.3): the diff cannot see them, and their departure is news.
+        changes += await cast_exits_below_recorded_grade(
+            session,
+            film_id,
+            stored_cast=stored_cast,
+            previous=previous_recorded_credits,
+            incoming_cast={m.id for m in details.credits.cast},
         )
     await record_credit_changes(session, film_id, changes)
     await mark_credits_observed(session, film_id)

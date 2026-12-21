@@ -1,11 +1,15 @@
+import { Fragment } from "react";
 import type { FilmSource } from "@/api/types";
 
-/** Outbound links to the stories an event's summary was based on, shown as
- *  clearly-clickable chips — each opens the original article in a new tab.
- *  When `admin` and `onDelink` are both provided, each chip gets a × button
- *  that calls `onDelink(source.url)`. A catalog-sourced event with no outlets
- *  renders no attribution line at all; the section heading says where the beat
- *  came from, and the confidence badge on the card is the veracity signal. */
+/** The outlets an update's story was reported by, as plain links on the row's date line
+ *  (NEU-3085 D-5), separated by " · ". Each opens the story in a new tab, with its title as the
+ *  tooltip.
+ *
+ *  When `admin` and `onDelink` are both provided, each link gets a × button beside it that calls
+ *  `onDelink(source.url)`. An update with no outlets renders nothing, and the row's date line is
+ *  then the date alone. `EventCard` is the only user: the feed draws its own.
+ *
+ *  Each link is 24 pixels tall, and each × 24 by 24 (NEU-3088 D-6). */
 export function SourceLinks({
   sources,
   admin = false,
@@ -21,16 +25,16 @@ export function SourceLinks({
     return null;
   }
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-      <span className="text-muted-foreground">Sources</span>
+    <>
       {sources.map((source, i) => (
-        <span key={`${source.url}-${i}`} className="inline-flex items-center">
+        <Fragment key={`${source.url}-${i}`}>
+          {i > 0 && " · "}
           <a
             href={source.url}
             target="_blank"
             rel="noopener noreferrer nofollow"
             title={source.title}
-            className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-foreground transition-colors hover:border-blue-500 hover:bg-blue-500/10 hover:text-blue-400"
+            className="inline-flex h-6 items-center gap-0.5 text-foreground underline-offset-2 hover:text-blue-500 hover:underline"
           >
             {source.source}
             <svg
@@ -53,13 +57,13 @@ export function SourceLinks({
               disabled={busy}
               aria-label={`delink ${source.source}`}
               onClick={() => onDelink(source.url)}
-              className="ml-0.5 rounded-full px-1 text-muted-foreground hover:text-red-500 disabled:opacity-50"
+              className="ml-0.5 inline-flex h-6 min-w-6 items-center justify-center rounded px-1 text-muted-foreground hover:text-red-500 disabled:opacity-50"
             >
               ×
             </button>
           ) : null}
-        </span>
+        </Fragment>
       ))}
-    </div>
+    </>
   );
 }

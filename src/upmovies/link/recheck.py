@@ -1,5 +1,5 @@
 """The recheck: the daily link run reopens a rejection whose candidates have gained a film
-(NEU-3057, ADR-0036, NEU-3040 D-3040.2).
+(NEU-3057, ADR-0037, NEU-3040 D-3040.2).
 
 A link rejection used to be final. Under the hourly cadence a story is judged within the hour
 it is fetched, often before its film is in the catalog: in NEU-3040's four training weeks 96 of

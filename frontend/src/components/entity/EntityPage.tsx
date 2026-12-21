@@ -1,8 +1,8 @@
 import { Link } from "react-router";
 import type { EntityEventsPage, FilmRow } from "@/api/types";
 import { FollowButton } from "@/components/follow/FollowButton";
-import { EntityActivitySection } from "./EntityActivity";
-import { EntityFilmRow, EntityFilmSection } from "./EntityFilmRow";
+import { EntityFilmRow } from "./EntityFilmRow";
+import { EntityPageBody } from "./EntityPageBody";
 import { ENTITY_NOUN, type EntityKind } from "@/lib/entity-page";
 import type { FollowTarget } from "@/lib/film-entities";
 import { logoUrl, posterUrl } from "@/lib/poster";
@@ -28,8 +28,8 @@ export interface EntitySubject {
 /**
  * The studio and franchise pages (EF-17), which are one page with two vocabularies.
  *
- * The person page's shape — name, image, the follow button, then Upcoming and Recently
- * released — minus everything that is about credits. A studio's relationship to a film is a
+ * The person page's shape — name, image, the follow button, then {@link EntityPageBody} — minus
+ * everything that is about credits. A studio's relationship to a film is a
  * membership row and a franchise's is a column on the film: there is no job to name, so the
  * rows are bare and the control is the plain {@link FollowButton}. The person page's tiered
  * control is gone too — a follow is binary on every type now (EF-1), and the `coverage` it set
@@ -79,7 +79,7 @@ export function EntityPage({
           />
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-foreground">{subject.name}</h1>
+          <h1 className="name-heading text-2xl font-semibold text-foreground">{subject.name}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">{noun}</p>
           <div className="mt-3">
             <FollowButton target={target} />
@@ -87,30 +87,16 @@ export function EntityPage({
         </div>
       </header>
 
-      {/* Two sections and nothing else, for the person page's reason: between them they are
-          exactly what a follow can reach (D-46), so the page shows what following this studio
-          or franchise would deliver rather than its whole back catalogue. */}
-      <EntityFilmSection
-        heading="Upcoming"
-        count={subject.upcoming.length}
-        empty="No upcoming films in the catalog"
-      >
-        {subject.upcoming.map((film) => (
-          <EntityFilmRow key={film.id} film={film} />
-        ))}
-      </EntityFilmSection>
-      <EntityFilmSection
-        heading="Recently released"
-        count={subject.recent.length}
-        empty="No recent releases"
-      >
-        {subject.recent.map((film) => (
-          <EntityFilmRow key={film.id} film={film} />
-        ))}
-      </EntityFilmSection>
-      {/* Under the film lists (EF-18): the lists say which films a follow reaches, this says
-          what it would actually have put in front of the reader. */}
-      <EntityActivitySection kind={kind} entityRef={subject.ref} initial={activity} />
+      <EntityPageBody
+        key={subject.ref}
+        kind={kind}
+        entityRef={subject.ref}
+        activity={activity}
+        upcoming={subject.upcoming}
+        recent={subject.recent}
+        filmOf={(film) => film}
+        renderRow={(film, hidden) => <EntityFilmRow key={film.id} film={film} hidden={hidden} />}
+      />
     </main>
   );
 }

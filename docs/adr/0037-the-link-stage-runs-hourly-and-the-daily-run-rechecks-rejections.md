@@ -1,4 +1,4 @@
-# ADR-0036 — The link stage runs hourly, and the daily run rechecks rejections whose candidates gained a film
+# ADR-0037 — The link stage runs hourly, and the daily run rechecks rejections whose candidates gained a film
 
 **Status:** Accepted 2026-12-16 (NEU-3057). Follows NEU-3040's replay,
 [`2026-12-15-neu-3040-link-cadence.md`](../measurements/2026-12-15-neu-3040-link-cadence.md),

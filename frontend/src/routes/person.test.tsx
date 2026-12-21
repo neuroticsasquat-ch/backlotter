@@ -13,6 +13,7 @@ import { EMPTY_ACTIVITY } from "@/api/public";
 import { cloudflareContext, type AppEnv } from "@/lib/load-context";
 import PersonPage, { ErrorBoundary, loader, meta } from "@/routes/person";
 import type { Follow, PersonDetail, PersonFilm } from "@/api/types";
+import { ENTITY_PAGE_EMPTY } from "@/components/entity/EntityPageBody";
 
 const BACKEND = "https://api.upmovies.localhost";
 
@@ -38,6 +39,19 @@ const directed: PersonFilm = {
     { credit_type: "crew", job: "Writer", character: null, credit_order: null },
   ],
 };
+
+/** A film they are attached to with no date yet, at `stage`. */
+const undated = (title: string, stage: PersonFilm["film"]["arc_stage"]): PersonFilm => ({
+  film: filmRow({
+    id: `undated-${title}`,
+    ref: `2000-${title.toLowerCase()}`,
+    title,
+    headline_release: null,
+    production_countries: ["USA"],
+    arc_stage: stage,
+  }),
+  credits: [{ credit_type: "crew", job: "Director", character: null, credit_order: null }],
+});
 
 /** A 12th-billed part. Once it took a follow at `any` to reach this film; a follow is binary
  *  now (EF-1), so this row is delivered exactly like the one above. */
@@ -150,6 +164,37 @@ describe("person route meta", () => {
     });
   });
 
+  it("counts only dated films, and says a person with only undated ones has them in the works", () => {
+    const description = (detail: PersonDetail) =>
+      meta({
+        loaderData: { person: detail },
+        location: { pathname: "/person/525-christopher-nolan" },
+      } as unknown as Parameters<typeof meta>[0]).find(
+        (tag) => "name" in tag && tag.name === "description",
+      );
+    expect(description({ ...person, upcoming: [directed, undated("Next", "shooting")] })).toEqual({
+      name: "description",
+      content:
+        "1 upcoming film for Christopher Nolan, with release dates and every credit we track.",
+    });
+    expect(
+      description({
+        ...person,
+        upcoming: [undated("Next", "shooting"), undated("After", "in_development")],
+        recent: [],
+      }),
+    ).toEqual({
+      name: "description",
+      content: "2 films in the works for Christopher Nolan, with no release dates yet.",
+    });
+    expect(description({ ...person, upcoming: [undated("Next", "shooting")], recent: [] })).toEqual(
+      {
+        name: "description",
+        content: "1 film in the works for Christopher Nolan, with no release date yet.",
+      },
+    );
+  });
+
   it("noindexes a person that did not resolve", () => {
     const tags = meta({
       loaderData: undefined,
@@ -188,7 +233,12 @@ beforeEach(() => localStorage.clear());
 describe("person page", () => {
   it("heads the page with the name, department and date of birth", async () => {
     renderPage();
-    expect(await screen.findByRole("heading", { name: "Christopher Nolan" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Christopher Nolan" })).toHaveClass(
+      "name-heading",
+    );
+    expect(screen.getByRole("heading", { name: /recently released/i })).not.toHaveClass(
+      "name-heading",
+    );
     expect(screen.getByText("Directing")).toBeInTheDocument();
     expect(screen.getByText("Born Jul 30, 1970")).toBeInTheDocument();
   });
@@ -241,17 +291,46 @@ describe("person page", () => {
     expect(await screen.findByText(/SECOND_CARD/)).toBeInTheDocument();
   });
 
-  it("says nothing has happened yet rather than hiding the activity section", async () => {
-    renderPage();
+  it("leads with recent activity, then Upcoming, Recently released and No release date yet", async () => {
+    renderPage(
+      { ...person, upcoming: [directed, undated("Next", "shooting")] },
+      { activity: { items: [makeEvent()], next_cursor: null } },
+    );
+    await screen.findByRole("heading", { name: /^Recent activity/ });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Recent activity (1)",
+      "Upcoming (1)",
+      "Recently released (1)",
+      "No release date yet (1)",
+    ]);
+    // One flat list: no day or group heading inside the section (NEU-3085 D-1).
+    const activity = screen
+      .getByRole("heading", { name: "Recent activity (1)" })
+      .closest("section") as HTMLElement;
     expect(
-      await screen.findByText("Nothing yet — you'll hear when they join or leave a film"),
-    ).toBeInTheDocument();
+      within(activity)
+        .getAllByRole("heading")
+        .map((h) => h.textContent),
+    ).toEqual(["Recent activity (1)"]);
+    const undatedSection = screen.getByRole("heading", { name: "No release date yet (1)" })
+      .parentElement as HTMLElement;
+    expect(within(undatedSection).getByText("Shooting")).toBeInTheDocument();
+    expect(within(undatedSection).getByText("Director")).toBeInTheDocument();
   });
 
-  it("says so rather than hiding a section with nothing in it", async () => {
+  it("shows no Show all and no empty section for a person with few films", async () => {
+    renderPage({ ...person, recent: [] });
+    await screen.findByRole("heading", { name: "Upcoming (1)" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Upcoming (1)",
+    ]);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).not.toBeInTheDocument();
+  });
+
+  it("says once that a person with nothing at all has nothing (NEU-3070 D-9)", async () => {
     renderPage({ ...person, upcoming: [], recent: [] });
-    expect(await screen.findByText("No upcoming films in the catalog")).toBeInTheDocument();
-    expect(screen.getByText("No recent releases")).toBeInTheDocument();
+    expect(await screen.findByText(ENTITY_PAGE_EMPTY)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
   });
 
   it("draws no tier control beside the follow button — a follow is binary now", async () => {

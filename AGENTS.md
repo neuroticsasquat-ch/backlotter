@@ -64,7 +64,8 @@ exits non-zero, so the gate fails closed.
 - A backend merge during a run deploys the API and is refused on the worker: the hourly job's few
   minutes each hour (feeds, link and synthesize since NEU-3057), providers from 04:00 UTC, the purge at 07:00, the sweep from 07:30 to about
   09:00 UTC, then the daily job, notify and the digests, usually done by about 11:00 but, when a
-  job waits or runs long, until past noon. Redeploy the worker by hand once the run ends.
+  job waits or runs long, until past noon, then the images job at 12:00 for up to an hour.
+  Redeploy the worker by hand once the run ends.
 - **A run started from an admin trigger is not protected.** `POST /admin/ingest/tmdb`, `feeds`,
   `link` and `synthesize` run their stage inside the API process, and the API has no gate, so a
   merge during such a run ends it (spec §4.13). Its row stays `running`, and refuses the worker's
@@ -216,8 +217,8 @@ service](#the-inference-service)).
 
 ### The scheduled jobs
 
-Eight jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
-Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all eight, and
+Nine jobs run `python -m upmovies.pipeline_run <mode>`, each a separate process with its own
+Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all nine, and
 [the worker](#the-worker-resource) runs them** (ADR-0031, `docs/specs/bl-prefect-adoption-project-spec.md`
 §4.16; the cutover's four stages were NEU-2658 to NEU-2661). Coolify schedules no backlotter job.
 
@@ -250,14 +251,62 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all e
 
 | Mode | Runs after (waits up to 45 minutes) | What it does |
 |---|---|---|
-| `hourly` | — | feeds → link → synthesize, fail-fast: the daily chain's stages without tmdb and without the recheck (AF-13, NEU-3057, ADR-0036) |
+| `hourly` | — | feeds → link → synthesize, fail-fast: the daily chain's stages without tmdb and without the recheck (AF-13, NEU-3057, ADR-0037) |
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
 | `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
+| `images` | — (scheduled at 12:00, after the daily chain's timeout) | stores every image the catalog names, at every size, in the image host's bucket (IM-1, ADR-0036, NEU-3106) |
 | `daily` | `sweep` | tmdb → feeds → link (with the recheck) → synthesize, fail-fast |
 | `notify` | `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
 | `digest daily` | `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
 | `digest weekly` | `notify`, weekly on `SLATE_WEEKDAY` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
+
+**The images job** (NEU-3106, ADR-0036, spec §6) waits for no other job and none waits for it.
+It lists the bucket, downloads what the catalog names and the bucket lacks, and writes the file
+under the image host's key and content type. Specific to it:
+
+- **It refuses to start without `IMAGES_S3_ENDPOINT`, `IMAGES_ACCESS_KEY_ID` and
+  `IMAGES_SECRET_ACCESS_KEY`**: R2's S3 endpoint and a token limited to the one bucket
+  (`docs/deploy/image-host.md` §7). Only the worker reads them. It makes no model call and
+  sends no mail, so it is in `_NO_MODEL_CALL_MODES`.
+- **It downloads from `https://image.tmdb.org/t/p`, a constant of its own** and never
+  `TMDB_IMAGE_BASE`, which points at the image host after the switch.
+- **A run is bounded**: `IMAGES_RATE_PER_SECOND` (default 10) downloads a second and
+  `IMAGES_RUN_BUDGET_MINUTES` (default 60), because a live run holds the worker's deploys. Running
+  out of budget is a normal end, not a failure; the next run carries on from the bucket's listing,
+  since the bucket is the only record. The first fill is run by hand with a larger budget.
+- **It renews, then judges itself** (NEU-3107, IM-3, IM-7). The bucket deletes every file 150 days
+  after it was last written, so after storing what is missing the run downloads again each file
+  the catalog still names that is older than `IMAGES_RENEW_AFTER_DAYS` (120), oldest first, at most
+  `IMAGES_MAX_RENEWALS_PER_RUN` (20000) a run: the first fill comes due on one day, and the cap
+  spreads it over about 8, finishing before the 135-day check. A file's age is its last-modified
+  time in the bucket, and writing it again is the renewal. An image the catalog no longer names
+  is never renewed and expires on its own; nothing here deletes.
+- **When it fails, and what to do.** Single files never fail the run: a TMDB `404` is counted and
+  skipped, a `429` pauses every download for its `Retry-After`, anything else is retried and then
+  counted. The run ends `failed`, with the reason as its error and its Uptime Kuma monitor down,
+  in three cases:
+  - **It crashes, or cannot list the bucket.** Look at the worker's log and the R2 token
+    (`docs/deploy/image-host.md` §7).
+  - **Coverage ends under `IMAGES_MIN_COVERAGE`** (the share of wanted files the bucket holds).
+    It ships at `0`, which never fails, until the first fill is done. Then set it to `0.99`: the 1%
+    allows for files TMDB refuses. The run starts again from the bucket, so look at the detail's
+    `not found` and `failed`, and at `budget used up`; if TMDB is the cause, wait, and if the
+    budget is the cause, run it by hand with a larger `IMAGES_RUN_BUDGET_MINUTES`.
+  - **A file the catalog names is older than `IMAGES_MAX_AGE_DAYS`** (135, 15 days before the
+    bucket deletes it). The run is behind on renewals: read the detail's `renewed` and `oldest`.
+    If the cap is the limit, run it by hand with a larger `IMAGES_MAX_RENEWALS_PER_RUN` and
+    `IMAGES_RUN_BUDGET_MINUTES`; if a file is `not found`, TMDB no longer has it, so its age will
+    stand until the bucket deletes it at 150 and coverage takes the loss.
+
+  The next run that ends well brings the monitor back up. Act before 150 days: a file past it is
+  gone, and the image host fetches it on the next page view.
+- **The run's `detail`** reads `images: wanted <n>, stored <n>, renewed <n>, not found <n>,
+  failed <n>, skipped <n>, coverage <start>% -> <end>%, oldest <n> days | none, budget used up |
+  within budget`. `wanted` is the catalog's distinct files, `stored` those it lacked, `renewed`
+  those it wrote again, `skipped` its distinct paths that are not a `.jpg` or `.png`, `oldest`
+  the age of the oldest stored file the catalog names when the run ended (renewals included), and
+  the next run's starting coverage is this run's final one.
 
 #### Running a job by hand
 
@@ -428,7 +477,7 @@ and the compose seed) or `identity>cluster-news`:
   resource](#the-worker-resource). **The rollback** is `LINK_ARRANGEMENT=today` in both, the same
   way. Either is safe with stories linked and not yet clustered.
 
-**The hourly job** waits for no other job and none waits for it. Since NEU-3057 (ADR-0036) it
+**The hourly job** waits for no other job and none waits for it. Since NEU-3057 (ADR-0037) it
 links, clusters and summarizes the hour's stories, so a story is published within the hour it is
 fetched. It overlaps the daily job, and their `link` and `synthesize` stages take turns on one
 Postgres advisory lock (`ingest/link_lock.py`): **the daily job waits for it; the hourly job skips
@@ -524,6 +573,9 @@ prerequisites, read from the worker's environment:
   exactly what a staging environment wants and exactly what production must not be left on.
   `PUBLIC_BASE_URL` and `TMDB_IMAGE_BASE` are load-bearing too: a mail carries absolute links
   and absolute image URLs, with no page around them to resolve a relative path against.
+  `TMDB_IMAGE_BASE` defaults to `https://images.backlotter.com` in both compose files (NEU-3105,
+  ADR-0036), but Coolify keeps the value it first read, so confirm it with `printenv` on the
+  worker; the frontend's `VITE_TMDB_IMAGE_BASE` is left unset in Workers Builds for the same reason.
   `MAIL_REPLY_TO` is optional but should be set in prod, since `MAIL_FROM` cannot receive and
   a reply to any mail bounces without it.
 - **A `failed` notification row is terminal.** The sender reads only `queued` rows and the
@@ -659,7 +711,8 @@ DB split into Postgres schemas: `app`, `catalog`, `news`, `ingest`. Tests use `c
   minus 48). The
   attachment hold has no queue table — the rolling lookback *is* the queue — so a hold that
   reaches the window means every attachment ages out before it is eligible and the credit half
-  quietly stops carding. The ceiling sits 48h below the window rather than 1h below it because the
+  quietly stops carding. The same setting holds production starts (NEU-3077), so "Shooting has
+  started" would stop too. The ceiling sits 48h below the window rather than 1h below it because the
   hold is only ever *observed* at a sweep pass: eligibility falling just after a pass waits for the
   next one, so the **effective hold** runs up to a sweep period past the number configured (48h =
   one daily pass plus one skipped or shifted one; NEU-1372 measured a nominal 72h holding for
@@ -777,6 +830,11 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
 - **Prettier drift:** a few pre-existing files (`AuthContext.*`) are unformatted on `main`. Don't
   reformat unrelated files in a PR; format only what you touch. The `fe-format` pre-commit hook
   checks only the staged files under `frontend/src/`.
+- **The image host** (`images.backlotter.com`, NEU-3104, ADR-0036) is a second domain on the same
+  Worker: `workers/app.ts` checks the hostname first, and `lib/image-host.ts` answers from the R2
+  bucket `backlotter-images` or fetches from TMDB and stores. The bucket and its 150-day lifecycle
+  rule are created by hand **before** the merge that binds them, or the deploy fails. Setup,
+  rollback and emptying it: [`docs/deploy/image-host.md`](docs/deploy/image-host.md).
 - **Local dev:** the app is at `https://app.upmovies.localhost`. The browser calls the API
   same-origin through the dev server's `/api` proxy (`VITE_API_BASE_URL=/api` from
   `.env.development`, proxied to `http://upmovies-backend:8000` on the `proxy` network); SSR

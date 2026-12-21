@@ -28,10 +28,11 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
   (0026–0027) the web app, (0028) overload handling, (0029) the entity-page edge cache,
   (0030) account deletion, (0031) Prefect and the deploy gate, (0032) admin-managed feeds,
   (0033) the rule-verdict gate: a rule may reject a story, only the model links one, and
-  (0034) stage routing: cluster and summarize on Claude, link and resolve on DeepInfra, and
+  (0034) stage routing: cluster and summarize on Claude, link and resolve on DeepInfra,
   (0035) `identity>cluster-news`: a classifier rejects first, the link call judges identity,
   the cluster call judges news value, with the models in an inference service, and
-  (0036) the hourly cadence: link and cluster every hour, and the daily run's recheck.
+  (0036) the image host: our own copies of TMDB's images, each of which expires, and
+  (0037) the hourly cadence: link and cluster every hour, and the daily run's recheck.
   Read the ones touching your area; flag explicitly if your change contradicts one.
 - **`docs/specs/NEU-*.md`** — per-ticket specs (`specs_dir: docs`). Implementation work is spec-driven.
   A ticket with a backend and a frontend half may have two specs; the frontend one carries a
@@ -128,12 +129,12 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   `validate_mail_configuration(settings)` and `validate_rate_limit_configuration(settings)`,
   cancels runs orphaned by a crash, and opens the one process-wide `MailGateway` that
   `deps.get_mailer` hands to routes.
-- **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge}`**
+- **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge|images}`**
   — the scheduled jobs, a *separate process* that re-runs the stage and mail validation
   (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds →
   link → synthesize, sequential and fail-fast; `hourly` = feeds → link → synthesize, the same stages
   without the daily link run's **recheck**, which reopens rejections whose candidates have gained
-  a film (NEU-3057, ADR-0036), the two jobs' link and synthesize runs taking turns on one
+  a film (NEU-3057, ADR-0037), the two jobs' link and synthesize runs taking turns on one
   advisory lock (`ingest/link_lock.py`); `sweep` runs as its own
   job ahead of daily and is deliberately **not** in the daily chain (ADR-0013); `providers`
   is the D-27 watch-provider poll, a job of its own for the same reasons; `notify` is M7's
@@ -143,8 +144,10 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   user on that cadence the digest rows `notify` queued, with the "your slate" section weekly
   and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), as one job per cadence after `notify`;
   `purge` removes accounts past their pending-deletion date and expired sessions, as its own
-  daily job (AM-22, ADR-0030), and makes no model call and sends no mail. Prefect starts all
-  eight on the `backlotter-worker` resource (ADR-0031; cut over by NEU-2658 to NEU-2661), each on
+  daily job (AM-22, ADR-0030), and makes no model call and sends no mail; `images` stores every
+  image the catalog names in the image host's bucket, daily after the digests, within a time
+  budget (NEU-3106, ADR-0036). Prefect starts all
+  nine on the `backlotter-worker` resource (ADR-0031; cut over by NEU-2658 to NEU-2661), each on
   its row in `orchestration/flows/deployments.py`, the one place a schedule is written; Coolify
   schedules none. `daily` waits for the sweep, `notify` for `daily`, and each digest for
   `notify`, up to 45 minutes; the others wait for no job. The worker's deploys are gated on live
@@ -323,6 +326,17 @@ without the hint is ever cached. Every entity-path response says what happened i
 `X-Backlotter-Cache: HIT | MISS | BYPASS`. **Anything that makes an entity page's document vary per
 visitor** (another cookie, a query parameter, a `Set-Cookie`) must join the bypass or the key.
 
+### The image host
+
+The Worker also serves `images.backlotter.com` (NEU-3104, ADR-0036, `lib/image-host.ts`, bucket
+`IMAGES` = `backlotter-images`). `workers/app.ts` checks the hostname first, so no page is served on
+it and no image on `backlotter.com`. A stored file is returned as it is; one the bucket lacks is
+fetched from TMDB, stored through `waitUntil` and returned. A TMDB `404` is passed through, and a
+TMDB failure or a non-image answer is an uncached `502`, reported to Bugsink grouped as
+`["image-host", <cause>, <status>]`. A failed bucket read or write is reported too, but the image is
+still returned when TMDB has it. Setup (the bucket and its lifecycle rule exist before the first deploy), rollback and
+emptying: `docs/deploy/image-host.md`.
+
 ### SSR-safety invariant
 
 `publicQueryClient` (`routes/public-layout.tsx`) is a module-level `QueryClient` shared across the
@@ -335,7 +349,8 @@ Which logged-out render is chosen by the **timeline hint** (NEU-1468,
 entitled resolve. The public layout's loader reads it from the request and hands it down
 (`useTimelineHint`), so the server and the first client paint agree; after hydration the live cookie
 is read instead. `useFollowAccess()` answers `hinted` while it is set and `/me` is in flight, and
-only the home page and the nav act on that. It is a prediction, never auth.
+only the home page, the nav and the film page's follow cue (`useShowFollowCue`, NEU-3086) act on
+that. It is a prediction, never auth.
 
 ### Error reporting (Bugsink): three surfaces, one tunnel
 

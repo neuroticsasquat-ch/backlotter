@@ -1,5 +1,5 @@
 import { RouterContextProvider, createRoutesStub } from "react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { delay, http, HttpResponse } from "msw";
@@ -15,9 +15,9 @@ import { AuthProvider, useAuth } from "@/components/AuthContext";
 import { useToggleFollow } from "@/api/me";
 import FeedPage, { loader, meta } from "@/routes/feed";
 import { TimelineOrFeed } from "@/components/feed/TimelineOrFeed";
-import { SECTION_SPLIT_EXPLAINER } from "@/components/film/labels";
-import type { AuthedUser } from "@/api/types";
+import type { AuthedUser, FeedDayItem } from "@/api/types";
 import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
+import { UPDATE_SOURCES_LABEL, UPDATE_SOURCES_TITLE } from "@/components/feed/UpdateSourcesInfo";
 
 const BACKEND = "https://api.upmovies.localhost";
 
@@ -66,6 +66,21 @@ describe("feed route loader", () => {
     await callLoader({ headers: { "CF-Connecting-IP": "203.0.113.7" } });
     expect(captured?.get("X-Backlotter-Origin")).toBeNull();
     expect(captured?.get("X-Backlotter-Client-IP")).toBeNull();
+  });
+
+  it("server-renders the same three days the client pages by (NEU-3075)", async () => {
+    // The client's "View more" asks for three as well (`GlobalFeed.test.tsx`); the API's own
+    // default of 10 must never be what the server render gets by leaving `limit` off.
+    let asked: URLSearchParams | undefined;
+    server.use(
+      http.get(`${BACKEND}/feed/grouped`, ({ request }) => {
+        asked = new URL(request.url).searchParams;
+        return HttpResponse.json(feed);
+      }),
+    );
+    await callLoader();
+    expect(asked?.get("limit")).toBe("3");
+    expect(asked?.get("offset") ?? "0").toBe("0");
   });
 
   it("fetches the grouped feed from the backend", async () => {
@@ -158,9 +173,7 @@ describe("home route — anonymous", () => {
     server.use(unauthMeHandler());
     renderHome();
 
-    expect(
-      await screen.findByText(/every casting change, trailer and release date/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/the day's biggest film news and updates/i)).toBeInTheDocument();
   });
 
   it("shows no loading state while /me is still in flight", async () => {
@@ -275,6 +288,44 @@ describe("home route — signed in and entitled", () => {
     expect(screen.getByRole("link", { name: /all updates/i })).toHaveAttribute("href", "/feed");
   });
 
+  it("keeps one info button beside the title while loading, with days, and empty (NEU-3086)", async () => {
+    server.use(
+      meHandler({ entitled: true }),
+      http.get(`${env.apiBaseUrl}/me/timeline`, async () => {
+        await delay(50);
+        return HttpResponse.json({ items: [], total: 0, limit: 10, offset: 0 });
+      }),
+    );
+    renderHome();
+
+    // Loading: the skeleton has the title row, button included.
+    await screen.findByLabelText(/loading your timeline/i);
+    expect(screen.getByRole("heading", { name: "My feed" }).nextElementSibling).toBe(
+      screen.getByRole("button", { name: UPDATE_SOURCES_LABEL }),
+    );
+    // Empty.
+    await screen.findByText(/your timeline is empty/i);
+    expect(screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL })).toHaveLength(1);
+  });
+
+  it("keeps the info button on a timeline with days", async () => {
+    server.use(
+      meHandler({ entitled: true }),
+      timelineHandler([dayItem("followed-film", { film_title: "Followed Film" })]),
+    );
+    renderHome();
+
+    await screen.findByText("Followed Film");
+    const buttons = screen.getAllByRole("button", { name: UPDATE_SOURCES_LABEL });
+    expect(buttons).toHaveLength(1);
+
+    // My feed has In the news headings, and its panel names the first entry after them
+    // (NEU-3085 D-10: only the film and entity pages say "A linked outlet").
+    await userEvent.click(buttons[0]);
+    const panel = screen.getByRole("dialog", { name: UPDATE_SOURCES_TITLE });
+    expect(within(panel).getAllByRole("term")[0]).toHaveTextContent("In the news");
+  });
+
   it("renders the empty-state card when nothing is followed yet", async () => {
     server.use(meHandler({ entitled: true }), emptyTimelineHandler());
     renderHome();
@@ -297,44 +348,82 @@ describe("home route — signed in and entitled", () => {
     expect(screen.queryByRole("link", { name: /get started/i })).toBeNull();
     // An empty timeline is never an empty page, and never the locked panel.
     expect(screen.queryByRole("heading", { name: /not open yet/i })).toBeNull();
-    // No sections to explain: the empty-state card carries its own copy.
-    expect(screen.queryByText(SECTION_SPLIT_EXPLAINER)).toBeNull();
+    // No groups, so no trust note: the empty-state card carries its own copy.
+    expect(screen.queryByText(/TMDB/)).toBeNull();
   });
 
-  it("explains the section split once, under the heading", async () => {
+  it("prints no help paragraph under the heading (D-7): the trust notes do its job", async () => {
     server.use(
       meHandler({ entitled: true }),
-      timelineHandler([
-        dayItem("followed-film", { film_title: "Followed Film", news_backed: true }),
-      ]),
+      timelineHandler([dayItem("followed-film", { film_title: "Followed Film" })]),
     );
     renderHome();
 
     expect(await screen.findByText("Followed Film")).toBeInTheDocument();
-    expect(screen.getAllByText(SECTION_SPLIT_EXPLAINER)).toHaveLength(1);
+    expect(screen.queryByText(/lead with what the trades|no outlet has reported/i)).toBeNull();
+    expect(screen.queryByText(/not yet reported/i)).toBeNull();
   });
 
-  it("fetches the next page of days when there are more than fit on one", async () => {
-    const days = Array.from({ length: 12 }, (_, n) =>
-      // News-backed so every day lands in the same section: a test asserting on paging should
-      // not also be asserting on which section the item landed in.
-      dayItem(`film-${n}`, {
-        day: `2026-06-${String(23 - n).padStart(2, "0")}`,
-        film_title: `Film ${n}`,
-        news_backed: true,
-      }),
+  /** One news-backed film a day — so every day lands in the same section, and a test asserting
+   *  on paging is not also asserting on sections — on each of `days`, newest first. */
+  function filmPerDay(days: string[]) {
+    return days.map((day, n) =>
+      dayItem(`film-${n}`, { day, film_title: `Film ${n}`, news_backed: true }),
     );
-    server.use(meHandler({ entitled: true }), timelineHandler(days, 12));
+  }
+
+  /** The `/me/timeline` paging the page asked for, as `[limit, offset]` pairs in order. */
+  function recordTimelineAsks(items: FeedDayItem[]) {
+    const asked: [string | null, string | null][] = [];
+    server.use(
+      timelineHandler(items, undefined, (params) =>
+        asked.push([params.get("limit"), params.get("offset")]),
+      ),
+    );
+    return asked;
+  }
+
+  const shownDays = () =>
+    [...document.querySelectorAll("main section time")].map((t) => t.getAttribute("datetime"));
+
+  it("pages three days at a time, with no day repeated or skipped (NEU-3075)", async () => {
+    const days = ["2026-06-23", "2026-06-22", "2026-06-21", "2026-06-20", "2026-06-19"];
+    server.use(meHandler({ entitled: true }));
+    const asked = recordTimelineAsks(filmPerDay(days));
     renderHome();
 
     await timelineHeading();
-    // Two round trips and twelve days of markup behind them, so the default 1s is tight.
-    expect(await screen.findByText("Film 0", {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.queryByText("Film 10")).toBeNull();
+    // Two round trips behind it, so the default 1s is tight.
+    expect(await screen.findByText("Film 2", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByText("Film 3")).toBeNull();
 
     await userEvent.click(await screen.findByRole("button", { name: /view more/i }));
-    expect(await screen.findByText("Film 10", {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getByText("Film 11")).toBeInTheDocument();
+    expect(await screen.findByText("Film 4", {}, { timeout: 3000 })).toBeInTheDocument();
+
+    expect(asked).toEqual([
+      ["3", "0"],
+      ["3", "3"],
+    ]);
+    expect(shownDays()).toEqual(days);
+    expect(screen.queryByRole("button", { name: /view more/i })).toBeNull();
+  });
+
+  it("reaches older days when the newest ones hold nothing for this reader", async () => {
+    // The endpoint counts only days with something this reader follows, so a first page can be
+    // weeks old and far apart. `offset` counts days on screen, never calendar days, so the next
+    // page carries on from the last of them.
+    const days = ["2026-05-30", "2026-05-11", "2026-04-02", "2026-03-15"];
+    server.use(meHandler({ entitled: true }));
+    const asked = recordTimelineAsks(filmPerDay(days));
+    renderHome();
+
+    expect(await screen.findByText("Film 2", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(shownDays()).toEqual(days.slice(0, 3));
+
+    await userEvent.click(await screen.findByRole("button", { name: /view more/i }));
+    expect(await screen.findByText("Film 3", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(asked.at(-1)).toEqual(["3", "3"]);
+    expect(shownDays()).toEqual(days);
   });
 
   it("shows a skeleton in the content area until the first page lands", async () => {
@@ -351,8 +440,8 @@ describe("home route — signed in and entitled", () => {
     // The heading is already up while the days load, so the page does not jump when they land.
     expect(await screen.findByLabelText(/loading your timeline/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "My feed" })).toBeInTheDocument();
-    // So is the explainer under it, for the same reason.
-    expect(screen.getByText(SECTION_SPLIT_EXPLAINER)).toBeInTheDocument();
+    // The skeleton carries no help paragraph either (D-7).
+    expect(screen.queryByText(/not yet reported|no outlet has reported/i)).toBeNull();
     await waitFor(() => expect(screen.queryByLabelText(/loading your timeline/i)).toBeNull());
   });
 });

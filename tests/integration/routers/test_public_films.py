@@ -1,5 +1,7 @@
 from datetime import UTC, date, datetime
 
+import pytest
+
 from tests.fixtures.public import ref
 
 
@@ -835,7 +837,7 @@ async def test_search_item_shape(client, make_film, add_event):
     assert item["title"] == "Shape Film"
     assert item["release_year"] == 2026
     assert item["poster_path"] == "/shape.jpg"
-    assert item["arc_stage"] == "announced"  # Planned TMDB status → announced (NEU-452)
+    assert item["arc_stage"] == "in_development"  # Planned TMDB status (NEU-3083)
 
 
 async def test_search_subthreshold_q_returns_empty(client):
@@ -1252,6 +1254,24 @@ async def test_arc_stage_ignores_events_and_tracks_tmdb_status(client, make_film
     assert r.json()["arc_stage"] == "shooting"
 
 
+@pytest.mark.parametrize("status", ["Rumored", "Planned"])
+async def test_a_film_before_its_shoot_is_in_development_on_its_page_and_in_search(
+    client, make_film, add_event, status
+):
+    """NEU-3083: a film TMDB lists as Rumored or Planned is in development, never Announced,
+    and an `announced` update does not move it (NEU-452)."""
+    film = await make_film(slug="early-film", title="Early Film", status=status)
+    await add_event(film=film, event_type="announced", summary="A studio announced it.")
+
+    detail = await client.get("/films/early-film")
+    assert detail.status_code == 200
+    assert detail.json()["arc_stage"] == "in_development"
+
+    search = await client.get("/films/search", params={"q": "Early Film"})
+    (item,) = search.json()["items"]
+    assert item["arc_stage"] == "in_development"
+
+
 async def test_detail_renders_a_catalog_sourced_event_with_no_outlets(client, make_film, add_event):
     """The film page is the other read path that inner-joins EventSummary, so a catalog event
     with a deterministic body has to appear here too (spec §5.4)."""
@@ -1472,7 +1492,7 @@ async def test_film_detail_day_groups_newest_first(client, make_film, add_event)
 
 
 async def test_film_detail_has_story_split_unchanged(client, make_film, add_event):
-    """The news_events / tmdb_events split still follows _has_story() (NEU-1201)."""
+    """The news_events / tmdb_events split still follows has_story() (NEU-1201)."""
     film = await make_film(slug="split-2026")
     day = datetime(2026, 6, 1, tzinfo=UTC)
     await add_event(
@@ -1694,3 +1714,86 @@ async def test_film_detail_does_not_read_another_cards_subject_key_as_a_video(
     body = (await client.get(f"/films/{ref(film)}")).json()
 
     assert {e["video_key"] for e in _flatten_events(body)} == {None}
+
+
+# ---------------------------------------------------------------------------
+# Follower-only cards (NEU-3066)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    ["company_attached", "company_removed", "collection_attached", "collection_removed"],
+)
+async def test_detail_leaves_out_a_follower_only_card(client, make_film, add_event, event_type):
+    """D-2: the film page shows no studio or franchise change that no trade reported, and shows
+    a reported one under In the news. A cancellation and a credit with no story stay."""
+    film = await make_film(slug="follower-only-2026")
+    await add_event(film=film, event_type=event_type, provenance="catalog", summary="storyless")
+    await add_event(
+        film=film,
+        event_type=event_type,
+        provenance="catalog",
+        summary="reported",
+        occurred_at=datetime(2025, 3, 2, tzinfo=UTC),
+        sources=({"url": "https://deadline.com/reported"},),
+    )
+    for kept in ("canceled", "casting", "crew_removed"):
+        await add_event(film=film, event_type=kept, provenance="catalog", summary=kept)
+
+    body = (await client.get("/films/follower-only-2026")).json()
+    news = [e["summary"] for g in body["day_groups"] for e in g["news_events"]]
+    tmdb = [e["event_type"] for g in body["day_groups"] for e in g["tmdb_events"]]
+
+    assert news == ["reported"]
+    assert sorted(tmdb) == ["canceled", "casting", "crew_removed"]
+
+
+async def test_detail_drops_a_day_holding_only_follower_only_cards(client, make_film, add_event):
+    """D-2: a day whose only cards are follower-only is not a day on the film page."""
+    film = await make_film(slug="emptied-2026")
+    await add_event(
+        film=film,
+        event_type="collection_attached",
+        provenance="catalog",
+        occurred_at=datetime(2025, 3, 2, tzinfo=UTC),
+    )
+    await add_event(
+        film=film,
+        event_type="release_date",
+        provenance="catalog",
+        occurred_at=datetime(2025, 3, 1, tzinfo=UTC),
+    )
+
+    body = (await client.get("/films/emptied-2026")).json()
+
+    assert len(body["day_groups"]) == 1
+    assert [e["event_type"] for e in _flatten_events(body)] == ["release_date"]
+
+
+@pytest.mark.parametrize("reported", [False, True])
+async def test_detail_links_a_retraction_only_when_the_page_shows_it(
+    client, make_film, add_event, reported
+):
+    """D-5: a reported studio joining corrected by a follower-only removal keeps its mark and
+    loses its link; a reported removal is linked."""
+    film = await make_film(slug="retracted-2026")
+    removal = await add_event(
+        film=film,
+        event_type="company_removed",
+        provenance="catalog",
+        sources=({"url": "https://deadline.com/removal"},) if reported else (),
+    )
+    await add_event(
+        film=film,
+        event_type="company_attached",
+        status="superseded",
+        superseded_by=removal.id,
+        sources=({"url": "https://deadline.com/attachment"},),
+    )
+
+    body = (await client.get("/films/retracted-2026")).json()
+    (attachment,) = _events_for_type(body, "company_attached")
+
+    assert attachment["status"] == "superseded"
+    assert attachment["superseded_by"] == (str(removal.id) if reported else None)

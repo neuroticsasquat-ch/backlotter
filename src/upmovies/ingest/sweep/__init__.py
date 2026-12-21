@@ -79,6 +79,7 @@ from upmovies.ingest.sweep.field_events import CatalogFieldEvent as CatalogField
 from upmovies.ingest.sweep.field_events import FieldEventResult as FieldEventResult
 from upmovies.ingest.sweep.field_events import TrackedChange as TrackedChange
 from upmovies.ingest.sweep.field_events import classify_field_change as classify_field_change
+from upmovies.ingest.sweep.field_events import hold_production_starts as hold_production_starts
 from upmovies.ingest.sweep.field_events import run_field_change_events as run_field_change_events
 from upmovies.ingest.sweep.refresh_phase import RefreshResult as RefreshResult
 from upmovies.ingest.sweep.refresh_phase import run_sweep_refresh as run_sweep_refresh

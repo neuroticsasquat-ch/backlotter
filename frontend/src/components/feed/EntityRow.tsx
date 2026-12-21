@@ -11,10 +11,10 @@ import { filmParenthetical } from "@/lib/format";
  * about. The feed row's shape turned inside out — the subject the reader follows leads, and the
  * film (which they may never have heard of) is named on the line.
  *
- * No image and no parenthetical on the headline. The pills follow the caller: `showBeat` off
- * under a heading that names the type, `showConfidence` off under Not yet reported (NR-5). No
- * JustWatch credit, ever: `now_available` cannot reach an entity follow (EF-3), and one that
- * somehow did reads as any Other update. Zebra-striped on its parent, as `FeedDayCard` is.
+ * No image and no parenthetical on the headline. The pills follow the caller's update group
+ * (D-6): `showBeat` off under a heading that names the kind, `showConfidence` off outside In the
+ * news. No JustWatch credit, ever (D-8): `now_available` cannot reach an entity follow (EF-3).
+ * Zebra-striped on its parent, as `FeedDayCard` is.
  */
 export function EntityRow({
   row,
@@ -60,10 +60,12 @@ export function EntityRow({
   );
 }
 
-/** The entity's name in `FeedRowTitle`'s weight, linked to its page; or, for an entity the
- *  catalog can no longer name, its type fallback unlinked — there is no `ref` to link (FB-10). */
+/** The entity's name in `FeedRowTitle`'s size and weight, linked to its page; or, for an entity
+ *  the catalog can no longer name, its type fallback unlinked — there is no `ref` to link (FB-10).
+ *  The row names several films, so the name does not stretch over it as a film row's title does
+ *  (NEU-3088 D-4): it is a link of its own, 24 pixels tall, and each film a link in its line. */
 function EntityHeadline({ via }: { via: FeedVia }) {
-  const className = "block font-medium text-foreground";
+  const className = "block text-update leading-6 font-medium text-foreground";
   if (via.name === null || via.ref === null) {
     return <span className={className}>{via.name ?? ENTITY_FALLBACK_NAMES[via.entity_type]}</span>;
   }

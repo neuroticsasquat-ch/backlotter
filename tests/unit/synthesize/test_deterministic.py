@@ -12,6 +12,7 @@ from upmovies.synthesize.deterministic import (
     CollectionsDetached,
     CompaniesAttached,
     CompaniesDetached,
+    CompaniesReplaced,
     CompanyAttached,
     CompanyDetached,
     CreditAttached,
@@ -30,21 +31,23 @@ from upmovies.synthesize.deterministic import (
 def test_release_date_set_names_the_market_and_the_new_date():
     # A first date is never a slip (D-1403.1): it has nothing to be later than.
     assert render_summary(
-        ReleaseDateChanged(region="US", label="wide", new_date=date(2026, 8, 14))
-    ) == ("US wide release date set to 14 August 2026.")
+        ReleaseDateChanged(region="US", market_name="US", label="wide", new_date=date(2026, 8, 14))
+    ) == ("US: wide release date set to 14 August 2026.")
 
 
 def test_release_date_set_does_not_zero_pad_the_day():
     assert render_summary(
-        ReleaseDateChanged(region="US", label="wide", new_date=date(2026, 8, 2))
-    ) == ("US wide release date set to 2 August 2026.")
+        ReleaseDateChanged(region="US", market_name="US", label="wide", new_date=date(2026, 8, 2))
+    ) == ("US: wide release date set to 2 August 2026.")
 
 
 def test_home_release_date_uses_the_same_template():
     # D-26 widens the labels, not the phrasing — one template covers all four buckets.
     assert render_summary(
-        ReleaseDateChanged(region="US", label="digital", new_date=date(2026, 10, 14))
-    ) == ("US digital release date set to 14 October 2026.")
+        ReleaseDateChanged(
+            region="US", market_name="US", label="digital", new_date=date(2026, 10, 14)
+        )
+    ) == ("US: digital release date set to 14 October 2026.")
 
 
 def test_home_release_date_slip_uses_the_same_verb():
@@ -52,11 +55,12 @@ def test_home_release_date_slip_uses_the_same_verb():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="digital",
             new_date=date(2026, 12, 1),
             previous_date=date(2026, 11, 3),
         )
-    ) == ("US digital release date slipped from 3 November 2026 to 1 December 2026.")
+    ) == ("US: digital release date slipped from 3 November 2026 to 1 December 2026.")
 
 
 def test_release_date_slip_names_both_dates():
@@ -64,11 +68,12 @@ def test_release_date_slip_names_both_dates():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="limited",
             previous_date=date(2026, 8, 14),
             new_date=date(2026, 10, 2),
         )
-    ) == ("US limited release date slipped from 14 August 2026 to 2 October 2026.")
+    ) == ("US: limited release date slipped from 14 August 2026 to 2 October 2026.")
 
 
 def test_two_markets_moving_together_share_one_body():
@@ -79,21 +84,26 @@ def test_two_markets_moving_together_share_one_body():
             changes=(
                 ReleaseDateChanged(
                     region="US",
+                    market_name="US",
                     label="wide",
                     previous_date=date(2027, 12, 17),
                     new_date=date(2028, 1, 15),
                 ),
-                ReleaseDateChanged(region="GB", label="limited", new_date=date(2028, 1, 8)),
+                ReleaseDateChanged(
+                    region="GB", market_name="UK", label="limited", new_date=date(2028, 1, 8)
+                ),
             )
         )
     ) == (
-        "US wide release date slipped from 17 December 2027 to 15 January 2028. "
-        "GB limited release date set to 8 January 2028."
+        "US: wide release date slipped from 17 December 2027 to 15 January 2028. "
+        "UK: limited release date set to 8 January 2028."
     )
 
 
 def test_a_one_market_group_renders_as_the_single_change_does():
-    single = ReleaseDateChanged(region="US", label="wide", new_date=date(2026, 8, 14))
+    single = ReleaseDateChanged(
+        region="US", market_name="US", label="wide", new_date=date(2026, 8, 14)
+    )
     assert render_summary(ReleaseDatesChanged(changes=(single,))) == render_summary(single)
 
 
@@ -103,11 +113,12 @@ def test_an_earlier_date_is_not_a_slip():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="wide",
             previous_date=date(2026, 10, 2),
             new_date=date(2026, 8, 14),
         )
-    ) == ("US wide release date moved from 2 October 2026 to 14 August 2026.")
+    ) == ("US: wide release date moved from 2 October 2026 to 14 August 2026.")
 
 
 def test_a_mixed_group_flags_only_the_clauses_that_slipped():
@@ -118,23 +129,27 @@ def test_a_mixed_group_flags_only_the_clauses_that_slipped():
             changes=(
                 ReleaseDateChanged(
                     region="US",
+                    market_name="US",
                     label="wide",
                     previous_date=date(2027, 12, 17),
                     new_date=date(2028, 1, 15),
                 ),
                 ReleaseDateChanged(
                     region="US",
+                    market_name="US",
                     label="digital",
                     previous_date=date(2028, 3, 1),
                     new_date=date(2028, 2, 15),
                 ),
-                ReleaseDateChanged(region="GB", label="limited", new_date=date(2028, 1, 8)),
+                ReleaseDateChanged(
+                    region="GB", market_name="UK", label="limited", new_date=date(2028, 1, 8)
+                ),
             )
         )
     ) == (
-        "US wide release date slipped from 17 December 2027 to 15 January 2028. "
-        "US digital release date moved from 1 March 2028 to 15 February 2028. "
-        "GB limited release date set to 8 January 2028."
+        "US: wide release date slipped from 17 December 2027 to 15 January 2028. "
+        "US: digital release date moved from 1 March 2028 to 15 February 2028. "
+        "UK: limited release date set to 8 January 2028."
     )
 
 
@@ -142,12 +157,26 @@ def test_a_slip_in_another_region_uses_the_same_verb():
     # D-1403.4: no per-region phrasing.
     assert render_summary(
         ReleaseDateChanged(
-            region="GB",
-            label="limited",
+            region="IN",
+            market_name="India",
+            label="wide",
             previous_date=date(2026, 8, 14),
             new_date=date(2026, 8, 21),
         )
-    ) == ("GB limited release date slipped from 14 August 2026 to 21 August 2026.")
+    ) == ("India: wide release date slipped from 14 August 2026 to 21 August 2026.")
+
+
+def test_another_market_is_named_not_coded():
+    # NEU-3067: "IN wide release date…" read as the word "in". The body names the market the
+    # sweep chose, never the code it is keyed on.
+    body = render_summary(
+        ReleaseDateChanged(
+            region="IN", market_name="India", label="wide", new_date=date(2026, 8, 14)
+        )
+    )
+
+    assert body == "India: wide release date set to 14 August 2026."
+    assert "IN" not in body
 
 
 def test_an_equal_date_renders_as_moved():
@@ -156,11 +185,12 @@ def test_an_equal_date_renders_as_moved():
     assert render_summary(
         ReleaseDateChanged(
             region="US",
+            market_name="US",
             label="wide",
             previous_date=date(2026, 8, 14),
             new_date=date(2026, 8, 14),
         )
-    ) == ("US wide release date moved from 14 August 2026 to 14 August 2026.")
+    ) == ("US: wide release date moved from 14 August 2026 to 14 August 2026.")
 
 
 @pytest.mark.parametrize(
@@ -188,25 +218,25 @@ def test_unknown_status_falls_back_to_naming_it():
 
 def test_director_attached():
     assert render_summary(CreditAttached(role="director", name="Denis Villeneuve")) == (
-        "Denis Villeneuve attached to direct."
+        "Denis Villeneuve is now listed as director."
     )
 
 
 def test_writer_attached():
     assert render_summary(CreditAttached(role="writer", name="Jon Spaihts")) == (
-        "Jon Spaihts attached to write."
+        "Jon Spaihts is now listed as writer."
     )
 
 
 def test_cast_attached_without_a_character():
     assert render_summary(CreditAttached(role="cast", name="Zendaya")) == (
-        "Zendaya joins the cast."
+        "Zendaya is now listed in the cast."
     )
 
 
 def test_cast_attached_with_a_character():
     assert render_summary(CreditAttached(role="cast", name="Zendaya", character="Chani")) == (
-        "Zendaya joins the cast as Chani."
+        "Zendaya is now listed in the cast as Chani."
     )
 
 
@@ -233,7 +263,7 @@ def test_several_cast_attached_in_one_observation_read_as_one_beat():
                 CreditAttached(role="cast", name="Rebecca Ferguson"),
             )
         )
-    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson join the cast.")
+    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson are now listed in the cast.")
 
 
 def test_a_cast_clause_reads_in_billing_order():
@@ -247,7 +277,7 @@ def test_a_cast_clause_reads_in_billing_order():
                 CreditAttached(role="cast", name="Zendaya", credit_order=1),
             )
         )
-    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson join the cast.")
+    ) == ("Timothée Chalamet, Zendaya and Rebecca Ferguson are now listed in the cast.")
 
 
 def test_an_unbilled_cast_credit_reads_after_the_billed_ones():
@@ -259,7 +289,7 @@ def test_an_unbilled_cast_credit_reads_after_the_billed_ones():
                 CreditAttached(role="cast", name="Top Billed", credit_order=0),
             )
         )
-    ) == ("Top Billed and Unbilled join the cast.")
+    ) == ("Top Billed and Unbilled are now listed in the cast.")
 
 
 def test_two_people_in_one_role_share_a_clause():
@@ -270,7 +300,7 @@ def test_two_people_in_one_role_share_a_clause():
                 CreditAttached(role="writer", name="Eric Roth"),
             )
         )
-    ) == ("Jon Spaihts and Eric Roth attached to write.")
+    ) == ("Jon Spaihts and Eric Roth are now listed as writers.")
 
 
 def test_roles_render_one_clause_each_in_seed_grade_order():
@@ -284,7 +314,7 @@ def test_roles_render_one_clause_each_in_seed_grade_order():
                 CreditAttached(role="director", name="Denis Villeneuve"),
             )
         )
-    ) == ("Denis Villeneuve attached to direct. Jon Spaihts attached to write.")
+    ) == ("Denis Villeneuve is now listed as director. Jon Spaihts is now listed as writer.")
 
 
 def test_one_credit_renders_exactly_as_the_singular_change():
@@ -293,15 +323,44 @@ def test_one_credit_renders_exactly_as_the_singular_change():
     assert render_summary(CreditsAttached(credits=(change,))) == render_summary(change)
 
 
+def test_several_directors_attached_are_listed_as_directors():
+    assert render_summary(
+        CreditsAttached(
+            credits=(
+                CreditAttached(role="director", name="Phil Lord"),
+                CreditAttached(role="director", name="Chris Miller"),
+            )
+        )
+    ) == ("Phil Lord and Chris Miller are now listed as directors.")
+
+
+def test_crew_attached():
+    assert render_summary(CreditAttached(role="crew", name="Greig Fraser")) == (
+        "Greig Fraser is now listed in the crew."
+    )
+
+
+def test_several_crew_attached_share_a_clause():
+    assert render_summary(
+        CreditsAttached(
+            credits=(
+                CreditAttached(role="crew", name="Greig Fraser"),
+                CreditAttached(role="crew", name="Hans Zimmer"),
+            )
+        )
+    ) == ("Greig Fraser and Hans Zimmer are now listed in the crew.")
+
+
 def test_unknown_role_is_rejected_in_a_group_too():
     with pytest.raises(ValueError, match="producer"):
         render_summary(CreditsAttached(credits=(CreditAttached(role="producer", name="M P"),)))
 
 
 def test_template_version_bumped():
-    """Bumped to 10 when the rent and buy bodies stopped naming stores: a summary has to be
-    traceable back to the phrasing that produced it, so this moves whenever a template does."""
-    assert TEMPLATE_VERSION == "deterministic-10"
+    """Bumped to 13 with the company swap body (NEU-3076), after 12 began saying a name is
+    listed rather than that a deal was made (NEU-3073): a summary has to be traceable back to
+    the phrasing that produced it, so this moves whenever a template does."""
+    assert TEMPLATE_VERSION == "deterministic-13"
 
 
 # ── Detachment summary tests (NEU-1200) ──────────────────────────────────
@@ -310,7 +369,7 @@ def test_template_version_bumped():
 def test_render_detached_director_singular():
     assert (
         render_summary(CreditDetached(role="director", name="Denis Villeneuve"))
-        == "Denis Villeneuve is no longer attached to direct."
+        == "Denis Villeneuve is no longer listed as director."
     )
 
 
@@ -324,14 +383,14 @@ def test_render_detached_director_plural():
                 )
             )
         )
-        == "Phil Lord and Chris Miller are no longer attached to direct."
+        == "Phil Lord and Chris Miller are no longer listed as directors."
     )
 
 
 def test_render_detached_writer_singular():
     assert (
         render_summary(CreditDetached(role="writer", name="Jon Spaihts"))
-        == "Jon Spaihts is no longer attached to write."
+        == "Jon Spaihts is no longer listed as writer."
     )
 
 
@@ -345,13 +404,14 @@ def test_render_detached_writer_plural():
                 )
             )
         )
-        == "Jon Spaihts and Eric Roth are no longer attached to write."
+        == "Jon Spaihts and Eric Roth are no longer listed as writers."
     )
 
 
 def test_render_detached_cast_singular():
     assert (
-        render_summary(CreditDetached(role="cast", name="Zendaya")) == "Zendaya departs the cast."
+        render_summary(CreditDetached(role="cast", name="Zendaya"))
+        == "Zendaya is no longer listed in the cast."
     )
 
 
@@ -365,7 +425,7 @@ def test_render_detached_cast_plural():
                 )
             )
         )
-        == "Timothée Chalamet and Zendaya depart the cast."
+        == "Timothée Chalamet and Zendaya are no longer listed in the cast."
     )
 
 
@@ -377,12 +437,36 @@ def test_render_detached_multi_role_group():
                 CreditDetached(role="cast", name="Timothée Chalamet"),
             )
         )
-    ) == ("Denis Villeneuve is no longer attached to direct. Timothée Chalamet departs the cast.")
+    ) == (
+        "Denis Villeneuve is no longer listed as director. "
+        "Timothée Chalamet is no longer listed in the cast."
+    )
 
 
 def test_detached_one_credit_renders_as_singular():
     change = CreditDetached(role="cast", name="Zendaya")
     assert render_summary(CreditsDetached(credits=(change,))) == render_summary(change)
+
+
+def test_render_detached_crew_singular():
+    assert (
+        render_summary(CreditDetached(role="crew", name="Greig Fraser"))
+        == "Greig Fraser is no longer listed in the crew."
+    )
+
+
+def test_render_detached_crew_plural():
+    assert (
+        render_summary(
+            CreditsDetached(
+                credits=(
+                    CreditDetached(role="crew", name="Greig Fraser"),
+                    CreditDetached(role="crew", name="Hans Zimmer"),
+                )
+            )
+        )
+        == "Greig Fraser and Hans Zimmer are no longer listed in the crew."
+    )
 
 
 def test_unknown_role_rejected_in_detachment():
@@ -468,10 +552,10 @@ def test_the_trailer_body_does_not_name_the_film_or_the_video():
 # --- production companies (EF-5, NEU-1433) --------------------------------------
 
 
-def test_a_studio_attaching_joins_the_production():
+def test_a_studio_attaching_is_listed_as_a_production_company():
     assert (
         render_summary(CompaniesAttached(companies=(CompanyAttached(name="Legendary Pictures"),)))
-        == "Legendary Pictures joins the production."
+        == "Legendary Pictures is now listed as a production company."
     )
 
 
@@ -487,14 +571,14 @@ def test_several_studios_attaching_share_one_clause():
                 )
             )
         )
-        == "Legendary Pictures and Warner Bros. Pictures join the production."
+        == "Legendary Pictures and Warner Bros. Pictures are now listed as production companies."
     )
 
 
-def test_a_studio_detaching_is_no_longer_attached():
+def test_a_studio_detaching_is_no_longer_listed():
     assert (
         render_summary(CompaniesDetached(companies=(CompanyDetached(name="Legendary Pictures"),)))
-        == "Legendary Pictures is no longer attached."
+        == "Legendary Pictures is no longer listed as a production company."
     )
 
 
@@ -505,8 +589,83 @@ def test_several_studios_detaching_share_one_clause():
                 companies=(CompanyDetached(name="A Studio"), CompanyDetached(name="B Studio"))
             )
         )
-        == "A Studio and B Studio are no longer attached."
+        == "A Studio and B Studio are no longer listed as production companies."
     )
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_no_credit_or_company_body_reports_a_deal(count: int):
+    """NEU-3073: these bodies come from a TMDB edit, which shows a name was listed or unlisted,
+    not that anyone signed on or left. The trades' words for a deal belong to trade stories."""
+    names = ["Ada Ames", "Bo Bell"][:count]
+    bodies = [
+        render_summary(
+            CreditsAttached(credits=tuple(CreditAttached(role=role, name=n) for n in names))
+        )
+        for role in ("director", "writer", "cast", "crew")
+    ]
+    bodies += [
+        render_summary(
+            CreditsDetached(credits=tuple(CreditDetached(role=role, name=n) for n in names))
+        )
+        for role in ("director", "writer", "cast", "crew")
+    ]
+    bodies.append(render_summary(CreditAttached(role="cast", name="Ada Ames", character="Y")))
+    bodies.append(
+        render_summary(CompaniesAttached(companies=tuple(CompanyAttached(name=n) for n in names)))
+    )
+    bodies.append(
+        render_summary(CompaniesDetached(companies=tuple(CompanyDetached(name=n) for n in names)))
+    )
+    for body in bodies:
+        assert "listed" in body
+        for word in ("attached", "join", "depart"):
+            assert word not in body.lower(), body
+
+
+def _swap(arrived: list[str], left: list[str]) -> CompaniesReplaced:
+    return CompaniesReplaced(
+        arrived=tuple(CompanyAttached(name=n) for n in arrived),
+        left=tuple(CompanyDetached(name=n) for n in left),
+    )
+
+
+@pytest.mark.parametrize(
+    ("arrived", "left", "body"),
+    [
+        (
+            ["Marc Platt Productions"],
+            ["New Regency Pictures"],
+            "Marc Platt Productions replaces New Regency Pictures as a production company.",
+        ),
+        (
+            ["Nord-Ouest Films"],
+            ["Cine Nomine", "Same Player"],
+            "Nord-Ouest Films replaces Cine Nomine and Same Player as a production company.",
+        ),
+        (
+            ["Eagle Vision", "Hero Squared"],
+            ["Lionsgate"],
+            "Eagle Vision and Hero Squared replace Lionsgate as production companies.",
+        ),
+        (
+            ["A Studio", "B Studio"],
+            ["C Studio", "D Studio"],
+            "A Studio and B Studio replace C Studio and D Studio as production companies.",
+        ),
+    ],
+)
+def test_a_company_swap_follows_the_arriving_side(arrived: list[str], left: list[str], body: str):
+    """NEU-3076 D-4: the verb and the noun follow the side that arrives, in every shape."""
+    assert render_summary(_swap(arrived, left)) == body
+
+
+def test_a_company_swap_does_not_name_the_film_or_report_a_deal():
+    body = render_summary(_swap(["Legendary"], ["Warner Bros."]))
+
+    assert "Film" not in body
+    for word in ("attached", "join", "depart"):
+        assert word not in body.lower(), body
 
 
 def test_one_company_renders_as_the_singular_change():

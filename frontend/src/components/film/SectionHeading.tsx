@@ -1,29 +1,12 @@
-/** The heading over a day's "In the news" or NOT_YET_REPORTED_LABEL section, on the grouped
- *  feed and the film page alike. A filled light bar with dark text, so it reads as the divider
- *  between a day's two halves rather than as one more row of the striped list beneath it.
- *  `qualifier` renders after the label at normal weight — the Not yet reported section's
- *  "(unconfirmed)". The tag differs by page (the feed's day heading is an h2, the film page's an
- *  h3), so the caller names it. */
-export function SectionHeading({
-  as: Tag,
-  label,
-  qualifier,
-}: {
-  as: "h3" | "h4";
-  label: string;
-  qualifier?: string;
-}) {
+/** The heading over an update group, on All updates and My feed, the surfaces that lay a day
+ *  out in them (`UpdateGroupList`, NEU-3082). A filled light bar with dark text, so it reads as
+ *  the divider between a day's groups rather than as one more row of the striped list beneath
+ *  it. The tag differs by surface (an h3 under the feed's day, an h4 under My feed's follow
+ *  block), so the caller names it. */
+export function SectionHeading({ as: Tag, label }: { as: "h3" | "h4"; label: string }) {
   return (
     <Tag className="mb-1.5 rounded bg-foreground/90 px-2 py-1 text-sm font-bold tracking-wide text-background">
       {label}
-      {/* The space sits outside the span: inside it, the accessible name drops it and a
-          screen reader runs the two words together. */}
-      {qualifier && (
-        <>
-          {" "}
-          <span className="font-normal">{qualifier}</span>
-        </>
-      )}
     </Tag>
   );
 }

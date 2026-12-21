@@ -7,15 +7,8 @@ import {
   eventTypeLabel,
 } from "@/components/film/labels";
 import { JustWatchAttribution } from "@/components/film/JustWatchAttribution";
+import { Pill } from "@/components/ui/pill";
 import { filmParenthetical } from "@/lib/format";
-
-const PILL =
-  "inline-block rounded px-1.5 py-0.5 align-middle text-[10px] font-medium uppercase leading-none tracking-wide";
-
-const CONFIDENCE_PILL = {
-  confirmed: "bg-muted text-muted-foreground",
-  unconfirmed: "bg-amber-100 text-amber-800",
-} as const;
 
 /** One (film, day) row for the home feed: the film title + its parenthetical, linked to the
  *  film page. The parenthetical carries country, director, and year (NEU-1215) — country and
@@ -29,8 +22,13 @@ const CONFIDENCE_PILL = {
  *  ships catalog rows empty). Those badges need `indent-0`: the link's `-indent-3` hanging
  *  indent inherits into them, and an inline-block re-applies it to its own first line, which
  *  paints the label outside its own pill (NEU-1214).
- *  Zebra-striped within its section — a day that carries both news-backed and TMDB-only
- *  updates renders them as two lists, and the stripe restarts under each. */
+ *  Drawn whole under In the news; the other update groups draw its header and their own lines
+ *  (`FilmGroupRows`). Zebra-striped within its group — the stripe restarts under each heading.
+ *
+ *  **The whole row is one link to the film** (NEU-3088 D-4), yet the title stays the only link
+ *  element, so a screen reader hears the title and its parenthetical alone: `FeedRowTitle`'s
+ *  link stretches its tap area over the row. The outlets and "later retracted" sit above it as
+ *  targets of their own. */
 export function FeedDayCard({ item }: { item: FeedDayItem }) {
   // A now_available beat's body names the providers a poll found the film on (D-28), so this row
   // is a surface where provider names render and TMDB's terms want JustWatch credited on it.
@@ -44,12 +42,9 @@ export function FeedDayCard({ item }: { item: FeedDayItem }) {
         {item.events.length === 0 &&
           item.event_types.length > 0 &&
           item.event_types.map((eventType) => (
-            <span
-              key={eventType}
-              className="ml-2 inline-block indent-0 rounded bg-muted px-1.5 py-0.5 align-middle text-[10px] font-medium uppercase leading-none tracking-wide text-muted-foreground"
-            >
+            <Pill key={eventType} className="ml-2 indent-0">
               {eventTypeLabel(eventType)}
-            </span>
+            </Pill>
           ))}
       </FeedRowTitle>
       <FeedEvents events={item.events} filmRef={item.film_ref} />
@@ -63,11 +58,18 @@ export function FeedDayCard({ item }: { item: FeedDayItem }) {
 }
 
 /** A feed row's container. Zebra-striped by `odd:` on its own parent, so the stripe restarts
- *  under every heading that opens a new list. */
-export const FEED_ROW = "block rounded px-2 py-1.5 text-sm odd:bg-muted/40 hover:bg-muted";
+ *  under every heading that opens a new list. `relative`, for the film row's stretched link
+ *  (`FeedRowTitle`); a My feed entity row has none, and is not changed by it. */
+export const FEED_ROW = "relative block rounded px-2 py-1.5 odd:bg-muted/40 hover:bg-muted";
+
+/** Sits a target above a film row's stretched link, so a tap on it is its own. */
+const ABOVE_ROW_LINK = "relative z-10";
 
 /** A feed row's header: the film title and its parenthetical, linked to the film page.
- *  `children` render inside the link, after the parenthetical (the fallback beat badges). */
+ *  `children` render inside the link, after the parenthetical (the fallback beat badges).
+ *
+ *  The link's `::after` covers its row (NEU-3088 D-4), which must be `relative` (`FEED_ROW`), so
+ *  a tap anywhere on the row opens the film; its focus ring is drawn on that cover too. */
 export function FeedRowTitle({
   item,
   children,
@@ -78,7 +80,7 @@ export function FeedRowTitle({
   return (
     <Link
       to={`/film/${item.film_ref}`}
-      className="block -indent-3 pl-3 font-medium text-foreground hover:text-foreground"
+      className="block -indent-3 pl-3 text-update leading-6 font-medium text-foreground after:absolute after:inset-0 after:rounded hover:text-foreground focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
     >
       {item.film_title}
       <span className="font-normal text-muted-foreground"> ({filmParenthetical(item)})</span>
@@ -87,9 +89,9 @@ export function FeedRowTitle({
   );
 }
 
-/** A feed row's event lines, or nothing for a row with none. `showBeat` is off under an
- *  update-type heading, which already names the beat (NR-5); `showConfidence` is off under Not
- *  yet reported, whose heading says "(unconfirmed)" once for the section. */
+/** A feed row's event lines, or nothing for a row with none. `showBeat` is off under an update
+ *  group's heading that already names the kind; `showConfidence` is off outside In the news, whose
+ *  trust note speaks for the lines instead (D-6). */
 export function FeedEvents({
   events,
   filmRef,
@@ -117,7 +119,8 @@ export function FeedEvents({
   );
 }
 
-/** One event line on a feed row. Carries the D-9 confidence badge and, on a
+/** One event line on a feed row. Carries the D-9 confidence badge when the event is
+ *  unconfirmed (NEU-3074: a confirmed one carries none) and, on a
  *  superseded event, the D-2 "later retracted" marker — linked to the film page, since the
  *  retraction is a different day's card and so never on this row. No first-seen line: the feed
  *  is a publication log (ADR-0016), so its heading already says when this was published.
@@ -136,33 +139,29 @@ export function FeedEvent({
   showConfidence: boolean;
   lead?: React.ReactNode;
 }) {
-  const confidence = confidenceLabel(event.confidence);
+  const unconfirmed = confidenceLabel(event.confidence) === "unconfirmed";
   return (
     <div>
-      <p className="text-xs leading-relaxed text-foreground">
-        {showBeat && (
-          <span className={`mr-1 bg-muted text-muted-foreground ${PILL}`}>
-            {eventTypeLabel(event.event_type)}
-          </span>
-        )}
-        {showConfidence && (
-          <span className={`mr-1 ${CONFIDENCE_PILL[confidence]} ${PILL}`}>{confidence}</span>
+      <p className="text-update text-foreground">
+        {showBeat && <Pill className="mr-1">{eventTypeLabel(event.event_type)}</Pill>}
+        {showConfidence && unconfirmed && (
+          <Pill tone="unconfirmed" className="mr-1">
+            unconfirmed
+          </Pill>
         )}
         {lead}
         {event.summary}
-        {event.summary_edited ? (
-          <span className={`ml-1 bg-muted text-muted-foreground ${PILL}`}>edited</span>
-        ) : null}
+        {event.summary_edited ? <Pill className="ml-1">edited</Pill> : null}
         {event.status === "superseded" ? (
           event.superseded_by ? (
             <Link
               to={`/film/${filmRef}#${eventAnchorId(event.superseded_by)}`}
-              className="ml-1 text-[11px] italic text-muted-foreground underline-offset-2 hover:underline"
+              className={`${ABOVE_ROW_LINK} ml-1 text-xs italic text-muted-foreground underline-offset-2 hover:underline`}
             >
               {RETRACTED_LABEL}
             </Link>
           ) : (
-            <span className="ml-1 text-[11px] italic text-muted-foreground">{RETRACTED_LABEL}</span>
+            <span className="ml-1 text-xs italic text-muted-foreground">{RETRACTED_LABEL}</span>
           )
         ) : null}
       </p>
@@ -171,12 +170,16 @@ export function FeedEvent({
   );
 }
 
+/** An event's outlets, each a link to its story in a new tab. Each keeps its outline at 24 pixels
+ *  and takes 4 more of tap area above and below (NEU-3088 D-6), since a near miss would now open
+ *  the film. The `::after` that adds it is placed from inside the 1-pixel border, so it reaches
+ *  5 pixels out. Wrapped lines sit 8 pixels apart, so no two areas overlap. */
 function FeedEventSources({ sources }: { sources: FilmEvent["sources"] }) {
   if (sources.length === 0) {
     return null;
   }
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-2 text-xs">
       {sources.map((source, i) => (
         <a
           key={`${source.url}-${i}`}
@@ -184,13 +187,13 @@ function FeedEventSources({ sources }: { sources: FilmEvent["sources"] }) {
           target="_blank"
           rel="noopener noreferrer nofollow"
           title={source.title}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border px-2 py-0.5 text-muted-foreground transition-colors hover:border-blue-500 hover:bg-blue-500/10 hover:text-blue-400"
+          className={`${ABOVE_ROW_LINK} inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-border px-2 text-muted-foreground transition-colors after:absolute after:-inset-x-px after:-inset-y-[5px] hover:border-blue-500 hover:bg-blue-500/10 hover:text-blue-400`}
         >
           {source.source}
           <svg
             aria-hidden="true"
             viewBox="0 0 24 24"
-            className="h-2.5 w-2.5"
+            className="h-3 w-3"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"

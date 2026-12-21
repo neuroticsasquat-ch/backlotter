@@ -226,7 +226,7 @@ async def test_an_uncancellation_and_a_re_cancellation_do_not_card_again(
 
 async def test_a_cancellation_raises_no_detachment_cards(session, session_factory, run_id):
     """EF-6: "it fires **no detach cards**" — TMDB rarely strips a dead title's credits, and a
-    run of "no longer attached" cards for a film that has already been called off would
+    run of "no longer listed" cards for a film that has already been called off would
     mislead. Pinned from the outside across all three attachment kinds the spec names (any
     credit, any company, the collection): every carding phase runs over a film that holds all
     three and whose status is the only thing that moved, and the only card that exists
@@ -422,3 +422,175 @@ async def test_untracked_fields_are_never_even_loaded(session, session_factory, 
     result = await _run(session_factory, run_id)
 
     assert result.changes_read == 0
+
+
+# --- the hold on production starts (NEU-3077) ------------------------------------
+
+HOLD_HOURS = 72
+
+
+async def _held_run(session_factory, run_id, *, at=NOW):
+    return await _run(session_factory, run_id, now=at, quarantine_hours=HOLD_HOURS)
+
+
+async def test_a_start_inside_the_hold_publishes_nothing_and_counts_as_held(
+    session, session_factory, run_id
+):
+    film = await add_film(session, 1, release_date=None, status="In Production")
+    await _change(session, film, field="status", old="Planned", new="In Production")
+    await session.commit()
+
+    result = await _held_run(session_factory, run_id)
+
+    assert (result.changes_read, result.events_created, result.held) == (1, 0, 1)
+    assert await _events(session, film) == []
+
+
+async def test_a_start_that_stands_publishes_once_after_the_hold(session, session_factory, run_id):
+    """One pass before the hold ends and two after: the first after publishes, dated when TMDB
+    moved, and the second finds that update."""
+    film = await add_film(session, 1, release_date=None, status="In Production")
+    moved = NOW - timedelta(hours=50)
+    await _change(
+        session, film, field="status", old="Planned", new="In Production", changed_at=moved
+    )
+    await session.commit()
+
+    before = await _held_run(session_factory, run_id)
+    first = await _held_run(session_factory, run_id, at=NOW + timedelta(hours=22))
+    second = await _held_run(session_factory, run_id, at=NOW + timedelta(hours=46))
+
+    assert (before.events_created, before.held) == (0, 1)
+    assert (first.events_created, first.held) == (1, 0)
+    assert (second.events_created, second.skipped, second.held) == (0, 1, 0)
+    (event,) = await _events(session, film)
+    assert event.event_type == "production_start"
+    assert event.confidence == "confirmed"
+    assert event.occurred_at == moved
+
+
+async def test_a_start_undone_inside_the_hold_never_publishes(session, session_factory, run_id):
+    film = await add_film(session, 1, release_date=None, status="Planned")
+    await _change(
+        session,
+        film,
+        field="status",
+        old="Planned",
+        new="In Production",
+        changed_at=NOW - timedelta(hours=100),
+    )
+    await _change(
+        session,
+        film,
+        field="status",
+        old="In Production",
+        new="Planned",
+        changed_at=NOW - timedelta(hours=80),
+    )
+    await session.commit()
+
+    passes = [
+        await _held_run(session_factory, run_id, at=NOW + timedelta(days=day)) for day in range(3)
+    ]
+
+    assert [(p.events_created, p.held) for p in passes] == [(0, 1)] * 3
+    assert await _events(session, film) == []
+
+
+async def test_a_wrap_inside_the_hold_publishes_at_once_and_the_start_never(
+    session, session_factory, run_id
+):
+    """ "Shooting has started" days after "Shooting has wrapped" would read in the wrong order."""
+    film = await add_film(session, 1, release_date=None, status="Post Production")
+    await _change(
+        session,
+        film,
+        field="status",
+        old="Planned",
+        new="In Production",
+        changed_at=NOW - timedelta(hours=30),
+    )
+    await _change(
+        session,
+        film,
+        field="status",
+        old="In Production",
+        new="Post Production",
+        changed_at=NOW - timedelta(hours=5),
+    )
+    await session.commit()
+
+    now_pass = await _held_run(session_factory, run_id)
+    later_pass = await _held_run(session_factory, run_id, at=NOW + timedelta(days=2))
+
+    assert (now_pass.events_created, now_pass.held) == (1, 1)
+    assert (later_pass.events_created, later_pass.held) == (0, 1)
+    assert [e.event_type for e in await _events(session, film)] == ["production_wrap"]
+
+
+@pytest.mark.parametrize("hold", [HOLD_HOURS, 0])
+async def test_a_move_back_into_production_publishes_nothing(
+    session, session_factory, run_id, hold
+):
+    """D-3: TMDB correcting a status, not shooting starting — whatever the hold is set to."""
+    film = await add_film(session, 1, release_date=None, status="In Production")
+    await _change(
+        session,
+        film,
+        field="status",
+        old="Post Production",
+        new="In Production",
+        changed_at=NOW - timedelta(hours=100),
+    )
+    await session.commit()
+
+    result = await _run(session_factory, run_id, quarantine_hours=hold)
+
+    assert (result.changes_read, result.events_created, result.held) == (1, 0, 0)
+    assert await _events(session, film) == []
+
+
+async def test_wraps_and_cancellations_are_not_held(session, session_factory, run_id):
+    wrapped = await add_film(session, 1, release_date=None, status="Post Production")
+    canceled = await add_film(session, 2, release_date=None, status="Canceled")
+    await _change(session, wrapped, field="status", old="In Production", new="Post Production")
+    await _change(session, canceled, field="status", old="Planned", new="Canceled")
+    await session.commit()
+
+    result = await _held_run(session_factory, run_id)
+
+    assert (result.events_created, result.held) == (2, 0)
+    assert [e.event_type for e in await _events(session, wrapped)] == ["production_wrap"]
+    assert [e.event_type for e in await _events(session, canceled)] == ["canceled"]
+
+
+async def test_a_start_a_story_reported_during_the_hold_adds_nothing_when_it_ends(
+    session, session_factory, run_id
+):
+    """D-6: a trade story is never held. When the hold ends, `_already_carded` finds the
+    story's update and the sweep adds none of its own."""
+    film = await add_film(session, 1, release_date=None, status="In Production")
+    await _change(
+        session,
+        film,
+        field="status",
+        old="Planned",
+        new="In Production",
+        changed_at=NOW - timedelta(hours=80),
+    )
+    session.add(
+        Event(
+            film_id=film.id,
+            event_type="production_start",
+            confidence="confirmed",
+            provenance="story",
+            occurred_at=NOW - timedelta(hours=60),
+        )
+    )
+    await session.commit()
+
+    result = await _held_run(session_factory, run_id)
+
+    assert (result.events_created, result.skipped, result.held) == (0, 1, 0)
+    (event,) = await _events(session, film)
+    assert event.provenance == "story"

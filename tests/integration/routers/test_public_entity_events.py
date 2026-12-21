@@ -98,9 +98,9 @@ async def test_the_entitys_own_card_is_listed(client, make_entity, make_film, ad
 @pytest.mark.parametrize("kind", KINDS)
 async def test_each_card_names_its_own_film(client, make_entity, make_film, add_event, kind):
     """NEU-3049: a summary is written for the film page, where the film is the heading, so
-    "joins the crew." names no film. This list has no such heading — its cards are on different
-    films — so each one carries the film's title and the ref its page lives at. Two films, so a
-    card that named the wrong one would fail here rather than pass by coincidence."""
+    "is now listed in the crew." names no film. This list has no such heading — its cards are on
+    different films — so each one carries the film's title and the ref its page lives at. Two
+    films, so a card that named the wrong one would fail here rather than pass by coincidence."""
     prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
     older = await make_film(slug="portrait", title="Portrait of a Lady on Fire")
     newer = await make_film(slug="petite", title="Petite Maman")
@@ -157,7 +157,7 @@ async def test_each_card_carries_its_films_title_parenthetical_parts(
     assert cards["Bare"]["production_countries"] == []
     assert cards["Bare"]["directors"] == []
     assert cards["Bare"]["release_year"] is None
-    assert cards["Bare"]["arc_stage"] == "announced"
+    assert cards["Bare"]["arc_stage"] == "in_development"
 
 
 async def test_the_parenthetical_parts_are_batched_over_the_pages_cards(
@@ -191,7 +191,7 @@ async def test_the_parenthetical_parts_are_batched_over_the_pages_cards(
 async def test_each_card_says_whether_a_story_is_linked_to_it(
     client, make_entity, make_film, add_event, kind
 ):
-    """NEU-3051: the page files a card under In the news or Not yet reported, and what decides
+    """NEU-3051: the page files a card under In the news or not, and what decides
     it is a linked story, never `provenance` (CONTEXT.md **News-backed**). Both provenances both
     ways, so a flag read off `provenance` fails on two of the four cards."""
     prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
@@ -447,3 +447,49 @@ async def test_the_list_is_public(client, make_person, make_film, add_event):
 
     assert r.status_code == 200
     assert len(r.json()["items"]) == 1
+
+
+@pytest.mark.parametrize("kind", ("company", "collection"))
+async def test_a_follower_only_card_is_still_listed_on_its_entitys_page(
+    client, make_entity, make_film, add_event, kind
+):
+    """NEU-3066, D-2: a follower-only card leaves the feed and the film page, not the studio's
+    or franchise's own page, which exists to list it."""
+    prefix, entity_id, _attach, (event_type, subject_key) = await make_entity(kind)
+    film = await make_film(slug="portrait", title="Portrait")
+    card = await add_event(
+        film=film,
+        event_type=event_type,
+        provenance="catalog",
+        subject_key=subject_key,
+        created_at=NOW,
+    )
+
+    body = (await client.get(f"/{prefix}/{entity_id}/events")).json()
+
+    assert [item["event_id"] for item in body["items"]] == [str(card.id)]
+    assert body["items"][0]["news_backed"] is False
+
+
+@pytest.mark.parametrize("side", ("arrived", "left"))
+async def test_a_company_swap_is_listed_on_both_studios_pages(
+    client, make_company, make_film, add_event, side
+):
+    """NEU-3076 D-5: the swap card names both studios, so both pages list it, whichever side the
+    studio was on."""
+    arrived, left = 7001, 7002
+    await make_company(id=arrived, name="Marc Platt Productions")
+    await make_company(id=left, name="New Regency Pictures")
+    film = await make_film(slug="portrait", title="Portrait")
+    card = await add_event(
+        film=film,
+        event_type="company_replaced",
+        provenance="catalog",
+        subject_key=[f"company:{arrived}", f"company:{left}", f"company_left:{left}"],
+        created_at=NOW,
+    )
+
+    company_id = arrived if side == "arrived" else left
+    body = (await client.get(f"/companies/{company_id}/events")).json()
+
+    assert [item["event_id"] for item in body["items"]] == [str(card.id)]

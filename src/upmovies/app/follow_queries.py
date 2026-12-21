@@ -11,7 +11,8 @@ what makes them callable from `pipeline_run` as well as from a route.
 whole shape of the module now, and it replaced D-11's "every film any follow reaches":
 
 - `title_follow_film_ids` — the films this user asked for by name, in any state. A title follow
-  delivers every published beat on its film.
+  delivers every published beat on its film except its **follower-only** cards, the storyless
+  studio and franchise changes (NEU-3066), which `title_follow_reach` leaves out.
 - `entity_attachment_event_ids` — the *cards* this user's person, studio and franchise follows
   deliver: the attach and detach cards naming that entity, plus the `canceled` card of a film it
   is attached to. Nothing else about those films. Following a director is an interest in what
@@ -19,7 +20,8 @@ whole shape of the module now, and it replaced D-11's "every film any follow rea
 
 The timeline and the digest both spell the same clause over the two:
 
-    Event.film_id IN title_follow_film_ids(u)  OR  Event.id IN entity_attachment_event_ids(u)
+    (Event.film_id IN title_follow_film_ids(u) AND for_everyone())
+      OR  Event.id IN entity_attachment_event_ids(u)
 
 `get_timeline` takes the two halves apart (`follow_reach`): their OR bounds its day window, and
 each half gives its own rows — a title row per followed film, an entity row per followed entity
@@ -69,6 +71,7 @@ from sqlalchemy import (
     Select,
     String,
     Text,
+    and_,
     any_,
     bindparam,
     case,
@@ -105,6 +108,7 @@ from upmovies.news.catalog_events import (
     COMPANY_ATTACHED_EVENT_TYPE,
     COMPANY_EVENT_TYPES,
     COMPANY_REMOVED_EVENT_TYPE,
+    COMPANY_REPLACED_EVENT_TYPE,
     CREDIT_ATTACHMENT_EVENT_TYPES,
     CREDIT_DETACHMENT_EVENT_TYPES,
     CREDIT_EVENT_TYPES,
@@ -120,10 +124,11 @@ from upmovies.news.models import (
 )
 from upmovies.news.subject_key import (
     COLLECTION_SUBJECT_PREFIX,
+    COMPANY_LEFT_SUBJECT_PREFIX,
     COMPANY_SUBJECT_PREFIX,
     sql_normalized_name,
 )
-from upmovies.news.visibility import feed_visible
+from upmovies.news.visibility import feed_visible, for_everyone
 
 _INT_ID_PATTERN = r"^[0-9]+$"
 _UUID_PATTERN = r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
@@ -409,11 +414,29 @@ def follow_reach(user_id: UUID) -> tuple[ColumnElement[bool], ColumnElement[bool
     the clause's own, and a reader that took the halves from separate builders could drift.
 
     Returned as a pair rather than as two builders because they are one decomposition and
-    reading one without the other is how the OR silently loses a term."""
+    reading one without the other is how the OR silently loses a term.
+
+    The title half is `title_follow_reach`: a film's beats except its **follower-only** cards
+    (NEU-3066). The entity half carries no such term — those cards are what it delivers."""
     return (
-        Event.film_id.in_(title_follow_film_ids(user_id)),
+        title_follow_reach(user_id),
         Event.id.in_(entity_attachment_event_ids(user_id)),
     )
+
+
+def title_follow_reach(user_id: UUID) -> ColumnElement[bool]:
+    """WHERE predicate over `news.event`: this user's **title** follows deliver this card — it is
+    on a film they follow by title, and it is not **follower-only** (NEU-3066, ADR-0019's
+    amendment). A studio or franchise change no trade reported reaches that entity's followers, not
+    the film's.
+
+    One spelling for the timeline's title rows and day window (`follow_reach`), the notify pass
+    and the digest's title reach (`follow_attribution_pairs`), so the mail and My feed cannot
+    come to different answers about what a title follow delivers.
+
+    `title_follow_film_ids` itself does not narrow: the calendar reads it too, and a film is
+    still followed whatever kind of card it holds."""
+    return and_(Event.film_id.in_(title_follow_film_ids(user_id)), for_everyone())
 
 
 def follow_scope(user_id: UUID) -> ColumnElement[bool]:
@@ -514,9 +537,9 @@ def entity_attachment_event_ids(
 
     - `_person_attachment_pairs` — `casting` / `crew_attached` / `cast_removed` /
       `crew_removed` cards whose `subject_key` names a followed person (D-1437.3);
-    - `_organisation_attachment_pairs` twice — `company_attached` / `company_removed` and
-      `collection_attached` / `collection_removed` cards carrying a followed id token
-      (D-1437.4);
+    - `_organisation_attachment_pairs` twice — `company_attached` / `company_removed` /
+      `company_replaced` and `collection_attached` / `collection_removed` cards carrying a
+      followed id token (D-1437.4, NEU-3076);
     - `first_association_clause` (two arms) — the story-backed attach and detach cards whose
       resolved mentions make a followed person's first association with the film (D-1437.5);
     - `_canceled_pairs` — the film's `canceled` card, for every follower of an entity currently
@@ -689,8 +712,9 @@ def follow_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
     - `entity_attribution_pairs` — every row `_entity_event_pairs` yields for this user's
       person, studio and franchise follows (all five branches, EF-15's attribution), with
       `created_at` dropped;
-    - a **title** arm, `('title', film_id, event_id)` for every published card whose film is
-      in `title_follow_film_ids` — `status = 'published'` on the entity branches' terms, as in
+    - a **title** arm, `('title', film_id, event_id)` for every published card
+      `title_follow_reach` lets through — a followed film's, unless it is follower-only
+      (NEU-3066) — `status = 'published'` on the entity branches' terms, as in
       `follow_last_activity`. Keyed by the card's own `film_id`, so the id is the canonical
       UUID text whatever case the follow row was stored in.
 
@@ -711,7 +735,7 @@ def follow_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
             cast(Event.film_id, Text).label("entity_id"),
             Event.id.label("event_id"),
         )
-        .where(Event.status == _PUBLISHED, Event.film_id.in_(title_follow_film_ids(user_id)))
+        .where(Event.status == _PUBLISHED, title_follow_reach(user_id))
         .correlate(None)
     )
     attributed = union(entity_attribution_pairs(user_id), title).subquery("attributed")
@@ -767,7 +791,8 @@ class _Organisation:
     prefix: str
     """The `news.subject_key` namespace this kind's ids are carded under."""
     event_types: tuple[str, ...]
-    """The attach and detach card types, in that order (`COMPANY_EVENT_TYPES`)."""
+    """Every card type of the kind, the attach and detach types first and in that order
+    (`COMPANY_EVENT_TYPES`). The token branch delivers all of them."""
     attachment: Callable[[type[StoryEntity]], ColumnElement[bool]]
     """EXISTS: the enclosing `Event`'s film currently holds the mention's entity — i.e. the
     attachment is *standing now*, whatever carded it. `_holds_a_credit` for organisations, and
@@ -778,6 +803,11 @@ class _Organisation:
     enclosing `Event` — D-5's stamp, and the carve-out that keeps a story card that published
     first on the timeline once TMDB confirms it (`_credit_carded_by_this_event`'s reasoning,
     D-1437.5). The two kinds read different tables, which is the whole of what differs."""
+    swap_type: str | None = None
+    """The kind's swap card type, which is an attach card for one side and a detach card for the
+    other (NEU-3076). Studios only: a franchise move still cards as two."""
+    left_prefix: str | None = None
+    """The `subject_key` marker a swap card carries for each entity that left."""
 
     @property
     def attach_type(self) -> str:
@@ -866,6 +896,8 @@ _ORGANISATION_BRANCHES: dict[str, _Organisation] = {
         event_types=COMPANY_EVENT_TYPES,
         attachment=_company_attached_now,
         stamped=_company_change_carded_by_this_event,
+        swap_type=COMPANY_REPLACED_EVENT_TYPE,
+        left_prefix=COMPANY_LEFT_SUBJECT_PREFIX,
     ),
     "franchise": _Organisation(
         kind="collection",
@@ -1361,6 +1393,33 @@ def _card_names_organisation(
     )
 
 
+def _card_reports_organisation(
+    card: type[Event], *, mention: type[StoryEntity], org: _Organisation, attaching: bool
+) -> ColumnElement[bool]:
+    """ "`card` told this organisation's followers that it joined the film" when `attaching`,
+    "that it left" otherwise: an attach or detach card naming it (`_card_names_organisation`),
+    or a swap card with it on that side (NEU-3076).
+
+    A swap card is an attach card for the companies that arrived and a detach card for those that
+    left. Without this, a trade story days after a swap would tell the same followers again. The
+    side is read off the card's `company_left:<id>` markers: an entity carrying one left, any
+    other entity the card names arrived."""
+    card_type = org.attach_type if attaching else org.detach_type
+    reported = and_(
+        card.event_type == card_type,
+        _card_names_organisation(card, mention=mention, org=org, card_type=card_type),
+    )
+    if org.swap_type is None or org.left_prefix is None:
+        return reported
+    left = _org_token(org.left_prefix, mention) == any_(card.subject_key)
+    swapped = and_(
+        card.event_type == org.swap_type,
+        _org_token(org.prefix, mention) == any_(card.subject_key),
+        ~left if attaching else left,
+    )
+    return or_(reported, swapped)
+
+
 def _organisation_association_arm(
     entity_type: str, *, user_id: UUID | None, entity_id: str | None, attaching: bool
 ) -> Select[str, str, UUID, datetime]:
@@ -1386,11 +1445,8 @@ def _organisation_association_arm(
             .where(
                 prior.film_id == Event.film_id,
                 prior.status == _PUBLISHED,
-                prior.event_type == org.attach_type,
                 prior.created_at < Event.created_at,
-                _card_names_organisation(
-                    prior, mention=mention, org=org, card_type=org.attach_type
-                ),
+                _card_reports_organisation(prior, mention=mention, org=org, attaching=True),
             )
             .correlate(Event, mention)
             .exists()
@@ -1407,10 +1463,7 @@ def _organisation_association_arm(
             .where(
                 attach.film_id == Event.film_id,
                 attach.status == _PUBLISHED,
-                attach.event_type == org.attach_type,
-                _card_names_organisation(
-                    attach, mention=mention, org=org, card_type=org.attach_type
-                ),
+                _card_reports_organisation(attach, mention=mention, org=org, attaching=True),
             )
             .correlate(Event, mention)
             .scalar_subquery()
@@ -1421,11 +1474,8 @@ def _organisation_association_arm(
             .where(
                 removal.film_id == Event.film_id,
                 removal.status == _PUBLISHED,
-                removal.event_type == org.detach_type,
                 removal.created_at < Event.created_at,
-                _card_names_organisation(
-                    removal, mention=mention, org=org, card_type=org.detach_type
-                ),
+                _card_reports_organisation(removal, mention=mention, org=org, attaching=False),
                 # `_first_detachment_arm`'s guard, for the same reason and with the same
                 # consequence: with no attach card at all there is nothing "since the latest
                 # attach card" can measure from, so *every* earlier detach card counts and this
@@ -1498,8 +1548,9 @@ def follow_last_activity(
     Two arms, because the two kinds of follow reach cards by different grains — the same split
     the timeline spells, read at the other end:
 
-    - a **title** follow's activity is any visible beat on its film (`_title_follows`, EF-3),
-      so this arm is a join from the follow row to `news.event` on `film_id`;
+    - a **title** follow's activity is any visible beat on its film (`_title_follows`, EF-3)
+      that is not follower-only (NEU-3066), so this arm is a join from the follow row to
+      `news.event` on `film_id`;
     - a **person, studio or franchise** follow's activity is the cards
       `entity_attachment_event_ids` would deliver, attributed back to the follow they came
       through (`_entity_event_pairs`).
@@ -1531,7 +1582,9 @@ def follow_last_activity(
             .join(Event, Event.film_id == title_follows.c.key)
             .join(Film, Film.id == Event.film_id)
             .join(EventSummary, EventSummary.event_id == Event.id)
-            .where(Event.status == _PUBLISHED, *feed_visible())
+            # A follower-only card is no activity of a title follow (NEU-3066): it never
+            # reaches the film's follower.
+            .where(Event.status == _PUBLISHED, *feed_visible(), for_everyone())
         )
         if only is not None:
             title = title.where(title_follows.c.entity_id == only[1])

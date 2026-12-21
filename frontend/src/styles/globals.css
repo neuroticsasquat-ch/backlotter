@@ -27,11 +27,29 @@
   --color-input: hsl(217 33% 17%);
   --color-ring: hsl(213 27% 84%);
   --radius: 0.5rem;
+
+  /* Update text (NEU-3088 D-1): an update's sentence, and the film title or name that heads its
+     row, at every width (D-2). `text-update` gives both; a title adds `leading-6`, 24 pixels.
+     Labels (badges, outlets, dates, trust notes) are `text-xs`, 12 pixels. In rem, so it follows
+     the reader's browser font size. */
+  --text-update: 0.9375rem;
+  --text-update--line-height: 1.5;
+}
+
+/* The bottom bar's row (NEU-3079), and the space the whole bar takes: the row, its 1px top
+   border and the home indicator's space below it. The space sizes the room left below the
+   footer, the toast offset and the scroll padding. */
+:root {
+  --bottom-bar-height: 3.5rem;
+  --bottom-bar-space: calc(var(--bottom-bar-height) + 1px + env(safe-area-inset-bottom, 0px));
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+  /* `viewport-fit=cover` (root.tsx) lets the page run under the notch on a phone held sideways. */
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   /* Tell the UA to render form controls, scrollbars, etc. dark too. */
   color-scheme: dark;
   background: var(--color-background);
@@ -40,6 +58,46 @@ body {
     system-ui,
     -apple-system,
     sans-serif;
+}
+
+/* Where a phone has the bottom bar (NEU-3079, D-7). `.bottom-bar` is the bar's own class, so a
+   page without it is untouched. */
+@media (width < 48rem) {
+  html:has(.bottom-bar) {
+    /* A link reached with the keyboard is scrolled clear of the bar, and toasts sit above it
+       (SiteToaster). */
+    scroll-padding-bottom: var(--bottom-bar-space);
+    --toast-bottom: calc(var(--bottom-bar-space) + 16px);
+  }
+
+  /* The bar hides while a text field on the page has focus. Android shrinks the page when the
+     keyboard opens, which would otherwise put the bar on top of the field. Search's own field is
+     left out: its dialog covers the bar anyway, and a hidden bar would leave its Search button
+     unfocusable when the dialog closes and hands focus back to it. */
+  body:has(
+      :is(
+          input:not(
+            [type="checkbox"],
+            [type="radio"],
+            [type="button"],
+            [type="submit"],
+            [type="reset"],
+            [type="range"],
+            [type="color"],
+            [type="file"]
+          ),
+          textarea,
+          [contenteditable]:not([contenteditable="false"])
+        ):focus:not(dialog *)
+    )
+    .bottom-bar {
+    display: none;
+  }
+}
+
+/* Search on a phone fills the screen (MobileSearch). The page behind it does not scroll. */
+html:has(dialog.mobile-search[open]) {
+  overflow: hidden;
 }
 
 /* Headings adopt the JetBrains Mono wordmark language: all headings run lowercase
@@ -54,5 +112,12 @@ body {
   h6 {
     font-family: var(--font-mono);
     text-transform: lowercase;
+  }
+
+  /* A heading that holds a name — a film title, a person, a studio or franchise — keeps the
+     name as written, still in the mono font. Our own headings ("recent activity", "release
+     dates") stay lowercase. Every heading that renders a name carries this class (NEU-3072). */
+  .name-heading {
+    text-transform: none;
   }
 }

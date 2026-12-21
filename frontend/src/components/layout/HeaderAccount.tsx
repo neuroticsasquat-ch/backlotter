@@ -39,10 +39,20 @@ export const accountQueryClient = new QueryClient({
  * Renders the logged-out default (`!user`) synchronously — no loading skeleton —
  * so the first client paint matches the SSR default (no hydration mismatch).
  */
-export function AccountArea({ variant = "menu" }: { variant?: "menu" | "inline" }) {
+export function AccountArea({
+  variant = "menu",
+  separated = true,
+}: {
+  variant?: "menu" | "inline";
+  /** The menu's rows open with a line that separates them from the nav links above them. False
+   *  where the bottom bar has the nav links and the menu has none (NEU-3079, D-2). */
+  separated?: boolean;
+}) {
   const { user, logout } = useAuth();
+  const rowsClass = separated ? "mt-1 flex flex-col border-t border-border pt-1" : "flex flex-col";
+  // The hamburger's rows, 44 pixels tall as its nav rows are (NEU-3088 D-7).
   const itemClass =
-    "block rounded px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground";
+    "block rounded px-3 py-3 text-sm text-muted-foreground hover:bg-muted hover:text-foreground";
 
   // The wide-viewport header folds all of this behind one avatar (see `AccountMenu` for
   // why), anonymous visitors included — for them the panel holds the one thing they can do.
@@ -52,10 +62,10 @@ export function AccountArea({ variant = "menu" }: { variant?: "menu" | "inline" 
 
   // The hamburger's version of the same offer. Previously this rendered nothing at all when
   // logged out, which left the site with no way into it (NEU-1407).
-  if (!user) return <AnonymousMenuRows itemClass={itemClass} />;
+  if (!user) return <AnonymousMenuRows itemClass={itemClass} rowsClass={rowsClass} />;
 
   return (
-    <div className="mt-1 flex flex-col border-t border-border pt-1">
+    <div className={rowsClass}>
       <span className="px-3 py-2 text-sm text-foreground">{user.display_name}</span>
       {/* Hidden rather than rendered dead for an account without access (D-41): the follow
           buttons on a film page are the surface that argues for the subscription, and they do
@@ -90,11 +100,11 @@ export function AccountArea({ variant = "menu" }: { variant?: "menu" | "inline" 
  *  rows are in the server render, inside the closed `<details>`, but the policy query never
  *  runs there and the first client paint has a cold cache, so both renders leave the row out
  *  and it appears only after hydration. */
-function AnonymousMenuRows({ itemClass }: { itemClass: string }) {
+function AnonymousMenuRows({ itemClass, rowsClass }: { itemClass: string; rowsClass: string }) {
   const { pathname, search } = useLocation();
   const waitlistOpen = useSignupPolicy().data?.waitlist_open === true;
   return (
-    <div className="mt-1 flex flex-col border-t border-border pt-1">
+    <div className={rowsClass}>
       <Link to={`/login?next=${encodeURIComponent(pathname + search)}`} className={itemClass}>
         Log in
       </Link>
@@ -114,11 +124,14 @@ function AnonymousMenuRows({ itemClass }: { itemClass: string }) {
  * Use this as the default export when embedding the island in a page that has
  * no existing React Query or Auth context (e.g. the public site header).
  */
-export default function HeaderAccount({ variant }: { variant?: "menu" | "inline" } = {}) {
+export default function HeaderAccount({
+  variant,
+  separated,
+}: { variant?: "menu" | "inline"; separated?: boolean } = {}) {
   return (
     <QueryClientProvider client={accountQueryClient}>
       <AuthProvider>
-        <AccountArea variant={variant} />
+        <AccountArea variant={variant} separated={separated} />
       </AuthProvider>
     </QueryClientProvider>
   );

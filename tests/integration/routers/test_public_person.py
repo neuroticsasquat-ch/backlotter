@@ -1,7 +1,7 @@
 """`GET /people/{ref}` — the person page (NEU-1418, D-1416.6).
 
-Two lists and a tier badge, and between them exactly what following this person would reach:
-the in-play films, then the ones still inside the alert window but past. The back catalogue is
+Two lists, and between them exactly what following this person would reach: the films inside
+the alert window, each filed by the date its row shows (NEU-3070). The back catalogue is
 absent by design, so the assertions that matter most here are the ones about what is *not*
 returned.
 """
@@ -77,9 +77,9 @@ async def test_person_search_still_routes(client, make_person):
 async def test_films_split_into_upcoming_and_recent_and_never_both(
     client, session, make_person, make_film
 ):
-    """`upcoming` is in play, `recent` is the alert window less in play. A film is in one or
-    the other, and a film past the window is in neither — that set is exactly what a follow
-    can reach (D-46)."""
+    """Between them the two lists are the alert window, split on the date each row shows. A film
+    is in one or the other, and a film past the window is in neither — that set is exactly what
+    a follow can reach (D-46)."""
     await make_person(id=525, name="Christopher Nolan")
     upcoming = await make_film(
         slug="upcoming", title="Upcoming", release_date=TODAY + timedelta(days=30)
@@ -97,6 +97,48 @@ async def test_films_split_into_upcoming_and_recent_and_never_both(
     body = (await client.get("/people/525")).json()
     assert [i["film"]["title"] for i in body["upcoming"]] == ["Upcoming"]
     assert [i["film"]["title"] for i in body["recent"]] == ["Recent"]
+
+
+async def test_a_film_is_filed_by_the_date_its_row_shows(
+    client, session, make_person, make_film, add_release_date
+):
+    """The studio and franchise pages' split, which this page shares (`_split_film_rows`,
+    NEU-3070 D-3, D-4): a film open abroad with its US date ahead is upcoming, one whose US date
+    has passed is recent though its primary date is ahead, an undated Released film is last in
+    recent, and undated films run Wrapped, Shooting, In development after the dated ones."""
+    await make_person(id=525, name="Christopher Nolan")
+    abroad = await make_film(
+        slug="open-abroad", title="Open Abroad", release_date=TODAY - timedelta(days=10)
+    )
+    await add_release_date(
+        film=abroad,
+        release_date=datetime.combine(TODAY + timedelta(days=30), datetime.min.time(), UTC),
+    )
+    opened = await make_film(
+        slug="opened-here", title="Opened Here", release_date=TODAY + timedelta(days=30)
+    )
+    await add_release_date(
+        film=opened,
+        release_date=datetime.combine(TODAY - timedelta(days=10), datetime.min.time(), UTC),
+    )
+    films = [
+        abroad,
+        opened,
+        await make_film(slug="out", title="Out", status="Released", release_date=None),
+        await make_film(slug="planned", title="Planned", status="Planned", release_date=None),
+        await make_film(
+            slug="wrapped", title="Wrapped", status="Post Production", release_date=None
+        ),
+    ]
+    for film in films:
+        await add_credit(
+            session, film, 525, credit_type="crew", job="Director", department="Directing"
+        )
+    await session.commit()
+
+    body = (await client.get("/people/525")).json()
+    assert [i["film"]["title"] for i in body["upcoming"]] == ["Open Abroad", "Wrapped", "Planned"]
+    assert [i["film"]["title"] for i in body["recent"]] == ["Opened Here", "Out"]
 
 
 async def test_a_row_carries_its_own_title_parenthetical_parts(
@@ -132,7 +174,7 @@ async def test_a_row_carries_its_own_title_parenthetical_parts(
     assert upcoming["production_countries"] == []
     assert upcoming["directors"] == []
     assert upcoming["release_year"] is None
-    assert upcoming["arc_stage"] == "announced"
+    assert upcoming["arc_stage"] == "in_development"
 
 
 async def test_the_parenthetical_parts_are_batched_over_the_pages_films(
@@ -241,8 +283,8 @@ async def test_a_row_cites_the_date_the_film_page_shows(
 
 
 async def test_a_person_with_nothing_in_reach_gets_two_empty_lists(client, make_person):
-    """An empty page is a real answer — the client renders "No upcoming films in the
-    catalog" — and is not the same as a 404."""
+    """An empty page is a real answer — the client renders its one line (NEU-3070 D-9) — and is
+    not the same as a 404."""
     await make_person(id=525, name="Nobody Yet")
 
     body = (await client.get("/people/525")).json()

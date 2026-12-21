@@ -207,16 +207,15 @@ function FollowRow({ follow }: { follow: Follow }) {
       )}
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <span className="truncate">
-            {href ? (
-              <Link to={href} className="hover:underline">
-                {label}
-              </Link>
-            ) : (
-              label
-            )}
-          </span>
-          <span className="flex-none rounded-full border border-border px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide text-muted-foreground">
+          {/* The name is a target 24 pixels tall (NEU-3088 D-8), and truncates itself. */}
+          {href ? (
+            <Link to={href} className="min-w-0 truncate py-0.5 hover:underline">
+              {label}
+            </Link>
+          ) : (
+            <span className="truncate">{label}</span>
+          )}
+          <span className="flex-none rounded-full border border-border px-1.5 py-0.5 text-xs font-normal uppercase tracking-wide text-muted-foreground">
             {PILL.get(follow.entity_type)}
           </span>
         </p>

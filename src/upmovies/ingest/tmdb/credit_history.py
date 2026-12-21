@@ -207,6 +207,65 @@ def admission_attachments(
     ]
 
 
+async def load_stored_cast_people(session: AsyncSession, film_id: UUID) -> set[int]:
+    """Everyone the catalog holds in a film's cast, at any billing. The stored side of
+    `cast_exits_below_recorded_grade`, so, like `load_recorded_credits`, read before the
+    rebuild's delete."""
+    stmt = select(FilmCredit.person_id).where(
+        FilmCredit.film_id == film_id, FilmCredit.credit_type == "cast"
+    )
+    return set((await session.execute(stmt)).scalars().all())
+
+
+async def cast_exits_below_recorded_grade(
+    session: AsyncSession,
+    film_id: UUID,
+    *,
+    stored_cast: Collection[int],
+    previous: Collection[RecordedCredit],
+    incoming_cast: Collection[int],
+) -> list[CreditChange]:
+    """The `removed` rows for people leaving the cast from below recorded grade (NEU-3078,
+    D-3078.3).
+
+    The diff sees only recorded grade, so somebody who slipped from fifth to eighth (a
+    **billing move**, recorded as `removed`) and later leaves the cast writes nothing more.
+    The sweep publishes a departure only for somebody out of the cast, and the slip's row no
+    longer qualifies once they are, so without this row the real departure would never be
+    told. One row is written when all of these hold:
+
+    - the person was in the stored cast and is in no incoming cast credit at all;
+    - their stored cast credit was not recorded grade (the diff writes that case itself);
+    - the film's log already holds a cast row for them. Somebody the log never mentioned
+      leaves silently, as before: nothing was ever published about them.
+
+    The caller asks this only of a film observed before: a first observation stays a
+    baseline. `credits_at` (`link.premodel`) then reads such a person as present until the
+    exit, which is true of the cast if not of the top five.
+    """
+    recorded_cast = {c.person_id for c in previous if c.credit_type == "cast"}
+    candidates = set(stored_cast) - recorded_cast - set(incoming_cast)
+    if not candidates:
+        return []
+    stmt = (
+        select(FilmCreditChange.person_id)
+        .where(
+            FilmCreditChange.film_id == film_id,
+            FilmCreditChange.credit_type == "cast",
+            FilmCreditChange.person_id.in_(candidates),
+        )
+        .distinct()
+    )
+    logged = set((await session.execute(stmt)).scalars().all())
+    return [
+        CreditChange(
+            credit=RecordedCredit(person_id=person_id, credit_type="cast", job=None),
+            change=CREDIT_REMOVED,
+        )
+        for person_id in sorted(logged)
+    ]
+
+
 def _ordered(credits: set[RecordedCredit]) -> list[RecordedCredit]:
     """A stable order for one side of the diff. `job` is normalized because a cast credit
     carries None there and None does not compare against a crew job."""

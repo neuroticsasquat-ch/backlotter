@@ -63,6 +63,13 @@ surface; the marker is the only change. A re-attachment after that is a fresh `p
 removal-aware suppression already lets it through — so attach → remove → re-attach reads superseded,
 published, published.
 
+**A billing move is not news** (NEU-3078). The credit history records cast only while they are
+billed in the top five, so a slip from fifth to sixth is logged `removed` and a rise from sixth
+to fifth `added`. The log keeps both (`link.premodel.credits_at` reads it); this phase decides
+what is told. A departure cards only for somebody out of the cast at any billing, and a rise
+cards only for somebody who joined the cast since the film was first observed
+(`is_billing_rise`).
+
 Contract with the pipeline conventions, matching the other phases: one session per item
 so a failure never rolls back the others, `record_progress` against the run id, abort after N
 consecutive failures, and **no `finalize_run`** — all phases share one `ingest_run` row.
@@ -81,7 +88,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.follow_queries import followed_people
-from upmovies.catalog.models import FilmCreditChange, Person
+from upmovies.catalog.credit_ids import cast_joined_at
+from upmovies.catalog.models import Film, FilmCreditChange, Person
 from upmovies.catalog.person_dates import date_contradiction
 from upmovies.catalog.queries import present_recorded_credits
 from upmovies.catalog.seed_grade import recorded_credit_key, recorded_role, role_match_key
@@ -101,6 +109,7 @@ from upmovies.ingest.tmdb.credit_history import CREDIT_ADDED, CREDIT_REMOVED
 from upmovies.ingest.tmdb.upsert import ensure_person_details
 from upmovies.news.attachment_confirm import stamp_prior_story_cards
 from upmovies.news.catalog_events import (
+    CAST_REMOVED_EVENT_TYPE,
     CREDIT_ATTACHMENT_EVENT_TYPES,
     CREDIT_DETACHMENT_EVENT_TYPES,
     CREDIT_REMOVAL_EVENT_TYPES,
@@ -119,6 +128,12 @@ from upmovies.synthesize.deterministic import (
 )
 
 log = logging.getLogger(__name__)
+
+CASTING_EVENT_TYPE = CREDIT_ROLE_EVENT_TYPES["cast"]
+
+_JUST_AFTER = timedelta(microseconds=1)
+"""Postgres keeps microseconds, so `>= t + _JUST_AFTER` is `> t`: a removal row strictly
+later than the one being carded."""
 
 
 @dataclass(frozen=True)
@@ -302,9 +317,9 @@ def group_attachments(attachments: list[AttachedCredit]) -> list[CreditGroup]:
     a recorded credit is identified by `(person, credit_type, job)`, so nobody could hold two
     `director` rows at one `changed_at`. `crew` folds every non-seed job into one role, and
     somebody who picks up `Gaffer` and `Best Boy` in a single edit holds two — which would
-    render as "X and X join the crew." The job is kept on the row for matching (`match_key`)
-    and dropped for naming, so the dedupe belongs here, after the canonical sort so the
-    survivor is the strongest-billed of the duplicates.
+    render as "X and X are now listed in the crew." The job is kept on the row for matching
+    (`match_key`) and dropped for naming, so the dedupe belongs here, after the canonical sort so
+    the survivor is the strongest-billed of the duplicates.
 
     Keyed on the observation, **not** on the person and role alone, because two attachments a
     person holds at two different `changed_at` are two beats and not a duplicate: attach,
@@ -348,7 +363,7 @@ async def load_attachment_backlog(
     """Every recorded credit *attachment* recorded at or after `since`, oldest first.
 
     Detachments are read past. A credit leaving a film is real history — it is what makes a
-    later re-attachment a change again — but "X is no longer attached" is not a beat, and a
+    later re-attachment a change again — but "X is no longer listed" is not a beat, and a
     card announcing one would mostly report TMDB reverting its own vandalism.
 
     A fixed rolling window rather than a watermark, for the reason the field-change phase
@@ -937,7 +952,64 @@ async def _uncarded_attachments(
         latest = latest_types.get(normalize_name(a.name))
         if latest is None or latest in CREDIT_DETACHMENT_EVENT_TYPES:
             kept.append(a)
-    return tuple(kept)
+    uncarded = [a for a in kept if normalize_name(a.name) not in latest_types]
+    if event_type != CASTING_EVENT_TYPE or not uncarded:
+        return tuple(kept)
+    # A rise into the top five by somebody in the cast before we first saw the film is a
+    # billing move, not a casting (NEU-3078, D-3078.5). Asked only of people no card has
+    # named: a returning departure is announced as before.
+    observed_at = (
+        await session.execute(select(Film.credits_observed_at).where(Film.id == film_id))
+    ).scalar_one_or_none()
+    joined_by_person = await cast_joined_at(
+        session, film_id=film_id, person_ids={a.person_id for a in uncarded}
+    )
+    return tuple(
+        a
+        for a in kept
+        if not is_billing_rise(
+            carded_before=normalize_name(a.name) in latest_types,
+            changed_at=a.changed_at,
+            observed_at=observed_at,
+            joined_at=joined_by_person.get(a.person_id),
+        )
+    )
+
+
+RISE_GRACE = timedelta(hours=48)
+"""How long before a film's first observation a cast credit must have been created for a rise
+to count as a billing move (D-3078.5). It absorbs TMDB's caching: a credit created the day
+before our first look commonly arrives after it, and is a real addition."""
+
+
+def is_billing_rise(
+    *,
+    carded_before: bool,
+    changed_at: datetime,
+    observed_at: datetime | None,
+    joined_at: datetime | None,
+) -> bool:
+    """Whether a cast attachment is a **billing move** into the top five by somebody who was in
+    the cast before the film was first observed, and so not news (NEU-3078, D-3078.5). Pure.
+
+    All of these must hold:
+
+    - no card of the `casting` / `cast_removed` pair has named the person on this film. After
+      a published departure, their return is news whatever their credit's age;
+    - the row is not an admission row (`changed_at` is not the film's `credits_observed_at`):
+      EF-4 publishes a followed person's existing credit on purpose;
+    - their cast credit (`catalog.credit_ids.cast_joined_at`) was created more than
+      `RISE_GRACE` before the first observation.
+
+    An unreadable credit id, or a film with no observation marker, reads as new, which is the
+    behaviour before this rule. Shared with `scripts/prune_billing_move_cards.py`, so the
+    correction and the sweep cannot disagree.
+    """
+    if carded_before or observed_at is None or joined_at is None:
+        return False
+    if changed_at == observed_at:
+        return False
+    return joined_at < observed_at - RISE_GRACE
 
 
 async def _card_group(session: AsyncSession, *, group: CreditGroup) -> bool:
@@ -1210,7 +1282,7 @@ def group_detachments(detachments: list[DetachedCredit]) -> list[DetachmentGroup
     ]
 
 
-async def _has_prior_attachment_card(
+async def _latest_card_is_attachment(
     session: AsyncSession,
     *,
     film_id: UUID,
@@ -1218,17 +1290,27 @@ async def _has_prior_attachment_card(
     person_name: str,
     before: datetime,
 ) -> bool:
-    """Whether a visible attachment card of `attachment_type` — the type the removal being
-    carded corrects — exists for this person before `before`. Per class (NR-10): an actor who
-    was only ever carded as a director has no cast departure to report."""
+    """Whether the person's latest card of the pair before `before` — `attachment_type` and the
+    removal type of its class (NR-10) — is the attachment, which the removal being carded
+    corrects. An actor who was only ever carded as a director has no cast departure to report.
+
+    The latest card, not any (NEU-3078, D-3078.4): somebody who left, came back below the top
+    five and left again has a departure as their latest card, and a second departure with no
+    joining between would report one exit twice.
+    """
     norm = normalize_name(person_name)
-    carded = exists().where(
-        Event.film_id == film_id,
-        Event.event_type == attachment_type,
-        Event.subject_key.any(norm),  # pyright: ignore[reportArgumentType]
-        Event.occurred_at < before,
+    stmt = (
+        select(Event.event_type)
+        .where(
+            Event.film_id == film_id,
+            Event.event_type.in_((attachment_type, CREDIT_REMOVAL_EVENT_TYPES[attachment_type])),
+            Event.subject_key.any(norm),  # pyright: ignore[reportArgumentType]
+            Event.occurred_at < before,
+        )
+        .order_by(Event.occurred_at.desc(), Event.created_at.desc())
+        .limit(1)
     )
-    return bool((await session.execute(select(carded))).scalar())
+    return (await session.execute(stmt)).scalar_one_or_none() == attachment_type
 
 
 async def supersede_prior_attachment_cards(session: AsyncSession, *, removal: Event) -> int:
@@ -1278,17 +1360,19 @@ async def supersede_prior_attachment_cards(session: AsyncSession, *, removal: Ev
     return marked
 
 
-async def _has_forward_reattachment(
+async def _has_change(
     session: AsyncSession,
     *,
     film_id: UUID,
     person_id: int,
     role: str,
     job: str | None,
+    change: str,
     after: datetime,
-    until: datetime,
+    until: datetime | None = None,
 ) -> bool:
-    """Whether the person re-attached to the same recorded credit in `[after, until)`.
+    """Whether the film's log holds a `change` row for this person's credit in
+    `[after, until)`, or from `after` on when `until` is None.
 
     Reads raw `catalog.film_credit_change` (not `news.event`), because a flap's
     re-attachment is suppressed by removal-aware suppression and is never carded.
@@ -1299,10 +1383,11 @@ async def _has_forward_reattachment(
     stmt = select(FilmCreditChange.credit_type, FilmCreditChange.job).where(
         FilmCreditChange.film_id == film_id,
         FilmCreditChange.person_id == person_id,
-        FilmCreditChange.change == CREDIT_ADDED,
+        FilmCreditChange.change == change,
         FilmCreditChange.changed_at >= after,
-        FilmCreditChange.changed_at < until,
     )
+    if until is not None:
+        stmt = stmt.where(FilmCreditChange.changed_at < until)
     wanted = role_match_key(role, job)
     rows = await session.execute(stmt)
     for row in rows:
@@ -1335,12 +1420,36 @@ async def _card_detachment_group(
     if dwell_days > 0 and eligible_at > now:
         return False
 
-    # Gate 1: keep only people with a prior visible attachment card of this class before this
-    # detachment.
+    # Gate 0 (NEU-3078, D-3078.2): a cast member still in the cast, at any billing, has not
+    # left. Their row is a billing move — a slip out of the top five — and is never news.
+    # Crew has no billing, so a crew removal is the credit itself going.
+    credits = group.credits
+    if group.event_type == CAST_REMOVED_EVENT_TYPE:
+        in_cast = await cast_joined_at(
+            session, film_id=group.film_id, person_ids={c.person_id for c in credits}
+        )
+        credits = tuple(c for c in credits if c.person_id not in in_cast)
+
+    # Gate 1 (D-3078.4): a removal row is superseded by a later one for the same credit. A
+    # slip followed days later by the exit from below the top five is one departure, dated by
+    # the exit and held for the exit's own dwell; carding the slip once the person had gone
+    # would date it wrongly and skip the dwell.
     attachment_type = CREDIT_ATTACHMENT_EVENT_TYPES[group.event_type]
     prior_attached: list[DetachedCredit] = []
-    for c in group.credits:
-        if await _has_prior_attachment_card(
+    for c in credits:
+        if await _has_change(
+            session,
+            film_id=group.film_id,
+            person_id=c.person_id,
+            role=c.role,
+            job=c.job,
+            change=CREDIT_REMOVED,
+            after=group.changed_at + _JUST_AFTER,
+        ):
+            continue
+        # Gate 2: keep only people whose latest card of this class before this detachment is
+        # an attachment — there is something for the departure to correct.
+        if await _latest_card_is_attachment(
             session,
             film_id=group.film_id,
             attachment_type=attachment_type,
@@ -1349,16 +1458,17 @@ async def _card_detachment_group(
         ):
             prior_attached.append(c)
 
-    # Gate 2: drop flaps — people who re-attached in the same role within the forward window.
+    # Gate 3: drop flaps — people who re-attached in the same role within the forward window.
     if dwell_days > 0 and prior_attached:
         final_departures: list[DetachedCredit] = []
         for c in prior_attached:
-            reattached = await _has_forward_reattachment(
+            reattached = await _has_change(
                 session,
                 film_id=group.film_id,
                 person_id=c.person_id,
                 role=c.role,
                 job=c.job,
+                change=CREDIT_ADDED,
                 after=group.changed_at,
                 until=eligible_at,
             )

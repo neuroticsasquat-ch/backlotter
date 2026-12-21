@@ -25,12 +25,22 @@ half (NEU-1082) has to build that protection deliberately.
 
 **Confidence is `confirmed`.** Unlike a credit — which any TMDB editor can add — `status` is a
 field ADR-0002 already made TMDB the system of record for. A change to it is not a claim to be
-corroborated; it *is* the corroboration. This is what keeps the cancellation card out of the
-credit half's 72-hour quarantine (EF-6): quarantine is protection against an attachment
-somebody invented, and `status` is not a claim anybody makes.
+corroborated; it *is* the corroboration, and every card here stays `confirmed`.
+
+**Only a production start waits** (EF-6 as amended by NEU-3077). A wrap and a cancellation
+publish on the next sweep, as they always have: TMDB almost never takes them back (7 of 704
+wraps, 0 of 91 cancellations). A move to `In Production` it often does — 29 of 276 within two
+weeks — so a start waits out the same `SWEEP_CREDIT_QUARANTINE_HOURS` as an attachment
+(`hold_production_starts`), and publishes only while it is still the film's latest status
+change. Not because a status became a claim: because "Shooting has started" is a sentence
+readers act on, and one in ten of them was false.
+
+**A move back into production is not a start** (NEU-3077, D-3). From `Post Production` or
+`Released`, a move to `In Production` is TMDB correcting a status, not shooting beginning, and
+it cards nothing whatever the hold is set to.
 
 **A cancellation raises no detachment cards** (EF-6). TMDB rarely strips a dead title's
-credits, and if it ever did, a run of "no longer attached" cards for a film that has already
+credits, and if it ever did, a run of "no longer listed" cards for a film that has already
 been called off would mislead — the beat is that the film stopped, not that its crew left.
 Nothing here suppresses them: the credit and company halves diff observed rows, and a status
 flip changes none, so there is nothing to suppress. The integration suite pins it.
@@ -78,10 +88,20 @@ log = logging.getLogger(__name__)
 # `sweep.collection_events`, which reads these same rows through `load_change_backlog` and is
 # its own phase because almost nothing this one does fits it: a franchise attachment is
 # `rumored` rather than `confirmed`, waits out the credit quarantine with a live-state check at
-# publication, can happen to one film repeatedly rather than once, and a *move* is the one
-# transition that is two beats from one row. This tuple stays the single list of columns in
+# publication on *every* change rather than on production starts alone (NEU-3077), can happen
+# to one film repeatedly rather than once, and a *move* is the one transition that is two beats
+# from one row. This tuple stays the single list of columns in
 # scope so the two phases cannot disagree about it; each passes `fields` for its own half.
 TRACKED_FIELDS: tuple[str, ...] = (STATUS_FIELD, COLLECTION_FIELD)
+
+# The one status this phase holds, and the event type it cards as (NEU-3077).
+IN_PRODUCTION = "In Production"
+PRODUCTION_START = STATUS_EVENT_TYPES[IN_PRODUCTION]
+
+# Statuses a film moves *back* to production from. TMDB correcting one is not shooting
+# starting, so such a move cards nothing (NEU-3077, D-3). Before NEU-3077 these produced about a
+# quarter of the "Shooting has started" updates that could be traced to a move.
+BACKWARD_FROM_STATUSES = frozenset({"Post Production", "Released"})
 
 
 @dataclass(frozen=True)
@@ -115,6 +135,10 @@ class FieldEventResult:
     """Changes that classified as a beat but were already carded — the re-run overlap doing
     its job, not a problem. A pass that is all `skipped` is the normal steady state for a
     catalog TMDB has not touched."""
+    held: int = 0
+    """Production starts the hold withheld this pass (NEU-3077): still inside it, or no longer
+    the film's latest status change and so never to publish. Like the other phases' `held`,
+    a count to read against `changes_read`, not a health signal."""
     failures: int = 0
     aborted: bool = False
     abort_error: str | None = None
@@ -135,11 +159,58 @@ def classify_field_change(
     if field == STATUS_FIELD:
         if not isinstance(new_value, str):
             return None
+        if new_value == IN_PRODUCTION and old_value in BACKWARD_FROM_STATUSES:
+            return None
         event_type = STATUS_EVENT_TYPES.get(new_value)
         if event_type is None:
             return None
         return CatalogFieldEvent(event_type, StatusChanged(new_status=new_value))
     return None
+
+
+def hold_production_starts(
+    changes: list[TrackedChange], *, now: datetime, quarantine_hours: int
+) -> tuple[list[TrackedChange], list[TrackedChange]]:
+    """Split the backlog into the changes eligible to card and the production starts still
+    held (NEU-3077). Returns `(eligible, held)`. Pure — no DB; `now` is passed in.
+
+    Only a row that classifies as a production start can be held; every other row passes
+    through. A start is eligible when both hold:
+
+    - **it has aged out**: `changed_at + quarantine_hours <= now`, the same test as the other
+      phases' quarantines, so it lands on the pass it turns eligible;
+    - **it still stands**: no later status change for the same film is in the backlog. Back to
+      Planned means it was undone; on to Post Production means the wrap has published already
+      and a start after it would read in the wrong order; a second move into production starts
+      its own hold. "Later" is the loader's order, `(changed_at, id)`.
+
+    The backlog alone is enough for the second test, with no read of `film.status`: the trigger
+    records every status change, a change later than a row in the window is in the window
+    too, and status rows are never stamped with `carded_by_event_id`, so the loader skips none.
+    Reading `film.status` instead would miss In Production → Planned → In Production, where the
+    status matches again although the film has been in production for less than the hold.
+
+    `0` turns both tests off together, as it does for the other quarantines.
+    """
+    if quarantine_hours <= 0 or not changes:
+        return changes, []
+    hold = timedelta(hours=quarantine_hours)
+    latest_status: dict[UUID, int] = {}
+    for change in changes:
+        if change.field == STATUS_FIELD:
+            # The backlog is ordered, so the last one seen is the latest.
+            latest_status[change.film_id] = change.id
+    eligible: list[TrackedChange] = []
+    held: list[TrackedChange] = []
+    for change in changes:
+        carded = classify_field_change(change.field, change.old_value, change.new_value)
+        if carded is None or carded.event_type != PRODUCTION_START:
+            eligible.append(change)
+            continue
+        aged = change.changed_at + hold <= now
+        stands = latest_status[change.film_id] == change.id
+        (eligible if aged and stands else held).append(change)
+    return eligible, held
 
 
 async def load_change_backlog(
@@ -268,10 +339,15 @@ async def run_field_change_events(
     run_id: UUID,
     now: datetime,
     lookback_days: int,
+    quarantine_hours: int = 0,
     failure_threshold: int = 10,
 ) -> FieldEventResult:
     """Card every production-status change TMDB recorded in the window — the two production
-    milestones and, since EF-6, a cancellation."""
+    milestones and, since EF-6, a cancellation — less the production starts still held.
+
+    `quarantine_hours` is `SWEEP_CREDIT_QUARANTINE_HOURS` and defaults to off, to 0 rather than
+    the setting's 72, the same way the other carding phases' gates do: the caller that has a
+    `Settings` passes the tuned value (NEU-3077)."""
     result = FieldEventResult()
     guard = AbortGuard(session_factory, run_id, failure_threshold)
     heartbeat = Heartbeat(session_factory, run_id)
@@ -279,10 +355,20 @@ async def run_field_change_events(
 
     async with owned_session(session_factory) as s:
         changes = await load_change_backlog(s, since=since, fields=(STATUS_FIELD,))
+    # The whole backlog, not what survived the hold, as in the other phases: netting held rows
+    # out of the read count would make a hold that withholds everything look like a quiet day.
     result.changes_read = len(changes)
-    log.info("field events: %d tracked changes since %s", result.changes_read, since.isoformat())
+    eligible, held = hold_production_starts(changes, now=now, quarantine_hours=quarantine_hours)
+    result.held = len(held)
+    log.info(
+        "field events: %d tracked changes since %s (%d held, quarantine %dh)",
+        result.changes_read,
+        since.isoformat(),
+        result.held,
+        quarantine_hours,
+    )
 
-    for change in changes:
+    for change in eligible:
         await heartbeat.tick()
         carded = classify_field_change(change.field, change.old_value, change.new_value)
         if carded is None:
@@ -323,9 +409,10 @@ async def run_field_change_events(
             result.skipped += 1
 
     log.info(
-        "field events: %d created, %d already carded, %d failed",
+        "field events: %d created, %d already carded, %d held, %d failed",
         result.events_created,
         result.skipped,
+        result.held,
         result.failures,
     )
     return result

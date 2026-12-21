@@ -1,20 +1,33 @@
 import type { ReleaseDate } from "@/api/types";
 import { formatEventDate } from "@/lib/format";
+import { InfoButton } from "@/components/ui/info-button";
 
-/** Release dates section: a list of TMDB release date entries for a film. */
+/** The button's name and the panel's title and text (NEU-3086, D-5). */
+export const RELEASE_DATES_INFO_LABEL = "About which dates we show";
+export const RELEASE_DATES_INFO_TITLE = "Which dates we show";
+export const RELEASE_DATES_INFO_TEXT =
+  "US dates, plus theatrical dates in the film's own country. We leave out other countries' dates.";
+
+/** Release dates section: a list of TMDB release date entries for a film, open and never
+ *  folded (NEU-3071): no film carries more than a couple. The US rows come first, the rest in
+ *  the API's order (the sort is stable). */
 export function ReleaseDates({ dates }: { dates: ReleaseDate[] }) {
   if (dates.length === 0) return null;
+  const ordered = [...dates].sort((a, b) => usFirst(a) - usFirst(b));
 
   return (
     <section className="border-t border-border pb-4 pt-3">
-      <h2 className="text-lg font-semibold">Release dates</h2>
-      {/* Names the one exception to the US-market rule
-          (docs/adr/0024-the-product-is-us-market.md). */}
-      <p className="mt-1 text-sm text-muted-foreground">
-        US dates, plus theatrical dates in the film&apos;s own country.
-      </p>
+      {/* The one exception to the US-market rule, in a panel rather than a printed caption
+          (ADR-0024, amended by NEU-3086): every row already names its country, and the footer
+          says dates are for the US. */}
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-lg font-semibold">Release dates</h2>
+        <InfoButton label={RELEASE_DATES_INFO_LABEL} title={RELEASE_DATES_INFO_TITLE}>
+          <p className="text-muted-foreground">{RELEASE_DATES_INFO_TEXT}</p>
+        </InfoButton>
+      </div>
       <ul className="mt-3 space-y-2">
-        {dates.map((d) => (
+        {ordered.map((d) => (
           <li
             key={`${d.country}-${d.release_type}-${d.date}`}
             className="flex flex-wrap items-center gap-2 text-sm"
@@ -34,3 +47,5 @@ export function ReleaseDates({ dates }: { dates: ReleaseDate[] }) {
     </section>
   );
 }
+
+const usFirst = (d: ReleaseDate) => (d.country === "US" ? 0 : 1);

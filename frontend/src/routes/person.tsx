@@ -11,9 +11,9 @@ import { profileUrl } from "@/lib/poster";
 import { formatEventDate } from "@/lib/format";
 import type { FollowTarget } from "@/lib/film-entities";
 import { PersonFollowControl } from "@/components/follow/PersonFollowControl";
-import { EntityActivitySection } from "@/components/entity/EntityActivity";
-import { EntityFilmSection } from "@/components/entity/EntityFilmRow";
+import { EntityPageBody } from "@/components/entity/EntityPageBody";
 import { PersonFilmRow } from "@/components/person/PersonFilmRow";
+import { filmCounts, undatedDescription } from "@/lib/entity-page";
 
 export async function loader({ params, request, context }: Route.LoaderArgs) {
   return busyOnOverload(async () => {
@@ -55,10 +55,12 @@ export function meta({ loaderData, location }: Route.MetaArgs): Route.MetaDescri
     ];
   }
   const { person } = loaderData;
-  const upcoming = person.upcoming.length;
-  const description = upcoming
-    ? `${upcoming} upcoming ${upcoming === 1 ? "film" : "films"} for ${person.name}, with release dates and every credit we track.`
-    : `Release dates and recent credits for ${person.name}.`;
+  // Counts only the films with a date, as it says "with release dates" (NEU-3070 D-11).
+  const counts = filmCounts(person.upcoming, person.recent, (row) => row.film);
+  const description = counts.dated
+    ? `${counts.dated} upcoming ${counts.dated === 1 ? "film" : "films"} for ${person.name}, with release dates and every credit we track.`
+    : (undatedDescription(counts, "for", person.name) ??
+      `Release dates and recent credits for ${person.name}.`);
   return buildMeta({
     title: person.name,
     description,
@@ -105,7 +107,7 @@ export default function PersonPage({ loaderData }: Route.ComponentProps) {
           />
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-foreground">{person.name}</h1>
+          <h1 className="name-heading text-2xl font-semibold text-foreground">{person.name}</h1>
           {person.known_for_department && (
             <p className="mt-0.5 text-sm text-muted-foreground">{person.known_for_department}</p>
           )}
@@ -116,30 +118,16 @@ export default function PersonPage({ loaderData }: Route.ComponentProps) {
         </div>
       </header>
 
-      {/* Two sections and nothing else: between them they are exactly what a follow can reach
-          (D-46), so the page shows the reader what following this person would deliver rather
-          than a filmography stretching back thirty years. */}
-      <EntityFilmSection
-        heading="Upcoming"
-        count={person.upcoming.length}
-        empty="No upcoming films in the catalog"
-      >
-        {person.upcoming.map((row) => (
-          <PersonFilmRow key={row.film.id} row={row} />
-        ))}
-      </EntityFilmSection>
-      <EntityFilmSection
-        heading="Recently released"
-        count={person.recent.length}
-        empty="No recent releases"
-      >
-        {person.recent.map((row) => (
-          <PersonFilmRow key={row.film.id} row={row} />
-        ))}
-      </EntityFilmSection>
-      {/* Under the film lists (EF-18): the lists say which films a follow reaches, this says
-          what it would actually have put in front of the reader. */}
-      <EntityActivitySection kind="person" entityRef={person.ref} initial={activity} />
+      <EntityPageBody
+        key={person.ref}
+        kind="person"
+        entityRef={person.ref}
+        activity={activity}
+        upcoming={person.upcoming}
+        recent={person.recent}
+        filmOf={(row) => row.film}
+        renderRow={(row, hidden) => <PersonFilmRow key={row.film.id} row={row} hidden={hidden} />}
+      />
     </main>
   );
 }

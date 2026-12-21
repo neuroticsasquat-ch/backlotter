@@ -28,6 +28,19 @@ the link-side decision is replaced by
 a news-value classifier rejects before the model, and the link call judges identity alone.
 The reject side stands, and `on` is refused with that arrangement.
 
+**Note, 2026-12-16 (NEU-2958): the reject side is not cut over.** Its shadow window opened on
+2026-12-11 (NEU-2955) and ended when production switched to `identity>cluster-news` on
+2026-12-15 at 00:01 UTC. That was under four days, short of RV-10's 14 consecutive daily runs, so
+the bars were never scored. Shadow still runs, but it now compares the rule with an identity-only
+verdict, so runs after the switch do not count toward RV-10 (NEU-3047 spec, D-3047.11). The window
+is not re-planned, because the saving is gone. The news classifier already rejects about half
+the stories before any model call. The link stage that a rule rejection would skip is projected
+at $0.11 a month under the new arrangement, against $2.43 under `today`
+([`2026-12-14-neu-3038-end-to-end.md`](../measurements/2026-12-14-neu-3038-end-to-end.md)).
+`LINK_RULE_REJECT_MODE` stays `shadow`, which keeps the record and changes no outcome. M3's
+reject-side cutover is closed. If production goes back to `LINK_ARRANGEMENT=today`, the reject
+side needs a fresh 14-run shadow window before anyone sets it to `on`.
+
 ## Context
 
 The link stage sends every story with a candidate set to the model. The project asked how

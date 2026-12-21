@@ -129,7 +129,7 @@ class Story(Base):
     # which reads as `identity+news`: there is no backfill. The cluster stage picks its prompt
     # from it, so it reads no setting.
     link_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # The verdict a recheck took back (NEU-3057, ADR-0036, `link/recheck.py`): `{reopened_at,
+    # The verdict a recheck took back (NEU-3057, ADR-0037, `link/recheck.py`): `{reopened_at,
     # films, verdict: {decided_by, decided_at, note, rule}}`, where `films` are the ones that
     # entered the catalog after that verdict. Written when the daily link run reopens the story,
     # and kept beside the new verdict, so a story judged twice says so. The last reopening only.
@@ -156,7 +156,7 @@ class Event(Base):
         CheckConstraint(
             "event_type IN ('announced', 'canceled', 'cast_removed', 'casting', "
             "'collection_attached', 'collection_removed', 'company_attached', "
-            "'company_removed', 'crew_attached', 'crew_removed', "
+            "'company_removed', 'company_replaced', 'crew_attached', 'crew_removed', "
             "'now_available', 'production_start', 'production_wrap', 'release_date', "
             "'trailer', 'first_look', 'other')",
             name="ck_event_type",
@@ -238,6 +238,13 @@ class EventStory(Base):
     )
     story_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("news.story.id", ondelete="CASCADE"), primary_key=True
+    )
+    # When the story joined the event (NEU-3066). The notify pass reads it to queue a
+    # follower-only card for the film's followers once a trade first reports it. Not
+    # `story.linked_at`: linking comes before clustering, sometimes by days. Writers leave it to
+    # the default.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 
 
