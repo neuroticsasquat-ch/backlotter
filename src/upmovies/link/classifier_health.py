@@ -11,8 +11,10 @@ the share on two tiers, as retrieval health does:
 - **Hard**: a share at or over `REJECT_MAX` finalizes the run `failed`. The stories are already
   decided; `AGENTS.md` gives the query that resets the run's classifier rejections to `pending`.
 
-Neither tier reads a run of fewer than `MIN_STORIES` scored stories. The hold-out's share was
-0.518 over the window and 0.43 to 0.76 by day.
+Neither tier reads fewer than `MIN_STORIES` scored stories. A run that scored fewer, as an hourly
+run does, is judged together with the link runs before it, until the window holds the minimum
+(NEU-3057, `ingest/health_window.py`). The hold-out's share was 0.518 over the window and 0.43
+to 0.76 by day.
 """
 
 import logging
@@ -23,6 +25,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.ingest.health_window import earlier_rows
 from upmovies.ingest.models import RunClassifierHealth
 
 log = logging.getLogger(__name__)
@@ -47,6 +50,50 @@ class ClassifierTally:
         if not self.stories_scored:
             return None
         return self.classifier_rejections / self.stories_scored
+
+
+@dataclass(frozen=True)
+class WindowedTally:
+    """The tally both tiers judge, and how many link runs it spans."""
+
+    tally: ClassifierTally
+    runs: int
+
+
+async def trailing_tally(
+    session_factory: Callable[[], AsyncSession],
+    *,
+    run_id: UUID,
+    tally: ClassifierTally,
+    min_stories: int = MIN_STORIES,
+) -> WindowedTally:
+    """This run's tally, widened over the earlier runs' rows until it holds `min_stories`
+    scored stories (NEU-3057). A failed read is logged and leaves this run judged alone."""
+    try:
+        rows = await earlier_rows(
+            session_factory,
+            RunClassifierHealth,
+            stories=lambda row: row.stories_scored,
+            run_id=run_id,
+            have=tally.stories_scored,
+            need=min_stories,
+        )
+    except Exception:
+        log.exception("reading the classifier health window failed")
+        return WindowedTally(tally, 1)
+    widened = ClassifierTally(
+        stories_scored=tally.stories_scored,
+        classifier_rejections=tally.classifier_rejections,
+        candidates_retrieved=tally.candidates_retrieved,
+        candidates_offered=tally.candidates_offered,
+    )
+    for taken in rows:
+        row = taken.row
+        widened.stories_scored += taken.of(row.stories_scored)
+        widened.classifier_rejections += taken.of(row.classifier_rejections)
+        widened.candidates_retrieved += taken.of(row.candidates_retrieved)
+        widened.candidates_offered += taken.of(row.candidates_offered)
+    return WindowedTally(widened, 1 + len(rows))
 
 
 def soft_breach_note(

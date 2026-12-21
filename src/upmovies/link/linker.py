@@ -35,6 +35,15 @@ RULE_REJECT_NOTE = "rule-reject"
 # pre-model step, scored the story under its cut-off, and no link call saw it.
 CLASSIFIER_REJECT_NOTE = "news-classifier"
 
+# The link call's rejection notes, as `_answer` writes them, and the `not-news` family's stem
+# (`not-news` or `not-news:<category>`). The recheck reads them (NEU-3057, `link/recheck.py`):
+# a rejection with one of these notes is the link call's own, where the cluster stage, the rule,
+# the classifier and a manual unlink each write a note of their own.
+NOT_NEWS_NOTE = "not-news"
+LINK_CALL_REJECTION_NOTES = frozenset(
+    {"below-floor", "out-of-list", "mention", "no-match", NOT_NEWS_NOTE, NO_DECISION_NOTE}
+)
+
 _SUMMARY_MAX = 500
 _MAX_TOKENS = 2048
 _NOT_NEWS_CATEGORIES = {"reaction", "roundup", "streaming-move", "interview-quote", "downstream"}
@@ -347,7 +356,9 @@ def _answer(decision: dict, choice: _FilmChoice, floor: float) -> _ModelAnswer:
     if reason == "not-news":
         category = decision.get("category")
         return _ModelAnswer(
-            note=f"not-news:{category}" if category in _NOT_NEWS_CATEGORIES else "not-news"
+            note=f"{NOT_NEWS_NOTE}:{category}"
+            if category in _NOT_NEWS_CATEGORIES
+            else NOT_NEWS_NOTE
         )
     return _ModelAnswer(note="no-match")
 

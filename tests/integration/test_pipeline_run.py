@@ -25,6 +25,7 @@ from upmovies.app.services.purge_service import PurgeResult
 from upmovies.catalog.models import Film
 from upmovies.config import get_settings, secret_value
 from upmovies.ingest.images import ImagesResult
+from upmovies.ingest.link_lock import link_lock
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.providers import ProvidersResult
 from upmovies.ingest.release_dates import ReleaseDatesResult
@@ -234,7 +235,7 @@ async def test_run_daily_leaves_a_heartbeating_run_alone(session, spy_stages):
     assert (await _run_row(session, alive.id)).status == "running"
 
 
-async def test_run_hourly_clears_an_orphaned_run_before_opening_its_own(session, monkeypatch):
+async def test_run_hourly_clears_an_orphaned_run_before_opening_its_own(session, spy_stages):
     """The mode that makes the cleanup worth having: hourly is the most frequent slot, so it
     is what bounds an orphan's life to an hour rather than to the next deploy (NEU-1117)."""
     orphan = IngestRun(
@@ -244,14 +245,6 @@ async def test_run_hourly_clears_an_orphaned_run_before_opening_its_own(session,
     )
     session.add(orphan)
     await session.commit()
-
-    async def fake_feeds(run_id, settings, *args, **kwargs):
-        async with pipeline_run.SessionLocal() as s:
-            await finalize_run(s, run_id, status="succeeded")
-            await s.commit()
-
-    monkeypatch.setattr(pipeline_run, "run_feeds_stage", fake_feeds)
-    monkeypatch.setattr(pipeline_run, "_ping", lambda *a, **k: _noop())
 
     await pipeline_run.run_hourly(get_settings())
 
@@ -468,47 +461,106 @@ async def _noop() -> None:
     return None
 
 
-async def test_run_hourly_runs_the_feeds_stage(session, monkeypatch):
-    called: list[object] = []
-    pings: list[str] = []
-
-    async def fake_feeds(run_id, settings):
-        called.append(run_id)
-        async with pipeline_run.SessionLocal() as s:
-            await finalize_run(s, run_id, status="succeeded")
-            await s.commit()
-
-    async def fake_ping(url, status, msg, **kwargs):
-        pings.append(status)
-
-    monkeypatch.setattr(pipeline_run, "run_feeds_stage", fake_feeds)
-    monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
+async def test_run_hourly_runs_feeds_then_link_then_synthesize(session, spy_stages):
+    """NEU-3057: the hour's stories are linked, clustered and summarized within the hour."""
+    order, pings, _ = spy_stages
 
     ok = await pipeline_run.run_hourly(get_settings())
 
     assert ok is True
-    assert len(called) == 1
+    assert order == ["feeds", "link", "synthesize"]
     assert pings == ["up"]
 
 
-async def test_run_hourly_pings_fail_on_failure(session, monkeypatch):
-    pings: list[str] = []
-
-    async def fake_feeds(run_id, settings):
-        async with pipeline_run.SessionLocal() as s:
-            await finalize_run(s, run_id, status="failed")
-            await s.commit()
-
-    async def fake_ping(url, status, msg, **kwargs):
-        pings.append(status)
-
-    monkeypatch.setattr(pipeline_run, "run_feeds_stage", fake_feeds)
-    monkeypatch.setattr(pipeline_run, "_ping", fake_ping)
+async def test_run_hourly_pings_fail_on_failure(session, spy_stages):
+    order, pings, status_by_kind = spy_stages
+    status_by_kind["feeds"] = "failed"
 
     ok = await pipeline_run.run_hourly(get_settings())
 
     assert ok is False
+    assert order == ["feeds"]
     assert pings == ["down"]
+
+
+async def test_run_hourly_stops_before_synthesize_when_link_fails(session, spy_stages):
+    order, pings, status_by_kind = spy_stages
+    status_by_kind["link"] = "failed"
+
+    ok = await pipeline_run.run_hourly(get_settings())
+
+    assert ok is False
+    assert order == ["feeds", "link"]
+    assert pings == ["down"]
+
+
+async def test_only_the_daily_link_run_rechecks(session, monkeypatch):
+    rechecks: list[bool] = []
+
+    async def fake_link(run_id, settings, *, recheck=False):
+        rechecks.append(recheck)
+        async with pipeline_run.SessionLocal() as s:
+            await finalize_run(s, run_id, status="succeeded")
+            await s.commit()
+
+    async def fake(run_id, settings, *args, **kwargs):
+        async with pipeline_run.SessionLocal() as s:
+            await finalize_run(s, run_id, status="succeeded")
+            await s.commit()
+
+    for kind in ("tmdb", "feeds", "synthesize"):
+        monkeypatch.setattr(pipeline_run, f"run_{kind}_stage", fake)
+    monkeypatch.setattr(pipeline_run, "run_link_stage", fake_link)
+    monkeypatch.setattr(pipeline_run, "_ping", lambda *a, **k: _noop())
+
+    await pipeline_run.run_hourly(get_settings())
+    await pipeline_run.run_daily(get_settings())
+
+    assert rechecks == [False, True]
+
+
+async def test_run_hourly_skips_link_and_synthesize_while_another_job_holds_them(
+    session, spy_stages
+):
+    """The daily job's link run holds the lock: the hour's stories are in it, so the hourly
+    job runs its feeds pass, skips the two stages and succeeds (NEU-3057)."""
+    order, pings, _ = spy_stages
+
+    async with link_lock(wait=False) as held:
+        assert held
+        ok = await pipeline_run.run_hourly(get_settings())
+
+    assert ok is True
+    assert order == ["feeds"]
+    assert pings == ["up"]
+
+
+async def test_run_daily_waits_for_an_hourly_link_run(session, spy_stages):
+    order, pings, _ = spy_stages
+
+    async with link_lock(wait=False) as held:
+        assert held
+        daily = asyncio.create_task(pipeline_run.run_daily(get_settings()))
+        for _ in range(100):
+            if order == ["tmdb", "feeds"]:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        assert order == ["tmdb", "feeds"]  # waiting at the lock, not past it
+    assert await asyncio.wait_for(daily, timeout=10) is True
+
+    assert order == ["tmdb", "feeds", "link", "synthesize"]
+    assert pings == ["up"]
+
+
+async def test_the_link_lock_is_released_when_the_chain_ends(session, spy_stages):
+    _, _, status_by_kind = spy_stages
+    status_by_kind["link"] = "failed"
+
+    await pipeline_run.run_hourly(get_settings())
+
+    async with link_lock(wait=False) as held:
+        assert held
 
 
 # --- deadman ping is best-effort -----------------------------------------------
