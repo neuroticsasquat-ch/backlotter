@@ -1491,6 +1491,51 @@ link that takes them off.
 _Avoid_: announcement, launch email, newsletter, invite (an invite is a code that opens signup,
 and the waitlist does not promise one).
 
+### Subscription and billing
+
+**Entitled**:
+What an account is while it may use subscriber functionality: the follows, the timeline, imports,
+the digest and the iCal feed. An account is entitled by a **subscription**, by a **comp**, or by
+both, and for as long as the later of the two runs. Losing it hides that functionality and
+removes nothing the account owns.
+_Avoid_: premium, pro, upgraded (there is one tier), active (an account is active whether or not
+it is entitled), unlocked.
+
+**Subscription**:
+The paid arrangement that makes an account **entitled**: one of two plans, monthly or annual,
+renewing until it is cancelled. An account has at most one. It is sold in the US only (ADR-0038).
+_Avoid_: membership, plan (a plan is which of the two the subscription is on), follow (that is
+interest in an entity), the iCal feed's "subscribed" calendar.
+
+**Subscriber**:
+An account with a **subscription** that has not ended, its **trial** and **grace period**
+included. An account entitled only by a **comp** is not a subscriber.
+_Avoid_: member, customer (that is Stripe's record of the payer), paid user, waitlist entrant.
+
+**Comp**:
+Access an admin gives an account by hand, until a date, with no payment. It stands beside a
+**subscription** and neither shortens the other: an account with both stays **entitled** until
+the later one ends.
+_Avoid_: grant (the word the code used before there was anything else; a comp is the admin's
+kind), free tier, gift, invite (an invite opens signup and gives no access).
+
+**Trial**:
+The first 14 days of an account's first **subscription**, which are free. The card is taken at
+the start and charged when the trial ends unless the subscription was cancelled first. An account
+gets one.
+_Avoid_: free tier, demo, preview, free month.
+
+**Paid period**:
+The stretch of time a **subscription**'s latest charge covers: a month or a year. A cancelled
+subscription stays **entitled** to the end of it.
+_Avoid_: billing cycle, term, renewal (that is the charge that starts the next one).
+
+**Grace period**:
+The 7 days after a renewal charge fails, during which the **subscriber** stays **entitled** while
+the card is retried. If no retry succeeds the **subscription** ends.
+_Avoid_: dunning (the provider's word), past due, the 14 days an account spends **pending
+deletion** (that is not a grace period).
+
 ### Accounts
 
 **Pending deletion**:
