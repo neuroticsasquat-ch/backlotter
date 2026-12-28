@@ -205,7 +205,7 @@ describe("AdminUsers", () => {
       await screen.findByRole("button", { name: "Grant access for alice@example.com" }),
     );
 
-    await waitFor(() => expect(body).toEqual({ entitled_until: "2027-09-17T23:59:59Z" }));
+    await waitFor(() => expect(body).toEqual({ comp_until: "2027-09-17T23:59:59Z" }));
     // The mutation's reply is written back into the cached page, so the row updates without
     // a refetch — and the action becomes Extend now that the grant is live.
     expect(await screen.findByText(/Until\s+Sep 17, 2027/)).toBeInTheDocument();
@@ -232,7 +232,7 @@ describe("AdminUsers", () => {
       screen.getByRole("button", { name: "Grant access for alice@example.com" }),
     );
 
-    await waitFor(() => expect(body).toEqual({ entitled_until: "2026-12-25T23:59:59Z" }));
+    await waitFor(() => expect(body).toEqual({ comp_until: "2026-12-25T23:59:59Z" }));
   });
 
   it("offers no Revoke control for an account that has never been granted", async () => {

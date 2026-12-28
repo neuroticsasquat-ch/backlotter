@@ -127,14 +127,23 @@ async def list_page(
     return list(rows.scalars()), total or 0
 
 
-async def set_entitled_until(
-    db: AsyncSession, user: User, *, entitled_until: datetime | None
-) -> None:
-    """Grant, extend, or end this account's access, on the loaded model. Caller commits.
+async def set_comp_until(db: AsyncSession, user: User, *, comp_until: datetime | None) -> None:
+    """Give, extend, or end this account's comp, on the loaded model. Caller recomputes
+    `entitled_until` (`entitlement_service.recompute`) and commits.
 
-    One setter for all three because they are one write: a grant and an extension differ only
-    in what was there before, and a revoke is `None` (D-38 — a past timestamp ends a grant just
-    as well, and nothing here deletes a row). Deliberately touches nothing else: follows,
-    settings and the iCal token survive a revoke untouched, so a later grant restores the
-    account exactly as it was (D-40)."""
-    user.entitled_until = entitled_until
+    One setter for all three because they are one write: giving and extending differ only in
+    what was there before, and ending is `None` (D-38). Deliberately touches nothing else:
+    follows, settings and the iCal token survive, so a later comp restores the account exactly
+    as it was (D-40)."""
+    user.comp_until = comp_until
+
+
+async def lock_and_reload(db: AsyncSession, user: User) -> None:
+    """Hold the account's row until the caller's transaction ends, and reload the loaded model
+    from it. Flushes first, so nothing pending on the model is lost to the reload.
+
+    `FOR NO KEY UPDATE`, the lock a plain update of the row takes, and not `FOR UPDATE`: that
+    one also waits for every transaction that has inserted a row referencing the account, and
+    two of those locking the same account would deadlock."""
+    await db.flush()
+    await db.refresh(user, with_for_update={"key_share": True})

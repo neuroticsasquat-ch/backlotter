@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from upmovies.app import passwords, tokens
 from upmovies.app.models import User
 from upmovies.app.repos import invite_repo, session_repo
+from upmovies.billing.models import Subscription
 from upmovies.main import app
 
 
@@ -39,6 +40,8 @@ async def make_user(session: AsyncSession):
             password_hash=passwords.hash_password(password),
             display_name=display_name,
             is_admin=is_admin,
+            # Both, as `recompute` leaves a comped account with no subscription.
+            comp_until=entitled_until,
             entitled_until=entitled_until,
             email_verified_at=email_verified_at,
             purge_after=purge_after,
@@ -47,6 +50,30 @@ async def make_user(session: AsyncSession):
         await session.commit()
         await session.refresh(user)
         return user
+
+    return _make
+
+
+@pytest.fixture
+async def make_subscription(session: AsyncSession):
+    """A subscription on `user`'s account. Leaves `entitled_until` alone: deriving it is what
+    the callers test."""
+
+    async def _make(
+        user: User, *, paid_until: datetime | None, status: str = "active"
+    ) -> Subscription:
+        subscription = Subscription(
+            user_id=user.id,
+            stripe_customer_id=f"cus_{user.id.hex}",
+            stripe_subscription_id=f"sub_{user.id.hex}",
+            status=status,
+            plan="monthly",
+            current_period_end=datetime(2099, 1, 1, tzinfo=UTC),
+            paid_until=paid_until,
+        )
+        session.add(subscription)
+        await session.commit()
+        return subscription
 
     return _make
 

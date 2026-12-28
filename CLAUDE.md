@@ -158,7 +158,7 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
 
 ### Layout (`src/upmovies/`)
 
-`app/` auth & accounts (models/repos/services) · `catalog/` Film/TMDB spine · `news/` stories, feeds,
+`app/` auth & accounts (models/repos/services) · `billing/` the subscription mirror · `catalog/` Film/TMDB spine · `news/` stories, feeds,
 events · `ingest/` run tracking + TMDB ingest + `sweep/` · `link/` story→film linking, `retrieval/`,
 clustering · `synthesize/` event summarization · `llm/` gateway + provider adapters +
 pricing · `mail/` transactional mail: gateway + Resend adapter + Jinja templates · `public/` read

@@ -1183,12 +1183,16 @@ async def onboarded_at_db_url() -> AsyncIterator[str]:
         await admin.dispose()
 
 
-async def test_the_onboarded_at_migration_marks_only_accounts_with_a_live_grant(
+async def test_upgrading_marks_only_live_grants_onboarded_and_copies_every_grant_to_comp_until(
     onboarded_at_db_url: str,
 ):
     """A live grant is marked, so an existing subscriber is not sent through onboarding again.
     An account that never had a grant, and one whose grant has lapsed, stay NULL: each is sent
-    to `/welcome` at its first sign-in after a grant (IO-9)."""
+    to `/welcome` at its first sign-in after a grant (IO-9).
+
+    The same three accounts are what `3403a7c1e5d8` has to tell apart, so they check it too
+    rather than build a second scratch database: every `entitled_until`, lapsed ones included,
+    is copied to `comp_until` and left as it was (NEU-3403)."""
     engine = create_async_engine(onboarded_at_db_url)
     try:
         async with engine.begin() as conn:
@@ -1200,19 +1204,23 @@ async def test_the_onboarded_at_migration_marks_only_accounts_with_a_live_grant(
                   ('lapsed@example.com', 'x', 'Lapsed', now() - interval '1 day')
                 """)
             )
+            before = {
+                row.email: row.entitled_until
+                for row in await conn.execute(text('SELECT email, entitled_until FROM app."user"'))
+            }
 
         await _alembic(onboarded_at_db_url, "upgrade", "head")
 
         async with engine.connect() as conn:
-            marked = {
-                row.email: row.onboarded_at is not None
-                for row in await conn.execute(text('SELECT email, onboarded_at FROM app."user"'))
-            }
+            accounts = (await conn.execute(text('SELECT * FROM app."user"'))).all()
+        marked = {row.email: row.onboarded_at is not None for row in accounts}
         assert marked == {
             "live@example.com": True,
             "never@example.com": False,
             "lapsed@example.com": False,
         }
+        assert {row.email: row.entitled_until for row in accounts} == before
+        assert {row.email: row.comp_until for row in accounts} == before
     finally:
         await engine.dispose()
 

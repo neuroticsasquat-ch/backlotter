@@ -1,0 +1,66 @@
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from upmovies.db import Base
+
+
+class Subscription(Base):
+    """Our mirror of an account's Stripe subscription (SB-10): one row per account, kept after
+    the subscription ends, which is how a second trial is refused (SB-4).
+
+    `status` is Stripe's own word for it and is not check-constrained: the set is Stripe's to
+    extend, and a refused write here would lose the update that carried the new word.
+
+    `paid_until` is the one column access depends on: the paid side of `app.user.entitled_until`,
+    which `entitlement_service.recompute` derives. NULL is a subscription that has never given
+    access, such as one whose first payment is still incomplete.
+
+    Every constraint is named, so `tests/integration/test_migrations.py` can hold the migration
+    to this model by name."""
+
+    __tablename__ = "subscription"
+    __table_args__ = (
+        CheckConstraint("plan IN ('monthly', 'annual')", name="ck_subscription_plan"),
+        UniqueConstraint("user_id", name="uq_subscription_user_id"),
+        UniqueConstraint("stripe_subscription_id", name="uq_subscription_stripe_subscription_id"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("app.user.id", ondelete="CASCADE", name="fk_subscription_user_id"),
+        nullable=False,
+    )
+    stripe_customer_id: Mapped[str] = mapped_column(Text, nullable=False)
+    stripe_subscription_id: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    plan: Mapped[str] = mapped_column(Text, nullable=False)
+    current_period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    cancel_at_period_end: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    trial_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the first charge of the current failure failed; the grace period runs from it (SB-11).
+    past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )

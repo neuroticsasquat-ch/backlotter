@@ -668,6 +668,7 @@ Single-container FastAPI service. Python 3.13, SQLAlchemy 2 (async) + asyncpg, A
 ### Layout (`src/upmovies/`)
 
 - `app/` — auth/accounts (models, repos, services, routers)
+- `billing/` — the subscription mirror (`app.subscription`)
 - `catalog/` — Film/TMDB spine (models, TMDB client, upsert, seed grades)
 - `news/` — Story ingestion, feeds (`news.feed` rows an admin manages), fetcher
 - `ingest/` — run tracking (`IngestRun`), TMDB ingest, sweep

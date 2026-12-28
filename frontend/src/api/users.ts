@@ -15,13 +15,13 @@ export function fetchAdminUsers({ q, limit = DEFAULT_PAGE_SIZE, offset = 0 }: Ad
   return apiFetch<AdminUserPage>(`/admin/users?${params}`);
 }
 
-/** Set an account's access expiry — the one write that grants access or extends a grant.
- *  PUT, not POST, because it is idempotent by construction: the body carries the new expiry
+/** Set the date an account's comp runs to — the one write that gives or extends a comp (SB-10).
+ *  PUT, not POST, because it is idempotent by construction: the body carries the new date
  *  outright rather than a duration to add, so replaying it lands the same date (D-38). */
-export const grantEntitlement = (userId: string, entitledUntil: string) =>
+export const grantEntitlement = (userId: string, compUntil: string) =>
   apiFetch<AdminUser>(`/admin/users/${encodeURIComponent(userId)}/entitlement`, {
     method: "PUT",
-    body: JSON.stringify({ entitled_until: entitledUntil }),
+    body: JSON.stringify({ comp_until: compUntil }),
   });
 
 /** End an account's access, returning it to the state every signup starts in. Suppresses,
@@ -91,8 +91,8 @@ function useWriteBackAccount() {
 export function useGrantEntitlement() {
   const writeBack = useWriteBackAccount();
   return useMutation({
-    mutationFn: ({ userId, entitledUntil }: { userId: string; entitledUntil: string }) =>
-      grantEntitlement(userId, entitledUntil),
+    mutationFn: ({ userId, compUntil }: { userId: string; compUntil: string }) =>
+      grantEntitlement(userId, compUntil),
     onSuccess: (updated) => {
       writeBack(updated);
       toast.success(`Access granted for ${updated.email}`);

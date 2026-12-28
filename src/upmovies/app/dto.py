@@ -259,6 +259,10 @@ class AdminUserOut(BaseModel):
     *whether*. `display_name` and anything resembling a credential are deliberately absent —
     the page lists accounts to grant access to, it is not an account inspector.
 
+    `entitled_until` is the date access runs to, derived from the two beside it (SB-10):
+    `comp_until`, the one date an admin sets, and the subscription, of which the page gets the
+    status alone, null for an account that never had one.
+
     `purge_after` is the raw pending-deletion date (AM-23): set while the owner has asked for
     the account to be deleted, null otherwise. The page shows it so an admin asked why an
     account stopped receiving mail has an answer; there is no admin action on it, because
@@ -269,6 +273,8 @@ class AdminUserOut(BaseModel):
     is_admin: bool
     email_verified_at: datetime | None
     entitled_until: datetime | None
+    comp_until: datetime | None
+    subscription_status: str | None
     created_at: datetime
     purge_after: datetime | None
 
@@ -284,13 +290,13 @@ class AdminUserPage(BaseModel):
 
 
 class EntitlementGrantRequest(BaseModel):
-    """The new expiry for a grant. A naive value is read as UTC rather than refused, the way
+    """The date a comp runs to (SB-10). A naive value is read as UTC rather than refused, the way
     `/admin/runs`'s `since` is: an admin page posting a date picker's value should get the day
     it meant, not one shifted by the server's timezone."""
 
-    entitled_until: datetime
+    comp_until: datetime
 
-    @field_validator("entitled_until")
+    @field_validator("comp_until")
     @classmethod
     def _assume_utc(cls, v: datetime) -> datetime:
         return v.replace(tzinfo=UTC) if v.tzinfo is None else v

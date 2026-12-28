@@ -226,8 +226,8 @@ describe("AdminWaitlist", () => {
   });
 
   it("loads the next 100 by offset on Show more and appends them", async () => {
-    // 102 entries: a full first page and a short second one. Rows are counted through the DOM
-    // rather than role queries, which are slow over a hundred-row table.
+    // 102 entries: a full first page and a short second one. Rows and the button are found
+    // through the DOM and by text: a role query is slow over a hundred-row table.
     const entries = Array.from({ length: 102 }, (_, i) =>
       makeWaitlistEntry({ id: `e${i}`, email: `person${i}@example.com` }),
     );
@@ -239,7 +239,7 @@ describe("AdminWaitlist", () => {
 
     expect(await screen.findByText("102 people are waiting.")).toBeInTheDocument();
     expect(shown()).toHaveLength(100);
-    await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await userEvent.click(screen.getByText("Show more"));
 
     await waitFor(() => expect(shown()).toHaveLength(102));
     expect(calls.offsets).toEqual([0, 100]);
@@ -249,7 +249,7 @@ describe("AdminWaitlist", () => {
       "person100@example.com",
       "person101@example.com",
     ]);
-    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Show more")).not.toBeInTheDocument();
   });
 });
 

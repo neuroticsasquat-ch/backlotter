@@ -7,6 +7,7 @@ ad-hoc `python -`) that never load the full app graph.
 This is the single source of truth for "every model module": register new model modules here."""
 
 import upmovies.app.models  # noqa: F401
+import upmovies.billing.models  # noqa: F401
 import upmovies.catalog.models  # noqa: F401
 import upmovies.ingest.models  # noqa: F401
 import upmovies.news.models  # noqa: F401

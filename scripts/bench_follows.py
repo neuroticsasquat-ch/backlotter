@@ -139,6 +139,7 @@ async def build(engine: AsyncEngine, n: int, cards_per_film: int) -> uuid.UUID:
                     "email": "bench@example.com",
                     "password_hash": "x",
                     "display_name": "bench",
+                    "comp_until": now + timedelta(days=365),
                     "entitled_until": now + timedelta(days=365),
                 }
             ],
