@@ -12,7 +12,7 @@ from sqlalchemy import select
 from upmovies.app import tokens
 from upmovies.app.entitlements import entitled_user_clause, require_entitled
 from upmovies.app.models import EmailToken, Session, User
-from upmovies.app.repos import session_repo
+from upmovies.app.repos import follow_repo, session_repo, user_settings_repo
 
 _AUDIT_LOGGER = "upmovies.app.services.entitlement_service"
 
@@ -52,6 +52,8 @@ async def test_list_returns_the_account_fields_the_grant_page_renders(
         "is_admin": False,
         "email_verified_at": None,
         "entitled_until": None,
+        "comp_until": None,
+        "subscription_status": None,
         "created_at": row["created_at"],
         "purge_after": None,
     }
@@ -84,7 +86,7 @@ async def test_granting_and_ending_access_on_an_account_pending_deletion_still_s
     await session.commit()
 
     r = await admin_authed_client.put(
-        _entitlement_url(user), json={"entitled_until": FUTURE.isoformat()}
+        _entitlement_url(user), json={"comp_until": FUTURE.isoformat()}
     )
     assert r.status_code == 200
     assert datetime.fromisoformat(r.json()["entitled_until"]) == FUTURE
@@ -94,6 +96,23 @@ async def test_granting_and_ending_access_on_an_account_pending_deletion_still_s
     assert r.status_code == 200
     assert r.json()["entitled_until"] is None
     assert datetime.fromisoformat(r.json()["purge_after"]) == FUTURE
+
+
+async def test_list_shows_each_accounts_own_subscription_status(
+    admin_authed_client, make_user, make_subscription
+):
+    await make_subscription(
+        await make_user(email="paying@example.com"), status="past_due", paid_until=FUTURE
+    )
+    await make_user(email="comped@example.com", entitled_until=FUTURE)
+
+    items = (await admin_authed_client.get("/admin/users")).json()["items"]
+
+    assert {u["email"]: u["subscription_status"] for u in items} == {
+        "paying@example.com": "past_due",
+        "comped@example.com": None,
+        "admin@example.com": None,
+    }
 
 
 async def test_list_searches_by_email_case_insensitively(admin_authed_client, make_user):
@@ -146,13 +165,13 @@ async def test_list_does_not_require_csrf_header(admin_authed_client):
 
 async def test_grant_requires_auth(client, make_user):
     user = await make_user()
-    r = await client.put(_entitlement_url(user), json={"entitled_until": FUTURE.isoformat()})
+    r = await client.put(_entitlement_url(user), json={"comp_until": FUTURE.isoformat()})
     assert r.status_code == 401
 
 
 async def test_grant_forbidden_for_non_admin(authed_client, make_user):
     user = await make_user(email="other@example.com")
-    r = await authed_client.put(_entitlement_url(user), json={"entitled_until": FUTURE.isoformat()})
+    r = await authed_client.put(_entitlement_url(user), json={"comp_until": FUTURE.isoformat()})
     assert r.status_code == 403
 
 
@@ -166,7 +185,7 @@ async def test_grant_requires_csrf(admin_authed_client, make_user):
     user = await make_user()
     del admin_authed_client.headers["X-CSRF-Token"]
     r = await admin_authed_client.put(
-        _entitlement_url(user), json={"entitled_until": FUTURE.isoformat()}
+        _entitlement_url(user), json={"comp_until": FUTURE.isoformat()}
     )
     assert r.status_code == 403
 
@@ -182,30 +201,64 @@ async def test_grant_then_extend_then_revoke(admin_authed_client, session, make_
     user = await make_user()
 
     r = await admin_authed_client.put(
-        _entitlement_url(user), json={"entitled_until": FUTURE.isoformat()}
+        _entitlement_url(user), json={"comp_until": FUTURE.isoformat()}
     )
     assert r.status_code == 200
     assert datetime.fromisoformat(r.json()["entitled_until"]) == FUTURE
 
     later = FUTURE + timedelta(days=365)
     r = await admin_authed_client.put(
-        _entitlement_url(user), json={"entitled_until": later.isoformat()}
+        _entitlement_url(user), json={"comp_until": later.isoformat()}
     )
     assert datetime.fromisoformat(r.json()["entitled_until"]) == later
 
     r = await admin_authed_client.delete(_entitlement_url(user))
     assert r.status_code == 200
     assert r.json()["entitled_until"] is None
+    assert r.json()["comp_until"] is None
 
     await session.refresh(user)
     assert user.entitled_until is None
+    assert user.comp_until is None
+
+
+async def test_a_comp_and_a_subscription_stand_beside_each_other(
+    admin_authed_client, make_user, make_subscription
+):
+    """SB-10: giving a comp shorter than the paid period does not shorten access, and ending it
+    does not end what the account pays for."""
+    user = await make_user()
+    await make_subscription(user, status="active", paid_until=FUTURE)
+    shorter = FUTURE - timedelta(days=30)
+
+    granted = (
+        await admin_authed_client.put(
+            _entitlement_url(user), json={"comp_until": shorter.isoformat()}
+        )
+    ).json()
+    assert datetime.fromisoformat(granted["comp_until"]) == shorter
+    assert datetime.fromisoformat(granted["entitled_until"]) == FUTURE
+    assert granted["subscription_status"] == "active"
+
+    revoked = (await admin_authed_client.delete(_entitlement_url(user))).json()
+    assert revoked["comp_until"] is None
+    assert datetime.fromisoformat(revoked["entitled_until"]) == FUTURE
+
+
+async def test_the_old_field_name_is_refused(admin_authed_client, make_user):
+    # A page from before SB-10 must fail loudly, not be answered as if it had given a comp.
+    user = await make_user()
+    r = await admin_authed_client.put(
+        _entitlement_url(user), json={"entitled_until": FUTURE.isoformat()}
+    )
+    assert r.status_code == 422
 
 
 async def test_a_naive_expiry_is_read_as_utc(admin_authed_client, make_user):
     # The admin page posts a date picker's value, which need not carry an offset.
     user = await make_user()
     r = await admin_authed_client.put(
-        _entitlement_url(user), json={"entitled_until": "2099-01-01T00:00:00"}
+        _entitlement_url(user), json={"comp_until": "2099-01-01T00:00:00"}
     )
     assert r.status_code == 200
     assert datetime.fromisoformat(r.json()["entitled_until"]) == FUTURE
@@ -213,9 +266,7 @@ async def test_a_naive_expiry_is_read_as_utc(admin_authed_client, make_user):
 
 async def test_a_past_expiry_is_an_accepted_way_to_end_a_grant(admin_authed_client, make_user):
     user = await make_user()
-    r = await admin_authed_client.put(
-        _entitlement_url(user), json={"entitled_until": PAST.isoformat()}
-    )
+    r = await admin_authed_client.put(_entitlement_url(user), json={"comp_until": PAST.isoformat()})
     assert r.status_code == 200
     # Still listed with its lapsed date, so "expired" and "never granted" stay distinguishable.
     assert datetime.fromisoformat(r.json()["entitled_until"]) == PAST
@@ -224,7 +275,7 @@ async def test_a_past_expiry_is_an_accepted_way_to_end_a_grant(admin_authed_clie
 async def test_grant_and_revoke_404_an_unknown_user(admin_authed_client):
     missing = "00000000-0000-0000-0000-000000000000"
     r = await admin_authed_client.put(
-        f"/admin/users/{missing}/entitlement", json={"entitled_until": FUTURE.isoformat()}
+        f"/admin/users/{missing}/entitlement", json={"comp_until": FUTURE.isoformat()}
     )
     assert r.status_code == 404
     r = await admin_authed_client.delete(f"/admin/users/{missing}/entitlement")
@@ -234,10 +285,8 @@ async def test_grant_and_revoke_404_an_unknown_user(admin_authed_client):
 async def test_revoking_suppresses_and_never_destroys(admin_authed_client, session, make_user):
     """D-40: losing entitlement leaves the account's rows exactly as they were.
 
-    The follow table arrives in M3, so what is asserted here is every
-    per-user row that exists today — the session that keeps them signed in and a mailed token —
-    plus the account's own columns. The rule this pins down is that revoking writes one column
-    and nothing else."""
+    A follow, the settings row with its two tokens, the session that keeps them signed in, a
+    mailed token and the account's own columns: a comp given and ended touches none of them."""
     user = await make_user(email="lapsing@example.com", display_name="Lapsing")
     verified_at = datetime.now(UTC) - timedelta(days=5)
     user.email_verified_at = verified_at
@@ -257,11 +306,16 @@ async def test_revoking_suppresses_and_never_destroys(admin_authed_client, sessi
         user_agent=None,
         ip=None,
     )
+    await follow_repo.create(
+        session, user_id=user.id, entity_type="person", entity_id="287", source="manual"
+    )
+    settings = await user_settings_repo.create_if_absent(
+        session, user_id=user.id, ical_token="ical", unsubscribe_token="unsubscribe"
+    )
+    await user_settings_repo.set_digest_cadence(session, settings, digest_cadence="daily")
     await session.commit()
 
-    await admin_authed_client.put(
-        _entitlement_url(user), json={"entitled_until": FUTURE.isoformat()}
-    )
+    await admin_authed_client.put(_entitlement_url(user), json={"comp_until": FUTURE.isoformat()})
     await admin_authed_client.delete(_entitlement_url(user))
 
     await session.refresh(user)
@@ -280,6 +334,14 @@ async def test_revoking_suppresses_and_never_destroys(admin_authed_client, sessi
         .all()
     )
     assert len(email_tokens) == 1
+    [follow] = await follow_repo.list_for_user(session, user.id)
+    assert (follow.entity_type, follow.entity_id, follow.source) == ("person", "287", "manual")
+    await session.refresh(settings)
+    assert (settings.digest_cadence, settings.ical_token, settings.unsubscribe_token) == (
+        "daily",
+        "ical",
+        "unsubscribe",
+    )
 
 
 async def test_both_writes_log_the_acting_admin_and_the_target(
@@ -293,7 +355,7 @@ async def test_both_writes_log_the_acting_admin_and_the_target(
 
     with caplog.at_level(logging.INFO, logger=_AUDIT_LOGGER):
         await admin_authed_client.put(
-            _entitlement_url(user), json={"entitled_until": FUTURE.isoformat()}
+            _entitlement_url(user), json={"comp_until": FUTURE.isoformat()}
         )
         await admin_authed_client.delete(_entitlement_url(user))
 
@@ -317,7 +379,7 @@ async def test_me_reports_entitlement_so_the_frontend_can_branch(
     # D-41: AuthContext reads a boolean, sourced from the `me` payload.
     assert (await authed_client.get("/me")).json()["entitled"] is False
     await admin_authed_client.put(
-        _entitlement_url(authed_client.user), json={"entitled_until": FUTURE.isoformat()}
+        _entitlement_url(authed_client.user), json={"comp_until": FUTURE.isoformat()}
     )
     assert (await authed_client.get("/me")).json()["entitled"] is True
 

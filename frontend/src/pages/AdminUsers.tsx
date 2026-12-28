@@ -58,7 +58,7 @@ function GrantControls({ row }: { row: AdminUser }) {
         size="sm"
         aria-label={`${state === "active" ? "Extend" : "Grant"} access for ${row.email}`}
         disabled={busy || date === ""}
-        onClick={() => grant.mutate({ userId: row.id, entitledUntil: toExpiryInstant(date) })}
+        onClick={() => grant.mutate({ userId: row.id, compUntil: toExpiryInstant(date) })}
       >
         {state === "active" ? "Extend" : "Grant"}
       </Button>

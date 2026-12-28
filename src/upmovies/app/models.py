@@ -42,17 +42,16 @@ class User(Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # When this account's access to subscriber functionality runs out; NULL means it never
-    # had any (D-37). Closed by default and closed for every existing row — there is no
-    # backfill, no signup trial and deliberately no global "everyone is entitled" setting,
-    # because the only way in is a per-user grant (D-38) until *bl: Subscription & Billing*
-    # takes over writing this column from a payment provider.
+    # The date an admin's comp runs to; NULL means no comp (SB-10). Its own column so that a
+    # comp and a paid subscription stand beside each other and neither write ends the other.
+    comp_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When this account's access to subscriber functionality runs out; NULL means it has none
+    # from either side (D-37). Derived (SB-10): the later of `comp_until` and the subscription's
+    # `paid_until`. `entitlement_service.recompute` is its only writer; never assign it.
     #
-    # A timestamp rather than a boolean so that ending a grant is a write of a past value
-    # rather than a delete: revoking suppresses and never destroys (D-40), and the date is
-    # what answers "when did this lapse?" for a support ticket. `app.entitlements` is the
-    # single place that turns it into a yes/no, so the M3 and M7 surfaces that gate on it do
-    # not each re-derive the rule.
+    # A timestamp rather than a boolean because the date is what answers "when did this lapse?"
+    # for a support ticket, and losing access suppresses and never destroys (D-40).
+    # `app.entitlements` is the single place that turns it into a yes/no.
     entitled_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The instant after which this account may be purged; NULL means it is not pending
     # deletion (AM-13, ADR-0030). Set by the owner's deletion request to now plus the grace
