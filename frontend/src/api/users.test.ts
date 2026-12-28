@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import type { AdminUser } from "./types";
-import { entitlementState, fetchAdminUsers, oneYearOut, toExpiryInstant } from "./users";
+import { expiryState, fetchAdminUsers, oneYearOut, toExpiryInstant } from "./users";
 
 const base = env.apiBaseUrl;
 const NOW = new Date("2026-09-17T12:00:00Z");
@@ -15,33 +15,32 @@ function makeUser(overrides: Partial<AdminUser> = {}): AdminUser {
     is_admin: false,
     email_verified_at: null,
     entitled_until: null,
+    comp_until: null,
+    subscription_status: null,
+    subscription_plan: null,
     created_at: "2026-01-01T00:00:00Z",
     purge_after: null,
     ...overrides,
   };
 }
 
-describe("entitlementState", () => {
-  it("reads a null expiry as never granted", () => {
-    expect(entitlementState(makeUser({ entitled_until: null }), NOW)).toBe("none");
+describe("expiryState", () => {
+  it("reads a null date as never set", () => {
+    expect(expiryState(null, NOW)).toBe("none");
   });
 
   it("reads a future expiry as active", () => {
-    expect(entitlementState(makeUser({ entitled_until: "2027-01-01T00:00:00Z" }), NOW)).toBe(
-      "active",
-    );
+    expect(expiryState("2027-01-01T00:00:00Z", NOW)).toBe("active");
   });
 
-  it("reads a past expiry as expired, not as never granted", () => {
-    expect(entitlementState(makeUser({ entitled_until: "2026-01-01T00:00:00Z" }), NOW)).toBe(
-      "expired",
-    );
+  it("reads a past expiry as expired, not as never set", () => {
+    expect(expiryState("2026-01-01T00:00:00Z", NOW)).toBe("expired");
   });
 
   it("treats the exact expiry instant as no longer entitled", () => {
     // Matches the backend rule: entitled iff `entitled_until > now()`, so the boundary is
     // exclusive on both ends of the wire.
-    expect(entitlementState(makeUser({ entitled_until: NOW.toISOString() }), NOW)).toBe("expired");
+    expect(expiryState(NOW.toISOString(), NOW)).toBe("expired");
   });
 });
 
@@ -112,27 +111,27 @@ describe("oneYearOut", () => {
 });
 
 describe("toExpiryInstant", () => {
-  it("runs a grant to the end of the picked day, not its start", () => {
+  it("runs a comp to the end of the picked day, not its start", () => {
     expect(toExpiryInstant("2027-09-17")).toBe("2027-09-17T23:59:59Z");
   });
 
   it("leaves the picked day itself still entitled", () => {
     // The backend rule is exclusive (`entitled_until > now()`), so a midnight stamp would
-    // make the day the column calls "Access until" read as already expired.
+    // make the day the column calls "Comp until" read as already expired.
     const expiry = toExpiryInstant("2027-09-17");
     const duringThatDay = new Date("2027-09-17T12:00:00Z");
-    expect(entitlementState(makeUser({ entitled_until: expiry }), duringThatDay)).toBe("active");
+    expect(expiryState(expiry, duringThatDay)).toBe("active");
   });
 
   it("has lapsed by the next day", () => {
     const expiry = toExpiryInstant("2027-09-17");
     const nextDay = new Date("2027-09-18T00:00:00Z");
-    expect(entitlementState(makeUser({ entitled_until: expiry }), nextDay)).toBe("expired");
+    expect(expiryState(expiry, nextDay)).toBe("expired");
   });
 
   it("gives a full year when combined with the picker default", () => {
     const expiry = toExpiryInstant(oneYearOut(NOW));
     const almostAYearLater = new Date("2027-09-17T00:00:00Z");
-    expect(entitlementState(makeUser({ entitled_until: expiry }), almostAYearLater)).toBe("active");
+    expect(expiryState(expiry, almostAYearLater)).toBe("active");
   });
 });

@@ -1,54 +1,64 @@
 import { useEffect, useState } from "react";
 import {
   DEFAULT_PAGE_SIZE,
-  entitlementState,
+  expiryState,
   oneYearOut,
   toExpiryInstant,
   useAdminUsers,
-  useGrantEntitlement,
-  useRevokeEntitlement,
-  type EntitlementState,
+  useEndComp,
+  useSetComp,
+  type ExpiryState,
 } from "@/api/users";
 import type { AdminUser } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatEventDate } from "@/lib/format";
 
-const STATE_STYLES: Record<EntitlementState, string> = {
+const STATE_STYLES: Record<ExpiryState, string> = {
   active: "bg-green-100 text-green-800",
   expired: "bg-amber-100 text-amber-800",
   none: "",
 };
 
-/** An expired grant renders as expired rather than as never-granted, and never disappears
- *  from the list — extending a lapsed grant and making a first one are different decisions. */
-function AccessCell({ row }: { row: AdminUser }) {
-  const state = entitlementState(row);
-  // The null check reads as redundant next to `state === "none"` but is load-bearing: it is
-  // what narrows `entitled_until` to a string for the formatEventDate call below.
-  if (state === "none" || row.entitled_until === null) {
-    return <span className="text-muted-foreground">No access</span>;
-  }
+/** A date something runs to. A lapsed one renders as expired rather than as never set, and
+ *  never disappears from the list: extending a lapsed comp and giving a first one are
+ *  different decisions. */
+function UntilDate({ until, none }: { until: string | null; none: string }) {
+  if (until === null) return <span className="text-muted-foreground">{none}</span>;
+  const state = expiryState(until);
   return (
     <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${STATE_STYLES[state]}`}>
       {state === "expired" ? "Expired " : "Until "}
-      {formatEventDate(row.entitled_until)}
+      {formatEventDate(until)}
     </span>
   );
 }
 
-function GrantControls({ row }: { row: AdminUser }) {
+/** Stripe's own word for the status, unstyled and untranslated, so it can be looked up there. */
+function SubscriptionCell({ row }: { row: AdminUser }) {
+  if (row.subscription_status === null) {
+    return <span className="text-muted-foreground">none</span>;
+  }
+  return (
+    <>
+      {row.subscription_status}
+      {row.subscription_plan && ` (${row.subscription_plan})`}
+    </>
+  );
+}
+
+function CompControls({ row }: { row: AdminUser }) {
   const [date, setDate] = useState(() => oneYearOut());
-  const grant = useGrantEntitlement();
-  const revoke = useRevokeEntitlement();
-  const state = entitlementState(row);
-  const busy = grant.isPending || revoke.isPending;
+  const setComp = useSetComp();
+  const endComp = useEndComp();
+  const live = expiryState(row.comp_until) === "active";
+  const busy = setComp.isPending || endComp.isPending;
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="mt-1 flex flex-wrap items-center gap-2">
       <input
         type="date"
-        aria-label={`Access until for ${row.email}`}
+        aria-label={`Comp until for ${row.email}`}
         value={date}
         disabled={busy}
         onChange={(e) => setDate(e.target.value)}
@@ -56,28 +66,32 @@ function GrantControls({ row }: { row: AdminUser }) {
       />
       <Button
         size="sm"
-        aria-label={`${state === "active" ? "Extend" : "Grant"} access for ${row.email}`}
+        aria-label={live ? `Extend the comp for ${row.email}` : `Give a comp to ${row.email}`}
         disabled={busy || date === ""}
-        onClick={() => grant.mutate({ userId: row.id, compUntil: toExpiryInstant(date) })}
+        onClick={() => setComp.mutate({ userId: row.id, compUntil: toExpiryInstant(date) })}
       >
-        {state === "active" ? "Extend" : "Grant"}
+        {live ? "Extend" : "Give"}
       </Button>
-      {row.entitled_until !== null && (
+      {row.comp_until !== null && (
         <ConfirmDialog
           trigger={
             <Button
               size="sm"
               variant="destructive"
-              aria-label={`Revoke access for ${row.email}`}
+              aria-label={`End the comp for ${row.email}`}
               disabled={busy}
             >
-              Revoke
+              End
             </Button>
           }
-          title="Revoke access?"
-          description={`${row.email} loses access immediately. Their follows and settings are kept, so a later grant restores the account as it was.`}
-          confirmLabel="Revoke"
-          onConfirm={() => revoke.mutate({ userId: row.id })}
+          title="End this comp?"
+          // Conditional wording rather than a check on the status: the row outlives the
+          // subscription, so a status alone does not say that it still gives access.
+          description={`${row.email} loses access immediately${
+            row.subscription_status === null ? "" : ", unless their subscription still gives it"
+          }. Their follows and settings are kept, so a later comp restores the account as it was.`}
+          confirmLabel="End comp"
+          onConfirm={() => endComp.mutate({ userId: row.id })}
         />
       )}
     </div>
@@ -108,10 +122,11 @@ export function AdminUsers() {
   const hasNext = offset + items.length < total;
 
   return (
-    <div className="mx-auto max-w-5xl p-8">
+    <div className="mx-auto max-w-6xl p-8">
       <h1 className="text-2xl font-semibold">Users</h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        Access is closed by default. Granting it here is the only way in until subscriptions ship.
+        An account has access until the later of its comp and its subscription ends. Give, extend or
+        end a comp here; a subscription is changed in Stripe.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-4">
@@ -150,9 +165,10 @@ export function AdminUsers() {
                 <th className="py-2 pr-4 font-medium">Email</th>
                 <th className="py-2 pr-4 font-medium">Signed up</th>
                 <th className="py-2 pr-4 font-medium">Verified</th>
+                <th className="py-2 pr-4 font-medium">Comp until</th>
+                <th className="py-2 pr-4 font-medium">Subscription</th>
                 <th className="py-2 pr-4 font-medium">Access until</th>
-                <th className="py-2 pr-4 font-medium">Admin</th>
-                <th className="py-2 font-medium">Grant</th>
+                <th className="py-2 font-medium">Admin</th>
               </tr>
             </thead>
             <tbody>
@@ -177,13 +193,17 @@ export function AdminUsers() {
                     )}
                   </td>
                   <td className="py-2 pr-4">
-                    <AccessCell row={row} />
+                    <UntilDate until={row.comp_until} none="No comp" />
+                    <CompControls row={row} />
                   </td>
                   <td className="py-2 pr-4">
-                    {row.is_admin ? "Admin" : <span className="text-muted-foreground">—</span>}
+                    <SubscriptionCell row={row} />
+                  </td>
+                  <td className="py-2 pr-4">
+                    <UntilDate until={row.entitled_until} none="No access" />
                   </td>
                   <td className="py-2">
-                    <GrantControls row={row} />
+                    {row.is_admin ? "Admin" : <span className="text-muted-foreground">—</span>}
                   </td>
                 </tr>
               ))}

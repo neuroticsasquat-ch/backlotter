@@ -20,16 +20,18 @@ from upmovies.app.errors import NotFound
 from upmovies.app.models import User
 from upmovies.app.repos import user_repo
 from upmovies.billing import subscription_repo
+from upmovies.billing.subscription_repo import StatusAndPlan
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
 class Account:
-    """An account as the admin page lists it: the row, and its subscription's status if any."""
+    """An account as the admin page lists it: the row, and its subscription's status and
+    plan if it has one."""
 
     user: User
-    subscription_status: str | None
+    subscription: StatusAndPlan | None
 
 
 async def recompute(db: AsyncSession, user: User) -> None:
@@ -54,8 +56,8 @@ async def list_accounts(
     users, total = await user_repo.list_page(
         db, limit=limit, offset=offset, email_query=email_query
     )
-    statuses = await subscription_repo.statuses_by_user(db, [user.id for user in users])
-    return [Account(user, statuses.get(user.id)) for user in users], total
+    subscriptions = await subscription_repo.status_and_plan_by_user(db, [user.id for user in users])
+    return [Account(user, subscriptions.get(user.id)) for user in users], total
 
 
 async def grant(
@@ -112,5 +114,5 @@ async def _load_locked(db: AsyncSession, user_id: UUID) -> User:
 
 
 async def _account(db: AsyncSession, user: User) -> Account:
-    statuses = await subscription_repo.statuses_by_user(db, [user.id])
-    return Account(user, statuses.get(user.id))
+    subscriptions = await subscription_repo.status_and_plan_by_user(db, [user.id])
+    return Account(user, subscriptions.get(user.id))
