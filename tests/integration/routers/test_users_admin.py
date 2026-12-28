@@ -54,6 +54,7 @@ async def test_list_returns_the_account_fields_the_grant_page_renders(
         "entitled_until": None,
         "comp_until": None,
         "subscription_status": None,
+        "subscription_plan": None,
         "created_at": row["created_at"],
         "purge_after": None,
     }
@@ -98,20 +99,23 @@ async def test_granting_and_ending_access_on_an_account_pending_deletion_still_s
     assert datetime.fromisoformat(r.json()["purge_after"]) == FUTURE
 
 
-async def test_list_shows_each_accounts_own_subscription_status(
+async def test_list_shows_each_accounts_own_subscription_status_and_plan(
     admin_authed_client, make_user, make_subscription
 ):
     await make_subscription(
-        await make_user(email="paying@example.com"), status="past_due", paid_until=FUTURE
+        await make_user(email="paying@example.com"),
+        status="past_due",
+        plan="annual",
+        paid_until=FUTURE,
     )
     await make_user(email="comped@example.com", entitled_until=FUTURE)
 
     items = (await admin_authed_client.get("/admin/users")).json()["items"]
 
-    assert {u["email"]: u["subscription_status"] for u in items} == {
-        "paying@example.com": "past_due",
-        "comped@example.com": None,
-        "admin@example.com": None,
+    assert {u["email"]: (u["subscription_status"], u["subscription_plan"]) for u in items} == {
+        "paying@example.com": ("past_due", "annual"),
+        "comped@example.com": (None, None),
+        "admin@example.com": (None, None),
     }
 
 
@@ -231,18 +235,18 @@ async def test_a_comp_and_a_subscription_stand_beside_each_other(
     await make_subscription(user, status="active", paid_until=FUTURE)
     shorter = FUTURE - timedelta(days=30)
 
-    granted = (
+    comped = (
         await admin_authed_client.put(
             _entitlement_url(user), json={"comp_until": shorter.isoformat()}
         )
     ).json()
-    assert datetime.fromisoformat(granted["comp_until"]) == shorter
-    assert datetime.fromisoformat(granted["entitled_until"]) == FUTURE
-    assert granted["subscription_status"] == "active"
+    assert datetime.fromisoformat(comped["comp_until"]) == shorter
+    assert datetime.fromisoformat(comped["entitled_until"]) == FUTURE
+    assert (comped["subscription_status"], comped["subscription_plan"]) == ("active", "monthly")
 
-    revoked = (await admin_authed_client.delete(_entitlement_url(user))).json()
-    assert revoked["comp_until"] is None
-    assert datetime.fromisoformat(revoked["entitled_until"]) == FUTURE
+    ended = (await admin_authed_client.delete(_entitlement_url(user))).json()
+    assert ended["comp_until"] is None
+    assert datetime.fromisoformat(ended["entitled_until"]) == FUTURE
 
 
 async def test_the_old_field_name_is_refused(admin_authed_client, make_user):

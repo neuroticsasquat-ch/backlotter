@@ -30,6 +30,7 @@ router = APIRouter(
 
 def _to_out(account: Account) -> AdminUserOut:
     user = account.user
+    subscription = account.subscription
     return AdminUserOut(
         id=user.id,
         email=user.email,
@@ -37,7 +38,8 @@ def _to_out(account: Account) -> AdminUserOut:
         email_verified_at=user.email_verified_at,
         entitled_until=user.entitled_until,
         comp_until=user.comp_until,
-        subscription_status=account.subscription_status,
+        subscription_status=subscription.status if subscription else None,
+        subscription_plan=subscription.plan if subscription else None,
         created_at=user.created_at,
         purge_after=user.purge_after,
     )
@@ -52,9 +54,9 @@ async def list_users(
 ) -> AdminUserPage:
     """Accounts, newest first, optionally narrowed to those whose address contains `q`.
 
-    Expired grants stay in the list rather than reading as never-granted: the page renders the
-    raw `entitled_until`, so "lapsed last month" and "never had access" are distinguishable,
-    which is the difference between extending a grant and making one."""
+    An expired comp keeps its date rather than reading as never given: the page renders the raw
+    `comp_until`, so "lapsed last month" and "never had one" are distinguishable, which is the
+    difference between extending a comp and giving one."""
     items, total = await entitlement_service.list_accounts(
         db, limit=limit, offset=offset, email_query=q
     )
@@ -101,7 +103,7 @@ async def revoke_entitlement(
 ) -> AdminUserOut:
     """End this account's comp. Access ends with it unless a subscription still runs.
 
-    Returns the account rather than 204 so the grant page can re-render the row it just changed
+    Returns the account rather than 204 so the users page can re-render the row it just changed
     without a second round trip, matching the grant above."""
     try:
         account = await entitlement_service.revoke(db, user_id=user_id, revoked_by=admin)

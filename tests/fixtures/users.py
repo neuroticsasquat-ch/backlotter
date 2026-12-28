@@ -60,14 +60,14 @@ async def make_subscription(session: AsyncSession):
     the callers test."""
 
     async def _make(
-        user: User, *, paid_until: datetime | None, status: str = "active"
+        user: User, *, paid_until: datetime | None, status: str = "active", plan: str = "monthly"
     ) -> Subscription:
         subscription = Subscription(
             user_id=user.id,
             stripe_customer_id=f"cus_{user.id.hex}",
             stripe_subscription_id=f"sub_{user.id.hex}",
             status=status,
-            plan="monthly",
+            plan=plan,
             current_period_end=datetime(2099, 1, 1, tzinfo=UTC),
             paid_until=paid_until,
         )

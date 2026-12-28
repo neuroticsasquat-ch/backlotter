@@ -251,17 +251,17 @@ class InviteOut(BaseModel):
 
 
 class AdminUserOut(BaseModel):
-    """One account as the admin grant page sees it (D-38).
+    """One account as the admin users page sees it (D-38).
 
     Distinct from `UserOut`, which is the account holder's view of themselves: this one carries
     the raw `entitled_until` and `email_verified_at` timestamps rather than the booleans derived
-    from them, because an admin deciding whether to extend a grant is asking *when*, not
+    from them, because an admin deciding whether to extend a comp is asking *when*, not
     *whether*. `display_name` and anything resembling a credential are deliberately absent —
-    the page lists accounts to grant access to, it is not an account inspector.
+    the page lists accounts to give comps to, it is not an account inspector.
 
     `entitled_until` is the date access runs to, derived from the two beside it (SB-10):
     `comp_until`, the one date an admin sets, and the subscription, of which the page gets the
-    status alone, null for an account that never had one.
+    status and the plan, both null for an account that never had one.
 
     `purge_after` is the raw pending-deletion date (AM-23): set while the owner has asked for
     the account to be deleted, null otherwise. The page shows it so an admin asked why an
@@ -275,6 +275,7 @@ class AdminUserOut(BaseModel):
     entitled_until: datetime | None
     comp_until: datetime | None
     subscription_status: str | None
+    subscription_plan: str | None
     created_at: datetime
     purge_after: datetime | None
 

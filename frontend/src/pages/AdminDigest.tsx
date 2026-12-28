@@ -33,7 +33,7 @@ const FORMATS: { value: DigestFormat; label: string }[] = [
 type PickedUser = { id: string; email: string | null };
 
 /** Email or id. A pasted UUID is picked outright; anything else searches addresses through the
- *  grant page's `/admin/users` list and offers the matches to click. */
+ *  users page's `/admin/users` list and offers the matches to click. */
 function UserPicker({
   picked,
   onPick,

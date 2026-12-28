@@ -267,7 +267,7 @@ change.
 - `app.user.comp_until`; `app.subscription` with the columns in §3.
 - `entitlement_service.recompute` is the only writer of `entitled_until`.
 - `PUT /admin/users/{id}/entitlement` takes `{comp_until}`; `DELETE` clears it. Admin user rows
-  gain `comp_until` and `subscription_status`.
+  gain `comp_until`, `subscription_status` and `subscription_plan` (the last with NEU-3408).
 
 ### M2 — Stripe in
 

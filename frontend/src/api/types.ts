@@ -97,17 +97,25 @@ export interface SessionListResponse {
   items: AccountSession[];
 }
 
-/** One account as the admin grant page sees it. Distinct from {@link AuthedUser}, which is
+/** One account as the admin users page sees it. Distinct from {@link AuthedUser}, which is
  *  the account holder's view of themselves: this carries the raw `entitled_until` and
  *  `email_verified_at` timestamps rather than the booleans derived from them, because an
- *  admin deciding whether to extend a grant is asking *when*, not *whether*. Mirrors the
+ *  admin deciding whether to extend a comp is asking *when*, not *whether*. Mirrors the
  *  backend `AdminUserOut` (D-38). */
 export interface AdminUser {
   id: string;
   email: string;
   is_admin: boolean;
   email_verified_at: string | null;
+  /** The date access runs to: the later of the comp and what the subscription has paid for.
+   *  Derived by the backend (SB-10), so nothing here sets it. */
   entitled_until: string | null;
+  /** The date an admin set; the one of the two sides this page writes. */
+  comp_until: string | null;
+  /** Stripe's own word for the subscription's status, which is Stripe's to extend, so not a
+   *  union. Null, with the plan, for an account that never had a subscription. */
+  subscription_status: string | null;
+  subscription_plan: "monthly" | "annual" | null;
   created_at: string;
   /** Set while the owner has asked for the account to be deleted, null otherwise (AM-23).
    *  The page only shows it: restoring is the owner's act, not an admin's. */

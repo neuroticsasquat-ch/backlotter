@@ -18,30 +18,31 @@ export function fetchAdminUsers({ q, limit = DEFAULT_PAGE_SIZE, offset = 0 }: Ad
 /** Set the date an account's comp runs to — the one write that gives or extends a comp (SB-10).
  *  PUT, not POST, because it is idempotent by construction: the body carries the new date
  *  outright rather than a duration to add, so replaying it lands the same date (D-38). */
-export const grantEntitlement = (userId: string, compUntil: string) =>
+export const setComp = (userId: string, compUntil: string) =>
   apiFetch<AdminUser>(`/admin/users/${encodeURIComponent(userId)}/entitlement`, {
     method: "PUT",
     body: JSON.stringify({ comp_until: compUntil }),
   });
 
-/** End an account's access, returning it to the state every signup starts in. Suppresses,
- *  never destroys (D-40): the row survives, so a later grant restores the account as it was. */
-export const revokeEntitlement = (userId: string) =>
+/** End an account's comp. Access ends with it unless a subscription still runs (SB-10).
+ *  Suppresses, never destroys (D-40): a later comp restores the account as it was. */
+export const endComp = (userId: string) =>
   apiFetch<AdminUser>(`/admin/users/${encodeURIComponent(userId)}/entitlement`, {
     method: "DELETE",
   });
 
-/** Where an account stands with respect to its grant. `expired` is deliberately distinct
- *  from `none`: "lapsed last month" and "never had access" are the difference between
- *  extending a grant and making one, so the page must not collapse them (D-38). */
-export type EntitlementState = "none" | "active" | "expired";
+/** Where a comp or an account's access stands, from the date it runs to. `expired` is
+ *  deliberately distinct from `none`: "lapsed last month" and "never had one" are the
+ *  difference between extending a comp and giving one, so the page must not collapse them
+ *  (D-38). */
+export type ExpiryState = "none" | "active" | "expired";
 
-export function entitlementState(row: AdminUser, now: Date = new Date()): EntitlementState {
-  if (row.entitled_until === null) return "none";
-  return new Date(row.entitled_until) > now ? "active" : "expired";
+export function expiryState(until: string | null, now: Date = new Date()): ExpiryState {
+  if (until === null) return "none";
+  return new Date(until) > now ? "active" : "expired";
 }
 
-/** The date a grant control starts on: a year from today, the grant this page hands out
+/** The date a comp control starts on: a year from today, the comp this page gives
  *  unless the admin says otherwise. UTC throughout, matching how the expiry is sent and
  *  rendered, and non-mutating — it copies the date it is given. */
 export function oneYearOut(from: Date = new Date()): string {
@@ -55,15 +56,15 @@ export function oneYearOut(from: Date = new Date()): string {
  *  rather than one shifted by whichever timezone either end happens to be in.
  *
  *  The *end* of the picked day, not its start. The backend rule is exclusive — entitled iff
- *  `entitled_until > now()` (D-37) — so a grant stamped midnight would end access at the
- *  start of the day the column calls "Access until", making the labelled day itself read as
+ *  `entitled_until > now()` (D-37) — so a comp stamped midnight would end access at the
+ *  start of the day the column calls "Comp until", making the labelled day itself read as
  *  expired and a "one year out" default 364 days long. Ending at 23:59:59Z makes the label
  *  honest: access runs through the whole of the day the admin picked. */
 export function toExpiryInstant(date: string): string {
   return `${date}T23:59:59Z`;
 }
 
-/** One page of accounts for the grant page. `keepPreviousData` holds the current rows on
+/** One page of accounts for the users page. `keepPreviousData` holds the current rows on
  *  screen while a new search or page loads, so typing in the search box doesn't flash the
  *  table through an empty loading state on every keystroke. */
 export function useAdminUsers(params: AdminUserQuery = {}, { enabled = true } = {}) {
@@ -88,31 +89,31 @@ function useWriteBackAccount() {
   };
 }
 
-export function useGrantEntitlement() {
+export function useSetComp() {
   const writeBack = useWriteBackAccount();
   return useMutation({
     mutationFn: ({ userId, compUntil }: { userId: string; compUntil: string }) =>
-      grantEntitlement(userId, compUntil),
+      setComp(userId, compUntil),
     onSuccess: (updated) => {
       writeBack(updated);
-      toast.success(`Access granted for ${updated.email}`);
+      toast.success(`Comp set for ${updated.email}`);
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Failed to grant access");
+      toast.error(err instanceof Error ? err.message : "Failed to set the comp");
     },
   });
 }
 
-export function useRevokeEntitlement() {
+export function useEndComp() {
   const writeBack = useWriteBackAccount();
   return useMutation({
-    mutationFn: ({ userId }: { userId: string }) => revokeEntitlement(userId),
+    mutationFn: ({ userId }: { userId: string }) => endComp(userId),
     onSuccess: (updated) => {
       writeBack(updated);
-      toast.success(`Access revoked for ${updated.email}`);
+      toast.success(`Comp ended for ${updated.email}`);
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Failed to revoke access");
+      toast.error(err instanceof Error ? err.message : "Failed to end the comp");
     },
   });
 }
