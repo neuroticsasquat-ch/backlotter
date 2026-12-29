@@ -19,6 +19,7 @@ const AUTHED_USER = {
   email_verified: false,
   entitled: true,
   onboarded: false,
+  subscription: null,
   created_at: new Date().toISOString(),
   csrf_token: "tok-abc",
 };

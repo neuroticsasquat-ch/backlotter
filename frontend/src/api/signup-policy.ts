@@ -8,7 +8,8 @@ export const signupPolicyKey = ["signup-policy"] as const;
 export const fetchSignupPolicy = () => apiFetch<SignupPolicy>("/auth/signup-policy");
 
 /**
- * The API's signup policy (WL-17), the only frontend reader of it. Like `["me"]` it must never
+ * The API's signup policy (WL-17), the only browser reader of it; the `/subscribe` loaders read
+ * it through `getSignupPolicy`. Like `["me"]` it must never
  * resolve during a server render: the client-only SPA subtree calls it, and so do the public
  * header's anonymous menus (WL-19), whose first client paint is the server's — no policy, so
  * no waitlist row — because the query only ever runs in the browser.
