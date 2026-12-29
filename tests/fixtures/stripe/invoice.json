@@ -1,0 +1,144 @@
+{
+  "account_country": "US",
+  "account_name": null,
+  "account_tax_ids": null,
+  "amount_due": 400,
+  "amount_paid": 400,
+  "amount_paid_off_stripe": 0,
+  "amount_remaining": 0,
+  "amount_shipping": 0,
+  "application": null,
+  "attempt_count": 1,
+  "attempted": true,
+  "auto_advance": false,
+  "automatic_tax": {
+    "enabled": true,
+    "liability": {
+      "type": "account"
+    },
+    "status": "complete",
+    "disabled_reason": null,
+    "provider": null
+  },
+  "billing_reason": "subscription_cycle",
+  "collection_method": "charge_automatically",
+  "created": 4070908800,
+  "currency": "usd",
+  "custom_fields": null,
+  "customer": "cus_1",
+  "customer_address": {
+    "city": null,
+    "country": null,
+    "line1": null,
+    "line2": null,
+    "postal_code": null,
+    "state": null
+  },
+  "customer_email": null,
+  "customer_name": null,
+  "customer_phone": null,
+  "customer_shipping": null,
+  "customer_tax_exempt": "none",
+  "customer_tax_ids": [],
+  "default_payment_method": null,
+  "default_source": null,
+  "default_tax_rates": [],
+  "description": null,
+  "discounts": [],
+  "due_date": null,
+  "effective_at": 4070908800,
+  "ending_balance": null,
+  "footer": null,
+  "from_invoice": null,
+  "hosted_invoice_url": null,
+  "id": "in_1",
+  "invoice_pdf": null,
+  "issuer": {
+    "type": "self"
+  },
+  "last_finalization_error": null,
+  "latest_revision": null,
+  "lines": {
+    "data": [],
+    "has_more": false,
+    "object": "list",
+    "url": "/v1/invoices/in_1/lines"
+  },
+  "livemode": false,
+  "metadata": {},
+  "next_payment_attempt": null,
+  "number": "A-0001",
+  "object": "invoice",
+  "on_behalf_of": null,
+  "payment_settings": {
+    "default_mandate": null,
+    "payment_method_options": null,
+    "payment_method_types": null
+  },
+  "period_end": 4070908800,
+  "period_start": 4070908800,
+  "post_payment_credit_notes_amount": 0,
+  "pre_payment_credit_notes_amount": 0,
+  "receipt_number": null,
+  "rendering": null,
+  "shipping_cost": null,
+  "shipping_details": null,
+  "starting_balance": 0,
+  "statement_descriptor": null,
+  "status": "paid",
+  "status_transitions": {
+    "finalized_at": 4070908800,
+    "marked_uncollectible_at": null,
+    "paid_at": 4070908800,
+    "voided_at": null
+  },
+  "subscription": null,
+  "subtotal": 400,
+  "subtotal_excluding_tax": 400,
+  "test_clock": null,
+  "total": 400,
+  "total_discount_amounts": [],
+  "total_excluding_tax": 400,
+  "webhooks_delivered_at": 1234567890,
+  "automatically_finalizes_at": null,
+  "total_pretax_credit_amounts": null,
+  "total_taxes": null,
+  "amount_overpaid": 149300825,
+  "parent": {
+    "quote_details": null,
+    "subscription_details": {
+      "metadata": {},
+      "subscription": "sub_1",
+      "subscription_proration_date": null
+    },
+    "type": "subscription_details"
+  },
+  "customer_account": null,
+  "payments": {
+    "object": "list",
+    "data": [
+      {
+        "amount_paid": 400,
+        "amount_requested": 400,
+        "created": 4070908800,
+        "currency": "usd",
+        "id": "inpay_1",
+        "invoice": "in_1",
+        "is_default": true,
+        "livemode": false,
+        "object": "invoice_payment",
+        "payment": {
+          "payment_intent": "pi_1",
+          "type": "payment_intent"
+        },
+        "status": "paid",
+        "status_transitions": {
+          "canceled_at": null,
+          "paid_at": 4070908800
+        }
+      }
+    ],
+    "has_more": false,
+    "url": "/v1/invoice_payments?invoice=in_1"
+  }
+}

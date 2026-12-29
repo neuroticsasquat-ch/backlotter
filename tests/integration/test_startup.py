@@ -196,3 +196,23 @@ async def test_lifespan_refuses_to_sell_with_a_stripe_setting_missing(monkeypatc
     with pytest.raises(BillingConfigurationError, match="STRIPE_SECRET_KEY"):
         async with lifespan(app):
             pass
+
+
+@pytest.mark.parametrize("key", [None, "", "stripe-key-under-test"])
+async def test_lifespan_opens_the_stripe_gateway_when_there_is_a_key(monkeypatch, key):
+    """With billing off: the webhook works while selling is off, and a deployment with no key
+    has no gateway."""
+    settings = get_settings().model_copy(
+        update={
+            **DEFAULT_ROUTING,
+            **NOOP_MAIL,
+            "billing_enabled": False,
+            "stripe_secret_key": SecretStr(key) if key is not None else None,
+        }
+    )
+    monkeypatch.setattr("upmovies.main.get_settings", lambda: settings)
+
+    async with lifespan(app):
+        assert (app.state.stripe is not None) == bool(key)
+
+    assert app.state.stripe is None

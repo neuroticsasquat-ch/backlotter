@@ -640,6 +640,50 @@ the terms' "within 30 days" promise rests on it. Specific to it:
 
 Scripts that need to run in production must be copied into the image. Add `COPY scripts/ scripts/` to the `Dockerfile` for both `dev` and `prod` targets; otherwise the file is only available in local dev via bind-mount.
 
+## Billing
+
+What Stripe knows about a subscription reaches an account's access through one path (NEU-3409,
+ADR-0038, `docs/specs/bl-subscription-and-billing-project-spec.md` SB-10 and SB-11):
+`POST /billing/webhook` → `billing_service.apply_subscription` → `app.subscription` →
+`entitlement_service.recompute` → `app.user.entitled_until`. Nothing else writes the mirror's
+status or dates, and nothing but `recompute` writes `entitled_until`.
+
+**What `paid_until` is**, by the subscription's status in Stripe:
+
+| Status | `paid_until` |
+|---|---|
+| `trialing`, `active` | the end of the current period, cancelled or not, read from the subscription's *item* (`items.data[0].current_period_end`) |
+| `past_due` | the first failed charge plus `BILLING_GRACE_DAYS` (7). The time is that of the earliest `invoice.payment_failed` with an `attempt_count` of 1; a retry's failure does not move it. Until that event arrives, the latest invoice's finalization stands in for it |
+| `canceled`, `unpaid`, `incomplete`, `incomplete_expired`, `paused` | the moment that status was first seen, never later than the date already there; empty if the subscription never gave access |
+| any other | unchanged, with a warning in the log |
+
+A full refund of the latest charge, or a dispute on it, cancels the subscription in Stripe without
+proration, so it lands on `canceled`. A partial refund, and one of an older charge, change nothing.
+
+**The webhook:**
+
+- **The signature is the only credential.** No session, no CSRF, no rate-limit bucket. A bad
+  signature is a `400` and writes nothing. With `STRIPE_SECRET_KEY` or `STRIPE_WEBHOOK_SECRET`
+  empty it answers `503 billing_unconfigured`. It does not look at `BILLING_ENABLED`.
+- **An event's payload is never applied.** It names a subscription or a charge, and the handler
+  reads that from Stripe again, because events arrive in any order. The one thing taken from an
+  event is the time of a first `invoice.payment_failed`. The account's row is locked before the read, so
+  two events at once cannot leave the older state behind.
+- **`app.stripe_event` holds the IDs handled**, committed with what the event changed. A replay is
+  a `200` that does nothing. A failure is a `500` that stores no ID, and Stripe retries for three
+  days in live mode. To handle an event again by hand, delete its row and resend it from the
+  Stripe dashboard.
+- **A subscription with no `app.subscription` row is ignored**, with a `200`.
+- **What the endpoint in Stripe must be set to:** the URL `https://api.backlotter.com/billing/webhook`,
+  *Snapshot* payloads, the API version the SDK pins (`stripe.api_version`), and these events:
+  `customer.subscription.created`, `customer.subscription.updated`,
+  `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`, `charge.refunded`,
+  `charge.dispute.created`. An endpoint on a version older than `2025-03-31.basil` fails every
+  invoice event.
+
+Every Stripe call goes through `billing/gateway.py`. Tests mock it with respx and the payloads in
+`tests/fixtures/stripe/`.
+
 ## Commands
 
 | What | Command |
@@ -671,7 +715,7 @@ Single-container FastAPI service. Python 3.13, SQLAlchemy 2 (async) + asyncpg, A
 ### Layout (`src/upmovies/`)
 
 - `app/` — auth/accounts (models, repos, services, routers)
-- `billing/` — the subscription mirror (`app.subscription`) and the Stripe gateway (`gateway.py`, the one app module that imports `stripe`)
+- `billing/` — the subscription mirror (`app.subscription`), what a Stripe status means for access (`billing_service.py`, see [Billing](#billing)) and the Stripe gateway (`gateway.py`, the one app module that imports `stripe`)
 - `catalog/` — Film/TMDB spine (models, TMDB client, upsert, seed grades)
 - `news/` — Story ingestion, feeds (`news.feed` rows an admin manages), fetcher
 - `ingest/` — run tracking (`IngestRun`), TMDB ingest, sweep

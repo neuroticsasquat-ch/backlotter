@@ -9,9 +9,10 @@ The API version is the SDK's own (`stripe` pins one per major release), so upgra
 past a major is also an API version change, and Stripe's changelog is part of reviewing it."""
 
 from collections.abc import Awaitable
-from typing import Literal
+from typing import Literal, Protocol
 
 import httpx
+from stripe import Charge as Charge
 from stripe import Event as Event
 from stripe import HTTPXClient, StripeClient
 from stripe import Refund as Refund
@@ -150,6 +151,37 @@ class StripeGateway:
             )
         )
 
+    async def retrieve_charge(self, charge_id: str) -> Charge:
+        return await _without_sdk_frames(self._client.v1.charges.retrieve_async(charge_id))
+
+    async def latest_payment_intent_id(self, subscription_id: str) -> str | None:
+        """The payment that last took money for the subscription; None before the first charge.
+
+        Not `latest_invoice`'s: that can be a renewal whose charge failed, or a zero invoice
+        from a trial or a plan switch, and the money is then on an earlier one."""
+        invoices = await _without_sdk_frames(
+            self._client.v1.invoices.list_async(
+                {
+                    "subscription": subscription_id,
+                    "status": "paid",
+                    # Newest first, and one page: the most Stripe gives. A switch from annual to
+                    # monthly leaves a credit that pays for months of zero invoices.
+                    "limit": 100,
+                    "expand": ["data.payments"],
+                }
+            )
+        )
+        for invoice in invoices.data:
+            if invoice.amount_paid == 0 or invoice.payments is None:
+                continue
+            for payment in invoice.payments.data:
+                # Another type (an invoice marked paid by hand) has no `payment_intent` to read.
+                if payment.status != "paid" or payment.payment.type != "payment_intent":
+                    continue
+                if payment.payment.payment_intent is not None:
+                    return expandable_id(payment.payment.payment_intent)
+        return None
+
     async def cancel_subscription(
         self, subscription_id: str, *, prorate: bool
     ) -> StripeSubscription:
@@ -221,6 +253,16 @@ class StripeGateway:
         if not price:
             raise BillingConfigurationError(f"STRIPE_PRICE_{plan.upper()} is unset")
         return price
+
+
+class _HasId(Protocol):
+    @property
+    def id(self) -> str: ...
+
+
+def expandable_id(ref: str | _HasId) -> str:
+    """The ID in a field Stripe sends as an ID, or as the whole object when expanded."""
+    return ref if isinstance(ref, str) else ref.id
 
 
 async def _without_sdk_frames[T](call: Awaitable[T]) -> T:
