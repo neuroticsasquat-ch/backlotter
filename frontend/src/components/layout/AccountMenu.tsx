@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { Link, useLocation } from "react-router";
 import * as Popover from "@radix-ui/react-popover";
 import type { AuthedUser } from "@/api/types";
-import { useSignupPolicy } from "@/api/signup-policy";
+import { useBillingEnabled, useSignupPolicy } from "@/api/signup-policy";
 import { Avatar } from "@/components/ui/avatar";
 
 /** Shared by both states so the control does not shift when the account resolves. */
@@ -39,10 +39,10 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
     "block w-full rounded px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
   // An anonymous visitor gets the same control in the same place, holding what they can do:
-  // log in, and join the waitlist while there is one (WL-19). The alternative the header used
-  // to take — rendering nothing at all — left no way into the app from the site itself; the
-  // admin had to type /login. A Sign up item is still NEU-1409's, once there is a
-  // subscription to sell.
+  // log in, and subscribe, or join the waitlist until billing is on (WL-19, SB-15). The
+  // alternative the header used to take — rendering nothing at all — left no way into the app
+  // from the site itself; the admin had to type /login. There is no Sign up item: Subscribe
+  // replaces open signup (SB-7).
   if (!user) {
     return (
       <Popover.Root>
@@ -65,7 +65,7 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
                     </Link>
                   </Popover.Close>
                 </li>
-                <WaitlistItem itemClass={itemClass} />
+                <AnonymousOfferItem itemClass={itemClass} />
               </ul>
             </nav>
           </Popover.Content>
@@ -89,7 +89,7 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
           // first item is both the conventional place for focus to land and the one that
           // keeps a destructive action out from under the keyboard. Queried rather than
           // ref'd per item because which item comes first depends on the account: an
-          // unentitled one has no collections, so its menu starts at Settings.
+          // unentitled one has no collections, so its menu starts at Subscribe or Settings.
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             navRef.current?.querySelector<HTMLElement>("a, button")?.focus();
@@ -108,7 +108,8 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
             <ul className="flex flex-col">
               {/* Hidden rather than rendered dead for an account without access (D-41): the
                   follow buttons on a film page are the surface that argues for the
-                  subscription, and they do it in context. */}
+                  subscription, and they do it in context. What such an account gets here is
+                  the way to buy one, once it is on sale (SB-15). */}
               {/* No way back into `/welcome` here (IO-13): imports start from Settings. */}
               {user.entitled && (
                 <li>
@@ -119,6 +120,7 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
                   </Popover.Close>
                 </li>
               )}
+              {!user.entitled && <LockedOfferItem itemClass={itemClass} />}
               {/* Not gated: the address and password on that page belong to every signed-in
                   account, and it is the one place an account without a grant can change them. */}
               <li>
@@ -155,19 +157,41 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
 }
 
 /**
- * The anonymous popover's "Join the waitlist" row (WL-19), shown only once the policy is known
- * to have the waitlist open: loading or failed shows nothing, as on every policy reader.
+ * The anonymous popover's second row: *Subscribe* once billing is on (SB-15), else "Join the
+ * waitlist" (WL-19). Each shows only once the policy is known to say so: loading or failed shows
+ * nothing, as on every policy reader.
  *
- * Its own component so the policy is read only while the panel is open — Radix mounts the
- * content then — which keeps the read out of the server render, where the panel is closed.
+ * Its own component, like {@link LockedOfferItem}, so the policy is read only while the panel is
+ * open — Radix mounts the content then — which keeps the read out of the server render, where
+ * the panel is closed.
  */
-function WaitlistItem({ itemClass }: { itemClass: string }) {
-  if (useSignupPolicy().data?.waitlist_open !== true) return null;
+function AnonymousOfferItem({ itemClass }: { itemClass: string }) {
+  const policy = useSignupPolicy().data;
+  if (policy?.billing_enabled) return <SubscribeItem itemClass={itemClass} />;
+  if (!policy?.waitlist_open) return null;
   return (
     <li>
       <Popover.Close asChild>
         <Link to="/waitlist" className={itemClass}>
           Join the waitlist
+        </Link>
+      </Popover.Close>
+    </li>
+  );
+}
+
+/** A locked account's *Subscribe* row (SB-15), and nothing until billing is on: the waitlist is
+ *  offered to it on the locked surfaces, not here. */
+function LockedOfferItem({ itemClass }: { itemClass: string }) {
+  return useBillingEnabled() ? <SubscribeItem itemClass={itemClass} /> : null;
+}
+
+function SubscribeItem({ itemClass }: { itemClass: string }) {
+  return (
+    <li>
+      <Popover.Close asChild>
+        <Link to="/subscribe" className={itemClass}>
+          Subscribe
         </Link>
       </Popover.Close>
     </li>

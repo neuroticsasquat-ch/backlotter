@@ -33,8 +33,8 @@ const CALENDAR_KINDS: readonly CalendarKind[] = ["theatrical", "home"];
  * - **ready** — signed in and entitled. Two tabs, My films and All releases, with the SSR'd
  *   calendar on the second.
  * - **anything else** — anonymous, or signed in without a grant. The all-releases calendar, no
- *   tab strip, no locked or disabled tab. The subscription offer for them is NEU-1409's and
- *   lives on the feed routes, not here.
+ *   tab strip, no locked or disabled tab. The subscription offer for them is in the account
+ *   menu and on the locked surfaces (SB-15), not here.
  *
  * Across the tab sits the **calendar kind** (NEU-1542, D-1542.3): In theaters or At home, one
  * control for every reader, shared by both tabs — switching tab keeps the kind.

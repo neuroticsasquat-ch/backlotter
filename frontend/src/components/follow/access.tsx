@@ -1,9 +1,10 @@
 import { useId, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { useFollows } from "@/api/me";
+import { useBillingEnabled } from "@/api/signup-policy";
 import { useAuth } from "@/components/AuthContext";
+import { SubscribeOffer } from "@/components/subscribe/SubscribeOffer";
 import { Button } from "@/components/ui/button";
-import { WaitlistControl } from "@/components/waitlist/WaitlistControl";
 import { useTimelineHint } from "@/lib/timeline-hint";
 
 /** What the viewer may do with a follow button (D-41). Three resolved states, not two: an
@@ -15,10 +16,14 @@ import { useTimelineHint } from "@/lib/timeline-hint";
  *  treats it as `anonymous` until the account resolves. */
 export type FollowAccess = "anonymous" | "hinted" | "locked" | "ready";
 
-/** Says what access is missing without pretending there is a way to buy it — there is not,
- *  until *bl: Subscription & Billing* ships (D-41). */
+/** Says what access is missing without pretending there is a way to buy it, for as long as
+ *  billing is off (D-41, SB-16). */
 export const LOCKED_COPY =
   "Following is part of the subscription. Access is limited while we build that tier.";
+
+/** {@link LOCKED_COPY} once billing is on (SB-15). Copy and not a link: it is a tooltip. */
+export const LOCKED_COPY_ON_SALE =
+  "Following is part of the subscription. Subscribe to follow films, people, studios and franchises.";
 
 /**
  * The **follow cue**: what following a film gets you, said on the film page where the choice is
@@ -95,8 +100,9 @@ export function SignInToggle({ label, name }: { label: string; name: string }) {
  *  `title` alone is not reliably announced. */
 export function LockedToggle({ label, name }: { label: string; name: string }) {
   const describedBy = useId();
+  const copy = useBillingEnabled() ? LOCKED_COPY_ON_SALE : LOCKED_COPY;
   return (
-    <span title={LOCKED_COPY} className="inline-flex">
+    <span title={copy} className="inline-flex">
       <Button
         size="tap"
         variant="outline"
@@ -107,7 +113,7 @@ export function LockedToggle({ label, name }: { label: string; name: string }) {
         {label}
       </Button>
       <span id={describedBy} className="sr-only">
-        {LOCKED_COPY}
+        {copy}
       </span>
     </span>
   );
@@ -120,10 +126,10 @@ export function LockedToggle({ label, name }: { label: string; name: string }) {
  * The heading and the explanation are the caller's, because they are the honest part — a
  * locked `/me/follows` and a locked `/welcome` are missing different things and saying "your
  * follows are not open yet" on the onboarding route would not tell the user what they came
- * for. The shell and the way out are shared: every locked panel offers to tell the account
- * when subscriptions open (the waitlist control, WL-19), here because this is where it has
- * just been told what it cannot have, and ends by offering the public feed, which is the one
- * thing the account can still do.
+ * for. The shell and the way out are shared: every locked panel offers the subscription, or the
+ * waitlist until it is on sale ({@link SubscribeOffer}), here because this is where the account
+ * has just been told what it cannot have, and ends by offering the public feed, which is the
+ * one thing it can still do.
  */
 export function LockedPanel({ heading, children }: { heading: string; children: ReactNode }) {
   const headingId = useId();
@@ -137,7 +143,7 @@ export function LockedPanel({ heading, children }: { heading: string; children: 
           {heading}
         </h1>
         {children}
-        <WaitlistControl />
+        <SubscribeOffer />
         <p className="mt-4 text-sm">
           <Link to="/feed" className="underline underline-offset-4 hover:text-foreground">
             Browse everything we track

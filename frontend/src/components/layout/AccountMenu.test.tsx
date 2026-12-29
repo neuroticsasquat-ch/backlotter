@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AuthedUser } from "@/api/types";
 import { signupPolicyKey } from "@/api/signup-policy";
 import { server } from "@/test/msw/server";
-import { signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
+import { billingOnPolicy, signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
 import { AccountMenu } from "./AccountMenu";
 
 /** The header supplies a `QueryClientProvider` (`HeaderAccount`); the anonymous panel reads
@@ -219,6 +219,51 @@ describe("AccountMenu", () => {
         await policySettled("error");
         expect(screen.queryByRole("link", { name: /join the waitlist/i })).toBeNull();
       });
+    });
+  });
+
+  describe("the Subscribe row (SB-15)", () => {
+    it("takes the waitlist row's place for an anonymous visitor", async () => {
+      server.use(billingOnPolicy());
+      renderAnonymous();
+      await openMenu();
+
+      expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+        "href",
+        "/subscribe",
+      );
+      const rows = screen.getAllByRole("link").map((link) => link.textContent);
+      expect(rows).toEqual(["Log in", "Subscribe"]);
+    });
+
+    it("is offered to a locked account", async () => {
+      server.use(billingOnPolicy());
+      renderMenu({ entitled: false });
+      await openMenu();
+
+      expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+        "href",
+        "/subscribe",
+      );
+    });
+
+    it("is not offered to a locked account while billing is off", async () => {
+      server.use(signupPolicyHandler());
+      renderMenu({ entitled: false });
+      await openMenu();
+
+      await policySettled("success");
+      expect(screen.queryByRole("link", { name: "Subscribe" })).toBeNull();
+    });
+
+    it("is not offered to an entitled account, whose menu never asks for the policy", async () => {
+      server.use(billingOnPolicy());
+      renderMenu({ entitled: true });
+      await openMenu();
+
+      expect(await screen.findByRole("link", { name: "Settings" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Subscribe" })).toBeNull();
+      expect(queryClient.getQueryState(signupPolicyKey)).toBeUndefined();
     });
   });
 

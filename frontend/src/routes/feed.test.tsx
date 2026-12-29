@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
+import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { emptyTimelineHandler, lockedTimelineHandler, timelineHandler } from "@/test/msw/timeline";
 import { dayItem, feed } from "@/test/feed-fixtures";
 import { activeImportHandler, makeImportJob } from "@/test/msw/imports";
@@ -213,8 +214,8 @@ describe("home route — signed in without a grant", () => {
   /**
    * The point of NEU-1410: this reader gets the same page an anonymous one gets, and the same
    * page `/feed` gives them. The "Your timeline is not open yet" panel that used to sit here
-   * is gone — its copy said there was nothing to buy, and NEU-1409 replaces it with the real
-   * subscription offer, shown on both routes rather than only this one.
+   * is gone, and nothing replaced it: the offer lives in the account menu and on the locked
+   * surfaces, not on the home page (SB-15; NEU-1409 was cancelled).
    */
   it("renders the global feed with nothing added and nothing withheld", async () => {
     server.use(meHandler({ entitled: false }), lockedTimelineHandler());
@@ -224,6 +225,14 @@ describe("home route — signed in without a grant", () => {
     expect(screen.getByText(/June 23, 2026/)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /not open yet/i })).toBeNull();
     expect(screen.queryByText(/access is limited while we build that tier/i)).toBeNull();
+  });
+
+  it("does not promote the subscription when billing is on (SB-15)", async () => {
+    server.use(meHandler({ entitled: false }), lockedTimelineHandler(), billingOnPolicy());
+    renderHome();
+
+    await screen.findByRole("heading", { name: GLOBAL_HEADING });
+    expect(screen.queryByRole("link", { name: /subscribe/i })).toBeNull();
   });
 
   it("offers no sign-in link either — they are already signed in", async () => {

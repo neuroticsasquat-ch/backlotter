@@ -806,6 +806,12 @@ that live elsewhere**, so change both: the prices (`PLANS`, the Stripe Price obj
 states the date of the first charge on the buyer's own calendar (SB-25), and offers no trial to an
 account that has had a subscription.
 
+**Links to `/subscribe`** (NEU-3417, SB-15). Every slot that offers the waitlist or says there is
+nothing to buy shows *Subscribe* instead while `useBillingEnabled()` (`api/signup-policy.ts`) is
+true: both account menus, `/login`, `/signup` before a code is entered, and the locked surfaces
+through `SubscribeOffer`. The locked follow buttons change their tooltip copy only. A slot an
+entitled account can see checks that itself. The home page has no such slot, on purpose.
+
 Every Stripe call goes through `billing/gateway.py`. Tests mock it with respx and the payloads in
 `tests/fixtures/stripe/`, whose `webhook.py` signs and delivers an event.
 
