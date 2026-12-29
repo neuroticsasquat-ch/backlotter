@@ -18,3 +18,17 @@ export function useCheckout() {
     onSuccess: ({ url }) => window.location.assign(url),
   });
 }
+
+/** Open a Customer Portal session, where the card, the plan and cancelling are (SB-14), and get
+ *  the URL to send the browser to. For any account that has ever had a subscription, with access
+ *  or without. 404 `billing_disabled` while the subscription is not on sale, 503
+ *  `stripe_unavailable` when Stripe fails. */
+export const openPortal = () => apiFetch<{ url: string }>("/me/billing/portal", { method: "POST" });
+
+/** {@link openPortal}, leaving the site for the URL it answers. */
+export function usePortal() {
+  return useMutation({
+    mutationFn: openPortal,
+    onSuccess: ({ url }) => window.location.assign(url),
+  });
+}

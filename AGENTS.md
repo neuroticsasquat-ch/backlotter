@@ -797,6 +797,8 @@ gains `renewal notices: <n> sent, <l> late, <k> failed`.
 
 `/me`, and every other reply that carries the account, has `subscription`: null, or the mirror row
 whatever its status, so an ended one reads `canceled`. `grace_until` is set only while `past_due`.
+It has `entitled_until` too (NEU-3416), only so the settings page can show when a comp ends:
+whether the account has access is `entitled`.
 
 **The site's side** (NEU-3415). `/subscribe` and `/subscribe/done` are public SSR routes whose
 loaders answer 404 while `GET /auth/signup-policy` says `billing_enabled` is false
@@ -811,6 +813,13 @@ nothing to buy shows *Subscribe* instead while `useBillingEnabled()` (`api/signu
 true: both account menus, `/login`, `/signup` before a code is entered, and the locked surfaces
 through `SubscribeOffer`. The locked follow buttons change their tooltip copy only. A slot an
 entitled account can see checks that itself. The home page has no such slot, on purpose.
+
+**The settings page's Subscription group** (NEU-3416, SB-14,
+`components/settings/SubscriptionSection.tsx`) shows the plan and one date while the subscription
+gives access, or else the end of a comp. It offers *Manage subscription* to any account with an
+`app.subscription` row, ended or not, and *Subscribe* to one that is not a subscriber. With billing
+off it renders only for an account with a row, and its *Manage subscription* then fails, because the
+portal route refuses.
 
 Every Stripe call goes through `billing/gateway.py`. Tests mock it with respx and the payloads in
 `tests/fixtures/stripe/`, whose `webhook.py` signs and delivers an event.

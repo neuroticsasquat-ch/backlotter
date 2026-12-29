@@ -196,9 +196,9 @@ invites:          [code, consumed_at]           (invites this account consumed)
 ```
 
 `follows[].name` comes from `app/entity_names.py` and is null when the entity no longer
-resolves. `account.entitled_until` is the raw date here although `GET /me` deliberately
-exposes only a boolean (D-41): that rule is about what the UI asks, and this file is the
-account's own record.
+resolves. `account.entitled_until` is the raw date here although the UI branches on a boolean
+(D-41): this file is the account's own record. (Amended by NEU-3416: `GET /me` carries the date
+too, for the settings page to show when a comp ends.)
 
 **AM-12 What it never holds.** No `password_hash`, no `session.id`, no `ical_token` or
 `unsubscribe_token`, no `email_token.token`, no `tmdb_auth_request` row (it is nothing but a

@@ -53,8 +53,8 @@ class ExportAccount(BaseModel):
     is_admin: bool
     created_at: datetime
     email_verified_at: datetime | None
-    # The raw date, although `GET /me` exposes only a boolean (D-41): that rule is about what
-    # the UI asks, and this file is the account's own record (AM-11).
+    # The raw date and not the boolean the UI branches on (D-41): this file is the account's own
+    # record (AM-11).
     entitled_until: datetime | None
     purge_after: datetime | None
     onboarded_at: datetime | None

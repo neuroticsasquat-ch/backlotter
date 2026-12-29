@@ -24,6 +24,7 @@ async def authed_user_out(db: AsyncSession, user: User, *, csrf_token: str) -> A
         is_admin=user.is_admin,
         email_verified=is_verified(user),
         entitled=is_entitled(user),
+        entitled_until=user.entitled_until,
         onboarded=is_onboarded(user),
         subscription=_subscription_out(subscription) if subscription is not None else None,
         created_at=user.created_at,

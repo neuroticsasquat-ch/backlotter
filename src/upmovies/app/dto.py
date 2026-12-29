@@ -223,12 +223,14 @@ class UserOut(BaseModel):
     # business. Every authed response carries it, not just `GET /me`, so the context is
     # populated from the signup and login replies too.
     email_verified: bool
-    # Derived from `entitled_until` for the same reason and on the same terms (D-41): the
-    # frontend's AuthContext branches on a yes/no — locked panel or timeline — and the grant's
-    # end date is the admin surface's business, not the account holder's. Every authed response
-    # carries it, so a grant made while the user is signed in takes effect on their next
-    # `GET /me` rather than needing a sign-out.
+    # Derived from `entitled_until` on the same terms (D-41): the frontend's AuthContext branches
+    # on a yes/no, locked panel or timeline. Every authed response carries it, so a comp given
+    # while the user is signed in takes effect on their next `GET /me` rather than needing a
+    # sign-out.
     entitled: bool
+    # The date behind it, for the settings page to show a comp's end (SB-14). Null or past
+    # for an account without access. Only ever shown: `entitled` is the answer.
+    entitled_until: datetime | None
     # Derived from `onboarded_at` on the same terms (IO-7): sign-in lands on `/welcome` only
     # while the account is entitled and not onboarded (IO-10), a yes/no question.
     onboarded: bool

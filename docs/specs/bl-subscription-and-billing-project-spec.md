@@ -279,7 +279,8 @@ The backend can sell, mirror and end a subscription, behind `BILLING_ENABLED=fal
 - `POST /billing/checkout` takes `{plan: "monthly" | "annual"}` and answers `{url}`.
   `POST /me/billing/portal` answers `{url}`. `POST /billing/webhook`.
 - `/me` gains `subscription`: `null`, or `{status, plan, current_period_end,
-  cancel_at_period_end, trial_end, grace_until}`.
+  cancel_at_period_end, trial_end, grace_until}`. It also gains `entitled_until` (added by
+  NEU-3416), which SB-14 needs to show a comp's end.
 - `GET /auth/signup-policy` gains `billing_enabled`.
 - Checkout returns to `/subscribe/done` on success and `/subscribe` on cancel.
 - Every Stripe call goes through `upmovies/billing/gateway.py`. The webhook and the reconcile

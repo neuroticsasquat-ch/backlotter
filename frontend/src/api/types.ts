@@ -7,12 +7,13 @@ export interface AuthedUser {
   // yes/no and not the timestamp (M1 contract). Present on every authed response, so the
   // signup and login replies populate it too, not just `GET /me`.
   email_verified: boolean;
-  // Derived server-side from `entitled_until` on the same terms and for the same reason
-  // (D-41): the context branches on a yes/no — locked panel or timeline — and the grant's
-  // end date is the admin surface's business, not the account holder's. Rides every authed
-  // response, so a grant made mid-session takes effect on the next `/me` rather than
-  // needing a sign-out.
+  // Derived server-side from `entitled_until` on the same terms (D-41): the context branches on
+  // a yes/no, locked panel or timeline. Rides every authed response, so a comp given
+  // mid-session takes effect on the next `/me` rather than needing a sign-out.
   entitled: boolean;
+  // The date behind `entitled`, for the settings page to show a comp's end (SB-14). Null or
+  // past for an account without access. Never compare it with the clock: `entitled` is the answer.
+  entitled_until: string | null;
   // Derived server-side from `onboarded_at` on the same terms (IO-7): whether the account has
   // reached the last `/welcome` step. Sign-in lands on `/welcome` only while it is entitled and
   // this is false (IO-10), and `DoneStep` is what sets it (IO-12).
