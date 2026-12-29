@@ -10,6 +10,7 @@ import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
 import { UA_SAFARI_IPHONE, makeSession } from "@/test/msw/sessions";
 import { settingsHandlers } from "@/test/msw/settings";
+import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { myWaitlistHandlers } from "@/test/msw/waitlist";
 import { Settings } from "./Settings";
 
@@ -210,6 +211,40 @@ describe("Settings", () => {
       expect(screen.queryByRole("link", { name: /redo onboarding/i })).not.toBeInTheDocument();
       // Nothing was asked of a route that would only have answered 403.
       expect(seen).toEqual([]);
+    });
+  });
+
+  describe("Subscribe in the locked delivery section (SB-15)", () => {
+    it("takes the place of the waitlist and the sentence when billing is on", async () => {
+      server.use(billingOnPolicy());
+      renderPage({ entitled: false });
+
+      const section = (
+        await screen.findByRole("heading", { name: "Delivery needs a subscription" })
+      ).closest("section")!;
+      expect(within(section).getByRole("link", { name: "Subscribe" })).toHaveAttribute(
+        "href",
+        "/subscribe",
+      );
+      expect(within(section).queryByText(/nothing to buy|build that tier/i)).toBeNull();
+      expect(
+        within(section).queryByRole("button", { name: "Tell me when subscriptions open" }),
+      ).toBeNull();
+    });
+
+    it("is not offered to an entitled account", async () => {
+      server.use(billingOnPolicy());
+      renderPage({ entitled: true });
+
+      const delivery = (await screen.findByRole("heading", { name: "Delivery" })).closest(
+        "section",
+      )!;
+      await within(delivery).findByRole("heading", { name: /digest/i });
+      // By address, because the Calendar section has a "Subscribe" of its own, to the iCal feed.
+      const hrefs = within(delivery)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"));
+      expect(hrefs).not.toContain("/subscribe");
     });
   });
 

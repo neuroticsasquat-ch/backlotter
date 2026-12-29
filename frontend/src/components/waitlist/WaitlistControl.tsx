@@ -24,8 +24,9 @@ function messageFor(err: unknown): string {
  * - not joined, and the waitlist closed or the policy unknown: nothing;
  * - while the membership read is in flight, or if it failed: nothing.
  *
- * Placed in `LockedPanel`, `LockedDeliverySection` and on `/waitlist`. The membership lives
- * under `waitlistKey` and a successful write lands there, so every placement agrees.
+ * Placed on `/waitlist`, and in `LockedPanel` and `LockedDeliverySection` until billing is on
+ * (`SubscribeOffer`, SB-15). The membership lives under `waitlistKey` and a successful write
+ * lands there, so every placement agrees.
  */
 export function WaitlistControl() {
   const { user } = useAuth();

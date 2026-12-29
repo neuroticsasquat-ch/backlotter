@@ -21,10 +21,9 @@ import { TimelinePage } from "@/components/feed/TimelinePage";
  *
  * That second branch used to carry an extra panel: a "Sign in to see a timeline" line for
  * anonymous visitors, and a "Your timeline is not open yet" panel for signed-in ones. Both are
- * gone (NEU-1410). Sign-in now lives only in the header's account menu, and the locked panel's
- * copy — which said outright that there was nothing to buy yet — is replaced by the real
- * subscription offer in NEU-1409, shown to everyone unentitled on both routes rather than to
- * one group on one route.
+ * gone (NEU-1410), and nothing replaced them: sign-in and *Subscribe* live in the header's
+ * account menu, and the home page does not promote the subscription (SB-15; NEU-1409 was
+ * cancelled).
  *
  * What is left is worth stating plainly: for a reader without a grant, `/` and `/feed` now
  * render the same thing. `GlobalFeed` owns its own heading so they cannot drift.

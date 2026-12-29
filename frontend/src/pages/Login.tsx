@@ -14,7 +14,7 @@ import { SITE_NAME } from "@/lib/seo";
 type LoginLocationState = { purgeAfter?: string } | null;
 
 export function Login() {
-  const { login, restore } = useAuth();
+  const { user, known, login, restore } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
@@ -23,6 +23,10 @@ export function Login() {
   const policy = useSignupPolicy().data;
   const inviteRequired = policy?.invite_required === true;
   const waitlistOpen = policy?.waitlist_open === true;
+  const billingEnabled = policy?.billing_enabled === true;
+  // This page does not turn a signed-in reader away, and one with access needs no offer, so
+  // Subscribe waits until the account is known.
+  const offerSubscribe = billingEnabled && known && !user?.entitled;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -165,11 +169,21 @@ export function Login() {
           Forgot your password?
         </Link>
       </p>
-      {/* The signup line (WL-18): the waitlist for a visitor without an invite while there is
-          one to join, then the way in for one who has an invite. */}
+      {/* The signup line (WL-18): for a visitor without an invite, Subscribe once billing is on
+          (SB-15) or else the waitlist while there is one to join, then the way in for one who
+          has an invite. Open signup offers neither: Subscribe replaces it (SB-7), so the two are
+          never on together. */}
       {inviteRequired ? (
         <>
-          {waitlistOpen && (
+          {offerSubscribe && (
+            <p className="mt-2 text-sm">
+              New here?{" "}
+              <Link to="/subscribe" className="underline">
+                Subscribe
+              </Link>
+            </p>
+          )}
+          {!billingEnabled && waitlistOpen && (
             <p className="mt-2 text-sm">
               New here? {SITE_NAME} is invite-only right now.{" "}
               <Link to="/waitlist" className="underline">

@@ -9,7 +9,7 @@ import { server } from "@/test/msw/server";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { AuthProvider } from "@/components/AuthContext";
 import { signupPolicyKey } from "@/api/signup-policy";
-import { signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
+import { billingOnPolicy, signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
 import { AccountArea, accountQueryClient } from "./HeaderAccount";
 import HeaderAccount from "./HeaderAccount";
 
@@ -96,6 +96,54 @@ describe("HeaderAccount", () => {
 
       await screen.findByRole("button", { name: /log out/i });
       expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("the hamburger's Subscribe row (SB-15)", () => {
+    const policyRead = () =>
+      waitFor(() => expect(qc.getQueryState(signupPolicyKey)?.status).toBe("success"));
+
+    it("takes the waitlist row's place for an anonymous visitor", async () => {
+      server.use(unauthMeHandler(), billingOnPolicy());
+      renderAccountArea();
+
+      expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+        "href",
+        "/subscribe",
+      );
+      expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
+        "Log in",
+        "Subscribe",
+      ]);
+    });
+
+    it("is offered to a locked account", async () => {
+      server.use(meHandler({ entitled: false }), billingOnPolicy());
+      renderAccountArea();
+
+      expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+        "href",
+        "/subscribe",
+      );
+    });
+
+    it("is not offered to a locked account while billing is off", async () => {
+      server.use(meHandler({ entitled: false }), signupPolicyHandler());
+      renderAccountArea();
+
+      await screen.findByRole("button", { name: /log out/i });
+      await policyRead();
+      expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
+    });
+
+    it("is not offered to an entitled account", async () => {
+      server.use(meHandler({ entitled: true }), billingOnPolicy());
+      renderAccountArea();
+
+      await screen.findByRole("button", { name: /log out/i });
+      // The anonymous rows, up until the account resolved, are what asked.
+      await policyRead();
+      expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
     });
   });
 

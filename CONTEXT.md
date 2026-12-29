@@ -1464,7 +1464,8 @@ entitlement (one of its inputs, not the state).
 
 **Invite-only**:
 The state of signup while opening an account takes an invite code. Signup is not closed in this
-state: an invite still opens it, and a visitor without one is offered the **waitlist** instead.
+state: an invite still opens it, and a visitor without one is offered the **subscription**, or
+the **waitlist** until that is on sale.
 _Avoid_: closed (nothing an admin can still let people through is closed), private beta, gated.
 
 **Waitlist**:

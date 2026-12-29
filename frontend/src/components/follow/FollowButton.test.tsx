@@ -8,10 +8,12 @@ import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { meHandler } from "@/test/msw/me";
 import { entitlementRequiredHandlers, followGraphHandlers, makeFollow } from "@/test/msw/follows";
+import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { AuthProvider } from "@/components/AuthContext";
 import type { FollowTarget } from "@/lib/film-entities";
 import type { AuthedUser } from "@/api/types";
 import { writeTimelineHint } from "@/lib/timeline-hint";
+import { LOCKED_COPY_ON_SALE } from "./access";
 import { FollowButton } from "./FollowButton";
 
 const TARGET: FollowTarget = {
@@ -82,8 +84,25 @@ describe("FollowButton", () => {
         "title",
         expect.stringContaining("Access is limited while we build that tier"),
       );
-      // Not "upgrade now": there is nothing to buy yet (D-41).
+      // Not "upgrade now": with billing off there is no subscription on sale (D-41).
       expect(button.parentElement?.getAttribute("title")).not.toMatch(/upgrade/i);
+    });
+
+    it("says to subscribe once billing is on, in the tooltip and to a screen reader (SB-15)", async () => {
+      server.use(
+        meHandler({ entitled: false }),
+        billingOnPolicy(),
+        ...entitlementRequiredHandlers(),
+      );
+      renderButton();
+
+      const button = await follow();
+      await waitFor(() =>
+        expect(button.parentElement).toHaveAttribute("title", LOCKED_COPY_ON_SALE),
+      );
+      expect(LOCKED_COPY_ON_SALE).toMatch(/subscribe/i);
+      expect(button).toHaveAccessibleDescription(LOCKED_COPY_ON_SALE);
+      expect(button).toBeDisabled();
     });
   });
 

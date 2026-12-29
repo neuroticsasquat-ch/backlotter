@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/components/AuthContext";
 import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
+import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { myWaitlistHandlers } from "@/test/msw/waitlist";
 import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
 import { RequireEntitled } from "./RequireEntitled";
@@ -51,12 +52,29 @@ describe("RequireEntitled", () => {
     expect(await screen.findByText(/come back exactly as you left them/i)).toBeInTheDocument();
   });
 
-  it("does not sell anything — there is nothing to buy yet (D-41)", async () => {
+  it("does not sell anything while billing is off (D-41)", async () => {
     server.use(meHandler({ entitled: false }));
     renderGate();
 
     expect(await screen.findByText(/nothing to buy yet/i)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /upgrade/i })).not.toBeInTheDocument();
+  });
+
+  it("offers Subscribe in place of the waitlist and the sentence when billing is on (SB-15)", async () => {
+    server.use(meHandler({ entitled: false }), billingOnPolicy());
+    renderGate();
+
+    expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+      "href",
+      "/subscribe",
+    );
+    expect(screen.getByRole("heading", { name: "Follows need a subscription" })).toBeVisible();
+    expect(screen.queryByText(/nothing to buy|build that tier/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
+    ).not.toBeInTheDocument();
+    // What the panel promises about a lapsed account's follows holds either way (D-40).
+    expect(screen.getByText(/come back exactly as you left them/i)).toBeInTheDocument();
   });
 
   it("offers the public feed as the thing a locked account can still do", async () => {

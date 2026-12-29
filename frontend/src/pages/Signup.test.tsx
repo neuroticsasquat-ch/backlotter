@@ -5,7 +5,13 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter, Routes, Route } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
-import { inviteOnlyPolicy, signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
+import {
+  billingOnPolicy,
+  inviteOnlyPolicy,
+  signupPolicyFails,
+  signupPolicyHandler,
+} from "@/test/msw/signup-policy";
+import { meHandler } from "@/test/msw/me";
 import { installFakeTurnstile, TEST_TURNSTILE_TOKEN, type FakeTurnstile } from "@/test/turnstile";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
@@ -13,7 +19,7 @@ import { Signup } from "./Signup";
 
 function renderAt(path: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
         <MemoryRouter initialEntries={[path]}>
@@ -26,6 +32,7 @@ function renderAt(path: string) {
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 const loggedOut = () =>
@@ -333,6 +340,34 @@ describe("Signup", () => {
       ).toBeInTheDocument();
       expect(screen.queryByText(/get one email when subscriptions open/i)).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /join the waitlist/i })).not.toBeInTheDocument();
+    });
+
+    it("offers Subscribe in place of the waitlist form when billing is on (SB-15)", async () => {
+      server.use(loggedOut(), billingOnPolicy());
+      renderAt("/signup");
+
+      expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+        "href",
+        "/subscribe",
+      );
+      expect(screen.queryByText(/get one email when subscriptions open/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/while we build the subscription/i)).not.toBeInTheDocument();
+      expect(turnstile.renderCount()).toBe(0);
+      // The invite form is as it was.
+      await userEvent.click(screen.getByRole("button", { name: /have an invite code/i }));
+      expect(screen.getByLabelText(/invite code/i)).toBeInTheDocument();
+    });
+
+    it("does not offer Subscribe to an entitled reader", async () => {
+      server.use(meHandler({ entitled: true }), billingOnPolicy());
+      const qc = renderAt("/signup");
+
+      expect(
+        await screen.findByText(/an account comes with the subscription/i),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(qc.getQueryState(["me"])?.status).toBe("success"));
+      expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/get one email when subscriptions open/i)).not.toBeInTheDocument();
     });
 
     it("carries an entered code to the account form on Continue, without calling the API", async () => {

@@ -12,6 +12,7 @@ import { server } from "@/test/msw/server";
 import { meHandler, onboardingCompleteHandler } from "@/test/msw/me";
 import { entitySearchHandlers, followGraphHandlers } from "@/test/msw/follows";
 import { heldResponse } from "@/test/msw/search";
+import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { activeImportKey, followsKey, importJobKey } from "@/api/query-keys";
 import {
   activeImportHandler,
@@ -416,6 +417,29 @@ describe("Welcome", () => {
     expect(
       await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
     ).toBeInTheDocument();
+  });
+
+  it("offers a locked account Subscribe when billing is on (SB-15)", async () => {
+    renderWelcome({ entitled: false, extraHandlers: [billingOnPolicy()] });
+
+    expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+      "href",
+      "/subscribe",
+    );
+    expect(
+      screen.getByRole("heading", { name: "Your timeline needs a subscription" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/nothing to buy|build that tier/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer Subscribe to an entitled account", async () => {
+    renderWelcome({ extraHandlers: [billingOnPolicy()] });
+
+    await screen.findByRole("heading", { name: /bring your films with you/i });
+    expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
   });
 
   describe("returning from TMDB's approve screen (NEU-1359)", () => {

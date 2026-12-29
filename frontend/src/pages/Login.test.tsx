@@ -8,8 +8,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
-import { makeAuthedUser } from "@/test/msw/me";
-import { inviteOnlyPolicy, signupPolicyHandler } from "@/test/msw/signup-policy";
+import { makeAuthedUser, meHandler, unauthMeHandler } from "@/test/msw/me";
+import { billingOnPolicy, inviteOnlyPolicy, signupPolicyHandler } from "@/test/msw/signup-policy";
 import { signupPolicyKey } from "@/api/signup-policy";
 import { Login } from "./Login";
 
@@ -282,6 +282,54 @@ describe("Login — an account pending deletion (AM-21)", () => {
       expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
       expect(screen.queryByText(/new here\?/i)).not.toBeInTheDocument();
       expect(screen.queryByRole("link", { name: /^sign up$/i })).not.toBeInTheDocument();
+    });
+
+    it("offers Subscribe in the waitlist's place when billing is on (SB-15)", async () => {
+      server.use(unauthMeHandler(), billingOnPolicy());
+      renderAt("/login");
+
+      const subscribe = await screen.findByRole("link", { name: "Subscribe" });
+      expect(subscribe).toHaveAttribute("href", "/subscribe");
+      expect(subscribe.parentElement).toHaveTextContent("New here? Subscribe");
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/invite-only/i)).not.toBeInTheDocument();
+      // The invitee's way in stays: it is how a comped person gets an account (SB-7).
+      expect(screen.getByRole("link", { name: /create your account/i })).toHaveAttribute(
+        "href",
+        "/signup",
+      );
+    });
+
+    it("offers Subscribe with the waitlist closed too, as it is after launch", async () => {
+      server.use(
+        unauthMeHandler(),
+        signupPolicyHandler({ invite_required: true, waitlist_open: false, billing_enabled: true }),
+      );
+      renderAt("/login");
+
+      expect(await screen.findByRole("link", { name: "Subscribe" })).toBeInTheDocument();
+    });
+
+    it("does not offer Subscribe to an entitled reader", async () => {
+      server.use(meHandler({ entitled: true }), billingOnPolicy());
+      renderAt("/login");
+
+      await screen.findByRole("link", { name: /create your account/i });
+      await waitFor(() => expect(qc.getQueryState(["me"])?.status).toBe("success"));
+      expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /join the waitlist/i })).not.toBeInTheDocument();
+    });
+
+    it("offers no Subscribe while the account is unknown, as it may be an entitled one", async () => {
+      server.use(
+        http.get(`${env.apiBaseUrl}/me`, () => HttpResponse.json({}, { status: 500 })),
+        billingOnPolicy(),
+      );
+      renderAt("/login");
+
+      await screen.findByRole("link", { name: /create your account/i });
+      await waitFor(() => expect(qc.getQueryState(["me"])?.status).toBe("error"));
+      expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
     });
 
     it('keeps "New here? Sign up" when signup is open', async () => {

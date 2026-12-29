@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { completeOnboarding } from "@/api/auth";
 import { useImportJob } from "@/api/imports";
 import { useFollows } from "@/api/me";
+import { useBillingEnabled } from "@/api/signup-policy";
 import { useAuth } from "@/components/AuthContext";
 import { LockedPanel, useFollowAccess } from "@/components/follow/access";
 import { ImportProgress } from "@/components/onboarding/ImportProgress";
@@ -178,8 +179,11 @@ function useMarkOnboarded() {
  *  this user came here to set something up, so saying when the steps will come is the honest
  *  answer, not the follows page's "your follows are not open yet". */
 function LockedWelcome({ tmdbError }: { tmdbError: string | null }) {
+  const onSale = useBillingEnabled();
   return (
-    <LockedPanel heading="We are not open to everyone yet">
+    <LockedPanel
+      heading={onSale ? "Your timeline needs a subscription" : "We are not open to everyone yet"}
+    >
       {/* An account whose grant lapsed between approving at TMDB and landing back here has just
           had an approval refused, and the panel's own copy does not account for it. Saying so is
           what keeps the locked state honest (D-41): the user did something, and it did not
@@ -190,13 +194,14 @@ function LockedWelcome({ tmdbError }: { tmdbError: string | null }) {
         </p>
       )}
       <p className="mt-2 text-sm text-muted-foreground">
-        Following people and importing a watchlist are part of the subscription, and access is
-        limited while we build that tier. There is nothing to buy yet — your account is ready and
-        waiting for a grant.
+        {onSale
+          ? "Following people and importing a watchlist are part of the subscription. Your account is ready: subscribe to start."
+          : "Following people and importing a watchlist are part of the subscription, and access is limited while we build that tier. There is nothing to buy yet — your account is ready and waiting for a grant."}
       </p>
       <p className="mt-2 text-sm text-muted-foreground">
-        When your access arrives, your next sign-in starts with two quick steps to set your timeline
-        up. Everything you have followed before is kept in the meantime.
+        {onSale ? "Once you subscribe" : "When your access arrives"}, your next sign-in starts with
+        two quick steps to set your timeline up. Everything you have followed before is kept in the
+        meantime.
       </p>
     </LockedPanel>
   );

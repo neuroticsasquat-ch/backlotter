@@ -5,6 +5,7 @@ import { ApiError } from "@/api/client";
 import { useSignupPolicy } from "@/api/signup-policy";
 import { useAuth } from "@/components/AuthContext";
 import { Turnstile } from "@/components/Turnstile";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WaitlistForm } from "@/components/waitlist/WaitlistForm";
 import { detailOf, retryHint } from "@/lib/api-errors";
@@ -19,7 +20,7 @@ const WIDGET_UNAVAILABLE_MESSAGE =
   "The bot check couldn't load, so signup can't continue. Disable any ad blocker for this page and reload.";
 
 export function Signup() {
-  const { signup } = useAuth();
+  const { user, known, signup } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const policy = useSignupPolicy();
@@ -126,6 +127,9 @@ export function Signup() {
   if (inviteRequired && !codeInHand) {
     return (
       <InviteOnly
+        billingEnabled={policy.data?.billing_enabled === true}
+        // This page does not turn a signed-in reader away, and one with access needs no offer.
+        offerSubscribe={known && !user?.entitled}
         waitlistOpen={policy.data?.waitlist_open === true}
         code={inviteCode}
         onCodeChange={setInviteCode}
@@ -280,18 +284,25 @@ export default Signup;
 /**
  * `/signup` under invite-only signup before the visitor has a code (WL-18, "no code yet"): the
  * page says so up front instead of letting them fill in the account form and pass the bot
- * check only to be refused.
+ * check only to be refused. Once billing is on it offers the subscription instead, which brings
+ * an account with it (SB-6, SB-15), and the invite form stays as it is.
  *
  * Continue carries the code to the account form without calling the API. The code is checked
  * when that form is submitted, as it always was: `invite_service.redeem` answers unknown, used
  * and wrong-address codes with one error on purpose, and a pre-check would weaken that.
  */
 function InviteOnly({
+  billingEnabled,
+  offerSubscribe,
   waitlistOpen,
   code,
   onCodeChange,
   onContinue,
 }: {
+  /** Known to be on: the page speaks of the subscription and not of the waitlist (SB-15). */
+  billingEnabled: boolean;
+  /** The reader is known not to be entitled already. Asked only while billing is on. */
+  offerSubscribe: boolean;
   /** Known to be open: the policy read succeeded and said so (WL-17). */
   waitlistOpen: boolean;
   code: string;
@@ -307,15 +318,33 @@ function InviteOnly({
 
   return (
     <div className="mx-auto max-w-sm py-12">
-      <h1 className="text-2xl font-semibold mb-6">{SITE_NAME} is invite-only right now</h1>
-      <p className="text-sm">New accounts need an invite code while we build the subscription.</p>
-      {waitlistOpen && (
-        <section aria-labelledby="waitlist-heading" className="mt-6">
-          <h2 id="waitlist-heading" className="text-sm font-medium mb-3">
-            Get one email when subscriptions open.
-          </h2>
-          <WaitlistForm />
-        </section>
+      {billingEnabled ? (
+        <>
+          <h1 className="text-2xl font-semibold mb-6">Subscribe to {SITE_NAME}</h1>
+          <p className="text-sm">
+            An account comes with the subscription, so there is no separate signup.
+          </p>
+          {offerSubscribe && (
+            <Button asChild className="mt-6 w-full">
+              <Link to="/subscribe">Subscribe</Link>
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          <h1 className="text-2xl font-semibold mb-6">{SITE_NAME} is invite-only right now</h1>
+          <p className="text-sm">
+            New accounts need an invite code while we build the subscription.
+          </p>
+          {waitlistOpen && (
+            <section aria-labelledby="waitlist-heading" className="mt-6">
+              <h2 id="waitlist-heading" className="text-sm font-medium mb-3">
+                Get one email when subscriptions open.
+              </h2>
+              <WaitlistForm />
+            </section>
+          )}
+        </>
       )}
       <div className="mt-6">
         <button
