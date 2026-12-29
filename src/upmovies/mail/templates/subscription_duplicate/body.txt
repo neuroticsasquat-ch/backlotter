@@ -1,0 +1,18 @@
+Hi{% if display_name is defined and display_name %} {{ display_name }}{% endif %},
+
+You already have a {{ product_name }} subscription, so we cancelled the one you just bought.
+{% if refunded %}
+We refunded what it charged. The money can take a few days to reach your card.
+{% else %}
+Nothing was charged.
+{% endif %}
+
+Your first subscription is unchanged. Sign in to use it:
+
+{{ login_url }}
+
+If you do not know the password, set a new one here:
+
+{{ forgot_url }}
+
+— {{ product_name }}

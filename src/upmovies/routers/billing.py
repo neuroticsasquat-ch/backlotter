@@ -17,7 +17,14 @@ from upmovies.billing.gateway import (
     StripeGateway,
 )
 from upmovies.config import Settings, get_settings
-from upmovies.deps import get_optional_user, get_session, get_stripe, require_billing_enabled
+from upmovies.deps import (
+    get_mailer,
+    get_optional_user,
+    get_session,
+    get_stripe,
+    require_billing_enabled,
+)
+from upmovies.mail import Mailer
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +79,7 @@ async def webhook(
     request: Request,
     db: AsyncSession = Depends(get_session),
     stripe: StripeGateway = Depends(get_stripe),
+    mailer: Mailer = Depends(get_mailer),
     settings: Settings = Depends(get_settings),
 ) -> Response:
     """Take an event from Stripe. The signature over the raw body is the whole credential, so
@@ -93,6 +101,6 @@ async def webhook(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="billing_unconfigured"
         ) from err
     await billing_service.handle_event(
-        db, stripe=stripe, event=event, grace_days=settings.billing_grace_days
+        db, stripe=stripe, event=event, mailer=mailer, settings=settings
     )
     return Response(status_code=status.HTTP_200_OK)

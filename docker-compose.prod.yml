@@ -284,6 +284,8 @@ services:
       # Optional (NEU-1534): where replies land, since MAIL_FROM cannot receive. Seeded empty
       # for the Coolify reason above; empty keeps today's behaviour (no reply-to on the wire).
       MAIL_REPLY_TO: "${MAIL_REPLY_TO:-}"
+      # Optional (NEU-3414): the billing mails' reply-to, in place of MAIL_REPLY_TO.
+      SUPPORT_EMAIL: "${SUPPORT_EMAIL:-}"
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
       # Email verification (NEU-1339). Both repeat the code default rather than being left
       # out, for the Coolify reason above: a variable absent from the file at first deploy is

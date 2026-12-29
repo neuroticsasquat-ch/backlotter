@@ -860,6 +860,10 @@ class Settings(BaseSettings):
     # boot — whereas a value that is set but is not an address is refused at boot for any
     # provider that transmits (`mail.gateway.validate_mail_configuration`).
     mail_reply_to: str = Field(default="", alias="MAIL_REPLY_TO")
+    # The address a paying customer writes to (SB-19), in either of `MAIL_FROM`'s two forms: the
+    # reply-to of the billing mails, in place of `MAIL_REPLY_TO`. Optional, and checked at boot,
+    # on the same terms: empty leaves those mails with `MAIL_REPLY_TO`.
+    support_email: str = Field(default="", alias="SUPPORT_EMAIL")
     # Optional, deliberately unlike ADMIN_TOKEN above and for the same reason the two
     # non-Anthropic LLM keys are: requiring it would break every deploy that is not sending
     # mail. Boot-time validation is what makes optional safe — it asserts a credential exists

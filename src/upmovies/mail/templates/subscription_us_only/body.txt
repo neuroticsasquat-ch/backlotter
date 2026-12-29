@@ -1,0 +1,13 @@
+Hi,
+
+{{ product_name }} subscriptions are only sold in the United States for now, and the billing
+address you gave is outside it. We cancelled the subscription you just bought.
+{% if refunded %}
+We refunded what it charged. The money can take a few days to reach your card.
+{% else %}
+Nothing was charged.
+{% endif %}
+
+You can still read the site without a subscription.
+
+— {{ product_name }}

@@ -1,0 +1,13 @@
+Hi{% if display_name is defined and display_name %} {{ display_name }}{% endif %},
+
+Thank you for subscribing to {{ product_name }}. We made an account for this address. Set a
+password to sign in and start using it:
+
+{{ set_password_url }}
+
+The link is good for {{ expires_in_days }} days and can only be used once. If it has expired,
+ask for a new one here:
+
+{{ forgot_url }}
+
+— {{ product_name }}

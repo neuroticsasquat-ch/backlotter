@@ -1,0 +1,12 @@
+Hi{% if display_name is defined and display_name %} {{ display_name }}{% endif %},
+
+Thank you for subscribing. Your {{ product_name }} subscription is active on the
+account you already have. Sign in to use it:
+
+{{ login_url }}
+
+If you do not know the password, set a new one here:
+
+{{ forgot_url }}
+
+— {{ product_name }}

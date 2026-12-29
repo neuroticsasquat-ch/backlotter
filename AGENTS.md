@@ -667,19 +667,45 @@ proration, so it lands on `canceled`. A partial refund, and one of an older char
   empty it answers `503 billing_unconfigured`. It does not look at `BILLING_ENABLED`.
 - **An event's payload is never applied.** It names a subscription or a charge, and the handler
   reads that from Stripe again, because events arrive in any order. The one thing taken from an
-  event is the time of a first `invoice.payment_failed`. The account's row is locked before the read, so
+  event, besides a completed Checkout's buyer (below), is the time of a first
+  `invoice.payment_failed`. The account's row is locked before the read, so
   two events at once cannot leave the older state behind.
 - **`app.stripe_event` holds the IDs handled**, committed with what the event changed. A replay is
   a `200` that does nothing. A failure is a `500` that stores no ID, and Stripe retries for three
   days in live mode. To handle an event again by hand, delete its row and resend it from the
   Stripe dashboard.
-- **A subscription with no `app.subscription` row is ignored**, with a `200`.
+- **A subscription with no `app.subscription` row is ignored**, with a `200`. A completed Checkout
+  is what makes the row.
 - **What the endpoint in Stripe must be set to:** the URL `https://api.backlotter.com/billing/webhook`,
   *Snapshot* payloads, the API version the SDK pins (`stripe.api_version`), and these events:
-  `customer.subscription.created`, `customer.subscription.updated`,
+  `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
   `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`, `charge.refunded`,
   `charge.dispute.created`. An endpoint on a version older than `2025-03-31.basil` fails every
   invoice event.
+
+**A completed Checkout** (`checkout.session.completed`, NEU-3414) ends in one of four ways, tried in
+this order, each with one mail:
+
+| The buyer | What happens | Mail template |
+|---|---|---|
+| gave a billing country other than `US` | the subscription is cancelled, nothing is created | `subscription_us_only`, to the Checkout address |
+| has an account whose subscription has not ended (read again from Stripe first) | the new subscription is cancelled | `subscription_duplicate` |
+| has an account otherwise, pending deletion or not | the subscription goes on it, in place of an ended one | `subscription_active` |
+| has no account | one is created, with the address unverified and a password nobody knows; a bare waitlist entry becomes its own | `set_password` |
+
+- **Whose account** is `client_reference_id`'s, else the one holding the Checkout address.
+- **A cancelled purchase is refunded if it was charged**, which happens when an account that has
+  had its trial buys again.
+  Only a payment already settled counts, so the Stripe account must offer cards and no delayed
+  method such as bank debit.
+- **A subscription that ended before its event was handled** goes to nobody and sends no mail. It is
+  logged as an error: look in Stripe for a payment to refund.
+- **The set-password link** opens `/set-password` and lasts 7 days (`reset_service`). Spending it sets
+  the password, verifies the address and signs the reader in. A buyer who lost it uses "forgot
+  password". **When support corrects a mistyped address by hand, delete the account's
+  `app.email_token` rows too**: the wrong inbox still holds a link that sets its password.
+- **The mail goes after the commit**, and a failed send is logged as an error and not retried.
+  `SUPPORT_EMAIL`, when set, is its reply-to in place of `MAIL_REPLY_TO`.
 
 **Opening a Stripe page** (NEU-3411). Both routes answer `{url}`, `404 billing_disabled` while
 `BILLING_ENABLED=false`, and `503 stripe_unavailable` (which Bugsink gets) when Stripe fails.
@@ -696,7 +722,7 @@ proration, so it lands on `canceled`. A partial refund, and one of an older char
 whatever its status, so an ended one reads `canceled`. `grace_until` is set only while `past_due`.
 
 Every Stripe call goes through `billing/gateway.py`. Tests mock it with respx and the payloads in
-`tests/fixtures/stripe/`.
+`tests/fixtures/stripe/`, whose `webhook.py` signs and delivers an event.
 
 ## Commands
 
@@ -873,7 +899,7 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
   `refetchInterval: (query) => <condition on query.state.data> ? 5000 : false` (see `useRuns`,
   which polls only while a run is `running`).
 - **Auth/routing:** `useAuth()` exposes `user` (incl. `is_admin`), `login`/`restore`/`signup`/
-  `logout`/`deleteAccount`/`refresh`. Logout and a deletion request sign the tab out through one
+  `setFirstPassword`/`logout`/`deleteAccount`/`refresh`. Logout and a deletion request sign the tab out through one
   function, `clearSignedInState`: anything new a signed-in reader caches joins it there.
   `RequireAuth` redirects anon → `/login?next=`; `RequireAdmin` (nested inside `RequireAuth`)
   redirects non-admins → `/`. Admin-only nav/UI keys off `user.is_admin`. A page that signs the

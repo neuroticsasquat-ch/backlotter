@@ -155,8 +155,11 @@ class EmailToken(Base):
     question. Nothing reads it to answer either one — `InvalidToken` is deliberately one error
     for every cause — so this costs forensic precision and no behaviour.
 
+    A fourth purpose joined them with SB-6: `set_password`, the link a buyer's new account
+    starts with, which `reset_service` issues and spends beside `reset`.
+
     `new_email` is the one column that is not shared: it carries the address an email-change
-    token moves the account *to*, and is NULL for the other two purposes. A nullable column on
+    token moves the account *to*, and is NULL for every other purpose. A nullable column on
     the shared table rather than a table of its own, because the flow is the third of the three
     this table was built for and differs from its siblings only in what consuming the token
     does. It is deliberately not a CHECK constraint keyed on `purpose` — that would spell a

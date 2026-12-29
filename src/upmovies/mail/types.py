@@ -99,7 +99,9 @@ class Mailer(Protocol):
     send, and a second render path for them would be a second answer to "what does the mail
     say" (NEU-1460, D-1460.1)."""
 
-    async def send(self, *, to: str, template: str, context: dict[str, Any]) -> MessageId: ...
+    async def send(
+        self, *, to: str, template: str, context: dict[str, Any], reply_to: str | None = None
+    ) -> MessageId: ...
 
     async def deliver(self, envelope: Envelope) -> MessageId: ...
 

@@ -34,6 +34,9 @@ type AuthContextValue = {
    *  and signs it in, answering as `login` does. */
   restore: (email: string, password: string) => Promise<AuthedUser>;
   signup: (args: SignupArgs) => Promise<void>;
+  /** Set a buyer's first password with the token they were mailed, which signs them in as
+   *  `login` does (NEU-3414). */
+  setFirstPassword: (token: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   /** Ask for the account to be deleted (AM-20). Once the server accepts, `leave` runs with the
    *  date the account may be purged after, and then this tab is signed out exactly as `logout`
@@ -109,6 +112,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     mutationFn: (vars: { email: string; password: string }) => authApi.restore(vars),
     onSuccess: signedIn,
   });
+  const setFirstPasswordMut = useMutation({
+    mutationFn: (vars: { token: string; new_password: string }) => authApi.setFirstPassword(vars),
+    onSuccess: signedIn,
+  });
   const signupMut = useMutation({
     mutationFn: (vars: {
       email: string;
@@ -146,6 +153,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ...(inviteCode ? { invite_code: inviteCode } : {}),
         });
       },
+      setFirstPassword: async (token, password) => {
+        await setFirstPasswordMut.mutateAsync({ token, new_password: password });
+      },
       logout: async () => {
         await logoutMut.mutateAsync();
       },
@@ -168,6 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loginMut,
       restoreMut,
       signupMut,
+      setFirstPasswordMut,
       logoutMut,
       qc,
       refresh,
