@@ -145,7 +145,9 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   user on that cadence the digest rows `notify` queued, with the "your slate" section weekly
   and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), as one job per cadence after `notify`;
   `purge` removes accounts past their pending-deletion date and expired sessions, as its own
-  daily job (AM-22, ADR-0030), and makes no model call and sends no mail; `images` stores every
+  daily job (AM-22, ADR-0030), then runs the **reconcile**: it reads every subscription not ended
+  from Stripe, applies it, and fails the run if that changed anyone's access (NEU-3413). It
+  calls Stripe, makes no model call and sends no mail; `images` stores every
   image the catalog names in the image host's bucket, daily after the digests, within a time
   budget (NEU-3106, ADR-0036). Prefect starts all
   nine on the `backlotter-worker` resource (ADR-0031; cut over by NEU-2658 to NEU-2661), each on

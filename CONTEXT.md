@@ -1537,6 +1537,12 @@ the card is retried. If no retry succeeds the **subscription** ends.
 _Avoid_: dunning (the provider's word), past due, the 14 days an account spends **pending
 deletion** (that is not a grace period).
 
+**Reconcile**:
+The daily check of every **subscription** that has not ended against what Stripe says of it. A
+difference is corrected on the spot, and one that changed whether or until when an account is
+**entitled** is a *repair*, which fails the **run** so that somebody looks for the cause.
+_Avoid_: sync (that is what each Stripe event does), backfill, audit.
+
 ### Accounts
 
 **Pending deletion**:

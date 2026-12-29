@@ -253,7 +253,7 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all n
 |---|---|---|
 | `hourly` | — | feeds → link → synthesize, fail-fast: the daily chain's stages without tmdb and without the recheck (AF-13, NEU-3057, ADR-0037) |
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
-| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601) |
+| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601), then reconciles subscriptions with Stripe (SB-18, NEU-3413) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
 | `images` | — (scheduled at 12:00, after the daily chain's timeout) | stores every image the catalog names, at every size, in the image host's bucket (IM-1, ADR-0036, NEU-3106) |
 | `daily` | `sweep` | tmdb → feeds → link (with the recheck) → synthesize, fail-fast |
@@ -631,7 +631,8 @@ the terms' "within 30 days" promise rests on it. Specific to it:
   is the notice sent when the owner asks.
 - **It refuses to start on an unusable billing configuration** (NEU-3404): `BILLING_ENABLED=true`
   with a `STRIPE_*` setting empty on the worker. No other job checks it. With billing off it
-  starts without them, but still needs `STRIPE_SECRET_KEY` for the next point.
+  starts without them, but still needs `STRIPE_SECRET_KEY` for the next point, and skips the
+  reconcile without it.
 - **It deletes the account's Stripe customer first** (NEU-3412), for an account that ever had a
   subscription. If Stripe fails, or the worker has no `STRIPE_SECRET_KEY`, that account is kept and
   counted as failed. A customer already gone is not a failure. Only the customer on the
@@ -642,6 +643,8 @@ the terms' "within 30 days" promise rests on it. Specific to it:
   `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
 - **A restore wins a race.** The delete re-checks the date, so an owner who restores while the
   job is running keeps the account, and it is counted as neither purged nor failed.
+- **Its last step is the reconcile** (NEU-3413), which can fail the run by itself: see
+  [Billing](#billing).
 
 Scripts that need to run in production must be copied into the image. Add `COPY scripts/ scripts/` to the `Dockerfile` for both `dev` and `prod` targets; otherwise the file is only available in local dev via bind-mount.
 
@@ -649,9 +652,9 @@ Scripts that need to run in production must be copied into the image. Add `COPY 
 
 What Stripe knows about a subscription reaches an account's access through one path (NEU-3409,
 ADR-0038, `docs/specs/bl-subscription-and-billing-project-spec.md` SB-10 and SB-11):
-`POST /billing/webhook` → `billing_service.apply_subscription` → `app.subscription` →
-`entitlement_service.recompute` → `app.user.entitled_until`. Nothing else writes the mirror's
-status or dates, and nothing but `recompute` writes `entitled_until`.
+`POST /billing/webhook`, or the daily reconcile → `billing_service.apply_subscription` →
+`app.subscription` → `entitlement_service.recompute` → `app.user.entitled_until`. Nothing else
+writes the mirror's status or dates, and nothing but `recompute` writes `entitled_until`.
 
 **What `paid_until` is**, by the subscription's status in Stripe:
 
@@ -729,6 +732,27 @@ in the request, before the account goes pending (`billing_service.end_for_deleti
 - **`has no unused time to refund` or `could be refunded` in the log, as an error,** means Stripe's
   final invoice held no credit, or more than its payments had left. The account went pending
   anyway: work out the refund by hand in the dashboard.
+
+**The reconcile** (SB-18, NEU-3413, `billing/reconcile.py`) is the last step of the daily `purge`
+job. It reads from Stripe every subscription whose mirror row is not `canceled` or
+`incomplete_expired`, and applies it as the webhook does. Without `STRIPE_SECRET_KEY` it is skipped.
+The run's `detail` gains `reconcile: <n> checked, <r> repaired, <k> failed`.
+
+- **`reconcile changed the access of <r> account(s) to match Stripe`** fails the run and pings the
+  purge's deadman down. The access is already right: what is wrong is that the webhook did not do
+  it. The log's `had drifted from Stripe` lines name each account and both dates. Look at the
+  endpoint's deliveries in the Stripe dashboard. One harmless cause: Stripe made the change
+  seconds before the reconcile read it, and the event arrived just after.
+- **A correction that moves nobody's access** (a missed cancellation at the period's end, a paid
+  side under a longer comp) is written and does not fail the run.
+- **`<k> subscription(s) could not be reconciled`** also fails the run; the others are still
+  checked. A `404` for one means the key belongs to another Stripe account or mode than the
+  subscription. **Before the key changes from test mode to live, cancel every test subscription**
+  and let the webhook hear of it: a row left not ended is a `404`, and a failed run, every day.
+  `INGEST_CONSECUTIVE_FAILURE_THRESHOLD` failures in a row that are not `404`s stop the step.
+- **`BILLING_GRACE_DAYS` must be the same on the API and the worker.** If not, the webhook and the
+  reconcile give a `past_due` account different dates, and each run reports a repair.
+- **It does not find a subscription the mirror has never held.**
 
 **Opening a Stripe page** (NEU-3411). Both routes answer `{url}`, `404 billing_disabled` while
 `BILLING_ENABLED=false`, and `503 stripe_unavailable` (which Bugsink gets) when Stripe fails.

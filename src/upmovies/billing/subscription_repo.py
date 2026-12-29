@@ -33,6 +33,16 @@ async def get_by_user_id(db: AsyncSession, user_id: UUID) -> Subscription | None
     return await db.scalar(select(Subscription).where(Subscription.user_id == user_id))
 
 
+async def list_stripe_ids(db: AsyncSession, *, except_statuses: Collection[str]) -> list[str]:
+    """The Stripe ID of every subscription whose status is not one of these, oldest first."""
+    ids = await db.scalars(
+        select(Subscription.stripe_subscription_id)
+        .where(Subscription.status.not_in(except_statuses))
+        .order_by(Subscription.created_at, Subscription.id)
+    )
+    return list(ids)
+
+
 async def get_paid_until(db: AsyncSession, *, user_id: UUID) -> datetime | None:
     """The date the account has paid up to; None without a subscription, or with one that has
     never given access."""

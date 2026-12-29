@@ -449,6 +449,38 @@ async def sync_subscription(
     )
 
 
+async def list_not_ended(db: AsyncSession) -> list[str]:
+    """The Stripe ID of every subscription the mirror holds as not ended, for the reconcile."""
+    return await subscription_repo.list_stripe_ids(db, except_statuses=_TERMINAL_STATUSES)
+
+
+async def reconcile_subscription(
+    db: AsyncSession, *, stripe: StripeGateway, subscription_id: str, grace_days: int
+) -> bool:
+    """`sync_subscription`, saying whether it changed the date the account's access runs to
+    (SB-18). Caller commits, and holds the account's row from here until it does."""
+    mirror = await subscription_repo.get_by_stripe_id(db, subscription_id)
+    if mirror is None:
+        # Its account was deleted, or bought again, since the caller listed it.
+        return False
+    # Before the date is read, so that a webhook's own change is not taken for this one's.
+    user = await _lock_account(db, mirror)
+    before = user.entitled_until
+    await apply_subscription(
+        db, await stripe.retrieve_subscription(subscription_id), grace_days=grace_days
+    )
+    if user.entitled_until == before:
+        return False
+    logger.warning(
+        "subscription %s of user_id=%s had drifted from Stripe: access ran to %s, now to %s",
+        subscription_id,
+        user.id,
+        before,
+        user.entitled_until,
+    )
+    return True
+
+
 async def apply_subscription(
     db: AsyncSession,
     stripe_subscription: StripeSubscription,
@@ -504,7 +536,9 @@ async def _write_mirror(
     mirror.trial_end = _moment(trial_end) if trial_end is not None else None
     mirror.past_due_since = _past_due_since(mirror, status, first_failed_at)
     mirror.paid_until = _paid_until(mirror, stripe_subscription, grace_days=grace_days)
-    mirror.updated_at = datetime.now(UTC)
+    # When the row last changed, not when Stripe was last read: the reconcile reads it every day.
+    if db.is_modified(mirror):
+        mirror.updated_at = datetime.now(UTC)
     db.add(mirror)
     await entitlement_service.recompute(db, user)
     logger.info(
