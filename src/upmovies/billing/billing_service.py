@@ -440,7 +440,7 @@ async def sync_subscription(
     if mirror is None:
         logger.info("no account has stripe subscription %s", subscription_id)
         return
-    await _lock_account(db, mirror)
+    await lock_account(db, mirror)
     await apply_subscription(
         db,
         await stripe.retrieve_subscription(subscription_id),
@@ -464,7 +464,7 @@ async def reconcile_subscription(
         # Its account was deleted, or bought again, since the caller listed it.
         return False
     # Before the date is read, so that a webhook's own change is not taken for this one's.
-    user = await _lock_account(db, mirror)
+    user = await lock_account(db, mirror)
     before = user.entitled_until
     await apply_subscription(
         db, await stripe.retrieve_subscription(subscription_id), grace_days=grace_days
@@ -495,7 +495,7 @@ async def apply_subscription(
     mirror = await subscription_repo.get_by_stripe_id(db, stripe_subscription.id)
     if mirror is None:
         return
-    user = await _lock_account(db, mirror)
+    user = await lock_account(db, mirror)
     await _write_mirror(
         db,
         mirror,
@@ -532,6 +532,8 @@ async def _write_mirror(
     mirror.cancel_at_period_end = stripe_subscription.cancel_at_period_end or (
         cancel_at is not None and _moment(cancel_at) <= period_end
     )
+    mirror.started_at = _moment(stripe_subscription.start_date)
+    mirror.unit_amount = item.price.unit_amount
     trial_end = stripe_subscription.trial_end
     mirror.trial_end = _moment(trial_end) if trial_end is not None else None
     mirror.past_due_since = _past_due_since(mirror, status, first_failed_at)
@@ -607,7 +609,7 @@ async def _end_for_charge(
     if mirror is None:
         logger.info("no account has the customer of stripe charge %s", charge_id)
         return
-    await _lock_account(db, mirror)
+    await lock_account(db, mirror)
     subscription_id = mirror.stripe_subscription_id
     if await stripe.latest_payment_intent_id(subscription_id) != expandable_id(
         charge.payment_intent
@@ -620,7 +622,7 @@ async def _end_for_charge(
     await apply_subscription(db, subscription, grace_days=grace_days)
 
 
-async def _lock_account(db: AsyncSession, mirror: Subscription) -> User:
+async def lock_account(db: AsyncSession, mirror: Subscription) -> User:
     """Hold the account's row until the transaction ends, and reload the mirror under it.
 
     The account and not the subscription, because `recompute` and the purge take the account's

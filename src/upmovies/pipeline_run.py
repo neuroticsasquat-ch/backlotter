@@ -55,10 +55,11 @@ it; the weekly one's cron weekday is held to `SLATE_WEEKDAY`'s default by the ap
 
 `run_purge` is the eighth (AM-22, ADR-0030): it removes every account whose pending deletion
 has run out, and every expired session, then checks the subscription mirror against Stripe and
-fails if that changed anyone's access (SB-18, NEU-3413). Its own job and deadman rather than an
-arm of `notify`, so a failed purge neither fails a mail-decision task nor hides behind one. It
-makes no model call and sends no mail. It was the first job Prefect started (NEU-2658), and it
-waits for no other.
+fails if that changed anyone's access (SB-18, NEU-3413), then mails the subscribers whose renewal
+is near and fails if an annual one was mailed late (SB-20, NEU-3420). Its own job and deadman
+rather than an arm of `notify`, so a failed purge neither fails a mail-decision task nor hides
+behind one. It makes no model call. It was the first job Prefect started (NEU-2658), and it waits
+for no other.
 
 `run_images` is the ninth (NEU-3106, ADR-0036): it stores every image the catalog names in the
 image host's bucket, at every size, so a TMDB outage blanks only what was added since its last
@@ -108,6 +109,7 @@ from upmovies.app.services.notify_service import notify_detail, run_notify_pass
 from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
 from upmovies.billing.gateway import open_stripe, validate_billing_configuration
 from upmovies.billing.reconcile import reconcile_detail, run_reconcile_pass
+from upmovies.billing.renewal_notice import renewal_notice_detail, run_renewal_notice_pass
 from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
 from upmovies.ingest.images import (
@@ -697,13 +699,15 @@ async def run_digest_stage(run_id: UUID, settings: Settings, cadence: DigestCade
 
 async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
     """The purge slot against one run row (AM-22): remove every account past its purge date,
-    then every expired session, then reconcile the subscription mirror with Stripe (SB-18).
+    then every expired session, then reconcile the subscription mirror with Stripe (SB-18), then
+    send the renewal notices that are due (SB-20).
 
     Ends `failed` when any account failed to purge, though the others and the sessions still
     went: each failure is an account kept past the date its owner was told, which is what the
     deadman is for. Ends `failed` too when the reconcile changed anyone's access or could not
-    read a subscription. Without a Stripe key there is no reconcile. The passes do not finalize,
-    for the notify slot's reason.
+    read a subscription, and when a renewal notice went out late or not at all. Without a Stripe
+    key there is no reconcile and there are no notices. The passes do not finalize, for the notify
+    slot's reason.
     """
     try:
         async with open_stripe(settings) as stripe:
@@ -722,6 +726,18 @@ async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
                 )
                 errors.append(reconciled.error)
                 details.append(reconcile_detail(reconciled))
+                # Whatever the reconcile met: a notice has one lawful day, and the mirror is right
+                # unless an event was lost.
+                async with MailGateway(settings) as mailer:
+                    notified = await run_renewal_notice_pass(
+                        session_factory=_session_factory,
+                        run_id=run_id,
+                        mailer=mailer,
+                        settings=settings,
+                        failure_threshold=settings.ingest_consecutive_failure_threshold,
+                    )
+                errors.append(notified.error)
+                details.append(renewal_notice_detail(notified))
         error = "; ".join(e for e in errors if e is not None) or None
         # Inside the `try`, for the reason `run_sweep_stage` gives: the write that finalizes
         # has to be covered by the same net as the work it reports on.
@@ -893,12 +909,13 @@ MODES: tuple[str, ...] = (
     "images",
 )
 
-# The modes that reach no model and send no mail, and so are exempted from the LLM-routing and
-# mail guards in `main` — see the comment there. Membership is a property of what a mode *does*,
+# The modes that reach no model, and so are exempted from the LLM-routing guard in `main` and the
+# mail guard beside it — see the comment there. Membership is a property of what a mode *does*,
 # not of its schedule: `providers` joins the sweep because the D-27 poll is TMDB reads and
 # catalog writes end to end (NEU-1374), and `notify` because it only decides and queues since
 # ADR-0021 retired the alert mail, and `purge` because it deletes rows (AM-22) and calls Stripe
-# (NEU-3412, NEU-3413), and `images` because it only copies files from TMDB to a bucket
+# (NEU-3412, NEU-3413), though it does send the renewal notices (NEU-3420) and so has the mail
+# guard to itself further down, and `images` because it only copies files from TMDB to a bucket
 # (NEU-3106). The `digest` slots do not join it: they are what mails.
 _NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify", "purge", "images"})
 
@@ -1262,9 +1279,14 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
         validate_images_configuration(settings)
     # The purge's, for the same reason: it is the job the billing spec gives the Stripe steps
     # (SB-13, SB-18, SB-20), and no other mode reads these settings. Not in the exempted block
-    # above, which skips the purge and would let a missing Stripe key stop the news instead.
+    # above, which skips the purge and would let a missing Stripe key stop the news instead. The
+    # mail configuration too, for the renewal notices (SB-20), but only with the Stripe key they
+    # need: without one the purge mails nobody, and a mail typo must not keep an account past its
+    # date.
     if mode == "purge":
         validate_billing_configuration(settings)
+        if secret_value(settings.stripe_secret_key) is not None:
+            validate_mail_configuration(settings)
     if mode == "daily":
         job = run_daily(settings)
     elif mode == "hourly":

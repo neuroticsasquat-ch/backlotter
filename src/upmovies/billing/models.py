@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Integer,
     Text,
     UniqueConstraint,
     text,
@@ -58,6 +59,16 @@ class Subscription(Base):
     # When the first charge of the current failure failed; the grace period runs from it (SB-11).
     past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the subscription began, its trial included, and what one paid period costs in cents
+    # before tax. The renewal notice reads both. NULL on a row not read from Stripe since they
+    # were added.
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    unit_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The period end the subscriber was last sent a renewal notice for (SB-23). Ours, not
+    # Stripe's: `renewal_notice` alone writes it.
+    renewal_notice_for: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

@@ -70,6 +70,8 @@ def subscriber(session, make_user, make_subscription, stripe):
         mirror.stripe_customer_id = f"cus_{name}"
         mirror.stripe_subscription_id = f"sub_{name}"
         mirror.current_period_end = PERIOD_END
+        mirror.started_at = PERIOD_START
+        mirror.unit_amount = 400
         user.entitled_until = PERIOD_END
         await session.commit()
         if not unknown:
@@ -128,7 +130,8 @@ async def test_a_cancellation_the_mirror_missed_ends_access_and_fails_the_run(
     assert run.status == "failed"
     assert run.error == "reconcile changed the access of 1 account(s) to match Stripe"
     assert run.detail == (
-        "purge: 0 accounts, 0 sessions, 0 failed; reconcile: 2 checked, 1 repaired, 0 failed"
+        "purge: 0 accounts, 0 sessions, 0 failed; reconcile: 2 checked, 1 repaired, 0 failed; "
+        "renewal notices: 0 sent, 0 late, 0 failed"
     )
 
 
@@ -159,7 +162,8 @@ async def test_with_every_row_in_agreement_the_run_succeeds_and_nothing_is_writt
     assert await _row_versions(session) == before
     assert (run.status, run.error) == ("succeeded", None)
     assert run.detail == (
-        "purge: 0 accounts, 0 sessions, 0 failed; reconcile: 2 checked, 0 repaired, 0 failed"
+        "purge: 0 accounts, 0 sessions, 0 failed; reconcile: 2 checked, 0 repaired, 0 failed; "
+        "renewal notices: 0 sent, 0 late, 0 failed"
     )
 
 
@@ -268,5 +272,5 @@ async def test_subscriptions_stripe_does_not_know_do_not_stop_the_step(
     )
 
     assert run.detail is not None
-    assert run.detail.endswith("reconcile: 1 checked, 0 repaired, 2 failed")
+    assert "reconcile: 1 checked, 0 repaired, 2 failed" in run.detail
     assert run.error == "2 subscription(s) could not be reconciled"

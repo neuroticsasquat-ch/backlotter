@@ -80,7 +80,7 @@ def backlotter_sweep() -> State:
 @flow(name="backlotter-purge", retries=0)
 def backlotter_purge() -> State:
     """The purge of accounts past their deletion date and expired sessions (ADR-0030), then the
-    reconcile of subscriptions with Stripe (NEU-3413)."""
+    reconcile of subscriptions with Stripe (NEU-3413) and the renewal notices (NEU-3420)."""
     return run_job(BY_FLOW["backlotter-purge"])
 
 

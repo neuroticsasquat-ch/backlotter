@@ -1543,6 +1543,13 @@ difference is corrected on the spot, and one that changed whether or until when 
 **entitled** is a *repair*, which fails the **run** so that somebody looks for the cause.
 _Avoid_: sync (that is what each Stripe event does), backfill, audit.
 
+**Renewal notice**:
+The mail that tells a **subscriber** their **subscription** is about to renew: 30 days before for the
+annual plan and 7 for the monthly, except that once a year a monthly subscriber's goes at 30 too.
+One per renewal. It is *late* when it goes after its day, which only an annual one can.
+_Avoid_: reminder (Stripe's mail before a **trial** ends), receipt, invoice, upcoming (Stripe's
+event).
+
 ### Accounts
 
 **Pending deletion**:

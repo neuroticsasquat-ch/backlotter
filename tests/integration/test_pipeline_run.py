@@ -1057,6 +1057,28 @@ def test_main_refuses_the_purge_on_an_unusable_billing_configuration(monkeypatch
         pipeline_run.main(["purge"])
 
 
+def test_main_refuses_the_purge_on_an_unusable_mail_configuration_if_it_would_mail(monkeypatch):
+    """The purge sends the renewal notices (NEU-3420), and only with a Stripe key. Without one a
+    mail typo does not stop accounts from being purged."""
+    settings = get_settings().model_copy(
+        update={
+            "mail_provider": "resend",
+            "resend_api_key": None,
+            "stripe_secret_key": SecretStr("key-under-test"),
+        }
+    )
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=True))
+
+    with pytest.raises(MailConfigurationError, match="RESEND_API_KEY"):
+        pipeline_run.main(["purge"])
+
+    keyless = settings.model_copy(update={"stripe_secret_key": None})
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: keyless)
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=True))
+    assert pipeline_run.main(["purge"]) == 0
+
+
 def test_main_runs_the_daily_chain_on_an_unusable_billing_configuration(monkeypatch):
     """No other mode reads a Stripe setting, so a missing one does not stop the news."""
     settings = get_settings().model_copy(update=_UNUSABLE_BILLING)
