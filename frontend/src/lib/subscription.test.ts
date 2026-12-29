@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeAuthedUser, makeSubscription } from "@/test/msw/me";
-import { firstChargeDate, isSubscriber } from "./subscription";
+import { billingDate, firstChargeDate, isSubscriber } from "./subscription";
 
 describe("firstChargeDate", () => {
   it("is 14 days on, across a year's end", () => {
@@ -12,6 +12,14 @@ describe("firstChargeDate", () => {
     const evening = new Date("2026-12-29T03:00:00Z");
     expect(firstChargeDate(evening, "America/Los_Angeles")).toBe("January 11");
     expect(firstChargeDate(evening, "UTC")).toBe("January 12");
+  });
+});
+
+describe("billingDate", () => {
+  it("is the subscriber's calendar day, not UTC's", () => {
+    const evening = "2027-01-12T03:00:00Z";
+    expect(billingDate(evening, "America/Los_Angeles")).toBe("Jan 11, 2027");
+    expect(billingDate(evening, "UTC")).toBe("Jan 12, 2027");
   });
 });
 

@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from tests.fixtures.users import ENTITLED_UNTIL
 from upmovies.app.dto import AccountDeleteRequest
 from upmovies.app.models import User
 from upmovies.config import get_settings
@@ -151,6 +152,15 @@ async def test_a_comped_account_has_no_subscription(entitled_client):
 
     assert r.json()["entitled"] is True
     assert r.json()["subscription"] is None
+    # The one date a comp has, for the settings page to show (SB-14).
+    assert datetime.fromisoformat(r.json()["entitled_until"]) == ENTITLED_UNTIL
+
+
+async def test_an_account_that_never_had_access_has_no_access_date(authed_client):
+    r = await authed_client.get("/me")
+
+    assert r.json()["entitled"] is False
+    assert r.json()["entitled_until"] is None
 
 
 @pytest.mark.parametrize(

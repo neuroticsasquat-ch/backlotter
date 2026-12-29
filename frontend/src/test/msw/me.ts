@@ -8,6 +8,7 @@ type AccountOpts = {
   email?: string;
   email_verified?: boolean;
   entitled?: boolean;
+  entitled_until?: string | null;
   onboarded?: boolean;
   subscription?: Subscription | null;
 };
@@ -39,6 +40,7 @@ export function makeAuthedUser(opts: AccountOpts = {}): AuthedUser {
     is_admin: opts.is_admin ?? false,
     email_verified: opts.email_verified ?? true,
     entitled: opts.entitled ?? false,
+    entitled_until: opts.entitled_until ?? (opts.entitled ? "2099-03-01T23:59:59Z" : null),
     onboarded: opts.onboarded ?? false,
     subscription: opts.subscription ?? null,
     created_at: new Date().toISOString(),

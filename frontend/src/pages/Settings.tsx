@@ -14,6 +14,7 @@ import { FollowsSection } from "@/components/settings/FollowsSection";
 import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
 import { SessionsSection } from "@/components/settings/SessionsSection";
 import { SettingsGroup } from "@/components/settings/SettingsGroup";
+import { SubscriptionSection } from "@/components/settings/SubscriptionSection";
 
 /**
  * `/me/settings` — the account and how it hears from us (NEU-1382).
@@ -23,8 +24,9 @@ import { SettingsGroup } from "@/components/settings/SettingsGroup";
  * a grant needs somewhere to change its password. Only the delivery block is subscriber
  * functionality, so only that block is replaced by the locked panel (D-41).
  *
- * The sections sit in groups, in a fixed order (AM-1): Account, Security, Delivery, then Your
- * data. A group with no section in it is not rendered. Your data holds the export, then Delete
+ * The sections sit in groups, in a fixed order (AM-1, AM-2): Account, Subscription, Security,
+ * Delivery, then Your data. A group with no section in it is not rendered, which is why
+ * `SubscriptionSection` brings its own. Your data holds the export, then Delete
  * account as its last section, for every account (AM-10, AM-20). Each section is its own
  * component under `components/settings/`; this page only composes them.
  */
@@ -48,8 +50,7 @@ export function Settings() {
         <ChangeEmailForm currentEmail={user.email} />
       </SettingsGroup>
 
-      {/* bl: Subscription & Billing puts its subscription section here, between Account and
-          Security (AM-2). Nothing is rendered for it until then. */}
+      <SubscriptionSection user={user} />
 
       <SettingsGroup title="Security">
         <ChangePasswordForm />

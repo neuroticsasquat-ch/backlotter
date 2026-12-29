@@ -34,3 +34,12 @@ const ENDED_STATUSES = new Set(["canceled", "incomplete_expired"]);
 export function isSubscriber(user: AuthedUser | null): boolean {
   return !!user?.subscription && !ENDED_STATUSES.has(user.subscription.status);
 }
+
+const DATE_FORMAT = { year: "numeric", month: "short", day: "numeric" } as const;
+
+/** A date Stripe set, as "Jan 11, 2027", on the subscriber's own calendar like
+ *  {@link firstChargeDate}: the UTC day `formatEventDate` gives is a day late for an evening
+ *  renewal in the US. Browser-only unless `timeZone` is given. */
+export function billingDate(iso: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-US", { ...DATE_FORMAT, timeZone }).format(new Date(iso));
+}

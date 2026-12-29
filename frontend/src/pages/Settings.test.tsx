@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/components/AuthContext";
 import { env } from "@/env";
 import { server } from "@/test/msw/server";
-import { meHandler } from "@/test/msw/me";
+import { makeSubscription, meHandler } from "@/test/msw/me";
 import { UA_SAFARI_IPHONE, makeSession } from "@/test/msw/sessions";
 import { settingsHandlers } from "@/test/msw/settings";
 import { billingOnPolicy } from "@/test/msw/signup-policy";
@@ -89,6 +89,21 @@ describe("Settings", () => {
         { group: "Security", sections: ["Change your password", "Sessions"] },
         { group: "Delivery", sections: ["Delivery is not open yet"] },
         { group: "Your data", sections: ["Download your data", "Delete account"] },
+      ]);
+    });
+  });
+
+  describe("the subscription (AM-2, SB-14)", () => {
+    it("sits between Account and Security, for an account without access too", async () => {
+      renderPage({ entitled: false, subscription: makeSubscription({ status: "canceled" }) });
+
+      await screen.findByRole("button", { name: "Manage subscription" });
+      expect(outline().map(({ group }) => group)).toEqual([
+        "Account",
+        "Subscription",
+        "Security",
+        "Delivery",
+        "Your data",
       ]);
     });
   });
