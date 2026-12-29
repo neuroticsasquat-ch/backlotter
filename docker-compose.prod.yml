@@ -313,6 +313,16 @@ services:
       # The waitlist's own switch (WL-16), independent of SIGNUP_OPEN. Seeded open, the state
       # every deployment runs in until billing ships.
       WAITLIST_OPEN: "${WAITLIST_OPEN:-true}"
+      # Billing (SB-16, NEU-3404, ADR-0038). Seeded off, the state until launch; the four Stripe
+      # values are seeded empty for the Coolify reason above, and boot refuses BILLING_ENABLED=true
+      # with any of them empty. Set them here and on backlotter-worker, whose purge reads them.
+      # The grace period matches Stripe's one-week retry policy: change both together.
+      BILLING_ENABLED: "${BILLING_ENABLED:-false}"
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:-}"
+      STRIPE_PRICE_MONTHLY: "${STRIPE_PRICE_MONTHLY:-}"
+      STRIPE_PRICE_ANNUAL: "${STRIPE_PRICE_ANNUAL:-}"
+      BILLING_GRACE_DAYS: "${BILLING_GRACE_DAYS:-7}"
       # Per-IP rate limiting (D-19, NEU-1344). Every bucket is listed even though the code
       # carries the same defaults, for the Coolify gotcha above: a variable absent at first
       # deploy is one somebody has to add by hand later, and two of these are the knobs an

@@ -819,6 +819,23 @@ class Settings(BaseSettings):
     # nothing has to be set by hand in Coolify. `GET /auth/signup-policy` reports it.
     waitlist_open: bool = Field(default=True, alias="WAITLIST_OPEN")
 
+    # Selling the subscription through Stripe (SB-16, ADR-0038). Off by default, which is every
+    # deployment until launch: off hides `/subscribe` and refuses a checkout or portal session,
+    # and the webhook works either way. `GET /auth/signup-policy` reports it. On, the four
+    # `STRIPE_*` settings below are required, and boot refuses without them
+    # (`billing.gateway.validate_billing_configuration`).
+    billing_enabled: bool = Field(default=False, alias="BILLING_ENABLED")
+    stripe_secret_key: SecretStr | None = Field(default=None, alias="STRIPE_SECRET_KEY")
+    # The webhook endpoint's own signing secret, from Stripe's dashboard. Not the API key.
+    stripe_webhook_secret: SecretStr | None = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
+    # The two plans' Stripe Price IDs (SB-2). What a plan costs is the Price object's, so a new
+    # figure is a new ID here and no code change.
+    stripe_price_monthly: str = Field(default="", alias="STRIPE_PRICE_MONTHLY")
+    stripe_price_annual: str = Field(default="", alias="STRIPE_PRICE_ANNUAL")
+    # How long access outlives the first failed charge (SB-11). Stripe's own retry policy is set
+    # to one week, so change the two together. 0 ends access at the failure.
+    billing_grace_days: int = Field(default=7, ge=0, alias="BILLING_GRACE_DAYS")
+
     # Transactional mail (D-30, M1). `noop` by default, and the default is the interesting
     # part: every deploy that exists today has no Resend account, so defaulting to `resend`
     # would fail each of their boots the moment this merges, for a capability none of them

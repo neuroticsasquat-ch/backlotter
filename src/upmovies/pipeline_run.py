@@ -105,6 +105,7 @@ from upmovies.app.services.digest_sender import (
 )
 from upmovies.app.services.notify_service import notify_detail, run_notify_pass
 from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
+from upmovies.billing.gateway import validate_billing_configuration
 from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
 from upmovies.ingest.images import (
@@ -1239,6 +1240,11 @@ def _run_mode(argv: list[str], mode: str, cadence: DigestCadence | None, setting
     # once and loudly, not at the first call of an hour-long run.
     if mode == "images":
         validate_images_configuration(settings)
+    # The purge's, for the same reason: it is the job the billing spec gives the Stripe steps
+    # (SB-13, SB-18, SB-20), and no other mode reads these settings. Not in the exempted block
+    # above, which skips the purge and would let a missing Stripe key stop the news instead.
+    if mode == "purge":
+        validate_billing_configuration(settings)
     if mode == "daily":
         job = run_daily(settings)
     elif mode == "hourly":

@@ -56,7 +56,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     dependencies=[Depends(rate_limit("public"))],
 )
 async def signup_policy(settings: Settings = Depends(get_settings)) -> SignupPolicyOut:
-    """Whether signup needs an invite, and whether the waitlist takes new entries (WL-17).
+    """Whether signup needs an invite, whether the waitlist takes new entries (WL-17), and
+    whether the subscription is on sale (SB-16).
 
     Public, with no session and no database read: it reveals nothing a `POST /auth/signup`
     would not, and it is what lets the frontend say so before the visitor fills in a form
@@ -64,6 +65,7 @@ async def signup_policy(settings: Settings = Depends(get_settings)) -> SignupPol
     return SignupPolicyOut(
         invite_required=not settings.signup_open,
         waitlist_open=settings.waitlist_open,
+        billing_enabled=settings.billing_enabled,
     )
 
 

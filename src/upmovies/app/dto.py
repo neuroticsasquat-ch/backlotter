@@ -84,11 +84,12 @@ class WaitlistEntryPage(BaseModel):
 
 class SignupPolicyOut(BaseModel):
     """`GET /auth/signup-policy`'s answer (WL-17): what the signup page has to know before it
-    renders, read from the two switches in `config.py` rather than learned from a refused
-    `POST /auth/signup`."""
+    renders, read from the switches in `config.py` rather than learned from a refused
+    `POST /auth/signup`. `billing_enabled` is whether the subscription is on sale (SB-16)."""
 
     invite_required: bool
     waitlist_open: bool
+    billing_enabled: bool
 
 
 class LoginRequest(BaseModel):

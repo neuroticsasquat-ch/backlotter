@@ -414,23 +414,41 @@ async def test_the_signup_policy_answers_without_a_session(client):
     r = await client.get("/auth/signup-policy")
 
     assert r.status_code == 200
-    assert r.json() == {"invite_required": False, "waitlist_open": True}
+    assert r.json() == {
+        "invite_required": False,
+        "waitlist_open": True,
+        "billing_enabled": False,
+    }
     assert not r.cookies.jar
 
 
 @pytest.mark.parametrize(
-    ("signup_open", "waitlist_open"),
-    [(True, True), (False, True), (True, False), (False, False)],
+    ("signup_open", "waitlist_open", "billing_enabled"),
+    [
+        (True, True, False),
+        (False, True, False),
+        (True, False, False),
+        (False, False, False),
+        (False, False, True),
+    ],
 )
-async def test_the_signup_policy_reports_each_switch_on_its_own(client, signup_open, waitlist_open):
-    """WL-16: the two switches are independent, so each field follows its own and only its
+async def test_the_signup_policy_reports_each_switch_on_its_own(
+    client, signup_open, waitlist_open, billing_enabled
+):
+    """WL-16, SB-16: the switches are independent, so each field follows its own and only its
     own — signup can reopen while the waitlist stays, and the waitlist can close while
     signup is still invite-only."""
-    with _settings_override(signup_open=signup_open, waitlist_open=waitlist_open):
+    with _settings_override(
+        signup_open=signup_open, waitlist_open=waitlist_open, billing_enabled=billing_enabled
+    ):
         r = await client.get("/auth/signup-policy")
 
     assert r.status_code == 200
-    assert r.json() == {"invite_required": not signup_open, "waitlist_open": waitlist_open}
+    assert r.json() == {
+        "invite_required": not signup_open,
+        "waitlist_open": waitlist_open,
+        "billing_enabled": billing_enabled,
+    }
 
 
 @pytest.mark.asyncio

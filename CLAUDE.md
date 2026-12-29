@@ -126,12 +126,13 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
 - **`upmovies.main:app`** — the HTTP service. `create_app()` mounts routers; `lifespan` calls
   `validate_stage_configuration(settings)` (a stage routed at an unpriced/uncredentialed
   `(provider, model)` kills the container at boot, not mid-publish),
-  `validate_mail_configuration(settings)` and `validate_rate_limit_configuration(settings)`,
+  `validate_mail_configuration(settings)`, `validate_rate_limit_configuration(settings)` and
+  `validate_billing_configuration(settings)` (`BILLING_ENABLED=true` with a Stripe setting empty),
   cancels runs orphaned by a crash, and opens the one process-wide `MailGateway` that
   `deps.get_mailer` hands to routes.
 - **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge|images}`**
   — the scheduled jobs, a *separate process* that re-runs the stage and mail validation
-  (not the rate-limit one — it serves no HTTP). `daily` = tmdb → feeds →
+  (not the rate-limit one — it serves no HTTP; the billing one for `purge` alone). `daily` = tmdb → feeds →
   link → synthesize, sequential and fail-fast; `hourly` = feeds → link → synthesize, the same stages
   without the daily link run's **recheck**, which reopens rejections whose candidates have gained
   a film (NEU-3057, ADR-0037), the two jobs' link and synthesize runs taking turns on one
@@ -158,7 +159,7 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
 
 ### Layout (`src/upmovies/`)
 
-`app/` auth & accounts (models/repos/services) · `billing/` the subscription mirror · `catalog/` Film/TMDB spine · `news/` stories, feeds,
+`app/` auth & accounts (models/repos/services) · `billing/` the subscription mirror + Stripe gateway · `catalog/` Film/TMDB spine · `news/` stories, feeds,
 events · `ingest/` run tracking + TMDB ingest + `sweep/` · `link/` story→film linking, `retrieval/`,
 clustering · `synthesize/` event summarization · `llm/` gateway + provider adapters +
 pricing · `mail/` transactional mail: gateway + Resend adapter + Jinja templates · `public/` read
