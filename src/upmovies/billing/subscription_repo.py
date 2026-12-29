@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.app.models import User
 from upmovies.billing.models import Subscription
 
 
@@ -41,6 +42,20 @@ async def list_stripe_ids(db: AsyncSession, *, except_statuses: Collection[str])
         .order_by(Subscription.created_at, Subscription.id)
     )
     return list(ids)
+
+
+async def list_with_period_ending(
+    db: AsyncSession, *, after: datetime, until: datetime
+) -> list[tuple[Subscription, User]]:
+    """Every subscription whose current period ends after `after` and no later than `until`,
+    whatever its status, with its account. The soonest first."""
+    rows = await db.execute(
+        select(Subscription, User)
+        .join(User, User.id == Subscription.user_id)
+        .where(Subscription.current_period_end > after, Subscription.current_period_end <= until)
+        .order_by(Subscription.current_period_end, Subscription.id)
+    )
+    return [(row.Subscription, row.User) for row in rows]
 
 
 async def get_paid_until(db: AsyncSession, *, user_id: UUID) -> datetime | None:

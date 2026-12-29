@@ -146,7 +146,8 @@ waitlist.
 `entitled_until` into it, since every existing value is a comp). `app.subscription`: `user_id`
 (unique, cascade), `stripe_customer_id`, `stripe_subscription_id` (unique), `status`, `plan`
 (`monthly | annual`), `current_period_end`, `cancel_at_period_end`, `trial_end`,
-`past_due_since`, `paid_until`, timestamps. `app.stripe_event`: `id` (Stripe's event ID, primary
+`past_due_since`, `paid_until`, `started_at`, `unit_amount`, `renewal_notice_for` (the last three
+for SB-20 to SB-23), timestamps. `app.stripe_event`: `id` (Stripe's event ID, primary
 key), `type`, `received_at`, for deduplication. `app.waitlist_entry.launch_notice_sent_at`. Register the new model module
 in `upmovies/models.py`.
 

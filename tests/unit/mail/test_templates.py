@@ -72,6 +72,7 @@ def test_the_ship_has_exactly_the_templates_it_claims():
         "set_password",
         "subscription_active",
         "subscription_duplicate",
+        "subscription_renewal",
         "subscription_us_only",
         "verify",
     )

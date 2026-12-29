@@ -117,10 +117,10 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         active=True,
     ),
     # Follows nothing, and nothing follows it. The first job Prefect starts (NEU-2658,
-    # cutover stage 1): it makes no model call, sends no mail, and a missed day costs
-    # little, since the next run does what this one would have. The timeout is for its
-    # reconcile (NEU-3413), which makes a Stripe call for each subscriber. In an outage it gives
-    # up after ten, each of which can take 30 seconds to fail.
+    # cutover stage 1): it makes no model call. A missed day fails the next run if an
+    # annual renewal notice was due on it (NEU-3420); the rest of the job catches up without
+    # harm. The timeout is for its reconcile (NEU-3413), which makes a Stripe call for each
+    # subscriber. In an outage it gives up after ten, each of which can take 30 seconds to fail.
     Deployment(
         flow="backlotter-purge",
         args=("purge",),

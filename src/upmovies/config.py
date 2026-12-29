@@ -839,6 +839,11 @@ class Settings(BaseSettings):
     # How long access outlives the first failed charge (SB-11). Stripe's own retry policy is set
     # to one week, so change the two together. 0 ends access at the failure.
     billing_grace_days: int = Field(default=7, ge=0, alias="BILLING_GRACE_DAYS")
+    # How many days before a renewal the subscriber is mailed about it (SB-20). State laws leave
+    # 30 as the one lawful value for an annual renewal (SB-21), and a monthly subscriber's yearly
+    # notice (SB-22) goes at the same distance. Only the purge job reads these.
+    renewal_notice_days_annual: int = Field(default=30, ge=1, alias="RENEWAL_NOTICE_DAYS_ANNUAL")
+    renewal_notice_days_monthly: int = Field(default=7, ge=1, alias="RENEWAL_NOTICE_DAYS_MONTHLY")
 
     # Transactional mail (D-30, M1). `noop` by default, and the default is the interesting
     # part: every deploy that exists today has no Resend account, so defaulting to `resend`
@@ -862,7 +867,8 @@ class Settings(BaseSettings):
     mail_reply_to: str = Field(default="", alias="MAIL_REPLY_TO")
     # The address a paying customer writes to (SB-19), in either of `MAIL_FROM`'s two forms: the
     # reply-to of the billing mails, in place of `MAIL_REPLY_TO`. Optional, and checked at boot,
-    # on the same terms: empty leaves those mails with `MAIL_REPLY_TO`.
+    # on the same terms: empty leaves those mails with `MAIL_REPLY_TO`. The renewal notice alone
+    # needs it, because it has to name the address, and is not sent without it.
     support_email: str = Field(default="", alias="SUPPORT_EMAIL")
     # Optional, deliberately unlike ADMIN_TOKEN above and for the same reason the two
     # non-Anthropic LLM keys are: requiring it would break every deploy that is not sending

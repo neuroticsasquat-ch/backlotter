@@ -253,7 +253,7 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all n
 |---|---|---|
 | `hourly` | — | feeds → link → synthesize, fail-fast: the daily chain's stages without tmdb and without the recheck (AF-13, NEU-3057, ADR-0037) |
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
-| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601), then reconciles subscriptions with Stripe (SB-18, NEU-3413) |
+| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601), then reconciles subscriptions with Stripe (SB-18, NEU-3413), then mails the renewal notices due (SB-20, NEU-3420) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
 | `images` | — (scheduled at 12:00, after the daily chain's timeout) | stores every image the catalog names, at every size, in the image host's bucket (IM-1, ADR-0036, NEU-3106) |
 | `daily` | `sweep` | tmdb → feeds → link (with the recheck) → synthesize, fail-fast |
@@ -626,13 +626,15 @@ And specific to their schedule and contents:
 waits for it. If the schedule stops, nothing is ever purged and only the purge's deadman notices:
 the terms' "within 30 days" promise rests on it. Specific to it:
 
-- **It sends no mail and makes no model call**, so it is in `_NO_MODEL_CALL_MODES` and needs no
-  `MAIL_*` or LLM configuration. No mail goes out at the purge (ADR-0030); the only deletion mail
-  is the notice sent when the owner asks.
+- **It makes no model call**, so it is in `_NO_MODEL_CALL_MODES` and needs no LLM configuration. It
+  does need the `MAIL_*` settings, for the renewal notices, and with a `STRIPE_SECRET_KEY` set it
+  refuses to start on unusable ones.
+  An account being purged is not mailed (ADR-0030); the only deletion mail is the notice sent when
+  the owner asks.
 - **It refuses to start on an unusable billing configuration** (NEU-3404): `BILLING_ENABLED=true`
   with a `STRIPE_*` setting empty on the worker. No other job checks it. With billing off it
   starts without them, but still needs `STRIPE_SECRET_KEY` for the next point, and skips the
-  reconcile without it.
+  reconcile and the renewal notices without it.
 - **It deletes the account's Stripe customer first** (NEU-3412), for an account that ever had a
   subscription. If Stripe fails, or the worker has no `STRIPE_SECRET_KEY`, that account is kept and
   counted as failed. A customer already gone is not a failure. Only the customer on the
@@ -643,8 +645,8 @@ the terms' "within 30 days" promise rests on it. Specific to it:
   `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
 - **A restore wins a race.** The delete re-checks the date, so an owner who restores while the
   job is running keeps the account, and it is counted as neither purged nor failed.
-- **Its last step is the reconcile** (NEU-3413), which can fail the run by itself: see
-  [Billing](#billing).
+- **Its last steps are the reconcile** (NEU-3413) **and the renewal notices** (NEU-3420), and each
+  can fail the run by itself: see [Billing](#billing).
 
 Scripts that need to run in production must be copied into the image. Add `COPY scripts/ scripts/` to the `Dockerfile` for both `dev` and `prod` targets; otherwise the file is only available in local dev via bind-mount.
 
@@ -654,7 +656,8 @@ What Stripe knows about a subscription reaches an account's access through one p
 ADR-0038, `docs/specs/bl-subscription-and-billing-project-spec.md` SB-10 and SB-11):
 `POST /billing/webhook`, or the daily reconcile → `billing_service.apply_subscription` →
 `app.subscription` → `entitlement_service.recompute` → `app.user.entitled_until`. Nothing else
-writes the mirror's status or dates, and nothing but `recompute` writes `entitled_until`.
+writes the mirror's status or dates (`renewal_notice_for` is not Stripe's: the renewal notices
+write it), and nothing but `recompute` writes `entitled_until`.
 
 **What `paid_until` is**, by the subscription's status in Stripe:
 
@@ -733,8 +736,8 @@ in the request, before the account goes pending (`billing_service.end_for_deleti
   final invoice held no credit, or more than its payments had left. The account went pending
   anyway: work out the refund by hand in the dashboard.
 
-**The reconcile** (SB-18, NEU-3413, `billing/reconcile.py`) is the last step of the daily `purge`
-job. It reads from Stripe every subscription whose mirror row is not `canceled` or
+**The reconcile** (SB-18, NEU-3413, `billing/reconcile.py`) is a step of the daily `purge` job,
+after the accounts and sessions. It reads from Stripe every subscription whose mirror row is not `canceled` or
 `incomplete_expired`, and applies it as the webhook does. Without `STRIPE_SECRET_KEY` it is skipped.
 The run's `detail` gains `reconcile: <n> checked, <r> repaired, <k> failed`.
 
@@ -753,6 +756,33 @@ The run's `detail` gains `reconcile: <n> checked, <r> repaired, <k> failed`.
 - **`BILLING_GRACE_DAYS` must be the same on the API and the worker.** If not, the webhook and the
   reconcile give a `past_due` account different dates, and each run reports a repair.
 - **It does not find a subscription the mirror has never held.**
+
+**The renewal notices** (SB-20 to SB-23, NEU-3420, `billing/renewal_notice.py`) are the purge job's
+last step, after the reconcile. They are ours because Stripe's renewal email has one lead time for
+both plans; **that email must be off in the Stripe dashboard**, or a subscriber gets two. The
+trial's reminder stays Stripe's. Without `STRIPE_SECRET_KEY` the step is skipped. The run's `detail`
+gains `renewal notices: <n> sent, <l> late, <k> failed`.
+
+| Plan | The notice goes |
+|---|---|
+| annual | `RENEWAL_NOTICE_DAYS_ANNUAL` (30) days before. **Leave it at 30**: the states' windows meet on that day alone (SB-21) |
+| monthly | `RENEWAL_NOTICE_DAYS_MONTHLY` (7) days before |
+| monthly, once a year | at the annual distance and in place of the 7-day one, before the renewal that takes the subscription past another 12 months since `started_at` (SB-22, C.R.S. 6-1-732). Trial days count, so after a trial that is the eleventh renewal and not the twelfth |
+
+- **Days are calendar days in New York**, in the count and in the mail. The mail gives the renewal's
+  date as the last day to cancel, with the hour.
+- **Only an `active` subscription that will renew gets one**: not one set to cancel, in trial or
+  past due, nor an account pending deletion.
+- **`app.subscription.renewal_notice_for` is the period end last notified**, so a renewal is notified
+  once. To send one again, set it to NULL before the next run.
+- **`<l> annual renewal notice(s) went out late`** fails the run. The mail went, after its day: the
+  job did not run that day, or the send failed. One harmless cause: a subscriber who had cancelled
+  took it back with fewer than 30 days left. A monthly notice is never called late.
+- **`<k> renewal notice(s) could not be sent`** also fails the run, and the next run tries again.
+  `SUPPORT_EMAIL` empty on the worker fails every one, because the mail must name it.
+  `INGEST_CONSECUTIVE_FAILURE_THRESHOLD` failures in a row stop the step.
+- **The amount is the mirrored `unit_amount`**, the price before tax that the subscriber is on. The
+  next reconcile fills it, and `started_at`, on a row from before NEU-3420.
 
 **Opening a Stripe page** (NEU-3411). Both routes answer `{url}`, `404 billing_disabled` while
 `BILLING_ENABLED=false`, and `503 stripe_unavailable` (which Bugsink gets) when Stripe fails.

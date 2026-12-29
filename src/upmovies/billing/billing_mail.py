@@ -1,17 +1,24 @@
-"""The mails a completed Checkout sends (SB-6, SB-8, SB-9): one of four, each a value the
-webhook makes inside its transaction and sends after the commit."""
+"""The mails billing sends: the four a completed Checkout can end in (SB-6, SB-8, SB-9), each a
+value the webhook makes inside its transaction and sends after the commit, and the renewal notice
+(SB-23)."""
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parseaddr
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from upmovies.app.models import User
 from upmovies.app.services import reset_service
 from upmovies.app.services.account_service import login_url
+from upmovies.billing.gateway import BillingConfigurationError
+from upmovies.billing.models import Subscription
 from upmovies.config import Settings
 from upmovies.mail import MailConfigurationError, Mailer, MailError, MissingCredentialError
+from upmovies.mail.dates import day_heading
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +26,13 @@ logger = logging.getLogger(__name__)
 ACTIVE = "subscription_active"
 DUPLICATE = "subscription_duplicate"
 US_ONLY = "subscription_us_only"
+RENEWAL = "subscription_renewal"
+
+# The clock a renewal's day is told by. We sell in the US only, and a renewal in the evening there
+# is on the next day in UTC: that date, given as the last day to cancel, would be a day too late.
+RENEWAL_ZONE = ZoneInfo("America/New_York")
+
+_PERIOD = {"monthly": "month", "annual": "year"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +74,39 @@ def us_only(to: str, *, refunded: bool, settings: Settings) -> BillingMail:
     return BillingMail(to, US_ONLY, {"product_name": settings.product_name, "refunded": refunded})
 
 
+def renewal(user: User, subscription: Subscription, *, settings: Settings) -> BillingMail:
+    """The notice before a renewal (SB-23). State laws set what it says, so one that would leave
+    something out raises instead: `BillingConfigurationError` without `SUPPORT_EMAIL`, and
+    `ValueError` for a subscription whose price was never read."""
+    if not settings.support_email:
+        raise BillingConfigurationError("SUPPORT_EMAIL is unset, and a renewal notice names it")
+    if subscription.unit_amount is None:
+        raise ValueError(f"subscription {subscription.stripe_subscription_id} has no price")
+    renews_at = subscription.current_period_end.astimezone(RENEWAL_ZONE)
+    site = settings.public_base_url.rstrip("/")
+    return BillingMail(
+        user.email,
+        RENEWAL,
+        {
+            "display_name": user.display_name,
+            "product_name": settings.product_name,
+            "renewal_date": day_heading(renews_at.date()),
+            "renewal_time": _clock_time(renews_at),
+            "amount": f"${subscription.unit_amount / 100:.2f}",
+            "period": _PERIOD[subscription.plan],
+            "settings_url": f"{site}/me/settings",
+            # The setting may be in the `Name <a@b.c>` form.
+            "support_email": parseaddr(settings.support_email)[1],
+            "terms_url": f"{site}/terms",
+        },
+    )
+
+
+def _clock_time(at: datetime) -> str:
+    """ "3:05 PM", whatever the process's locale."""
+    return f"{at.hour % 12 or 12}:{at.minute:02d} {'AM' if at.hour < 12 else 'PM'}"
+
+
 def _account_context(user: User, settings: Settings) -> dict[str, Any]:
     return {
         "display_name": user.display_name,
@@ -75,18 +122,23 @@ def _forgot_url(settings: Settings) -> str:
     return f"{settings.public_base_url.rstrip('/')}/forgot"
 
 
+async def deliver(mailer: Mailer, mail: BillingMail, *, settings: Settings) -> None:
+    """Send `mail`, with the support address as its reply-to when there is one."""
+    await mailer.send(
+        to=mail.to,
+        template=mail.template,
+        context=mail.context,
+        reply_to=settings.support_email or None,
+    )
+
+
 async def send(mailer: Mailer, mail: BillingMail, *, event_id: str, settings: Settings) -> None:
-    """Send `mail`, with the support address as its reply-to when there is one.
+    """`deliver`, for the webhook.
 
     A failure is logged as an error and not raised, as `reset_service.send` does: the purchase
     is settled and committed, and Stripe's retry of the event would do nothing. A buyer whose
     welcome mail was lost can still get in through "forgot password"."""
     try:
-        await mailer.send(
-            to=mail.to,
-            template=mail.template,
-            context=mail.context,
-            reply_to=settings.support_email or None,
-        )
+        await deliver(mailer, mail, settings=settings)
     except (MailError, MailConfigurationError, MissingCredentialError, httpx.HTTPError):
         logger.exception("mail %r for stripe event %s could not be sent", mail.template, event_id)

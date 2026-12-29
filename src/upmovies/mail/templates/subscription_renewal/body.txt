@@ -1,0 +1,22 @@
+Hi{% if display_name is defined and display_name %} {{ display_name }}{% endif %},
+
+Your {{ product_name }} subscription will renew automatically on
+{{ renewal_date }}, unless you cancel it.
+
+It costs {{ amount }} a {{ period }}, plus any sales tax. When it renews, we charge your card
+for another {{ period }}.
+
+The last day to cancel is {{ renewal_date }}. Cancel before
+{{ renewal_time }} Eastern time that day and you will not be charged.
+
+To cancel, open your settings and choose Manage subscription:
+
+{{ settings_url }}
+
+If you want to stay subscribed, you do not need to do anything.
+
+Questions? Write to {{ support_email }}.
+
+Terms: {{ terms_url }}
+
+— {{ product_name }}
