@@ -26,6 +26,9 @@ type AuthContextValue = {
   /** An account read is in flight, cached answer or not. With the timeline hint it is what
    *  makes `useFollowAccess` answer `hinted` rather than `anonymous` (NEU-1468, D-1468.4). */
   resolving: boolean;
+  /** An account read has answered, with an account or with a 401. False before the first answer
+   *  and after a first read that failed, when `user` is null and does not mean signed out. */
+  known: boolean;
   /** Answers with the account it just signed in, which the `user` field does not yet hold
    *  when the caller's handler resumes — `/login` branches its landing on `entitled` and
    *  `onboarded` (IO-10). */
@@ -140,6 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user: meQuery.data ?? null,
       loading: meQuery.isLoading,
       resolving: meQuery.isFetching,
+      known: meQuery.data !== undefined,
       login: (email, password) => loginMut.mutateAsync({ email, password }),
       restore: (email, password) => restoreMut.mutateAsync({ email, password }),
       signup: async ({ email, password, displayName, turnstileToken, inviteCode }) => {

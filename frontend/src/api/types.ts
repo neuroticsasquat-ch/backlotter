@@ -17,8 +17,26 @@ export interface AuthedUser {
   // reached the last `/welcome` step. Sign-in lands on `/welcome` only while it is entitled and
   // this is false (IO-10), and `DoneStep` is what sets it (IO-12).
   onboarded: boolean;
+  // Null for an account that never had one, a comp included. What to show about the
+  // subscription, never whether to let someone in: that is `entitled`.
+  subscription: Subscription | null;
   created_at: string;
   csrf_token: string;
+}
+
+/** The two plans the subscription is sold on (SB-2), as `POST /billing/checkout` takes them. */
+export type SubscriptionPlan = "monthly" | "annual";
+
+/** The account's subscription as its owner sees it, mirroring the backend `SubscriptionOut`. One
+ *  that has ended is still here, as `canceled`. `status` is Stripe's own word, a set Stripe can
+ *  extend, so not a union. `grace_until` is set only while a renewal charge is being retried. */
+export interface Subscription {
+  status: string;
+  plan: SubscriptionPlan;
+  current_period_end: string;
+  cancel_at_period_end: boolean;
+  trial_end: string | null;
+  grace_until: string | null;
 }
 
 /** `DELETE /me`'s answer (AM-14): the instant after which the account may be purged. */
@@ -49,10 +67,12 @@ export interface UserSettings {
 }
 
 /** `GET /auth/signup-policy` (WL-17): the two switches the signup and login pages render
- *  from. Public and read from settings, so it says nothing a refused signup would not. */
+ *  from, and whether the subscription is on sale (SB-16). Public and read from settings, so it
+ *  says nothing a refused signup would not. */
 export interface SignupPolicy {
   invite_required: boolean;
   waitlist_open: boolean;
+  billing_enabled: boolean;
 }
 
 /** `GET` / `PUT /me/waitlist` (WL-12): when the account joined, or null when it is not on the
@@ -115,7 +135,7 @@ export interface AdminUser {
   /** Stripe's own word for the subscription's status, which is Stripe's to extend, so not a
    *  union. Null, with the plan, for an account that never had a subscription. */
   subscription_status: string | null;
-  subscription_plan: "monthly" | "annual" | null;
+  subscription_plan: SubscriptionPlan | null;
   created_at: string;
   /** Set while the owner has asked for the account to be deleted, null otherwise (AM-23).
    *  The page only shows it: restoring is the owner's act, not an admin's. */

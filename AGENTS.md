@@ -798,6 +798,14 @@ gains `renewal notices: <n> sent, <l> late, <k> failed`.
 `/me`, and every other reply that carries the account, has `subscription`: null, or the mirror row
 whatever its status, so an ended one reads `canceled`. `grace_until` is set only while `past_due`.
 
+**The site's side** (NEU-3415). `/subscribe` and `/subscribe/done` are public SSR routes whose
+loaders answer 404 while `GET /auth/signup-policy` says `billing_enabled` is false
+(`frontend/src/lib/billing-gate.ts`). **`frontend/src/lib/subscription.ts` repeats three things
+that live elsewhere**, so change both: the prices (`PLANS`, the Stripe Price objects), `TRIAL_DAYS`
+(`billing_service.TRIAL_DAYS`) and the statuses that mean ended (`_TERMINAL_STATUSES`). The page
+states the date of the first charge on the buyer's own calendar (SB-25), and offers no trial to an
+account that has had a subscription.
+
 Every Stripe call goes through `billing/gateway.py`. Tests mock it with respx and the payloads in
 `tests/fixtures/stripe/`, whose `webhook.py` signs and delivers an event.
 

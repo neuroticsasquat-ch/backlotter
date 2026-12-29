@@ -1,6 +1,6 @@
 import { HttpResponse, http } from "msw";
 import { env } from "@/env";
-import type { AuthedUser } from "@/api/types";
+import type { AuthedUser, Subscription } from "@/api/types";
 
 type AccountOpts = {
   is_admin?: boolean;
@@ -9,13 +9,28 @@ type AccountOpts = {
   email_verified?: boolean;
   entitled?: boolean;
   onboarded?: boolean;
+  subscription?: Subscription | null;
 };
+
+/** A subscription in its trial, as `/me` carries it. */
+export function makeSubscription(overrides: Partial<Subscription> = {}): Subscription {
+  return {
+    status: "trialing",
+    plan: "monthly",
+    current_period_end: "2027-01-11T12:00:00Z",
+    cancel_at_period_end: false,
+    trial_end: "2027-01-11T12:00:00Z",
+    grace_until: null,
+    ...overrides,
+  };
+}
 
 /** An account as every authed response carries it. Verified by default: an unconfirmed
  *  address is the exceptional state, and defaulting it the other way would put the
  *  verification banner on every authed test. `entitled` defaults the other way, to false — a
  *  closed-by-default grant (D-37) is the normal state of an account, so a test that wants
- *  access has to say so. `onboarded` defaults to false too, as a new account starts (IO-7). */
+ *  access has to say so. `onboarded` defaults to false too, as a new account starts (IO-7),
+ *  and it has no subscription. */
 export function makeAuthedUser(opts: AccountOpts = {}): AuthedUser {
   return {
     id: opts.id ?? "u1",
@@ -25,6 +40,7 @@ export function makeAuthedUser(opts: AccountOpts = {}): AuthedUser {
     email_verified: opts.email_verified ?? true,
     entitled: opts.entitled ?? false,
     onboarded: opts.onboarded ?? false,
+    subscription: opts.subscription ?? null,
     created_at: new Date().toISOString(),
     csrf_token: "test-csrf",
   };

@@ -12,6 +12,7 @@ import type {
   PersonDetail,
   PersonSearchItem,
   PopularPeopleResponse,
+  SignupPolicy,
 } from "./types";
 import type { CalendarKind } from "@/lib/calendar";
 
@@ -383,4 +384,18 @@ export async function getCalendar(
   const res = await fetch(url, { headers: { Accept: "application/json", ...headers } });
   if (!res.ok) throw await responseError(res, "/calendar");
   return (await res.json()) as CalendarResponse;
+}
+
+/** The signup policy (WL-17) for an SSR loader that has to know whether the subscription is on
+ *  sale (SB-16). The browser reads the same route through `useSignupPolicy`. */
+export async function getSignupPolicy(
+  baseUrl: string,
+  { headers }: ExtraHeaders = {},
+): Promise<SignupPolicy> {
+  const path = "/auth/signup-policy";
+  const res = await fetch(apiUrl(baseUrl, path), {
+    headers: { Accept: "application/json", ...headers },
+  });
+  if (!res.ok) throw await responseError(res, path);
+  return (await res.json()) as SignupPolicy;
 }

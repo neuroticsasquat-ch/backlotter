@@ -21,6 +21,9 @@ export default [
     route("franchise/:ref", "routes/franchise.tsx"),
     route("terms", "routes/terms.tsx"),
     route("privacy", "routes/privacy.tsx"),
+    // Both answer 404 until the subscription is on sale (SB-16). Checkout returns to `done`.
+    route("subscribe", "routes/subscribe.tsx"),
+    route("subscribe/done", "routes/subscribe-done.tsx"),
   ]),
 
   layout("routes/spa-layout.tsx", [
