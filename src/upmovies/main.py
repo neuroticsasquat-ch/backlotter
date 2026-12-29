@@ -12,6 +12,7 @@ from upmovies.app.rate_limit import (
     rate_limited_handler,
     validate_rate_limit_configuration,
 )
+from upmovies.billing.gateway import validate_billing_configuration
 from upmovies.config import get_settings
 from upmovies.db import SessionLocal
 from upmovies.ingest.runs import mark_stale_runs_cancelled
@@ -78,6 +79,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # process, so a `LINK_ARRANGEMENT` that cannot run is refused here too. No network call:
     # the API's deploy never waits on the inference service.
     validate_arrangement_configuration(settings)
+    # And billing (SB-16): selling with a Stripe setting missing would show a visitor a price
+    # and then fail their checkout, or take their money and never hear of it.
+    validate_billing_configuration(settings)
     async with SessionLocal() as session:
         await run_startup_cleanup(session, stale_after_minutes=settings.ingest_stale_run_minutes)
         await session.commit()

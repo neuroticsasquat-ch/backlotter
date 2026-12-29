@@ -629,6 +629,9 @@ the terms' "within 30 days" promise rests on it. Specific to it:
 - **It sends no mail and makes no model call**, so it is in `_NO_MODEL_CALL_MODES` and needs no
   `MAIL_*` or LLM configuration. No mail goes out at the purge (ADR-0030); the only deletion mail
   is the notice sent when the owner asks.
+- **It refuses to start on an unusable billing configuration** (NEU-3404): `BILLING_ENABLED=true`
+  with a `STRIPE_*` setting empty on the worker. No other job checks it. With billing off, nothing
+  is needed.
 - **An account that fails to purge fails the run** and pings the deadman down, but the others,
   and the expired sessions, are still removed. The run's `detail` reads
   `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
@@ -668,7 +671,7 @@ Single-container FastAPI service. Python 3.13, SQLAlchemy 2 (async) + asyncpg, A
 ### Layout (`src/upmovies/`)
 
 - `app/` — auth/accounts (models, repos, services, routers)
-- `billing/` — the subscription mirror (`app.subscription`)
+- `billing/` — the subscription mirror (`app.subscription`) and the Stripe gateway (`gateway.py`, the one app module that imports `stripe`)
 - `catalog/` — Film/TMDB spine (models, TMDB client, upsert, seed grades)
 - `news/` — Story ingestion, feeds (`news.feed` rows an admin manages), fetcher
 - `ingest/` — run tracking (`IngestRun`), TMDB ingest, sweep

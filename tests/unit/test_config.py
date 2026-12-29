@@ -238,6 +238,41 @@ def test_settings_reads_the_mail_configuration_from_env(monkeypatch):
     assert s.resend_api_key == SecretStr("re_x")
 
 
+def test_billing_is_off_and_unconfigured_by_default(monkeypatch):
+    """SB-16: every deployment runs without a Stripe account until launch."""
+    _set_required(monkeypatch)
+    for key in (
+        "BILLING_ENABLED",
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
+        "STRIPE_PRICE_MONTHLY",
+        "STRIPE_PRICE_ANNUAL",
+        "BILLING_GRACE_DAYS",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    s = Settings()  # type: ignore[call-arg]
+    assert s.billing_enabled is False
+    assert (s.stripe_secret_key, s.stripe_webhook_secret) == (None, None)
+    assert (s.stripe_price_monthly, s.stripe_price_annual) == ("", "")
+    assert s.billing_grace_days == 7
+
+
+def test_settings_reads_the_billing_configuration_from_env(monkeypatch):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("BILLING_ENABLED", "true")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "key")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "hook")
+    monkeypatch.setenv("STRIPE_PRICE_MONTHLY", "price_m")
+    monkeypatch.setenv("STRIPE_PRICE_ANNUAL", "price_a")
+    monkeypatch.setenv("BILLING_GRACE_DAYS", "3")
+    s = Settings()  # type: ignore[call-arg]
+    assert s.billing_enabled is True
+    assert s.stripe_secret_key == SecretStr("key")
+    assert s.stripe_webhook_secret == SecretStr("hook")
+    assert (s.stripe_price_monthly, s.stripe_price_annual) == ("price_m", "price_a")
+    assert s.billing_grace_days == 3
+
+
 def test_an_unknown_mail_provider_fails_the_container_at_boot(monkeypatch):
     _set_required(monkeypatch)
     monkeypatch.setenv("MAIL_PROVIDER", "postmark")
@@ -985,6 +1020,8 @@ def test_the_secret_pattern_still_finds_every_known_secret():
         "ssr_origin_secret",
         "turnstile_secret",
         "resend_api_key",
+        "stripe_secret_key",
+        "stripe_webhook_secret",
     } <= set(_secret_fields())
 
 

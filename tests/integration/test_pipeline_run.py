@@ -22,6 +22,7 @@ from upmovies import pipeline_run, telemetry
 from upmovies.app.services.digest_sender import DigestSendResult
 from upmovies.app.services.notify_service import NotifyResult
 from upmovies.app.services.purge_service import PurgeResult
+from upmovies.billing.gateway import BillingConfigurationError
 from upmovies.catalog.models import Film
 from upmovies.config import get_settings, secret_value
 from upmovies.ingest.images import ImagesResult
@@ -1040,6 +1041,29 @@ def test_main_runs_the_sweep_on_an_unusable_mail_configuration(monkeypatch):
     monkeypatch.setattr("upmovies.pipeline_run.run_sweep", _stub_daily(ok=True))
 
     assert pipeline_run.main(["sweep"]) == 0
+
+
+_UNUSABLE_BILLING = {**DEFAULT_ROUTING, "billing_enabled": True, "stripe_secret_key": None}
+
+
+def test_main_refuses_the_purge_on_an_unusable_billing_configuration(monkeypatch):
+    """SB-16: the purge is the job that gets the Stripe steps, on a worker with an environment
+    of its own, so the API having booted proves nothing about it."""
+    settings = get_settings().model_copy(update=_UNUSABLE_BILLING)
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_purge", _stub_daily(ok=True))
+
+    with pytest.raises(BillingConfigurationError, match="STRIPE_SECRET_KEY"):
+        pipeline_run.main(["purge"])
+
+
+def test_main_runs_the_daily_chain_on_an_unusable_billing_configuration(monkeypatch):
+    """No other mode reads a Stripe setting, so a missing one does not stop the news."""
+    settings = get_settings().model_copy(update=_UNUSABLE_BILLING)
+    monkeypatch.setattr("upmovies.pipeline_run.get_settings", lambda: settings)
+    monkeypatch.setattr("upmovies.pipeline_run.run_daily", _stub_daily(ok=True))
+
+    assert pipeline_run.main(["daily"]) == 0
 
 
 def test_main_rejects_an_unknown_mode_naming_every_exported_one(capsys):

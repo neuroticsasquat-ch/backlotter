@@ -5,6 +5,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from tests.fixtures.gateway import DEFAULT_ROUTING
+from upmovies.billing.gateway import BillingConfigurationError
 from upmovies.config import get_settings
 from upmovies.ingest.models import IngestRun
 from upmovies.llm import StageConfigurationError
@@ -182,3 +183,16 @@ async def test_lifespan_clears_the_mailer_on_shutdown(monkeypatch):
         pass
 
     assert app.state.mailer is None
+
+
+async def test_lifespan_refuses_to_sell_with_a_stripe_setting_missing(monkeypatch):
+    """SB-16: left to the first buyer, a missing price or key is a checkout that fails after
+    they decided to pay."""
+    settings = get_settings().model_copy(
+        update={**DEFAULT_ROUTING, **NOOP_MAIL, "billing_enabled": True, "stripe_secret_key": None}
+    )
+    monkeypatch.setattr("upmovies.main.get_settings", lambda: settings)
+
+    with pytest.raises(BillingConfigurationError, match="STRIPE_SECRET_KEY"):
+        async with lifespan(app):
+            pass

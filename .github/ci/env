@@ -8,3 +8,10 @@ ADMIN_TOKEN=test-admin-token
 TMDB_BASE_URL=http://tmdb-proxy:8000/3
 ANTHROPIC_API_KEY=test-anthropic-key
 CORS_ALLOWED_ORIGINS=https://app.upmovies.localhost
+# Billing off and unconfigured, the code defaults: a test that needs Stripe builds its own Settings.
+BILLING_ENABLED=false
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_PRICE_MONTHLY=
+STRIPE_PRICE_ANNUAL=
+BILLING_GRACE_DAYS=7
