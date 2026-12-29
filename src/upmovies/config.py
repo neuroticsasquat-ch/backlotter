@@ -782,6 +782,10 @@ class Settings(BaseSettings):
     # a few shared servers, so a tight bucket would drop removals a holder asked for. The tokens
     # are 256-bit, so the bucket guards the database against a flood, not against guessing.
     rate_limit_waitlist_remove: str = Field(default="300/300", alias="RATE_LIMIT_WAITLIST_REMOVE")
+    # Opening a Checkout session. Anonymous, with no bot check, and each call is one to Stripe's
+    # API, whose own limit the webhook shares. Ten at once, then ten an hour: room to compare the
+    # plans and come back, and for a household behind one address.
+    rate_limit_checkout: str = Field(default="10/0.167", alias="RATE_LIMIT_CHECKOUT")
     # The secret the SSR Worker signs its API calls with (`X-Backlotter-Origin`), which is what
     # lets it name the visitor it is rendering for instead of being metered as one caller.
     # `None` by default — and an unset secret means the header is ignored entirely, never that

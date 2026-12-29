@@ -681,6 +681,20 @@ proration, so it lands on `canceled`. A partial refund, and one of an older char
   `charge.dispute.created`. An endpoint on a version older than `2025-03-31.basil` fails every
   invoice event.
 
+**Opening a Stripe page** (NEU-3411). Both routes answer `{url}`, `404 billing_disabled` while
+`BILLING_ENABLED=false`, and `503 stripe_unavailable` (which Bugsink gets) when Stripe fails.
+
+- **`POST /billing/checkout`** (`{plan}`) works signed in or out, on the `checkout` rate bucket. A
+  signed-in account's ID and address go on the session, and that ID is how the completed purchase
+  finds its account. The 14-day trial is left out for an account that has ever had an
+  `app.subscription` row. An account whose subscription has not ended in Stripe gets
+  `409 already_subscribed`, even if it no longer gives access (`unpaid`, `paused`).
+- **`POST /me/billing/portal`** is not behind `require_entitled()`: a subscriber who has lost
+  access needs it most. `404 no_subscription` for an account that has never had one.
+
+`/me`, and every other reply that carries the account, has `subscription`: null, or the mirror row
+whatever its status, so an ended one reads `canceled`. `grace_until` is set only while `past_due`.
+
 Every Stripe call goes through `billing/gateway.py`. Tests mock it with respx and the payloads in
 `tests/fixtures/stripe/`.
 

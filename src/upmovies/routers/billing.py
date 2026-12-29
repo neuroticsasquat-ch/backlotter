@@ -1,22 +1,70 @@
-"""`/billing`: Stripe's webhook (bl: Subscription & Billing §3)."""
+"""`/billing`: opening a Checkout session, and Stripe's webhook (bl: Subscription & Billing §3)."""
 
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.app.dto import CheckoutRequest, StripeSessionOut
+from upmovies.app.errors import AlreadySubscribed
+from upmovies.app.models import User
+from upmovies.app.rate_limit import rate_limit
 from upmovies.billing import billing_service
 from upmovies.billing.gateway import (
     BillingConfigurationError,
     SignatureVerificationError,
+    StripeError,
     StripeGateway,
 )
 from upmovies.config import Settings, get_settings
-from upmovies.deps import get_session, get_stripe
+from upmovies.deps import get_optional_user, get_session, get_stripe, require_billing_enabled
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/billing", tags=["billing"])
+
+
+def stripe_unavailable(err: StripeError) -> HTTPException:
+    """The answer when Stripe refuses to open a session or cannot be reached. Raise it `from`
+    the error. Not left to be a 500: that is answered outside the CORS middleware, so the page
+    could not read it.
+
+    A warning and not an error, because the SDK already reports a raised 5xx to Bugsink, with
+    its cause, and an error here would be a second event for one failure."""
+    logger.warning("stripe refused a session or was unreachable: %s", err)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="stripe_unavailable"
+    )
+
+
+@router.post(
+    "/checkout",
+    response_model=StripeSessionOut,
+    dependencies=[Depends(require_billing_enabled), Depends(rate_limit("checkout"))],
+)
+async def checkout(
+    payload: CheckoutRequest,
+    user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_session),
+    stripe: StripeGateway = Depends(get_stripe),
+    settings: Settings = Depends(get_settings),
+) -> StripeSessionOut:
+    """The URL of a Checkout session for a plan, for a visitor or a signed-in account (SB-6,
+    SB-7). `409 already_subscribed` for an account whose subscription has not ended.
+
+    No CSRF check, because a visitor has no token to send. A forged call gains nothing: it
+    changes nothing here, and its caller cannot read the URL."""
+    try:
+        url = await billing_service.open_checkout(
+            db, stripe=stripe, user=user, plan=payload.plan, settings=settings
+        )
+    except AlreadySubscribed as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="already_subscribed"
+        ) from err
+    except StripeError as err:
+        raise stripe_unavailable(err) from err
+    return StripeSessionOut(url=url)
 
 
 @router.post("/webhook")

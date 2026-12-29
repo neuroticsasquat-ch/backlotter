@@ -16,7 +16,6 @@ from upmovies.app.dto import (
     VerificationConsumeRequest,
     VerificationRequest,
 )
-from upmovies.app.entitlements import is_entitled
 from upmovies.app.errors import (
     AccountPendingDeletion,
     EmailInUse,
@@ -25,7 +24,6 @@ from upmovies.app.errors import (
     InvalidToken,
 )
 from upmovies.app.models import User
-from upmovies.app.onboarding import is_onboarded
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.services import (
     account_service,
@@ -34,8 +32,8 @@ from upmovies.app.services import (
     verification_service,
 )
 from upmovies.app.turnstile import Verifier
-from upmovies.app.verification import is_verified
 from upmovies.auth_cookies import clear_auth_cookies, set_auth_cookies
+from upmovies.authed_user import authed_user_out
 from upmovies.config import Settings, get_settings
 from upmovies.deps import (
     get_current_user,
@@ -115,17 +113,7 @@ async def signup(
     # `POST /auth/verify/request` below.
     await verification_service.issue_and_send(db, user=user, mailer=mailer, settings=settings)
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return AuthedUserOut(
-        id=user.id,
-        email=user.email,
-        display_name=user.display_name,
-        is_admin=user.is_admin,
-        email_verified=is_verified(user),
-        entitled=is_entitled(user),
-        onboarded=is_onboarded(user),
-        created_at=user.created_at,
-        csrf_token=csrf,
-    )
+    return await authed_user_out(db, user, csrf_token=csrf)
 
 
 async def _sign_in(
@@ -164,17 +152,7 @@ async def _sign_in(
             content=PendingDeletionOut(purge_after=err.purge_after).model_dump(mode="json"),
         )
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return AuthedUserOut(
-        id=user.id,
-        email=user.email,
-        display_name=user.display_name,
-        is_admin=user.is_admin,
-        email_verified=is_verified(user),
-        entitled=is_entitled(user),
-        onboarded=is_onboarded(user),
-        created_at=user.created_at,
-        csrf_token=csrf,
-    )
+    return await authed_user_out(db, user, csrf_token=csrf)
 
 
 @router.post(
@@ -260,17 +238,7 @@ async def change_password(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
         ) from err
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return AuthedUserOut(
-        id=user.id,
-        email=user.email,
-        display_name=user.display_name,
-        is_admin=user.is_admin,
-        email_verified=is_verified(user),
-        entitled=is_entitled(user),
-        onboarded=is_onboarded(user),
-        created_at=user.created_at,
-        csrf_token=csrf,
-    )
+    return await authed_user_out(db, user, csrf_token=csrf)
 
 
 @router.post(

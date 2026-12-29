@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from upmovies.billing.gateway import Plan
 from upmovies.catalog.headline_release import HeadlineRelease, HeadlineReleaseKind
 
 # A display name: 1 to 100 characters, no control characters, newlines included (NEU-1341).
@@ -187,6 +188,31 @@ class EmailChangeConfirmRequest(BaseModel):
     token: str = Field(min_length=1, max_length=256)
 
 
+class CheckoutRequest(BaseModel):
+    plan: Plan
+
+
+class StripeSessionOut(BaseModel):
+    """Where to send the browser: a page of Stripe's, Checkout or the Customer Portal."""
+
+    url: str
+
+
+class SubscriptionOut(BaseModel):
+    """The account's subscription as its owner sees it (SB-14), whatever its status: one that
+    has ended is still here, as `canceled`.
+
+    `status` is Stripe's own word, a set Stripe can extend. `grace_until` is when access ends
+    unless a retried charge succeeds, and is null unless the subscription is `past_due`."""
+
+    status: str
+    plan: str
+    current_period_end: datetime
+    cancel_at_period_end: bool
+    trial_end: datetime | None
+    grace_until: datetime | None
+
+
 class UserOut(BaseModel):
     id: UUID
     email: str
@@ -206,6 +232,9 @@ class UserOut(BaseModel):
     # Derived from `onboarded_at` on the same terms (IO-7): sign-in lands on `/welcome` only
     # while the account is entitled and not onboarded (IO-10), a yes/no question.
     onboarded: bool
+    # Null for an account that has never had one, a comp included. Not a second answer to
+    # `entitled`: it says what to show about the subscription, never whether to let someone in.
+    subscription: SubscriptionOut | None
     created_at: datetime
 
 
