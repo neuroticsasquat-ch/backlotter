@@ -96,3 +96,4 @@ It raises `PipelineTestError`, which should appear in Bugsink as its own issue, 
 ```sh
 curl -s -X POST https://api.backlotter.com/admin/debug/raise-test-error -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
+Throwaway merge test line 1.
