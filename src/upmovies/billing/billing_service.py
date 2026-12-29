@@ -1,4 +1,5 @@
-"""What a Stripe subscription means for an account's access (SB-11), and the webhook's events.
+"""What a Stripe subscription means for an account's access (SB-11), the webhook's events, and
+who may open a Checkout or portal session.
 
 `apply_subscription` is the one writer of the mirror's status and dates. Everything that hears
 from Stripe goes through it with a subscription **just read from Stripe**, never with an event's
@@ -13,12 +14,20 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from upmovies.app.errors import AlreadySubscribed, NotFound
 from upmovies.app.models import User
 from upmovies.app.repos import user_repo
 from upmovies.app.services import entitlement_service
 from upmovies.billing import stripe_event_repo, subscription_repo
-from upmovies.billing.gateway import Event, StripeGateway, StripeSubscription, expandable_id
+from upmovies.billing.gateway import (
+    Event,
+    Plan,
+    StripeGateway,
+    StripeSubscription,
+    expandable_id,
+)
 from upmovies.billing.models import Subscription
+from upmovies.config import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +37,11 @@ _PLAN_BY_INTERVAL = {"month": "monthly", "year": "annual"}
 
 _PAID_STATUSES = frozenset({"trialing", "active"})
 _UNPAID_STATUSES = frozenset({"canceled", "unpaid", "incomplete", "incomplete_expired", "paused"})
-# Stripe refuses to cancel a subscription in one of these.
+# Ended for good. Stripe refuses to cancel a subscription in one of these.
 _TERMINAL_STATUSES = frozenset({"canceled", "incomplete_expired"})
+
+# SB-4. At 15 days or more, Illinois and Maryland require a notice we do not send (SB-24).
+TRIAL_DAYS = 14
 
 _SUBSCRIPTION_EVENTS = frozenset(
     {
@@ -42,6 +54,53 @@ _INVOICE_EVENTS = frozenset({"invoice.paid", "invoice.payment_failed"})
 HANDLED_EVENTS = (
     _SUBSCRIPTION_EVENTS | _INVOICE_EVENTS | {"charge.refunded", "charge.dispute.created"}
 )
+
+
+async def open_checkout(
+    db: AsyncSession, *, stripe: StripeGateway, user: User | None, plan: Plan, settings: Settings
+) -> str:
+    """Open a Checkout session for `plan` and return its URL. `user` is None for a visitor, whose
+    address Stripe collects (SB-6).
+
+    An account that has ever had a subscription gets no second trial (SB-4). `AlreadySubscribed`
+    if the one it has has not ended. That includes one Stripe is no longer collecting for, which
+    gives no access: a second would leave two to be paid for."""
+    subscription = None
+    if user is not None:
+        subscription = await subscription_repo.get_by_user_id(db, user.id)
+        if subscription is not None and subscription.status not in _TERMINAL_STATUSES:
+            raise AlreadySubscribed()
+    # Nothing was written. This gives the connection back before the wait on Stripe, and a
+    # visitor can hold one too: looking up an expired session's cookie took it.
+    await db.commit()
+    return await stripe.create_checkout_session(
+        plan=plan,
+        success_url=_site_url(settings, "/subscribe/done"),
+        cancel_url=_site_url(settings, "/subscribe"),
+        client_reference_id=str(user.id) if user is not None else None,
+        customer_email=user.email if user is not None else None,
+        trial_days=TRIAL_DAYS if subscription is None else None,
+    )
+
+
+async def open_portal(
+    db: AsyncSession, *, stripe: StripeGateway, user: User, settings: Settings
+) -> str:
+    """Open a Customer Portal session for the account and return its URL. `NotFound` if it has
+    never had a subscription: the customer is on that row."""
+    subscription = await subscription_repo.get_by_user_id(db, user.id)
+    if subscription is None:
+        raise NotFound()
+    # As in `open_checkout`.
+    await db.commit()
+    return await stripe.create_portal_session(
+        customer_id=subscription.stripe_customer_id,
+        return_url=_site_url(settings, "/me/settings"),
+    )
+
+
+def _site_url(settings: Settings, path: str) -> str:
+    return f"{settings.public_base_url.rstrip('/')}{path}"
 
 
 async def handle_event(

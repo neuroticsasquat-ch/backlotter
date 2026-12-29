@@ -31,6 +31,10 @@ class NotFound(DomainError):
     pass
 
 
+class AlreadySubscribed(DomainError):
+    """The account has a subscription that has not ended, and can have only one."""
+
+
 class CurrentSession(DomainError):
     """The caller asked to end the session they are using (AM-7). That is signing out, which
     has its own route."""

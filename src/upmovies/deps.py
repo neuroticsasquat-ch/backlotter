@@ -38,13 +38,17 @@ async def require_csrf(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="csrf_invalid")
 
 
-async def get_current_user(
+async def get_optional_user(
     request: Request,
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
-) -> User:
+) -> User | None:
+    """The signed-in account, or None for a visitor. A session that has expired is a visitor's."""
     sess_id = request.cookies.get(settings.session_cookie_name)
-    user = await account_service.resolve_session_user(db, session_id=sess_id)
+    return await account_service.resolve_session_user(db, session_id=sess_id)
+
+
+async def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="auth_required")
     return user
@@ -116,6 +120,15 @@ def get_mailer(request: Request) -> Mailer:
             detail="mail_unavailable",
         )
     return mailer
+
+
+def require_billing_enabled(settings: Settings = Depends(get_settings)) -> None:
+    """Refuse with a 404 while the subscription is not on sale (SB-16).
+
+    Put it first in a route's or router's `dependencies`, which run before the handler's own:
+    `get_stripe` would otherwise answer 503 on a deployment that has no key yet."""
+    if not settings.billing_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="billing_disabled")
 
 
 def get_stripe(request: Request) -> StripeGateway:

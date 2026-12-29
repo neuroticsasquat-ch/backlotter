@@ -10,14 +10,13 @@ from upmovies.app.dto import (
     DisplayNameChangeRequest,
     ExportRequest,
 )
-from upmovies.app.entitlements import is_entitled, require_entitled
+from upmovies.app.entitlements import require_entitled
 from upmovies.app.errors import InvalidCredentials
 from upmovies.app.models import User
-from upmovies.app.onboarding import is_onboarded
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.services import account_service, export_service
-from upmovies.app.verification import is_verified
 from upmovies.auth_cookies import clear_auth_cookies
+from upmovies.authed_user import authed_user_out
 from upmovies.config import Settings, get_settings
 from upmovies.deps import get_current_user, get_mailer, get_session, require_csrf
 from upmovies.mail import Mailer
@@ -27,28 +26,19 @@ router = APIRouter(tags=["me"])
 entitled = require_entitled()
 
 
-def _authed_user_out(request: Request, user: User, settings: Settings) -> AuthedUserOut:
-    """The account as `GET /me` answers it, carrying the CSRF token the caller already holds."""
-    return AuthedUserOut(
-        id=user.id,
-        email=user.email,
-        display_name=user.display_name,
-        is_admin=user.is_admin,
-        email_verified=is_verified(user),
-        entitled=is_entitled(user),
-        onboarded=is_onboarded(user),
-        created_at=user.created_at,
-        csrf_token=request.cookies.get(settings.csrf_cookie_name, ""),
-    )
+def _held_csrf_token(request: Request, settings: Settings) -> str:
+    """The CSRF token the caller already holds: these routes do not rotate it."""
+    return request.cookies.get(settings.csrf_cookie_name, "")
 
 
 @router.get("/me", response_model=AuthedUserOut)
 async def me(
     request: Request,
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthedUserOut:
-    return _authed_user_out(request, user, settings)
+    return await authed_user_out(db, user, csrf_token=_held_csrf_token(request, settings))
 
 
 @router.patch(
@@ -77,7 +67,7 @@ async def update_me(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
         ) from err
-    return _authed_user_out(request, user, settings)
+    return await authed_user_out(db, user, csrf_token=_held_csrf_token(request, settings))
 
 
 @router.post(
@@ -102,7 +92,7 @@ async def complete_onboarding(
     carries the CSRF token the caller already holds, as `PATCH /me` does, so the frontend can
     write it straight into its `["me"]` query. No rate limit, as `PATCH /me` has none."""
     user = await account_service.complete_onboarding(db, user=user)
-    return _authed_user_out(request, user, settings)
+    return await authed_user_out(db, user, csrf_token=_held_csrf_token(request, settings))
 
 
 @router.delete(

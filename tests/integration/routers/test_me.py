@@ -137,8 +137,67 @@ async def test_me_route_returns_authed_user(session, make_user):
     user = await make_user(email="me-rt@example.com")
     settings = get_settings()
     request = _request(cookies={"csrf_token": "ignored-here"})
-    out = await me_router.me(request, user=user, settings=settings)
+    out = await me_router.me(request, user=user, db=session, settings=settings)
     assert out.email == "me-rt@example.com"
+
+
+# ---------------------------------------------------------------------------
+# The subscription on /me (NEU-3411)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_comped_account_has_no_subscription(entitled_client):
+    r = await entitled_client.get("/me")
+
+    assert r.json()["entitled"] is True
+    assert r.json()["subscription"] is None
+
+
+@pytest.mark.parametrize(
+    ("status", "grace_until"),
+    [("trialing", None), ("past_due", "2099-01-08T00:00:00Z"), ("canceled", None)],
+)
+async def test_a_subscription_is_on_me_whatever_its_status(
+    authed_client, session, make_subscription, status, grace_until
+):
+    subscription = await make_subscription(
+        authed_client.user, paid_until=datetime(2099, 1, 8, tzinfo=UTC), status=status
+    )
+    subscription.trial_end = datetime(2099, 1, 1, tzinfo=UTC)
+    subscription.cancel_at_period_end = True
+    await session.commit()
+
+    r = await authed_client.get("/me")
+
+    assert r.json()["subscription"] == {
+        "status": status,
+        "plan": "monthly",
+        "current_period_end": "2099-01-01T00:00:00Z",
+        "cancel_at_period_end": True,
+        "trial_end": "2099-01-01T00:00:00Z",
+        "grace_until": grace_until,
+    }
+
+
+async def test_sign_in_and_a_rename_carry_the_subscription_too(
+    authed_client, session, make_subscription
+):
+    """The frontend writes either answer over the one `GET /me` gave it."""
+    await make_subscription(authed_client.user, paid_until=datetime(2099, 1, 1, tzinfo=UTC))
+    password = "hunter2hunter2"
+
+    answers = [
+        await authed_client.patch(
+            "/me", json={"display_name": "Renamed", "current_password": password}
+        ),
+        await authed_client.post(
+            "/auth/login", json={"email": "user@example.com", "password": password}
+        ),
+    ]
+
+    assert [(r.status_code, r.json()["subscription"]["status"]) for r in answers] == [
+        (200, "active")
+    ] * 2
 
 
 # ---------------------------------------------------------------------------

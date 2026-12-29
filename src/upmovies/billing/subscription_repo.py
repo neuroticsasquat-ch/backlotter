@@ -28,6 +28,11 @@ async def get_by_customer_id(db: AsyncSession, stripe_customer_id: str) -> Subsc
     )
 
 
+async def get_by_user_id(db: AsyncSession, user_id: UUID) -> Subscription | None:
+    """The account's subscription, ended or not; None if it has never had one."""
+    return await db.scalar(select(Subscription).where(Subscription.user_id == user_id))
+
+
 async def get_paid_until(db: AsyncSession, *, user_id: UUID) -> datetime | None:
     """The date the account has paid up to; None without a subscription, or with one that has
     never given access."""
