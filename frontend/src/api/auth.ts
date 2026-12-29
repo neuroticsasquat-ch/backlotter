@@ -40,7 +40,7 @@ export const exportAccount = (body: { current_password: string }) =>
 
 // --- Email verification and password reset (NEU-1342) ---
 //
-// All four answer with an empty body — 202 for the two "request" routes, 204 for the two
+// These four answer with an empty body — 202 for the two "request" routes, 204 for the two
 // that spend a token — so they are typed `void`. The request routes answer 202 whether or
 // not the address has an account: the caller is anonymous, and a response that varied would
 // turn either route into an address oracle. Neither consume route opens a session, so a
@@ -57,6 +57,12 @@ export const requestPasswordReset = (body: { email: string }) =>
 
 export const resetPassword = (body: { token: string; new_password: string }) =>
   apiFetch<void>("/auth/reset", { method: "POST", body: JSON.stringify(body) });
+
+/** Spend the link a buyer's new account was mailed (NEU-3414): sets its first password,
+ *  confirms its address, and signs in, answering as login does. 400 `invalid_token` for a
+ *  spent or expired link. */
+export const setFirstPassword = (body: { token: string; new_password: string }) =>
+  apiFetch<AuthedUser>("/auth/set-password", { method: "POST", body: JSON.stringify(body) });
 
 // --- Account changes from the settings page (NEU-1382) ---
 

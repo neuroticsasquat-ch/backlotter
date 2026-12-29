@@ -30,6 +30,8 @@ export default [
     route("waitlist", "pages/Waitlist.tsx"),
     route("forgot", "pages/Forgot.tsx"),
     route("reset", "pages/Reset.tsx"),
+    // Where the mail to a buyer whose purchase created the account lands (NEU-3414).
+    route("set-password", "pages/SetPassword.tsx"),
     route("verify", "pages/Verify.tsx"),
     // Unauthenticated like `verify`: the confirmation link lands in the *new* address's inbox,
     // which by definition cannot sign in to the account yet (NEU-1341).

@@ -69,6 +69,10 @@ def test_the_ship_has_exactly_the_templates_it_claims():
         "email_change",
         "email_change_notice",
         "reset",
+        "set_password",
+        "subscription_active",
+        "subscription_duplicate",
+        "subscription_us_only",
         "verify",
     )
     assert validate_templates() == []
@@ -197,3 +201,60 @@ def test_validate_templates_reports_a_missing_template_directory(tmp_path, monke
     monkeypatch.setattr(templates_module, "_TEMPLATE_ROOT", tmp_path / "gone")
 
     assert "does not exist" in templates_module.validate_templates()[0]
+
+
+# --- the billing mails (NEU-3414) -----------------------------------------------
+
+BILLING_CONTEXT: dict[str, object] = {
+    "display_name": "Ada",
+    "product_name": "Backlotter",
+    "set_password_url": "https://app.example.com/set-password?token=abc123",
+    "expires_in_days": 7,
+    "login_url": "https://app.example.com/login",
+    "forgot_url": "https://app.example.com/forgot",
+    "refunded": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "subject", "says"),
+    [
+        (
+            "set_password",
+            "Set a password for your Backlotter account",
+            ["https://app.example.com/set-password?token=abc123", "7 days", "/forgot"],
+        ),
+        (
+            "subscription_active",
+            "Your Backlotter subscription is active",
+            ["https://app.example.com/login", "/forgot"],
+        ),
+        (
+            "subscription_duplicate",
+            "You already have a Backlotter subscription",
+            ["https://app.example.com/login", "/forgot", "Nothing was charged."],
+        ),
+        (
+            "subscription_us_only",
+            "Backlotter subscriptions are US only",
+            ["United States", "Nothing was charged."],
+        ),
+    ],
+)
+def test_each_billing_mail_says_the_same_in_both_parts(name, subject, says):
+    envelope = render(name, BILLING_CONTEXT, sender="s@example.com", to="ada@example.com")
+
+    assert envelope.subject == subject
+    for part in (envelope.text, envelope.html):
+        for words in says:
+            assert words in part
+
+
+@pytest.mark.parametrize("name", ["subscription_duplicate", "subscription_us_only"])
+def test_a_cancelled_purchase_says_when_it_was_refunded(name):
+    context = {**BILLING_CONTEXT, "refunded": True}
+    envelope = render(name, context, sender="s@example.com", to="ada@example.com")
+
+    for part in (envelope.text, envelope.html):
+        assert "We refunded what it charged." in part
+        assert "Nothing was charged" not in part

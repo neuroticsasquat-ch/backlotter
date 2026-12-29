@@ -3,31 +3,26 @@ access. Stripe is a set of objects (`Stripe` below) served over respx through th
 so what a handler re-fetches can differ from what its event carried."""
 
 import json
-import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
 import respx
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
-from stripe import WebhookSignature
 
 from tests.fixtures.stripe import PERIOD_END, PERIOD_START, stripe_object, ts
+from tests.fixtures.stripe.webhook import GRACE, STRIPE_API, an_event, deliver
 from upmovies.app.models import User
 from upmovies.billing.gateway import StripeGateway
 from upmovies.billing.models import StripeEvent, Subscription
 from upmovies.config import get_settings
 from upmovies.main import app
 
-STRIPE_API = "https://api.stripe.com/v1"
-WEBHOOK_SECRET = "webhook-secret-under-test"
-# Not the default, so a test shows the setting is what counts.
-GRACE = timedelta(days=5)
 FAILED_AT = PERIOD_START + timedelta(hours=1)
 
 
@@ -67,23 +62,8 @@ def stripe() -> Iterator[Stripe]:
 
 
 @pytest.fixture
-async def client(session, monkeypatch) -> AsyncIterator[AsyncClient]:
-    settings = get_settings().model_copy(
-        update={
-            "stripe_secret_key": SecretStr("stripe-key-under-test"),
-            "stripe_webhook_secret": SecretStr(WEBHOOK_SECRET),
-            "billing_grace_days": GRACE.days,
-        }
-    )
-    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
-    monkeypatch.setattr("upmovies.billing.gateway.MAX_NETWORK_RETRIES", 0)
-    async with StripeGateway(settings) as gateway:
-        app.state.stripe = gateway
-        # A failure must be read as the 500 Stripe would get.
-        transport = ASGITransport(app=app, raise_app_exceptions=False)
-        async with AsyncClient(transport=transport, base_url="https://test") as c:
-            yield c
-    app.state.stripe = None
+def client(stripe_webhook_client) -> AsyncClient:
+    return stripe_webhook_client
 
 
 @pytest.fixture
@@ -95,18 +75,6 @@ async def subscriber(session, make_user, make_subscription) -> User:
     user.entitled_until = PERIOD_END
     await session.commit()
     return user
-
-
-def an_event(
-    event_type: str, payload: dict[str, Any], *, at: datetime = FAILED_AT, id: str | None = None
-) -> dict[str, Any]:
-    return stripe_object(
-        "event",
-        id=id or f"evt_{event_type}",
-        type=event_type,
-        created=ts(at),
-        data={"object": payload},
-    )
 
 
 # What the payload says about the subscription is always this, and always stale: active, renewing.
@@ -129,16 +97,6 @@ def refunded(**kwargs: Any) -> dict[str, Any]:
 
 def disputed(**kwargs: Any) -> dict[str, Any]:
     return an_event("charge.dispute.created", stripe_object("dispute"), **kwargs)
-
-
-async def deliver(
-    client: AsyncClient, event: dict[str, Any], *, secret: str = WEBHOOK_SECRET
-) -> httpx.Response:
-    body = json.dumps(event)
-    signature = WebhookSignature.generate_signature_header(body, secret, timestamp=int(time.time()))
-    return await client.post(
-        "/billing/webhook", content=body, headers={"Stripe-Signature": signature}
-    )
 
 
 async def mirror_of(session, user: User) -> Subscription:

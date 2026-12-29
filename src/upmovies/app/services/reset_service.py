@@ -1,4 +1,5 @@
-"""Issuing, mailing and spending password-reset tokens.
+"""Issuing, mailing and spending password-reset tokens, and the set-password token that a
+buyer's new account starts with (SB-6).
 
 The second of M1's three mailed-token flows, and it borrows verification's shape wholesale
 (`verification_service`'s module docstring is the long form): the token row is committed
@@ -11,7 +12,13 @@ Where this flow deliberately parts company with verification is what a spent tok
 Verifying stamps a column. Resetting sets the password and drops every session the account
 has, which means a live reset token is the account. Three things follow, and each is written
 down where it happens below: the window is short (`reset_token_ttl_hours`), spending one
-retires the others, and the route hands back nothing."""
+retires the others, and the route hands back nothing.
+
+A **set-password token** is the same thing for an account that never had a password its owner
+knows: Stripe Checkout was completed first and the webhook made the account. It differs in three
+ways. It lives for days, because nobody is sitting waiting for it. Spending it verifies the
+address, because the account was made from an address nobody had yet proved they hold. And it
+signs the reader in, because there is no earlier session or password to be careful of."""
 
 import logging
 from datetime import UTC, datetime, timedelta
@@ -24,8 +31,9 @@ from upmovies.app.errors import InvalidToken
 from upmovies.app.models import User
 from upmovies.app.passwords import hash_password
 from upmovies.app.repos import email_token_repo, login_attempt_repo, session_repo, user_repo
-from upmovies.app.services import email_change_service
+from upmovies.app.services import account_service, email_change_service
 from upmovies.app.tokens import new_email_token
+from upmovies.app.verification import is_verified
 from upmovies.config import Settings
 from upmovies.mail import (
     MailConfigurationError,
@@ -42,6 +50,9 @@ logger = logging.getLogger(__name__)
 # error rather than a token nobody can spend. It is also the value that stops a verification
 # link from being spendable here: `get_live` matches on it.
 RESET = "reset"
+# As `RESET`: the purpose of a set-password token and the name of the mail that carries it.
+SET_PASSWORD = "set_password"
+SET_PASSWORD_TTL_DAYS = 7
 
 
 def reset_url(token: str, settings: Settings) -> str:
@@ -52,6 +63,26 @@ def reset_url(token: str, settings: Settings) -> str:
     a JSON error page in the reader's mail client."""
     base = settings.public_base_url.rstrip("/")
     return f"{base}/reset?{urlencode({'token': token})}"
+
+
+def set_password_url(token: str, settings: Settings) -> str:
+    """The frontend's `/set-password` route, which posts to `POST /auth/set-password`."""
+    base = settings.public_base_url.rstrip("/")
+    return f"{base}/set-password?{urlencode({'token': token})}"
+
+
+async def issue_set_password(db: AsyncSession, *, user: User) -> str:
+    """Mint a set-password token for a buyer's new account. Caller commits, in the transaction
+    that creates the account, so there is never one without a way in."""
+    token = new_email_token()
+    await email_token_repo.create(
+        db,
+        token=token,
+        user_id=user.id,
+        purpose=SET_PASSWORD,
+        expires_at=datetime.now(UTC) + timedelta(days=SET_PASSWORD_TTL_DAYS),
+    )
+    return token
 
 
 async def issue(db: AsyncSession, *, user: User, settings: Settings) -> str:
@@ -127,12 +158,47 @@ async def consume(db: AsyncSession, *, token: str, new_password: str) -> User:
     proved they hold the inbox. After a reset — the thing people do precisely because they
     fear the account is compromised — a second live reset link is a standing key that the
     person who just reset it can neither see nor revoke."""
+    user = await _spend(
+        db, token=token, purpose=RESET, new_password=new_password, now=datetime.now(UTC)
+    )
+    await db.commit()
+    return user
+
+
+async def consume_set_password(
+    db: AsyncSession,
+    *,
+    token: str,
+    new_password: str,
+    ttl_days: int,
+    user_agent: str | None,
+    ip: str | None,
+) -> tuple[User, str, str]:
+    """Spend a set-password token: set the password, verify the address and open a session.
+    Returns (user, session_id, csrf_token), or raises `InvalidToken` as `consume` does."""
     now = datetime.now(UTC)
+    user = await _spend(db, token=token, purpose=SET_PASSWORD, new_password=new_password, now=now)
+    if not is_verified(user):
+        await user_repo.mark_email_verified(db, user, verified_at=now)
+    sess_id, csrf = await account_service.open_session(
+        db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
+    )
+    await db.commit()
+    await db.refresh(user)
+    return user, sess_id, csrf
+
+
+async def _spend(
+    db: AsyncSession, *, token: str, purpose: str, new_password: str, now: datetime
+) -> User:
+    """What spending either token does to the account's credentials. Caller commits."""
     # Locked, unlike verification's read of the same helper: two resets racing on one token
     # set two different passwords, and an unlocked read lets both through with the later
     # commit silently winning. Whoever loses the race gets `InvalidToken`, which is the same
     # answer they would have got had they arrived a moment later.
-    row = await email_token_repo.get_live(db, token=token, purpose=RESET, now=now, for_update=True)
+    row = await email_token_repo.get_live(
+        db, token=token, purpose=purpose, now=now, for_update=True
+    )
     if row is None:
         raise InvalidToken()
     user = await user_repo.get_by_id(db, row.user_id)
@@ -140,7 +206,10 @@ async def consume(db: AsyncSession, *, token: str, new_password: str) -> User:
         raise InvalidToken()
 
     await email_token_repo.consume(db, row=row, consumed_at=now)
-    await email_token_repo.retire_live_for_user(db, user_id=user.id, purpose=RESET, now=now)
+    # Both kinds, whichever was spent: a buyer who used "forgot password" instead of the welcome
+    # mail would otherwise leave a link that sets the password again good for days.
+    for retired in (RESET, SET_PASSWORD):
+        await email_token_repo.retire_live_for_user(db, user_id=user.id, purpose=retired, now=now)
     # And any pending address change (NEU-1341), for a reason beyond the one that retires the
     # sibling reset links: a reset is the flow people reach for when they think the account is
     # compromised, and a live change link is precisely how an attacker who got in first keeps
@@ -156,5 +225,4 @@ async def consume(db: AsyncSession, *, token: str, new_password: str) -> User:
     # is wrong. A successful login clears these rows for the same reason; spending a mailed
     # token is the stronger proof of the two.
     await login_attempt_repo.clear_for_email(db, email=user.email)
-    await db.commit()
     return user

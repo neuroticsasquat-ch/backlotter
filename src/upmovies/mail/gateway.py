@@ -114,6 +114,12 @@ def validate_mail_configuration(settings: Settings) -> None:
                 f"MAIL_PROVIDER is {provider!r} but MAIL_REPLY_TO is "
                 f"{settings.mail_reply_to!r}, which is not an email address"
             )
+        # The billing mails' reply-to, on `MAIL_REPLY_TO`'s terms.
+        if settings.support_email and "@" not in settings.support_email:
+            problems.append(
+                f"MAIL_PROVIDER is {provider!r} but SUPPORT_EMAIL is "
+                f"{settings.support_email!r}, which is not an email address"
+            )
         # The digest's `List-Unsubscribe` link is built on it (DC-10). The default is the dev
         # API, so a deploy that forgot the variable would mail every reader an unsubscribe
         # link to localhost — which a mailbox provider's one-click POST cannot reach.
@@ -170,8 +176,11 @@ class MailGateway:
         `MessageId`, which is only interpretable against the provider that issued it."""
         return self._provider
 
-    async def send(self, *, to: str, template: str, context: Mapping[str, Any]) -> MessageId:
+    async def send(
+        self, *, to: str, template: str, context: Mapping[str, Any], reply_to: str | None = None
+    ) -> MessageId:
         """Render `template` against `context` and send it to `to`, returning the provider's id.
+        `reply_to` takes the place of `MAIL_REPLY_TO` for a mail with an address of its own.
 
         Rendering happens before the transport is touched, so a template fault costs no
         connection and no provider call — and, more to the point, cannot half-send."""
@@ -181,7 +190,7 @@ class MailGateway:
             dict(context),
             sender=self._settings.mail_from,
             to=to,
-            reply_to=self._settings.mail_reply_to or None,
+            reply_to=reply_to or self._settings.mail_reply_to or None,
         )
         return await self._resolve().send(envelope)
 

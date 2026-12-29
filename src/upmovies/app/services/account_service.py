@@ -1,4 +1,6 @@
 import logging
+import re
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
@@ -78,12 +80,38 @@ async def signup(
     # A bare waitlist entry for this address becomes the account's (WL-10), in this commit.
     await waitlist_service.adopt_on_signup(db, user_id=user.id, email=user.email)
 
-    sess_id, csrf = await _open_session(
+    sess_id, csrf = await open_session(
         db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
     )
     await db.commit()
     await db.refresh(user)
     return user, sess_id, csrf
+
+
+async def create_for_buyer(db: AsyncSession, *, email: str, name: str | None) -> User:
+    """Create the account of somebody who paid before having one (SB-6). `name` is what they
+    gave Stripe, if anything. Caller commits.
+
+    Its password is a random one nobody is ever told, and its address is unverified, until the
+    mailed set-password link is spent (`reset_service.consume_set_password`). A bare waitlist
+    entry for the address becomes the account's, as at signup (WL-10).
+
+    `IntegrityError` when the address was taken since the caller looked it up."""
+    user = await user_repo.create(
+        db,
+        email=email,
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        display_name=buyer_display_name(name, email=email),
+    )
+    await waitlist_service.adopt_on_signup(db, user_id=user.id, email=user.email)
+    return user
+
+
+def buyer_display_name(name: str | None, *, email: str) -> str:
+    """The name given to Stripe, made to fit `dto.DisplayName`, or else the address's local
+    part. A control character would otherwise reach the plain-text mails that greet by name."""
+    cleaned = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", name or "").split())
+    return (cleaned or email.partition("@")[0])[:100].strip()
 
 
 async def _check_credentials(
@@ -118,7 +146,7 @@ async def _check_credentials(
     return user
 
 
-async def _open_session(
+async def open_session(
     db: AsyncSession, *, user: User, ttl_days: int, user_agent: str | None, ip: str | None
 ) -> tuple[str, str]:
     """Create a session row for the user (not yet committed). Returns (session_id, csrf)."""
@@ -167,7 +195,7 @@ async def authenticate(
         await db.commit()
         raise AccountPendingDeletion(purge_after)
 
-    sess_id, csrf = await _open_session(
+    sess_id, csrf = await open_session(
         db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
     )
     await db.commit()
@@ -201,7 +229,7 @@ async def restore(
         lockout_window_minutes=lockout_window_minutes,
     )
     await user_repo.set_purge_after(db, user, None)
-    sess_id, csrf = await _open_session(
+    sess_id, csrf = await open_session(
         db, user=user, ttl_days=ttl_days, user_agent=user_agent, ip=ip
     )
     await db.commit()

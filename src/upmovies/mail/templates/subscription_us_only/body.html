@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:24px;background:#f6f6f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1a1a1a;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:8px;">
+      <tr>
+        <td style="padding:32px;">
+          <p style="margin:0 0 16px;font-size:16px;">
+            Hi,
+          </p>
+          <p style="margin:0 0 24px;font-size:16px;line-height:1.5;">
+            {{ product_name }} subscriptions are only sold in the United States for now, and the
+            billing address you gave is outside it. We cancelled the subscription you just bought.
+            {% if refunded %}
+            We refunded what it charged. The money can take a few days to reach your card.
+            {% else %}
+            Nothing was charged.
+            {% endif %}
+          </p>
+          <p style="margin:0;font-size:16px;line-height:1.5;">
+            You can still read the site without a subscription.
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

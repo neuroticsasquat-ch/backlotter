@@ -165,6 +165,20 @@ async def test_send_stamps_the_configured_reply_to_on_the_envelope():
     assert transport.sent[0].reply_to == "Tom <hello@example.com>"
 
 
+async def test_a_mail_with_a_reply_to_of_its_own_keeps_it():
+    transport = NoopTransport()
+    settings = settings_with(**NOOP_CONFIG, mail_reply_to="Tom <hello@example.com>")
+    async with MailGateway(settings, transport=transport) as mail:
+        await mail.send(
+            to="ada@example.com",
+            template="verify",
+            context=VERIFY_CONTEXT,
+            reply_to="support@example.com",
+        )
+
+    assert transport.sent[0].reply_to == "support@example.com"
+
+
 async def test_an_unset_reply_to_reaches_the_envelope_as_none_not_empty():
     transport = NoopTransport()
     async with MailGateway(
@@ -260,6 +274,12 @@ def test_resend_without_a_reply_to_boots():
 def test_resend_with_an_undeliverable_reply_to_fails_the_boot():
     with pytest.raises(MailConfigurationError, match="MAIL_REPLY_TO"):
         validate_mail_configuration(settings_with(**RESEND_CONFIG, mail_reply_to="Backlotter"))
+
+
+def test_resend_with_an_undeliverable_support_address_fails_the_boot():
+    with pytest.raises(MailConfigurationError, match="SUPPORT_EMAIL"):
+        validate_mail_configuration(settings_with(**RESEND_CONFIG, support_email="Backlotter"))
+    validate_mail_configuration(settings_with(**RESEND_CONFIG, support_email="A <a@b.co>"))
 
 
 def test_the_bare_and_named_reply_to_forms_are_both_accepted():

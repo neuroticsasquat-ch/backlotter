@@ -16,6 +16,7 @@ pytest_plugins = [
     "tests.fixtures.mail",
     "tests.fixtures.turnstile",
     "tests.fixtures.schema_revision",
+    "tests.fixtures.stripe.webhook",
 ]
 
 from upmovies.config import Settings  # noqa: E402

@@ -1,7 +1,7 @@
 """The pieces of NEU-1340 that need no database: the link the reset mail carries, and the
 copy it renders around it."""
 
-from upmovies.app.services.reset_service import RESET, reset_url
+from upmovies.app.services.reset_service import RESET, reset_url, set_password_url
 from upmovies.config import get_settings
 from upmovies.mail import render
 
@@ -10,6 +10,12 @@ def test_reset_url_points_at_the_public_site_and_carries_the_token():
     settings = get_settings().model_copy(update={"public_base_url": "https://backlotter.com/"})
     # Same trailing-slash trap as `verify_url`: `//reset` is a 404 on the frontend router.
     assert reset_url("tok abc", settings) == "https://backlotter.com/reset?token=tok+abc"
+
+
+def test_set_password_url_points_at_the_public_site_and_carries_the_token():
+    settings = get_settings().model_copy(update={"public_base_url": "https://backlotter.com/"})
+    expected = "https://backlotter.com/set-password?token=tok+abc"
+    assert set_password_url("tok abc", settings) == expected
 
 
 def test_the_reset_template_renders_both_parts_around_the_link():

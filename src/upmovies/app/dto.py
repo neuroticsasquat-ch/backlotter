@@ -159,7 +159,7 @@ class PasswordResetRequest(BaseModel):
 
 
 class PasswordResetConsumeRequest(BaseModel):
-    """A reset link plus the password to set with it.
+    """A reset link, or a buyer's set-password link, plus the password to set with it.
 
     `new_password` carries the same bounds as `SignupRequest.password` and
     `PasswordChangeRequest.new_password`: a reset is one of three ways a password gets set, and

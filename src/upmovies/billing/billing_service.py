@@ -1,5 +1,5 @@
-"""What a Stripe subscription means for an account's access (SB-11), the webhook's events, and
-who may open a Checkout or portal session.
+"""What a Stripe subscription means for an account's access (SB-11), the webhook's events, whose
+a completed Checkout is (SB-6, SB-8, SB-9), and who may open a Checkout or portal session.
 
 `apply_subscription` is the one writer of the mirror's status and dates. Everything that hears
 from Stripe goes through it with a subscription **just read from Stripe**, never with an event's
@@ -11,14 +11,17 @@ last, leaving the older state in the mirror."""
 
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.errors import AlreadySubscribed, NotFound
 from upmovies.app.models import User
 from upmovies.app.repos import user_repo
-from upmovies.app.services import entitlement_service
-from upmovies.billing import stripe_event_repo, subscription_repo
+from upmovies.app.services import account_service, entitlement_service, reset_service
+from upmovies.billing import billing_mail, stripe_event_repo, subscription_repo
+from upmovies.billing.billing_mail import BillingMail
 from upmovies.billing.gateway import (
     Event,
     Plan,
@@ -28,6 +31,7 @@ from upmovies.billing.gateway import (
 )
 from upmovies.billing.models import Subscription
 from upmovies.config import Settings
+from upmovies.mail import Mailer
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,10 @@ _TERMINAL_STATUSES = frozenset({"canceled", "incomplete_expired"})
 # SB-4. At 15 days or more, Illinois and Maryland require a notice we do not send (SB-24).
 TRIAL_DAYS = 14
 
+# The one country we sell in (SB-9, ADR-0038), as Stripe spells it.
+SOLD_IN = "US"
+
+_CHECKOUT_COMPLETED = "checkout.session.completed"
 _SUBSCRIPTION_EVENTS = frozenset(
     {
         "customer.subscription.created",
@@ -52,7 +60,9 @@ _SUBSCRIPTION_EVENTS = frozenset(
 )
 _INVOICE_EVENTS = frozenset({"invoice.paid", "invoice.payment_failed"})
 HANDLED_EVENTS = (
-    _SUBSCRIPTION_EVENTS | _INVOICE_EVENTS | {"charge.refunded", "charge.dispute.created"}
+    _SUBSCRIPTION_EVENTS
+    | _INVOICE_EVENTS
+    | {_CHECKOUT_COMPLETED, "charge.refunded", "charge.dispute.created"}
 )
 
 
@@ -104,12 +114,13 @@ def _site_url(settings: Settings, path: str) -> str:
 
 
 async def handle_event(
-    db: AsyncSession, *, stripe: StripeGateway, event: Event, grace_days: int
+    db: AsyncSession, *, stripe: StripeGateway, event: Event, mailer: Mailer, settings: Settings
 ) -> None:
     """Act on a verified webhook event and commit, once per event ID.
 
     The ID and the event's effects are one transaction. Any exception leaves neither, so the
-    route answers 500 and Stripe sends the event again."""
+    route answers 500 and Stripe sends the event again. A mail goes after the commit, so none
+    announces what was rolled back and a retry sends no second one."""
     if event.type not in HANDLED_EVENTS:
         return
     if not await stripe_event_repo.record(db, event_id=event.id, event_type=event.type):
@@ -117,7 +128,11 @@ async def handle_event(
         return
 
     payload = event.data.object
-    if event.type in _SUBSCRIPTION_EVENTS:
+    grace_days = settings.billing_grace_days
+    mail: BillingMail | None = None
+    if event.type == _CHECKOUT_COMPLETED:
+        mail = await _complete_checkout(db, stripe=stripe, checkout=payload, settings=settings)
+    elif event.type in _SUBSCRIPTION_EVENTS:
         await sync_subscription(
             db, stripe=stripe, subscription_id=payload["id"], grace_days=grace_days
         )
@@ -149,6 +164,106 @@ async def handle_event(
             grace_days=grace_days,
         )
     await db.commit()
+    if mail is not None:
+        await billing_mail.send(mailer, mail, event_id=event.id, settings=settings)
+
+
+async def _complete_checkout(
+    db: AsyncSession, *, stripe: StripeGateway, checkout: Any, settings: Settings
+) -> BillingMail | None:
+    """Give a completed Checkout's subscription to an account, or end it, and return the one
+    mail that says which. Caller commits, then sends it.
+
+    `checkout` is the event's own session. Who bought, and from where, is settled once a session
+    completes, so unlike a subscription there is nothing newer to read from Stripe.
+
+    Two completions racing for one new address, or one racing a signup, leave the loser with an
+    `IntegrityError`. Stripe sends its event again, and that time the account is found."""
+    if checkout["subscription"] is None:
+        return None
+    subscription_id = expandable_id(checkout["subscription"])
+    grace_days = settings.billing_grace_days
+    buyer = checkout["customer_details"]
+    email = buyer["email"]
+    if buyer["address"]["country"] != SOLD_IN:
+        refunded = await _undo_purchase(stripe, subscription_id)
+        logger.info("subscription %s ended: bought outside the US", subscription_id)
+        return billing_mail.us_only(email, refunded=refunded, settings=settings)
+
+    user = await _account_of_buyer(
+        db, client_reference_id=checkout["client_reference_id"], email=email
+    )
+    mirror = None
+    if user is not None:
+        # Before the mirror is read, so that of two purchases for one account at once the
+        # second sees what the first left.
+        await user_repo.lock_and_reload(db, user)
+        mirror = await subscription_repo.get_by_user_id(db, user.id)
+    if user is not None and mirror is not None:
+        if mirror.stripe_subscription_id == subscription_id:
+            # Stripe can report one completion as two events. This purchase is not a duplicate
+            # of itself.
+            return None
+        if mirror.status not in _TERMINAL_STATUSES:
+            # The mirror may not have heard of an end yet, and a buyer is about to be turned
+            # away on its word.
+            await apply_subscription(
+                db,
+                await stripe.retrieve_subscription(mirror.stripe_subscription_id),
+                grace_days=grace_days,
+            )
+        if mirror.status not in _TERMINAL_STATUSES:
+            refunded = await _undo_purchase(stripe, subscription_id)
+            logger.info("subscription %s ended: user_id=%s has one", subscription_id, user.id)
+            return billing_mail.duplicate(user, refunded=refunded, settings=settings)
+
+    stripe_subscription = await stripe.retrieve_subscription(subscription_id)
+    if stripe_subscription.status in _TERMINAL_STATUSES:
+        # Ended by hand, or by an earlier delivery of this event that then failed. No mail here
+        # would be true, and whether money is owed back is for a person to see.
+        logger.error("subscription %s ended before it reached an account", subscription_id)
+        return None
+    if user is None:
+        user = await account_service.create_for_buyer(db, email=email, name=buyer["name"])
+        token = await reset_service.issue_set_password(db, user=user)
+        mail = billing_mail.welcome(user, token=token, settings=settings)
+    else:
+        mail = billing_mail.active(user, settings=settings)
+    if mirror is None:
+        mirror = Subscription(user_id=user.id)
+    # One row per account: a new subscription takes the place of the ended one.
+    mirror.stripe_subscription_id = subscription_id
+    await _write_mirror(db, mirror, user, stripe_subscription, grace_days=grace_days)
+    return mail
+
+
+async def _account_of_buyer(
+    db: AsyncSession, *, client_reference_id: str | None, email: str
+) -> User | None:
+    """The account that was signed in when the Checkout was opened, or else the one that holds
+    the address given there (SB-8). None when there is neither."""
+    if client_reference_id is not None:
+        user = await user_repo.get_by_id(db, UUID(client_reference_id))
+        if user is not None:
+            return user
+    return await user_repo.get_by_email(db, email)
+
+
+async def _undo_purchase(stripe: StripeGateway, subscription_id: str) -> bool:
+    """End a subscription we will not keep, and refund what was paid for it. Returns whether
+    anything was: a purchase without a trial is charged at once.
+
+    Safe to run again, because the event is redelivered if anything after this fails."""
+    payment_intent_id = await stripe.latest_payment_intent_id(subscription_id)
+    subscription = await stripe.retrieve_subscription(subscription_id)
+    if subscription.status not in _TERMINAL_STATUSES:
+        await stripe.cancel_subscription(subscription_id, prorate=False)
+    if payment_intent_id is None:
+        return False
+    await stripe.refund(
+        payment_intent_id=payment_intent_id, idempotency_key=f"undo-purchase-{subscription_id}"
+    )
+    return True
 
 
 async def sync_subscription(
@@ -189,7 +304,27 @@ async def apply_subscription(
     if mirror is None:
         return
     user = await _lock_account(db, mirror)
+    await _write_mirror(
+        db,
+        mirror,
+        user,
+        stripe_subscription,
+        grace_days=grace_days,
+        first_failed_at=first_failed_at,
+    )
 
+
+async def _write_mirror(
+    db: AsyncSession,
+    mirror: Subscription,
+    user: User,
+    stripe_subscription: StripeSubscription,
+    *,
+    grace_days: int,
+    first_failed_at: datetime | None = None,
+) -> None:
+    """`apply_subscription`'s write, onto a mirror row that may be new. The caller holds the
+    account's row."""
     # `["items"]`, because `.items` is a method on the SDK's objects.
     item = stripe_subscription["items"].data[0]
     period_end = _moment(item.current_period_end)
@@ -210,6 +345,7 @@ async def apply_subscription(
     mirror.past_due_since = _past_due_since(mirror, status, first_failed_at)
     mirror.paid_until = _paid_until(mirror, stripe_subscription, grace_days=grace_days)
     mirror.updated_at = datetime.now(UTC)
+    db.add(mirror)
     await entitlement_service.recompute(db, user)
     logger.info(
         "subscription %s of user_id=%s is %s, paid until %s",
