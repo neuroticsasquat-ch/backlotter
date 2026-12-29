@@ -54,9 +54,10 @@ has one interval: each cadence pings its own deadman. Both rows run after notify
 it; the weekly one's cron weekday is held to `SLATE_WEEKDAY`'s default by the app's suite.
 
 `run_purge` is the eighth (AM-22, ADR-0030): it removes every account whose pending deletion
-has run out, and every expired session. Its own job and deadman rather than an arm of
-`notify`, so a failed purge neither fails a mail-decision task nor hides behind one. It makes
-no model call and sends no mail. It was the first job Prefect started (NEU-2658), and it
+has run out, and every expired session, then checks the subscription mirror against Stripe and
+fails if that changed anyone's access (SB-18, NEU-3413). Its own job and deadman rather than an
+arm of `notify`, so a failed purge neither fails a mail-decision task nor hides behind one. It
+makes no model call and sends no mail. It was the first job Prefect started (NEU-2658), and it
 waits for no other.
 
 `run_images` is the ninth (NEU-3106, ADR-0036): it stores every image the catalog names in the
@@ -106,6 +107,7 @@ from upmovies.app.services.digest_sender import (
 from upmovies.app.services.notify_service import notify_detail, run_notify_pass
 from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
 from upmovies.billing.gateway import open_stripe, validate_billing_configuration
+from upmovies.billing.reconcile import reconcile_detail, run_reconcile_pass
 from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
 from upmovies.ingest.images import (
@@ -695,30 +697,45 @@ async def run_digest_stage(run_id: UUID, settings: Settings, cadence: DigestCade
 
 async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
     """The purge slot against one run row (AM-22): remove every account past its purge date,
-    then every expired session.
+    then every expired session, then reconcile the subscription mirror with Stripe (SB-18).
 
     Ends `failed` when any account failed to purge, though the others and the sessions still
     went: each failure is an account kept past the date its owner was told, which is what the
-    deadman is for. The pass does not finalize, for the notify slot's reason.
+    deadman is for. Ends `failed` too when the reconcile changed anyone's access or could not
+    read a subscription. Without a Stripe key there is no reconcile. The passes do not finalize,
+    for the notify slot's reason.
     """
     try:
         async with open_stripe(settings) as stripe:
             purged = await run_purge_pass(
                 session_factory=_session_factory, run_id=run_id, stripe=stripe
             )
+            errors = [purged.error]
+            details = [purge_detail(purged)]
+            if stripe is not None:
+                reconciled = await run_reconcile_pass(
+                    session_factory=_session_factory,
+                    run_id=run_id,
+                    stripe=stripe,
+                    grace_days=settings.billing_grace_days,
+                    failure_threshold=settings.ingest_consecutive_failure_threshold,
+                )
+                errors.append(reconciled.error)
+                details.append(reconcile_detail(reconciled))
+        error = "; ".join(e for e in errors if e is not None) or None
         # Inside the `try`, for the reason `run_sweep_stage` gives: the write that finalizes
         # has to be covered by the same net as the work it reports on.
         async with SessionLocal() as s:
             await finalize_run(
                 s,
                 run_id,
-                status="failed" if purged.failures else "succeeded",
-                error=purged.error,
-                detail=purge_detail(purged),
+                status="failed" if error is not None else "succeeded",
+                error=error,
+                detail="; ".join(details),
             )
             await s.commit()
     except Exception as e:
-        log.exception("purge pass crashed")
+        log.exception("purge job crashed")
         await _finalize_failed(run_id, e)
 
 
@@ -880,9 +897,9 @@ MODES: tuple[str, ...] = (
 # mail guards in `main` — see the comment there. Membership is a property of what a mode *does*,
 # not of its schedule: `providers` joins the sweep because the D-27 poll is TMDB reads and
 # catalog writes end to end (NEU-1374), and `notify` because it only decides and queues since
-# ADR-0021 retired the alert mail, and `purge` because it only deletes rows (AM-22), and `images`
-# because it only copies files from TMDB to a bucket (NEU-3106). The `digest` slots do not join
-# it: they are what mails.
+# ADR-0021 retired the alert mail, and `purge` because it deletes rows (AM-22) and calls Stripe
+# (NEU-3412, NEU-3413), and `images` because it only copies files from TMDB to a bucket
+# (NEU-3106). The `digest` slots do not join it: they are what mails.
 _NO_MODEL_CALL_MODES = frozenset({"sweep", "providers", "notify", "purge", "images"})
 
 # Every scheduled job's deadman, by mode and cadence: what the schema check pings, since it runs
