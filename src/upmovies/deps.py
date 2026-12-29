@@ -118,15 +118,11 @@ def get_mailer(request: Request) -> Mailer:
     return mailer
 
 
-def get_stripe(request: Request) -> StripeGateway:
-    """The process-wide Stripe gateway, put on `app.state` by the lifespan.
+def get_stripe(request: Request) -> StripeGateway | None:
+    """The process-wide Stripe gateway, put on `app.state` by the lifespan, or `None` where
+    there is none, which is every deployment without a `STRIPE_SECRET_KEY`.
 
-    `503 billing_unconfigured` where there is none, which is every deployment without a
-    `STRIPE_SECRET_KEY`: the same shape as `get_turnstile`, for the same reason. The webhook is
-    public, so a 500 here would let anyone fill Bugsink."""
-    stripe: StripeGateway | None = getattr(request.app.state, "stripe", None)
-    if stripe is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="billing_unconfigured"
-        )
-    return stripe
+    Not a raised `503` like `get_turnstile`'s: the webhook is public, and Sentry reports every
+    raised 5xx `HTTPException`, so a raise here would let anyone fill Bugsink. The route
+    answers `503 billing_unconfigured` itself."""
+    return getattr(request.app.state, "stripe", None)

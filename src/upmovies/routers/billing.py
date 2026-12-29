@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.billing import billing_service
@@ -23,7 +24,7 @@ router = APIRouter(prefix="/billing", tags=["billing"])
 async def webhook(
     request: Request,
     db: AsyncSession = Depends(get_session),
-    stripe: StripeGateway = Depends(get_stripe),
+    stripe: StripeGateway | None = Depends(get_stripe),
     settings: Settings = Depends(get_settings),
 ) -> Response:
     """Take an event from Stripe. The signature over the raw body is the whole credential, so
@@ -32,6 +33,12 @@ async def webhook(
 
     200 means "do not send this again": handled, handled before, or of a type nothing here
     reads. Anything raised is a 500, and Stripe retries for three days."""
+    if stripe is None:
+        # Returned, not raised: Sentry reports a raised 5xx, and anyone can post here.
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "billing_unconfigured"},
+        )
     try:
         event = stripe.verify_webhook(await request.body(), request.headers.get("Stripe-Signature"))
     except SignatureVerificationError:
