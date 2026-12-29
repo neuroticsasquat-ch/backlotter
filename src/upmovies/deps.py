@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from upmovies.app import turnstile
 from upmovies.app.models import User
 from upmovies.app.services import account_service
+from upmovies.billing.gateway import StripeGateway
 from upmovies.config import Settings, get_settings
 from upmovies.db import SessionLocal
 from upmovies.mail import Mailer
@@ -115,3 +116,17 @@ def get_mailer(request: Request) -> Mailer:
             detail="mail_unavailable",
         )
     return mailer
+
+
+def get_stripe(request: Request) -> StripeGateway:
+    """The process-wide Stripe gateway, put on `app.state` by the lifespan.
+
+    `503 billing_unconfigured` where there is none, which is every deployment without a
+    `STRIPE_SECRET_KEY`: the same shape as `get_turnstile`, for the same reason. The webhook is
+    public, so a 500 here would let anyone fill Bugsink."""
+    stripe: StripeGateway | None = getattr(request.app.state, "stripe", None)
+    if stripe is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="billing_unconfigured"
+        )
+    return stripe

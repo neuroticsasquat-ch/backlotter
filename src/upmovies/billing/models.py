@@ -64,3 +64,19 @@ class Subscription(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+
+
+class StripeEvent(Base):
+    """A Stripe event the webhook has handled, kept so a redelivery does nothing.
+
+    `id` is Stripe's own event ID. The row commits with what the event changed, so an event
+    whose handling failed has no row and Stripe's retry is handled afresh."""
+
+    __tablename__ = "stripe_event"
+    __table_args__ = {"schema": "app"}
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    type: Mapped[str] = mapped_column(Text, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )

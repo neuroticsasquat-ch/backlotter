@@ -16,6 +16,18 @@ class StatusAndPlan(NamedTuple):
     plan: str
 
 
+async def get_by_stripe_id(db: AsyncSession, stripe_subscription_id: str) -> Subscription | None:
+    return await db.scalar(
+        select(Subscription).where(Subscription.stripe_subscription_id == stripe_subscription_id)
+    )
+
+
+async def get_by_customer_id(db: AsyncSession, stripe_customer_id: str) -> Subscription | None:
+    return await db.scalar(
+        select(Subscription).where(Subscription.stripe_customer_id == stripe_customer_id)
+    )
+
+
 async def get_paid_until(db: AsyncSession, *, user_id: UUID) -> datetime | None:
     """The date the account has paid up to; None without a subscription, or with one that has
     never given access."""

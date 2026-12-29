@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from sentry_sdk.utils import event_from_exception
 from stripe import WebhookSignature
 
+from tests.fixtures.stripe import stripe_object
 from upmovies.billing.gateway import (
     BillingConfigurationError,
     SignatureVerificationError,
@@ -182,6 +183,51 @@ async def test_retrieving_a_subscription_brings_its_latest_payment(gateway):
     assert subscription.status == "active"
     assert subscription["items"].data[0].current_period_end == 1_800_000_000
     assert sent_query(route) == {"expand[0]": "latest_invoice.payments"}
+
+
+@respx.mock
+async def test_retrieving_a_charge(gateway):
+    respx.get(f"{STRIPE_API}/charges/ch_1").respond(json=stripe_object("charge", refunded=True))
+
+    charge = await gateway.retrieve_charge("ch_1")
+
+    assert (charge.refunded, charge.payment_intent) == (True, "pi_1")
+
+
+def paid_invoices(*invoices: dict[str, Any]) -> respx.Route:
+    return respx.get(f"{STRIPE_API}/invoices").respond(
+        json={"object": "list", "data": list(invoices), "has_more": False}
+    )
+
+
+@respx.mock
+async def test_the_latest_payment_is_the_newest_that_took_money(gateway):
+    marked_paid_by_hand = stripe_object("invoice", id="in_4")
+    marked_paid_by_hand["payments"]["data"][0]["payment"] = {
+        "type": "payment_record",
+        "payment_record": "pr_1",
+    }
+    route = paid_invoices(
+        marked_paid_by_hand,
+        stripe_object("invoice", id="in_3", amount_paid=0),
+        stripe_object("invoice", id="in_2"),
+        stripe_object("invoice", id="in_1", payments=None),
+    )
+
+    assert await gateway.latest_payment_intent_id("sub_1") == "pi_1"
+    assert sent_query(route) == {
+        "subscription": "sub_1",
+        "status": "paid",
+        "limit": "100",
+        "expand[0]": "data.payments",
+    }
+
+
+@respx.mock
+async def test_a_trial_has_no_latest_payment(gateway):
+    paid_invoices(stripe_object("invoice", amount_paid=0))
+
+    assert await gateway.latest_payment_intent_id("sub_1") is None
 
 
 @respx.mock

@@ -1,0 +1,16 @@
+{
+  "api_version": "2026-12-16.endive",
+  "created": 4070908800,
+  "data": {
+    "object": {}
+  },
+  "id": "evt_1",
+  "livemode": false,
+  "object": "event",
+  "pending_webhooks": 0,
+  "request": {
+    "id": null,
+    "idempotency_key": null
+  },
+  "type": ""
+}

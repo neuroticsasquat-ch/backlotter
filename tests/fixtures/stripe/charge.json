@@ -1,0 +1,107 @@
+{
+  "amount": 400,
+  "amount_captured": 400,
+  "amount_refunded": 0,
+  "application": null,
+  "application_fee": null,
+  "application_fee_amount": null,
+  "balance_transaction": "txn_1",
+  "billing_details": {
+    "address": {
+      "city": null,
+      "country": null,
+      "line1": null,
+      "line2": null,
+      "postal_code": null,
+      "state": null
+    },
+    "email": null,
+    "name": "Jenny Rosen",
+    "phone": null,
+    "tax_id": null
+  },
+  "calculated_statement_descriptor": "BACKLOTTER",
+  "captured": true,
+  "created": 4070908800,
+  "currency": "usd",
+  "customer": "cus_1",
+  "description": "Subscription update",
+  "disputed": false,
+  "failure_balance_transaction": null,
+  "failure_code": null,
+  "failure_message": null,
+  "fraud_details": {},
+  "id": "ch_1",
+  "livemode": false,
+  "metadata": {},
+  "object": "charge",
+  "on_behalf_of": null,
+  "outcome": {
+    "advice_code": null,
+    "network_advice_code": null,
+    "network_decline_code": null,
+    "network_status": "approved_by_network",
+    "reason": null,
+    "seller_message": "Payment complete.",
+    "type": "authorized"
+  },
+  "paid": true,
+  "payment_intent": "pi_1",
+  "payment_method": "pm_1",
+  "payment_method_details": {
+    "card": {
+      "amount_authorized": null,
+      "brand": "visa",
+      "checks": {
+        "address_line1_check": null,
+        "address_postal_code_check": null,
+        "cvc_check": "pass"
+      },
+      "country": "US",
+      "exp_month": 8,
+      "exp_year": 2030,
+      "extended_authorization": {
+        "status": "disabled"
+      },
+      "fingerprint": null,
+      "funding": "credit",
+      "incremental_authorization": {
+        "status": "unavailable"
+      },
+      "installments": null,
+      "last4": "4242",
+      "mandate": null,
+      "multicapture": {
+        "status": "unavailable"
+      },
+      "network": "visa",
+      "network_token": {
+        "used": false
+      },
+      "overcapture": {
+        "maximum_amount_capturable": 100,
+        "status": "unavailable"
+      },
+      "three_d_secure": null,
+      "wallet": null,
+      "authorization_code": null,
+      "regulated_status": null,
+      "network_transaction_id": null,
+      "transaction_link_id": null,
+      "electronic_commerce_indicator": null
+    },
+    "type": "card"
+  },
+  "receipt_email": null,
+  "receipt_number": null,
+  "receipt_url": null,
+  "refunded": false,
+  "review": null,
+  "shipping": null,
+  "source_transfer": null,
+  "statement_descriptor": null,
+  "statement_descriptor_suffix": null,
+  "status": "succeeded",
+  "transfer_data": null,
+  "transfer_group": null
+}

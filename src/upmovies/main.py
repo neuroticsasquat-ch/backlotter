@@ -12,8 +12,8 @@ from upmovies.app.rate_limit import (
     rate_limited_handler,
     validate_rate_limit_configuration,
 )
-from upmovies.billing.gateway import validate_billing_configuration
-from upmovies.config import get_settings
+from upmovies.billing.gateway import StripeGateway, validate_billing_configuration
+from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
 from upmovies.ingest.runs import mark_stale_runs_cancelled
 from upmovies.link.arrangement import validate_arrangement_configuration
@@ -24,6 +24,7 @@ from upmovies.overload import InFlightCap, pool_exhausted_handler
 from upmovies.routers import (
     admin_runs,
     auth,
+    billing,
     credit_holds_admin,
     debug_admin,
     digest,
@@ -57,6 +58,17 @@ async def run_startup_cleanup(session: AsyncSession, stale_after_minutes: int) -
 
 
 @asynccontextmanager
+async def _stripe_gateway(settings: Settings) -> AsyncIterator[StripeGateway | None]:
+    """The process's Stripe gateway, or None without a key. Asks for the key and not for
+    `BILLING_ENABLED`: the webhook works while selling is off (SB-16)."""
+    if secret_value(settings.stripe_secret_key) is None:
+        yield None
+        return
+    async with StripeGateway(settings) as stripe:
+        yield stripe
+
+
+@asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     # Before anything else, and before the app can serve: a stage routed at a
@@ -85,12 +97,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with SessionLocal() as session:
         await run_startup_cleanup(session, stale_after_minutes=settings.ingest_stale_run_minutes)
         await session.commit()
-    # One gateway for the process, not one per request: it owns an httpx connection pool, and
-    # the pool is the whole reason not to build one per signup. Hung off `app.state` rather
-    # than a module global so `deps.get_mailer` can reach it from the request and a test can
-    # put its own there — and so that this `async with` is what closes the pool on shutdown.
-    async with MailGateway(settings) as mailer:
+    # One of each gateway for the process, not one per request: each owns an httpx connection
+    # pool, and the pool is the whole reason not to build one per signup or per webhook. Hung
+    # off `app.state` rather than a module global so `deps.get_mailer` and `deps.get_stripe` can
+    # reach them from the request and a test can put its own there — and so that this
+    # `async with` is what closes the pools on shutdown.
+    async with MailGateway(settings) as mailer, _stripe_gateway(settings) as stripe:
         app.state.mailer = mailer
+        app.state.stripe = stripe
         try:
             yield
         finally:
@@ -99,6 +113,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # checks for None, so the next caller would get the `RuntimeError` from a closed
             # gateway instead of the `mail_unavailable` 500 that says what to do about it.
             app.state.mailer = None
+            app.state.stripe = None
 
 
 def create_app() -> FastAPI:
@@ -171,6 +186,7 @@ def create_app() -> FastAPI:
     app.include_router(me_waitlist.router)
     app.include_router(digest.router)
     app.include_router(waitlist.router)
+    app.include_router(billing.router)
     app.include_router(public.router)
     return app
 
