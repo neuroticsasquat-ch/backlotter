@@ -8,17 +8,20 @@ and the routes'.
 The API version is the SDK's own (`stripe` pins one per major release), so upgrading the package
 past a major is also an API version change, and Stripe's changelog is part of reviewing it."""
 
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
 import httpx
 from stripe import Charge as Charge
 from stripe import Event as Event
-from stripe import HTTPXClient, StripeClient
+from stripe import HTTPXClient, RequestOptions, StripeClient
 from stripe import Refund as Refund
 from stripe import SignatureVerificationError as SignatureVerificationError
 from stripe import StripeError as StripeError
 from stripe import Subscription as StripeSubscription
+from stripe.params import RefundCreateParams, SubscriptionCancelParams
 from stripe.params.checkout import SessionCreateParams
 
 from upmovies.config import Settings, secret_value
@@ -65,6 +68,14 @@ def validate_billing_configuration(settings: Settings) -> None:
     ]
     if missing:
         raise BillingConfigurationError(f"BILLING_ENABLED is true but unset: {', '.join(missing)}")
+
+
+@dataclass(frozen=True, slots=True)
+class Payment:
+    """Money taken for an invoice, in cents, before any refund."""
+
+    payment_intent_id: str
+    amount: int
 
 
 class StripeGateway:
@@ -159,6 +170,11 @@ class StripeGateway:
 
         Not `latest_invoice`'s: that can be a renewal whose charge failed, or a zero invoice
         from a trial or a plan switch, and the money is then on an earlier one."""
+        payments = await self.list_payments(subscription_id)
+        return payments[0].payment_intent_id if payments else None
+
+    async def list_payments(self, subscription_id: str) -> list[Payment]:
+        """The payments that took money for the subscription, newest first."""
         invoices = await _without_sdk_frames(
             self._client.v1.invoices.list_async(
                 {
@@ -171,6 +187,7 @@ class StripeGateway:
                 }
             )
         )
+        payments = []
         for invoice in invoices.data:
             if invoice.amount_paid == 0 or invoice.payments is None:
                 continue
@@ -179,46 +196,72 @@ class StripeGateway:
                 if payment.status != "paid" or payment.payment.type != "payment_intent":
                     continue
                 if payment.payment.payment_intent is not None:
-                    return expandable_id(payment.payment.payment_intent)
-        return None
+                    payments.append(
+                        Payment(
+                            expandable_id(payment.payment.payment_intent), payment.amount_paid or 0
+                        )
+                    )
+        return payments
 
     async def cancel_subscription(
-        self, subscription_id: str, *, prorate: bool
+        self, subscription_id: str, *, prorate: bool, comment: str | None = None
     ) -> StripeSubscription:
         """End the subscription now, and return it as it stands afterwards.
 
         `prorate` credits the unused part of the paid period on a final invoice. It returns no
         money: Stripe refunds nothing on its own, and `refund` is the call that does.
 
-        To refund, retrieve the subscription and keep its payment **before** this call. The final
-        invoice should then be the latest one, and no payment was made on it.
+        The credit is given whether or not the period was paid for, so ask for it only when the
+        period's invoice is. The final invoice should then be `latest_invoice`, its total the
+        credit as a negative amount.
+
+        `comment` stays on the subscription, as `cancellation_details.comment`.
 
         A `StripeError` does not prove the subscription is still live: when the answer to a
         cancel is lost, the retry is refused because the first attempt worked. Retrieve it to
         find out."""
+        params: SubscriptionCancelParams = {
+            "prorate": prorate,
+            "invoice_now": prorate,
+            "expand": _SUBSCRIPTION_EXPAND,
+        }
+        if comment is not None:
+            params["cancellation_details"] = {"comment": comment}
         return await _without_sdk_frames(
-            self._client.v1.subscriptions.cancel_async(
-                subscription_id,
-                {"prorate": prorate, "invoice_now": prorate, "expand": _SUBSCRIPTION_EXPAND},
-            )
+            self._client.v1.subscriptions.cancel_async(subscription_id, params)
         )
 
     async def refund(
-        self, *, payment_intent_id: str, idempotency_key: str, amount: int | None = None
+        self,
+        *,
+        payment_intent_id: str,
+        idempotency_key: str | None = None,
+        amount: int | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> Refund:
         """Return `amount` cents of a payment to the card, or all of what is left of it.
 
-        The key is the caller's to name, because it is the caller that may run again: Stripe
-        redelivers a webhook that failed, and a second partial refund is one Stripe would
-        accept. The same key within 24 hours answers with the first refund."""
-        return await _without_sdk_frames(
-            self._client.v1.refunds.create_async(
-                {"payment_intent": payment_intent_id}
-                if amount is None
-                else {"payment_intent": payment_intent_id, "amount": amount},
-                {"idempotency_key": idempotency_key},
-            )
+        A caller that may run again must not refund twice: Stripe redelivers a webhook that
+        failed, and a second partial refund is one Stripe would accept. It can name a key, which
+        within 24 hours answers with the first call's answer, an error included. Or it can mark
+        the refund with `metadata` and look for it with `list_refunds` first. Without a key the
+        SDK makes one, for this call's own retries."""
+        params: RefundCreateParams = {"payment_intent": payment_intent_id}
+        if amount is not None:
+            params["amount"] = amount
+        if metadata is not None:
+            params["metadata"] = metadata
+        options: RequestOptions = {}
+        if idempotency_key is not None:
+            options["idempotency_key"] = idempotency_key
+        return await _without_sdk_frames(self._client.v1.refunds.create_async(params, options))
+
+    async def list_refunds(self, payment_intent_id: str) -> list[Refund]:
+        """Every refund of a payment, newest first, those that failed included."""
+        refunds = await _without_sdk_frames(
+            self._client.v1.refunds.list_async({"payment_intent": payment_intent_id, "limit": 100})
         )
+        return refunds.data
 
     async def delete_customer(self, customer_id: str) -> None:
         """Delete the customer for good. Stripe cancels any subscription it still has."""
@@ -253,6 +296,17 @@ class StripeGateway:
         if not price:
             raise BillingConfigurationError(f"STRIPE_PRICE_{plan.upper()} is unset")
         return price
+
+
+@asynccontextmanager
+async def open_stripe(settings: Settings) -> AsyncIterator[StripeGateway | None]:
+    """The process's Stripe gateway, or None without a key. Asks for the key and not for
+    `BILLING_ENABLED`: the webhook, a deletion and the purge work while selling is off (SB-16)."""
+    if secret_value(settings.stripe_secret_key) is None:
+        yield None
+        return
+    async with StripeGateway(settings) as stripe:
+        yield stripe
 
 
 class _HasId(Protocol):

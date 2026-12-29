@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -14,12 +15,21 @@ from upmovies.app.entitlements import require_entitled
 from upmovies.app.errors import InvalidCredentials
 from upmovies.app.models import User
 from upmovies.app.rate_limit import rate_limit
-from upmovies.app.services import account_service, export_service
+from upmovies.app.services import account_service, deletion_service, export_service
 from upmovies.auth_cookies import clear_auth_cookies
 from upmovies.authed_user import authed_user_out
+from upmovies.billing.gateway import BillingConfigurationError, StripeError, StripeGateway
 from upmovies.config import Settings, get_settings
-from upmovies.deps import get_current_user, get_mailer, get_session, require_csrf
+from upmovies.deps import (
+    get_current_user,
+    get_mailer,
+    get_optional_stripe,
+    get_session,
+    require_csrf,
+)
 from upmovies.mail import Mailer
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["me"])
 
@@ -105,25 +115,42 @@ async def delete_me(
     response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
+    stripe: StripeGateway | None = Depends(get_optional_stripe),
     mailer: Mailer = Depends(get_mailer),
     settings: Settings = Depends(get_settings),
 ) -> DeletionRequestedOut:
-    """Ask for this account to be deleted, password-confirmed (AM-14, ADR-0030). Deletes
-    nothing: the account goes pending deletion until the returned date, every session is
+    """Ask for this account to be deleted, password-confirmed (AM-14, ADR-0030). Removes
+    nothing it owns: the account goes pending deletion until the returned date, every session is
     dropped, and the auth cookies are cleared as logout clears them. The owner restores it by
     signing in before then, and the account's address is told so (AM-19). No last-admin guard
-    (AM-24): an admin has the same 14 days."""
+    (AM-24): an admin has the same 14 days.
+
+    A subscription is cancelled at once and its unused part refunded (SB-13). If Stripe fails, the
+    answer is `502 stripe_unavailable` and the account is not pending; asking again is safe."""
+    user_id = user.id
     try:
-        purge_after = await account_service.request_deletion(
+        purge_after = await deletion_service.request_deletion(
             db,
             user=user,
             password=payload.password,
+            stripe=stripe,
             mailer=mailer,
             settings=settings,
         )
     except InvalidCredentials as err:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
+        ) from err
+    except StripeError as err:
+        # A warning, as in `routers.billing.stripe_unavailable`: the raised 5xx is reported.
+        logger.warning("deletion of user_id=%s refused, stripe failed: %s", user_id, err)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail="stripe_unavailable"
+        ) from err
+    except BillingConfigurationError as err:
+        logger.error("deletion of user_id=%s refused: %s", user_id, err)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="billing_unconfigured"
         ) from err
     clear_auth_cookies(response, settings)
     return DeletionRequestedOut(purge_after=purge_after)

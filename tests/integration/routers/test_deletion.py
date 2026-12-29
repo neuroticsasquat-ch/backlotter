@@ -19,6 +19,7 @@ from upmovies.app.errors import InvalidToken
 from upmovies.app.models import Follow, LoginAttempt, Session, User, UserSettings
 from upmovies.app.services import (
     account_service,
+    deletion_service,
     email_change_service,
     reset_service,
     settings_service,
@@ -170,7 +171,7 @@ async def test_a_deletion_request_mails_the_account_once_with_the_date_and_the_w
     assert sent.to == user.email
     assert sent.subject == "Your Backlotter account is scheduled for deletion"
     purge_after = datetime.fromisoformat(r.json()["purge_after"])
-    date_label = account_service.purge_date_label(purge_after)
+    date_label = deletion_service.purge_date_label(purge_after)
     login_url = account_service.login_url(get_settings())
     for part in (sent.text, sent.html):
         assert date_label in part

@@ -43,6 +43,17 @@ async def list_due_for_purge(db: AsyncSession, *, now: datetime) -> list[tuple[U
     return [(row.id, row.email) for row in result]
 
 
+async def lock_if_due(db: AsyncSession, user_id: UUID, *, now: datetime) -> bool:
+    """Hold the account's row until the caller's transaction ends, if it is still due for purge at
+    `now`. False, holding nothing, when it is not. The lock is `lock_and_reload`'s."""
+    found = await db.scalar(
+        select(User.id)
+        .where(User.id == user_id, due_for_purge_clause(now))
+        .with_for_update(key_share=True)
+    )
+    return found is not None
+
+
 async def purge_if_due(db: AsyncSession, user_id: UUID, *, now: datetime) -> bool:
     """Delete the account, and through the cascade everything it owns, only if it is still due
     for purge at `now`. False when it is not: restored since it was selected, or already gone.

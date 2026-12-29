@@ -11,6 +11,16 @@
             Someone asked to delete your {{ product_name }} account. It will be deleted on
             <strong>{{ purge_date }}</strong> (UTC), along with everything in it.
           </p>
+          {% if subscription_ended %}
+          <p style="margin:0 0 24px;font-size:16px;line-height:1.5;">
+            We cancelled your subscription, so you will not be charged again.
+            {% if refunded %}
+            We refunded {{ refunded }}, the unused part of what you paid. The money can take a few
+            days to reach your card.
+            {% endif %}
+            Keeping the account does not bring the subscription back.
+          </p>
+          {% endif %}
           <p style="margin:0 0 24px;font-size:16px;line-height:1.5;">
             To keep it, sign in before then and choose Restore.
           </p>

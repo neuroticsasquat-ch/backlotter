@@ -1809,6 +1809,23 @@ async def test_purge_stage_finalizes_the_run_with_its_detail_line(session, monke
     assert row.detail == "purge: 2 accounts, 5 sessions, 0 failed"
 
 
+@pytest.mark.parametrize(("key", "opened"), [(None, False), (SecretStr("stripe-key"), True)])
+async def test_purge_stage_gives_the_pass_a_stripe_gateway_when_there_is_a_key(
+    session, monkeypatch, key, opened
+):
+    """The key alone, not `BILLING_ENABLED`: customers are left to delete after selling stops."""
+    captured = _stub_purge(monkeypatch)
+    run_id = await create_run(session, kind="purge")
+    await session.commit()
+    settings = get_settings().model_copy(
+        update={"stripe_secret_key": key, "billing_enabled": False}
+    )
+
+    await pipeline_run.run_purge_stage(run_id, settings)
+
+    assert (captured["stripe"] is not None) is opened
+
+
 async def test_purge_stage_fails_the_run_when_an_account_failed(session, monkeypatch):
     _stub_purge(monkeypatch, PurgeResult(accounts_purged=1, sessions_deleted=3, failures=1))
     run_id = await create_run(session, kind="purge")

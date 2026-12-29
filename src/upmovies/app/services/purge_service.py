@@ -10,13 +10,19 @@ that removes an expired session.
 its own: its `app.login_attempt` rows (keyed by email, so the cascade cannot reach them) and the
 `app.user` row, whose cascade takes the follows, settings, imports, sessions, tokens and
 delivery history. One account failing is logged and counted and the rest are still attempted;
-there is no consecutive-failure abort, because nothing here calls out to a provider whose
-outage a run of failures would mean, and an account left unpurged is the 30-day promise broken
-for that reader.
+there is no consecutive-failure abort, because an account left unpurged is the 30-day promise
+broken for that reader, and most accounts need nothing from Stripe, whose outage is the one a run
+of failures could mean.
+
+**The Stripe customer goes first** (SB-13), for an account that ever had a subscription. An
+account whose customer could not be deleted stays, and counts as failed: with its row gone,
+nothing would remember which customer to delete. One already gone in Stripe is not a failure, so
+the next run picks up after a delete that failed in between.
 
 **A restore wins a race.** The delete re-checks the purge date (`user_repo.purge_if_due`), so
 an owner who restores between this pass's selection and its delete keeps the account, and the
-account is counted as neither purged nor failed.
+account is counted as neither purged nor failed. The row is locked before Stripe is called, so
+such an account keeps its customer too.
 
 **Expired sessions go after the accounts,** in one statement: `session_repo.get_active` already
 refuses them, so this only stops their IP and user agent from outliving the session.
@@ -28,6 +34,8 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
+from upmovies.billing import billing_service
+from upmovies.billing.gateway import StripeGateway
 from upmovies.ingest.runs import record_progress
 from upmovies.ingest.sweep.phase import Heartbeat, owned_session
 from upmovies.ingest.sweep.seeds import SessionFactory
@@ -57,11 +65,21 @@ class PurgeResult:
 
 
 async def purge_account(
-    session_factory: SessionFactory, *, user_id: UUID, email: str, now: datetime
+    session_factory: SessionFactory,
+    *,
+    user_id: UUID,
+    email: str,
+    now: datetime,
+    stripe: StripeGateway | None,
 ) -> bool:
-    """Purge one account in its own transaction: its sign-in attempts, then the account and its
-    cascade. False, with nothing written, when the account is no longer due."""
+    """Purge one account in its own transaction: its Stripe customer, then the account and its
+    cascade, and its sign-in attempts. False, with nothing done, when the account is no longer
+    due."""
     async with owned_session(session_factory) as s:
+        if not await user_repo.lock_if_due(s, user_id, now=now):
+            await s.rollback()
+            return False
+        await billing_service.delete_customer(s, stripe=stripe, user_id=user_id)
         if not await user_repo.purge_if_due(s, user_id, now=now):
             await s.rollback()
             return False
@@ -74,10 +92,11 @@ async def run_purge_pass(
     *,
     session_factory: SessionFactory,
     run_id: UUID,
+    stripe: StripeGateway | None,
     now: datetime | None = None,
 ) -> PurgeResult:
     """Purge every account due at `now` (default: the moment the pass starts), then every
-    session expired at `now`.
+    session expired at `now`. Without `stripe`, an account that ever had a subscription fails.
 
     Contract with the other passes: one session per item so a failure never rolls back the
     others, `record_progress` against the run id, and **no** `finalize_run` — the status, error
@@ -94,7 +113,9 @@ async def run_purge_pass(
     for user_id, email in due:
         await heartbeat.tick()
         try:
-            purged = await purge_account(session_factory, user_id=user_id, email=email, now=now)
+            purged = await purge_account(
+                session_factory, user_id=user_id, email=email, now=now, stripe=stripe
+            )
         except Exception:
             # One account's failure must not keep the others past their date.
             log.exception("purging account %s failed", user_id)

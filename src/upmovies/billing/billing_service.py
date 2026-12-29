@@ -1,5 +1,6 @@
 """What a Stripe subscription means for an account's access (SB-11), the webhook's events, whose
-a completed Checkout is (SB-6, SB-8, SB-9), and who may open a Checkout or portal session.
+a completed Checkout is (SB-6, SB-8, SB-9), who may open a Checkout or portal session, and what
+deleting an account does to its subscription and its Stripe customer (SB-13).
 
 `apply_subscription` is the one writer of the mirror's status and dates. Everything that hears
 from Stripe goes through it with a subscription **just read from Stripe**, never with an event's
@@ -10,6 +11,7 @@ subscription can be handled at once, and without the lock the one that read firs
 last, leaving the older state in the mirror."""
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -23,8 +25,10 @@ from upmovies.app.services import account_service, entitlement_service, reset_se
 from upmovies.billing import billing_mail, stripe_event_repo, subscription_repo
 from upmovies.billing.billing_mail import BillingMail
 from upmovies.billing.gateway import (
+    BillingConfigurationError,
     Event,
     Plan,
+    StripeError,
     StripeGateway,
     StripeSubscription,
     expandable_id,
@@ -49,6 +53,15 @@ TRIAL_DAYS = 14
 
 # The one country we sell in (SB-9, ADR-0038), as Stripe spells it.
 SOLD_IN = "US"
+
+# Left on a subscription cancelled for a deletion that owes a refund, which is how a second request
+# knows to finish a refund that failed: nothing was written here, and by then the webhook may have
+# marked the mirror ended.
+_REFUND_OWED = "Account deletion: the unused part of the paid period is refunded."
+# The metadata key, holding the subscription's ID, that marks a refund as a deletion's own.
+_DELETION_REFUND = "account_deletion"
+# A refund in one of these returned no money.
+_VOID_REFUND_STATUSES = frozenset({"failed", "canceled"})
 
 _CHECKOUT_COMPLETED = "checkout.session.completed"
 _SUBSCRIPTION_EVENTS = frozenset(
@@ -264,6 +277,153 @@ async def _undo_purchase(stripe: StripeGateway, subscription_id: str) -> bool:
         payment_intent_id=payment_intent_id, idempotency_key=f"undo-purchase-{subscription_id}"
     )
     return True
+
+
+@dataclass(frozen=True, slots=True)
+class EndedSubscription:
+    """What a deletion request did to the account's subscription, for the mail that says so."""
+
+    refunded_cents: int
+
+
+async def end_for_deletion(
+    db: AsyncSession, *, stripe: StripeGateway | None, user: User, grace_days: int
+) -> EndedSubscription | None:
+    """Cancel the account's subscription in Stripe now, refund the unused part of its paid period
+    and apply the result (SB-13). None when there was nothing to end. Caller commits, and holds
+    the account's row from here until it does.
+
+    `StripeError` when any of it fails. The caller then writes nothing and may be asked again: a
+    cancellation that went through stands, and the next call makes the refund it still owes.
+    `BillingConfigurationError` for an account that has a subscription, with no Stripe key set."""
+    # Before the mirror is read, so that a purchase completing now is either seen or waits.
+    await user_repo.lock_and_reload(db, user)
+    mirror = await subscription_repo.get_by_user_id(db, user.id)
+    if mirror is None:
+        return None
+    was_live = mirror.status not in _TERMINAL_STATUSES
+    # Read even for a mirror that says it ended: only Stripe knows of a refund still owed.
+    stripe = _required(stripe)
+    try:
+        subscription = await stripe.retrieve_subscription(mirror.stripe_subscription_id)
+    except StripeError as err:
+        # Ended, and Stripe has no trace of it: nothing can be owed. For a live one, a 404 says
+        # the key is another Stripe account's or mode's, and the deletion has to fail.
+        if was_live or err.http_status != 404:
+            raise
+        return None
+    if subscription.status not in _TERMINAL_STATUSES:
+        refundable = _period_is_paid(subscription)
+        subscription = await stripe.cancel_subscription(
+            subscription.id, prorate=refundable, comment=_REFUND_OWED if refundable else None
+        )
+    refunded_before = refunded = 0
+    details = subscription.cancellation_details
+    if details is not None and details.comment == _REFUND_OWED:
+        refunded_before, refunded = await _refund_unused(stripe, subscription)
+    await apply_subscription(db, subscription, grace_days=grace_days)
+    if not was_live and refunded == refunded_before:
+        return None
+    return EndedSubscription(refunded_cents=refunded)
+
+
+def _period_is_paid(subscription: StripeSubscription) -> bool:
+    """Whether money was taken for the current period, so that part of it can be owed back.
+
+    Not in a trial or while past due, nor in the hour or so after a renewal, when the status is
+    still "active" and the new invoice is a draft. The last payment is then for the period
+    before, which was used."""
+    invoice = subscription.latest_invoice
+    return (
+        subscription.status == "active"
+        and invoice is not None
+        and not isinstance(invoice, str)
+        and invoice.status == "paid"
+    )
+
+
+async def _refund_unused(
+    stripe: StripeGateway, subscription: StripeSubscription
+) -> tuple[int, int]:
+    """Refund what a subscription cancelled with proration leaves unused. Returns the cents
+    refunded for its deletion in all, before this call and after. Refunds made by hand are not in
+    either, and lower what is left of a payment.
+
+    The amount is the credit Stripe worked out: the final invoice's negative total, plus any
+    credit the customer already had, which a switch from annual to monthly leaves. It is taken
+    from the latest payment first, and from earlier ones when that is not enough, as after a
+    switch the other way.
+
+    The credit stays on the Stripe customer. Nothing spends it: a later Checkout makes a new
+    customer, and the purge deletes this one."""
+    invoice = subscription.latest_invoice
+    owed = 0
+    if invoice is not None and not isinstance(invoice, str):
+        owed = -(invoice.starting_balance + invoice.total)
+    if owed <= 0:
+        # Cancelled with proration, so there should be a credit. Nobody would ask otherwise.
+        logger.error(
+            "subscription %s was cancelled for a deletion and has no unused time to refund: "
+            "check it in Stripe",
+            subscription.id,
+        )
+        return 0, 0
+
+    already = refunded = 0
+    for payment in await stripe.list_payments(subscription.id):
+        if refunded >= owed:
+            break
+        left = payment.amount
+        for refund in await stripe.list_refunds(payment.payment_intent_id):
+            if refund.status in _VOID_REFUND_STATUSES:
+                continue
+            left -= refund.amount
+            marks = refund.metadata.to_dict() if refund.metadata is not None else {}
+            if marks.get(_DELETION_REFUND) == subscription.id:
+                already += refund.amount
+                refunded += refund.amount
+        amount = min(owed - refunded, left)
+        if amount > 0:
+            # No key of our own. Stripe answers a key it has seen with the first answer, a 500
+            # included, so a named one would fail every retry for a day. The refunds just listed,
+            # under the account's lock, are what keeps this from being made twice.
+            await stripe.refund(
+                payment_intent_id=payment.payment_intent_id,
+                amount=amount,
+                metadata={_DELETION_REFUND: subscription.id},
+            )
+            refunded += amount
+    if refunded < owed:
+        logger.error(
+            "only %s of the %s cents unused on subscription %s could be refunded: "
+            "check it in Stripe",
+            refunded,
+            owed,
+            subscription.id,
+        )
+    return already, refunded
+
+
+async def delete_customer(db: AsyncSession, *, stripe: StripeGateway | None, user_id: UUID) -> None:
+    """Delete the account's Stripe customer, if it has one, for the purge (SB-13). Stripe cancels
+    whatever subscription it still has. One already gone is not an error.
+
+    `BillingConfigurationError` when there is a customer and no Stripe key is set."""
+    mirror = await subscription_repo.get_by_user_id(db, user_id)
+    if mirror is None:
+        return
+    try:
+        await _required(stripe).delete_customer(mirror.stripe_customer_id)
+    except StripeError as err:
+        if err.http_status != 404:
+            raise
+        logger.info("stripe customer of user_id=%s was already gone", user_id)
+
+
+def _required(stripe: StripeGateway | None) -> StripeGateway:
+    if stripe is None:
+        raise BillingConfigurationError("STRIPE_SECRET_KEY is unset")
+    return stripe
 
 
 async def sync_subscription(

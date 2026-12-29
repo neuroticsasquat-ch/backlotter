@@ -105,7 +105,7 @@ from upmovies.app.services.digest_sender import (
 )
 from upmovies.app.services.notify_service import notify_detail, run_notify_pass
 from upmovies.app.services.purge_service import PURGE_RUN_KIND, purge_detail, run_purge_pass
-from upmovies.billing.gateway import validate_billing_configuration
+from upmovies.billing.gateway import open_stripe, validate_billing_configuration
 from upmovies.config import Settings, get_settings, secret_value
 from upmovies.db import SessionLocal
 from upmovies.ingest.images import (
@@ -702,7 +702,10 @@ async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
     deadman is for. The pass does not finalize, for the notify slot's reason.
     """
     try:
-        purged = await run_purge_pass(session_factory=_session_factory, run_id=run_id)
+        async with open_stripe(settings) as stripe:
+            purged = await run_purge_pass(
+                session_factory=_session_factory, run_id=run_id, stripe=stripe
+            )
         # Inside the `try`, for the reason `run_sweep_stage` gives: the write that finalizes
         # has to be covered by the same net as the work it reports on.
         async with SessionLocal() as s:

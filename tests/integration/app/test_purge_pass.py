@@ -6,16 +6,24 @@ Every test passes the pass an explicit `now`, so which accounts are due is a pro
 test's own dates rather than of when the suite ran.
 """
 
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import httpx
 import pytest
+import respx
+from pydantic import SecretStr
 from sqlalchemy import func, select
 
+from tests.fixtures.stripe.webhook import STRIPE_API
 from upmovies.app import tokens
 from upmovies.app.models import Follow, LoginAttempt, Session, User, UserSettings, WaitlistEntry
 from upmovies.app.repos import follow_repo, session_repo, user_repo, user_settings_repo
 from upmovies.app.services.purge_service import PurgeResult, purge_detail, run_purge_pass
+from upmovies.billing.gateway import StripeGateway
+from upmovies.billing.models import Subscription
+from upmovies.config import get_settings
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.runs import create_run
 
@@ -91,7 +99,9 @@ async def test_an_account_past_its_date_goes_with_everything_it_owns(
 ):
     due = await account("due@example.com", purge_after=now - timedelta(hours=1))
 
-    result = await run_purge_pass(session_factory=session_factory, run_id=run_id, now=now)
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
 
     assert result.accounts_purged == 1
     assert result.failures == 0
@@ -107,7 +117,7 @@ async def test_sign_in_attempts_go_whatever_the_case_of_the_address(
     session.add(LoginAttempt(email="DUE@Example.com", ip=None))
     await session.commit()
 
-    await run_purge_pass(session_factory=session_factory, run_id=run_id, now=now)
+    await run_purge_pass(session_factory=session_factory, run_id=run_id, stripe=None, now=now)
 
     assert await _count(session, LoginAttempt, LoginAttempt.email == due.email) == 0
 
@@ -119,7 +129,9 @@ async def test_accounts_not_yet_due_and_not_pending_are_untouched(
     not_pending = await account("kept@example.com", purge_after=None)
     await account("due@example.com", purge_after=now - timedelta(seconds=1))
 
-    result = await run_purge_pass(session_factory=session_factory, run_id=run_id, now=now)
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
 
     assert result.accounts_purged == 1
     assert await _owned_rows(session, future) == KEPT
@@ -138,7 +150,9 @@ async def test_expired_sessions_go_and_live_ones_stay(
     )
     await session.commit()
 
-    result = await run_purge_pass(session_factory=session_factory, run_id=run_id, now=now)
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
 
     assert result.sessions_deleted == 1
     remaining = (await session.execute(select(Session.id))).scalars().all()
@@ -161,7 +175,9 @@ async def test_one_account_failing_does_not_keep_the_others(
 
     monkeypatch.setattr(user_repo, "purge_if_due", flaky_delete)
 
-    result = await run_purge_pass(session_factory=session_factory, run_id=run_id, now=now)
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
 
     assert result.accounts_purged == 2
     assert result.failures == 1
@@ -197,10 +213,132 @@ async def test_an_account_restored_after_selection_is_kept(
 
     monkeypatch.setattr(user_repo, "list_due_for_purge", list_then_restore)
 
-    result = await run_purge_pass(session_factory=session_factory, run_id=run_id, now=now)
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
 
     assert (result.accounts_purged, result.failures) == (0, 0)
     assert await _owned_rows(session, restored) == KEPT
+
+
+# --- the Stripe customer (SB-13) ------------------------------------------------
+
+
+@pytest.fixture
+async def gateway(monkeypatch) -> AsyncIterator[StripeGateway]:
+    monkeypatch.setattr("upmovies.billing.gateway.MAX_NETWORK_RETRIES", 0)
+    settings = get_settings().model_copy(
+        update={"stripe_secret_key": SecretStr("stripe-key-under-test")}
+    )
+    async with StripeGateway(settings) as gateway:
+        yield gateway
+
+
+@pytest.fixture
+def stripe_api() -> Iterator[respx.MockRouter]:
+    """Stripe's API. Any call a test does not mock fails it."""
+    with respx.mock(base_url=STRIPE_API, assert_all_called=False) as router:
+        yield router
+
+
+@pytest.fixture
+async def former_subscriber(account, make_subscription, now) -> tuple[User, Subscription]:
+    """An account due for purge, whose subscription ended when it asked to be deleted."""
+    user = await account("due@example.com", purge_after=now - timedelta(hours=1))
+    ended = now - timedelta(days=14)
+    return user, await make_subscription(user, paid_until=ended, status="canceled")
+
+
+GONE_IN_STRIPE = httpx.Response(
+    404, json={"error": {"type": "invalid_request_error", "code": "resource_missing"}}
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(httpx.Response(200, json={"object": "customer", "deleted": True}), id="there"),
+        pytest.param(GONE_IN_STRIPE, id="already gone"),
+    ],
+)
+async def test_the_stripe_customer_goes_before_the_account(
+    session, session_factory, former_subscriber, run_id, now, gateway, stripe_api, answer
+):
+    user, subscription = former_subscriber
+    accounts_left: list[int] = []
+
+    async def delete(_: httpx.Request) -> httpx.Response:
+        async with session_factory() as other:
+            accounts_left.append(await _count(other, User, User.id == user.id))
+        return answer
+
+    stripe_api.delete(f"/customers/{subscription.stripe_customer_id}").mock(side_effect=delete)
+
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=gateway, now=now
+    )
+
+    assert accounts_left == [1]
+    assert (result.accounts_purged, result.failures) == (1, 0)
+    assert await _owned_rows(session, user) == GONE
+
+
+async def test_an_account_whose_customer_cannot_be_deleted_is_kept_and_fails_the_run(
+    session, session_factory, account, former_subscriber, run_id, now, gateway, stripe_api
+):
+    """With the row gone, nothing would remember which customer to delete."""
+    user, _ = former_subscriber
+    never_subscribed = await account("other@example.com", purge_after=now - timedelta(minutes=1))
+    stripe_api.delete(path__startswith="/v1/customers/").respond(500, json={"error": {}})
+
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=gateway, now=now
+    )
+
+    assert (result.accounts_purged, result.failures) == (1, 1)
+    assert await _owned_rows(session, user) == KEPT
+    assert await _owned_rows(session, never_subscribed) == GONE
+
+
+async def test_without_a_stripe_key_only_an_account_with_a_customer_fails(
+    session, session_factory, account, former_subscriber, run_id, now
+):
+    user, _ = former_subscriber
+    never_subscribed = await account("other@example.com", purge_after=now - timedelta(minutes=1))
+
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
+
+    assert (result.accounts_purged, result.failures) == (1, 1)
+    assert await _owned_rows(session, user) == KEPT
+    assert await _owned_rows(session, never_subscribed) == GONE
+
+
+async def test_an_account_restored_after_selection_keeps_its_customer(
+    session, session_factory, former_subscriber, run_id, now, gateway, stripe_api, monkeypatch
+):
+    user, _ = former_subscriber
+    delete = stripe_api.delete(path__startswith="/v1/customers/").respond(200, json={})
+    real_list = user_repo.list_due_for_purge
+
+    async def list_then_restore(db, *, now):
+        due = await real_list(db, now=now)
+        async with session_factory() as other:
+            restored = await other.get_one(User, user.id)
+            await user_repo.set_purge_after(other, restored, None)
+            await other.commit()
+        return due
+
+    monkeypatch.setattr(user_repo, "list_due_for_purge", list_then_restore)
+
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=gateway, now=now
+    )
+
+    assert (result.accounts_purged, result.failures) == (0, 0)
+    assert not delete.called
+    assert await _owned_rows(session, user) == KEPT
 
 
 def test_the_detail_line():
