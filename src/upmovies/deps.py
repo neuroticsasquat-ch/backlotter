@@ -131,13 +131,18 @@ def require_billing_enabled(settings: Settings = Depends(get_settings)) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="billing_disabled")
 
 
-def get_stripe(request: Request) -> StripeGateway:
+def get_optional_stripe(request: Request) -> StripeGateway | None:
+    """The process-wide Stripe gateway, or None on a deployment without a `STRIPE_SECRET_KEY`.
+    For a route that calls Stripe only for an account that has a subscription."""
+    return getattr(request.app.state, "stripe", None)
+
+
+def get_stripe(stripe: StripeGateway | None = Depends(get_optional_stripe)) -> StripeGateway:
     """The process-wide Stripe gateway, put on `app.state` by the lifespan.
 
     `503 billing_unconfigured` where there is none, which is every deployment without a
     `STRIPE_SECRET_KEY`: the same shape as `get_turnstile`, for the same reason. The webhook is
     public, so a 500 here would let anyone fill Bugsink."""
-    stripe: StripeGateway | None = getattr(request.app.state, "stripe", None)
     if stripe is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="billing_unconfigured"

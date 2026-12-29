@@ -12,8 +12,8 @@ from upmovies.app.rate_limit import (
     rate_limited_handler,
     validate_rate_limit_configuration,
 )
-from upmovies.billing.gateway import StripeGateway, validate_billing_configuration
-from upmovies.config import Settings, get_settings, secret_value
+from upmovies.billing.gateway import open_stripe, validate_billing_configuration
+from upmovies.config import get_settings
 from upmovies.db import SessionLocal
 from upmovies.ingest.runs import mark_stale_runs_cancelled
 from upmovies.link.arrangement import validate_arrangement_configuration
@@ -59,17 +59,6 @@ async def run_startup_cleanup(session: AsyncSession, stale_after_minutes: int) -
 
 
 @asynccontextmanager
-async def _stripe_gateway(settings: Settings) -> AsyncIterator[StripeGateway | None]:
-    """The process's Stripe gateway, or None without a key. Asks for the key and not for
-    `BILLING_ENABLED`: the webhook works while selling is off (SB-16)."""
-    if secret_value(settings.stripe_secret_key) is None:
-        yield None
-        return
-    async with StripeGateway(settings) as stripe:
-        yield stripe
-
-
-@asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     # Before anything else, and before the app can serve: a stage routed at a
@@ -103,7 +92,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # off `app.state` rather than a module global so `deps.get_mailer` and `deps.get_stripe` can
     # reach them from the request and a test can put its own there — and so that this
     # `async with` is what closes the pools on shutdown.
-    async with MailGateway(settings) as mailer, _stripe_gateway(settings) as stripe:
+    async with MailGateway(settings) as mailer, open_stripe(settings) as stripe:
         app.state.mailer = mailer
         app.state.stripe = stripe
         try:

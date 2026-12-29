@@ -4,7 +4,8 @@ gives. The send itself is asserted end to end in `tests/integration/routers/test
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from upmovies.app.services.account_service import login_url, purge_date_label
+from upmovies.app.services.account_service import login_url
+from upmovies.app.services.deletion_service import purge_date_label
 from upmovies.config import get_settings
 
 

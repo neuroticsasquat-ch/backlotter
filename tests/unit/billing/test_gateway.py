@@ -17,6 +17,7 @@ from stripe import WebhookSignature
 from tests.fixtures.stripe import stripe_object
 from upmovies.billing.gateway import (
     BillingConfigurationError,
+    Payment,
     SignatureVerificationError,
     StripeError,
     StripeGateway,
@@ -200,6 +201,24 @@ def paid_invoices(*invoices: dict[str, Any]) -> respx.Route:
     )
 
 
+def paid_invoice(id: str, *, payment_intent: str, amount: int) -> dict[str, Any]:
+    invoice = stripe_object("invoice", id=id, amount_paid=amount)
+    payment = invoice["payments"]["data"][0]
+    payment["amount_paid"], payment["payment"]["payment_intent"] = amount, payment_intent
+    return invoice
+
+
+@respx.mock
+async def test_the_payments_are_those_that_took_money_newest_first(gateway):
+    paid_invoices(
+        stripe_object("invoice", id="in_3", amount_paid=0),
+        paid_invoice("in_2", payment_intent="pi_2", amount=3700),
+        stripe_object("invoice", id="in_1"),
+    )
+
+    assert await gateway.list_payments("sub_1") == [Payment("pi_2", 3700), Payment("pi_1", 400)]
+
+
 @respx.mock
 async def test_the_latest_payment_is_the_newest_that_took_money(gateway):
     marked_paid_by_hand = stripe_object("invoice", id="in_4")
@@ -210,11 +229,12 @@ async def test_the_latest_payment_is_the_newest_that_took_money(gateway):
     route = paid_invoices(
         marked_paid_by_hand,
         stripe_object("invoice", id="in_3", amount_paid=0),
-        stripe_object("invoice", id="in_2"),
-        stripe_object("invoice", id="in_1", payments=None),
+        paid_invoice("in_2", payment_intent="pi_2", amount=3700),
+        stripe_object("invoice", id="in_1"),
+        stripe_object("invoice", id="in_0", payments=None),
     )
 
-    assert await gateway.latest_payment_intent_id("sub_1") == "pi_1"
+    assert await gateway.latest_payment_intent_id("sub_1") == "pi_2"
     assert sent_query(route) == {
         "subscription": "sub_1",
         "status": "paid",
@@ -263,6 +283,41 @@ async def test_a_refund_is_of_the_whole_payment_or_of_an_amount(gateway, amount,
     assert refund.id == "re_1"
     assert sent(route) == {"payment_intent": "pi_1", **extra}
     assert route.calls.last.request.headers["Idempotency-Key"] == "delete-user-1"
+
+
+@respx.mock
+async def test_a_refund_can_be_marked_and_leave_its_key_to_the_sdk(gateway):
+    route = respx.post(f"{STRIPE_API}/refunds").respond(json={"id": "re_1", "object": "refund"})
+
+    await gateway.refund(payment_intent_id="pi_1", metadata={"account_deletion": "sub_1"})
+
+    assert sent(route) == {"payment_intent": "pi_1", "metadata[account_deletion]": "sub_1"}
+    assert route.calls.last.request.headers["Idempotency-Key"]
+
+
+@respx.mock
+async def test_listing_the_refunds_of_a_payment(gateway):
+    route = respx.get(f"{STRIPE_API}/refunds").respond(
+        json={
+            "object": "list",
+            "data": [{"id": "re_1", "object": "refund", "amount": 250, "status": "failed"}],
+            "has_more": False,
+        }
+    )
+
+    [refund] = await gateway.list_refunds("pi_1")
+
+    assert (refund.amount, refund.status) == (250, "failed")
+    assert sent_query(route) == {"payment_intent": "pi_1", "limit": "100"}
+
+
+@respx.mock
+async def test_a_cancellation_can_carry_a_comment(gateway):
+    route = respx.delete(f"{STRIPE_API}/subscriptions/sub_1").respond(json=SUBSCRIPTION)
+
+    await gateway.cancel_subscription("sub_1", prorate=False, comment="why")
+
+    assert sent_query(route)["cancellation_details[comment]"] == "why"
 
 
 @respx.mock

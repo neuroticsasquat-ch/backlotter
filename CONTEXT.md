@@ -1527,7 +1527,8 @@ _Avoid_: free tier, demo, preview, free month.
 
 **Paid period**:
 The stretch of time a **subscription**'s latest charge covers: a month or a year. A cancelled
-subscription stays **entitled** to the end of it.
+subscription stays **entitled** to the end of it, except one cancelled by asking for the account
+to be deleted: that ends it at once, and the unused part is refunded.
 _Avoid_: billing cycle, term, renewal (that is the charge that starts the next one).
 
 **Grace period**:
@@ -1550,13 +1551,15 @@ is not).
 **Restore**:
 What the owner of an account **pending deletion** does to keep it: they sign in with the right
 password and then say yes when asked. Signing in alone restores nothing. After a restore the
-account is exactly as it was, minus its sessions.
+account is exactly as it was, minus its sessions and its **subscription**, which the deletion
+request cancelled and refunded and a restore does not bring back.
 _Avoid_: reactivate, undelete, cancel deletion, recover (that is what a password reset does).
 
 **Purge**:
 The final, irreversible removal of an account that stayed **pending deletion** for its full 14
 days, done by a scheduled task and never by a request. It removes the account and everything
-that belongs to it, including the sign-in attempts recorded against its address.
+that belongs to it, including the sign-in attempts recorded against its address and its customer
+record in Stripe.
 _Avoid_: delete (the owner's request is a deletion; the purge is what carries it out), expire,
 clean up.
 

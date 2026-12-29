@@ -88,6 +88,8 @@ def test_the_account_deletion_notice_states_the_date_the_way_back_and_what_to_do
             "product_name": "Backlotter",
             "purge_date": "Monday, December 14, 2026",
             "login_url": "https://app.example.com/login",
+            "subscription_ended": False,
+            "refunded": None,
         },
         sender="Backlotter <no-reply@example.com>",
         to="ada@example.com",
@@ -100,6 +102,32 @@ def test_the_account_deletion_notice_states_the_date_the_way_back_and_what_to_do
         assert "Restore" in part
         assert "If this was not you" in part
         assert "change your password" in part
+        assert "subscription" not in part
+
+
+@pytest.mark.parametrize(
+    ("refunded", "says_refunded"), [("$2.67", True), (None, False)], ids=["refunded", "trial"]
+)
+def test_the_account_deletion_notice_tells_a_subscriber_what_became_of_it(refunded, says_refunded):
+    """SB-13: only for an account whose subscription the deletion ended."""
+    envelope = render(
+        "account_deletion",
+        {
+            "display_name": "Ada",
+            "product_name": "Backlotter",
+            "purge_date": "Monday, December 14, 2026",
+            "login_url": "https://app.example.com/login",
+            "subscription_ended": True,
+            "refunded": refunded,
+        },
+        sender="Backlotter <no-reply@example.com>",
+        to="ada@example.com",
+    )
+
+    for part in (envelope.text, envelope.html):
+        assert "We cancelled your subscription" in part
+        assert ("We refunded $2.67" in part) is says_refunded
+        assert ("refunded" in part) is says_refunded
 
 
 # --- the three strictnesses ----------------------------------------------------

@@ -1,7 +1,8 @@
 # ADR-0030 — Account deletion is a 14-day pending state, purged on a schedule
 
 **Status:** Accepted 2026-11-29 (bl: Account Management,
-`../specs/bl-account-management-project-spec.md`)
+`../specs/bl-account-management-project-spec.md`); amended 2026-12-29 (NEU-3412): what becomes of a
+subscription
 
 ## Context
 
@@ -69,7 +70,27 @@ is sent at the purge.
   that lands while the purge is running wins.
 - The longest an account can outlive its request is 14 days plus one purge interval, so the
   grace period can be raised to about 28 days before the legal copy has to change.
-- *bl: Subscription & Billing* inherits a question this ADR does not answer: what a deletion
-  request does to a live subscription, and whether a restore reinstates it.
+- *bl: Subscription & Billing* inherited a question this ADR did not answer: what a deletion
+  request does to a live subscription, and whether a restore reinstates it. The amendment below
+  answers it.
 - The same task also deletes sessions past `expires_at`, which nothing removed before, so an IP
   is not kept longer than the session it belonged to.
+
+## Amendment, 2026-12-29 (NEU-3412): the subscription
+
+SB-13 of `../specs/bl-subscription-and-billing-project-spec.md`.
+
+- **The request ends the subscription.** It is cancelled in Stripe at once and the unused part of
+  the paid period is refunded, in the request and before the account goes pending. Nothing is
+  refunded in a trial, or for a period whose charge never went through. The notice mail says what
+  was done.
+- **If Stripe fails, the request fails** (`502`) and the account is not pending: an account must
+  not be on its way out while its owner is still charged. A cancellation that went through before
+  the failure stands, and asking again makes the refund it still owes.
+- **A restore does not bring the subscription back.** The account returns with whatever comp it
+  has. Its `app.subscription` row was kept, so a later Checkout gets no second trial.
+- **The purge deletes the Stripe customer, then the account.** If Stripe refuses, the account is
+  kept and the run fails, because its row is the only record of which customer to delete.
+
+Rejected: cancelling at the period's end with no refund. There would be no refund to make, but the
+reader would pay for time on an account that delivers nothing while pending and is then purged.

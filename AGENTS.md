@@ -630,8 +630,13 @@ the terms' "within 30 days" promise rests on it. Specific to it:
   `MAIL_*` or LLM configuration. No mail goes out at the purge (ADR-0030); the only deletion mail
   is the notice sent when the owner asks.
 - **It refuses to start on an unusable billing configuration** (NEU-3404): `BILLING_ENABLED=true`
-  with a `STRIPE_*` setting empty on the worker. No other job checks it. With billing off, nothing
-  is needed.
+  with a `STRIPE_*` setting empty on the worker. No other job checks it. With billing off it
+  starts without them, but still needs `STRIPE_SECRET_KEY` for the next point.
+- **It deletes the account's Stripe customer first** (NEU-3412), for an account that ever had a
+  subscription. If Stripe fails, or the worker has no `STRIPE_SECRET_KEY`, that account is kept and
+  counted as failed. A customer already gone is not a failure. Only the customer on the
+  `app.subscription` row goes: each Checkout makes a new one, so an account that subscribed twice
+  leaves its earlier customer in Stripe.
 - **An account that fails to purge fails the run** and pings the deadman down, but the others,
   and the expired sessions, are still removed. The run's `detail` reads
   `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
@@ -706,6 +711,24 @@ this order, each with one mail:
   `app.email_token` rows too**: the wrong inbox still holds a link that sets its password.
 - **The mail goes after the commit**, and a failed send is logged as an error and not retried.
   `SUPPORT_EMAIL`, when set, is its reply-to in place of `MAIL_REPLY_TO`.
+
+**Deleting an account** (`DELETE /me`, NEU-3412, SB-13, ADR-0030's amendment) ends its subscription
+in the request, before the account goes pending (`billing_service.end_for_deletion`):
+
+- **An active subscription whose current invoice is paid** is cancelled with proration, and the
+  credit Stripe works out is refunded to the card, from the latest payment first. Credit left by a
+  switch from annual to monthly is part of it. **Any other** (in trial, past due, a renewal not
+  charged yet) is cancelled without proration or refund: Stripe would credit time nobody paid for.
+- **A Stripe failure is `502 stripe_unavailable`**, and `503 billing_unconfigured` without a key.
+  Either way the account is not pending. If the cancellation went through and the refund did not,
+  the subscription stays cancelled and **the refund is made only when the owner asks again**, so
+  a reported 502 here is one to look up in Stripe.
+- **Two marks in Stripe make asking again safe:** the cancelled subscription's
+  `cancellation_details.comment` says a refund is owed, and each refund's `account_deletion`
+  metadata holds the subscription's ID. Do not edit either by hand.
+- **`has no unused time to refund` or `could be refunded` in the log, as an error,** means Stripe's
+  final invoice held no credit, or more than its payments had left. The account went pending
+  anyway: work out the refund by hand in the dashboard.
 
 **Opening a Stripe page** (NEU-3411). Both routes answer `{url}`, `404 billing_disabled` while
 `BILLING_ENABLED=false`, and `503 stripe_unavailable` (which Bugsink gets) when Stripe fails.
