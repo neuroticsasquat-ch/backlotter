@@ -635,11 +635,14 @@ the terms' "within 30 days" promise rests on it. Specific to it:
   with a `STRIPE_*` setting empty on the worker. No other job checks it. With billing off it
   starts without them, but still needs `STRIPE_SECRET_KEY` for the next point, and skips the
   reconcile and the renewal notices without it.
-- **It deletes the account's Stripe customer first** (NEU-3412), for an account that ever had a
-  subscription. If Stripe fails, or the worker has no `STRIPE_SECRET_KEY`, that account is kept and
-  counted as failed. A customer already gone is not a failure. Only the customer on the
-  `app.subscription` row goes: each Checkout makes a new one, so an account that subscribed twice
-  leaves its earlier customer in Stripe.
+- **It deletes the account's Stripe customers first** (NEU-3412, NEU-3443), for an account that ever
+  had a subscription. If Stripe fails for any of them, or the worker has no `STRIPE_SECRET_KEY`, that
+  account is kept and counted as failed, and the next run asks for all of them again. A customer
+  already gone is not a failure. Each Checkout makes a new customer, so the `app.subscription` row
+  holds the current one and, in `other_stripe_customer_ids`, those of replaced subscriptions and
+  undone purchases. **One is missed:** a purchase undone for a billing address outside the US, or
+  ended before its event was handled, on an account with no such row yet. The API logs an error
+  naming the customer (`will outlive the account`): delete it in Stripe by hand.
 - **An account that fails to purge fails the run** and pings the deadman down, but the others,
   and the expired sessions, are still removed. The run's `detail` reads
   `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
@@ -657,7 +660,8 @@ ADR-0038, `docs/specs/bl-subscription-and-billing-project-spec.md` SB-10 and SB-
 `POST /billing/webhook`, or the daily reconcile → `billing_service.apply_subscription` →
 `app.subscription` → `entitlement_service.recompute` → `app.user.entitled_until`. Nothing else
 writes the mirror's status or dates (`renewal_notice_for` is not Stripe's: the renewal notices
-write it), and nothing but `recompute` writes `entitled_until`.
+write it, and a completed Checkout writes `other_stripe_customer_ids`), and nothing but
+`recompute` writes `entitled_until`.
 
 **What `paid_until` is**, by the subscription's status in Stripe:
 

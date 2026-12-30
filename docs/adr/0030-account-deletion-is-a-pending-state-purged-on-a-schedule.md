@@ -89,8 +89,10 @@ SB-13 of `../specs/bl-subscription-and-billing-project-spec.md`.
   the failure stands, and asking again makes the refund it still owes.
 - **A restore does not bring the subscription back.** The account returns with whatever comp it
   has. Its `app.subscription` row was kept, so a later Checkout gets no second trial.
-- **The purge deletes the Stripe customer, then the account.** If Stripe refuses, the account is
-  kept and the run fails, because its row is the only record of which customer to delete.
+- **The purge deletes the account's Stripe customers, then the account.** Each purchase
+  made one (NEU-3443; `AGENTS.md`, the purge, has the one case missed). If Stripe refuses one, the
+  account is kept and the run fails, because its row is the only record of which customers to
+  delete.
 
 Rejected: cancelling at the period's end with no refund. There would be no refund to make, but the
 reader would pay for time on an account that delivers nothing while pending and is then purged.

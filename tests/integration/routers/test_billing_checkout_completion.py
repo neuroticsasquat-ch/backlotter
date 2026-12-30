@@ -110,6 +110,14 @@ async def mirrors(session: AsyncSession) -> dict[Any, str]:
     return {row.user_id: row.stripe_subscription_id for row in rows}
 
 
+async def customers(session: AsyncSession) -> tuple[str, list[str]]:
+    """The one mirror's Stripe customer, and the account's others, which the purge deletes too."""
+    await session.rollback()
+    stmt = select(Subscription).execution_options(populate_existing=True)
+    mirror = (await session.scalars(stmt)).one()
+    return mirror.stripe_customer_id, mirror.other_stripe_customer_ids
+
+
 def token_in(envelope) -> str:
     link = next(word for word in envelope.text.split() if "/set-password?" in word)
     return parse_qs(urlparse(link).query)["token"][0]
@@ -261,7 +269,8 @@ async def test_a_new_subscription_takes_the_place_of_an_ended_one(
     client, session, stripe, mailbox, make_user, make_subscription
 ):
     user = await make_user(email=BUYER)
-    await make_subscription(user, paid_until=PAST, status="canceled")
+    ended = await make_subscription(user, paid_until=PAST, status="canceled")
+    first_customer = ended.stripe_customer_id
     stripe.charged_at_once()
 
     await deliver(client, completed(client_reference_id=str(user.id)))
@@ -269,6 +278,7 @@ async def test_a_new_subscription_takes_the_place_of_an_ended_one(
     [account] = await accounts(session)
     assert account.entitled_until == PERIOD_END
     assert await mirrors(session) == {user.id: "sub_2"}
+    assert await customers(session) == ("cus_2", [first_customer])
     assert stripe.changes == []
     assert [mail.subject for mail in mailbox.sent] == ["Your Backlotter subscription is active"]
 
@@ -310,12 +320,56 @@ async def test_a_second_subscription_is_cancelled_and_refunded(
     [account] = await accounts(session)
     assert account.entitled_until == PERIOD_END
     assert await mirrors(session) == {subscriber.id: "sub_1"}
+    assert await customers(session) == ("cus_1", ["cus_2"])
     [mail] = mailbox.sent
     assert mail.to == BUYER
     assert mail.subject == "You already have a Backlotter subscription"
     assert ("We refunded what it charged" in mail.text) is charged
     assert ("Nothing was charged" in mail.text) is not charged
     assert mail.reply_to == SUPPORT_EMAIL
+
+
+async def test_a_duplicate_reported_twice_is_remembered_once(client, session, stripe, subscriber):
+    await deliver(client, completed())
+    await deliver(client, completed(event_id="evt_2"))
+
+    assert await customers(session) == ("cus_1", ["cus_2"])
+
+
+async def test_a_subscribers_purchase_outside_the_us_leaves_its_customer_to_the_purge(
+    client, session, stripe, mailbox, subscriber
+):
+    await deliver(client, completed(country="CA"))
+
+    assert await customers(session) == ("cus_1", ["cus_2"])
+    assert [mail.subject for mail in mailbox.sent] == ["Backlotter subscriptions are US only"]
+
+
+async def test_a_customer_with_no_mirror_to_be_kept_on_is_reported(
+    client, session, stripe, make_user, caplog
+):
+    """An account that never had a subscription buys from outside the US."""
+    user = await make_user(email=BUYER)
+
+    await deliver(client, completed(country="CA"))
+
+    assert await mirrors(session) == {}
+    assert f"stripe customer cus_2 of user_id={user.id} will outlive the account" in caplog.text
+
+
+async def test_a_purchase_that_ended_before_it_was_heard_of_leaves_its_customer_to_the_purge(
+    client, session, stripe, mailbox, subscriber
+):
+    """As when a duplicate is cancelled, its event fails, and the first subscription ends before
+    the retry."""
+    stripe.subscriptions["sub_1"]["status"] = "canceled"
+    stripe.subscriptions["sub_2"]["status"] = "canceled"
+
+    await deliver(client, completed())
+
+    assert await mirrors(session) == {subscriber.id: "sub_1"}
+    assert await customers(session) == ("cus_1", ["cus_2"])
+    assert mailbox.sent == []
 
 
 async def test_a_first_subscription_that_ended_unheard_does_not_refuse_the_second(

@@ -77,7 +77,8 @@ waitlist.
 - **SB-13 Deleting an account cancels at once and refunds the unused part.** The deletion
   request (ADR-0030) cancels the subscription in Stripe with proration and refunds it, and the
   deletion mail says so. A restore returns the account without a subscription and without a
-  second trial. The purge deletes the Stripe customer.
+  second trial. The purge deletes every Stripe customer on the account's
+  `app.subscription` row, the earlier ones included (NEU-3443).
 
 **Surfaces**
 
@@ -148,9 +149,9 @@ waitlist.
 
 **Schema.** `app.user.comp_until` (nullable timestamptz; the migration copies every current
 `entitled_until` into it, since every existing value is a comp). `app.subscription`: `user_id`
-(unique, cascade), `stripe_customer_id`, `stripe_subscription_id` (unique), `status`, `plan`
-(`monthly | annual`), `current_period_end`, `cancel_at_period_end`, `trial_end`,
-`past_due_since`, `paid_until`, `started_at`, `unit_amount`, `renewal_notice_for` (the last three
+(unique, cascade), `stripe_customer_id`, `other_stripe_customer_ids` (NEU-3443),
+`stripe_subscription_id` (unique), `status`, `plan` (`monthly | annual`), `current_period_end`,
+`cancel_at_period_end`, `trial_end`, `past_due_since`, `paid_until`, `started_at`, `unit_amount`, `renewal_notice_for` (the last three
 for SB-20 to SB-23), timestamps. `app.stripe_event`: `id` (Stripe's event ID, primary
 key), `type`, `received_at`, for deduplication. `app.waitlist_entry.launch_notice_sent_at`. Register the new model module
 in `upmovies/models.py`.
