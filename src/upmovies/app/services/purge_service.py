@@ -14,15 +14,15 @@ there is no consecutive-failure abort, because an account left unpurged is the 3
 broken for that reader, and most accounts need nothing from Stripe, whose outage is the one a run
 of failures could mean.
 
-**The Stripe customer goes first** (SB-13), for an account that ever had a subscription. An
-account whose customer could not be deleted stays, and counts as failed: with its row gone,
-nothing would remember which customer to delete. One already gone in Stripe is not a failure, so
-the next run picks up after a delete that failed in between.
+**The Stripe customers go first** (SB-13), for an account that ever had a subscription: one for
+each purchase it made (NEU-3443). An account with one that could not be deleted stays, and counts
+as failed: with its row gone, nothing would remember which customers to delete. One already gone in
+Stripe is not a failure, so the next run picks up after a delete that failed in between.
 
 **A restore wins a race.** The delete re-checks the purge date (`user_repo.purge_if_due`), so
 an owner who restores between this pass's selection and its delete keeps the account, and the
 account is counted as neither purged nor failed. The row is locked before Stripe is called, so
-such an account keeps its customer too.
+such an account keeps its customers too.
 
 **Expired sessions go after the accounts,** in one statement: `session_repo.get_active` already
 refuses them, so this only stops their IP and user agent from outliving the session.
@@ -72,14 +72,14 @@ async def purge_account(
     now: datetime,
     stripe: StripeGateway | None,
 ) -> bool:
-    """Purge one account in its own transaction: its Stripe customer, then the account and its
+    """Purge one account in its own transaction: its Stripe customers, then the account and its
     cascade, and its sign-in attempts. False, with nothing done, when the account is no longer
     due."""
     async with owned_session(session_factory) as s:
         if not await user_repo.lock_if_due(s, user_id, now=now):
             await s.rollback()
             return False
-        await billing_service.delete_customer(s, stripe=stripe, user_id=user_id)
+        await billing_service.delete_customers(s, stripe=stripe, user_id=user_id)
         if not await user_repo.purge_if_due(s, user_id, now=now):
             await s.rollback()
             return False

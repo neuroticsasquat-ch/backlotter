@@ -201,7 +201,7 @@ is wrong.
 | The billing country is read and not kept | NEU-3414 reads `customer_details.address.country`; no column holds it |
 | The name given at checkout | NEU-3414: a new account's `display_name` |
 | What we send Stripe | `create_checkout_session`: the price, `customer_email` and `client_reference_id` for a signed-in buyer |
-| Deletion removes our record and Stripe's customer | the `user_id` cascade; the purge (SB-13). **The latest customer only:** see Known limits |
+| Deletion removes our record and Stripe's customer | the `user_id` cascade; the purge (SB-13), which deletes the earlier customers too (NEU-3443). One case is left: see Known limits |
 | No Stripe cookie on our pages | the frontend loads no Stripe script (project spec §3) |
 
 ## What changes
@@ -259,16 +259,16 @@ Each is checked in one sitting. Nothing here waits on a schedule.
 
 ## Known limits
 
-- **Three sentences the code does not fully honour,** found by the review of this change. None can
+- **Two sentences the code does not fully honour,** found by the review of this change. Neither can
   reach a buyer before NEU-3418 turns billing on, so settle each, in code or in wording, before it:
   - *"Each account gets one trial"* (terms §4). `open_checkout` looks for an earlier subscription
     only when the buyer is signed in, so one who subscribed before and buys signed out gets a
     second trial, which completion then gives to the same account.
-  - *"we delete … your customer record at Stripe"* (privacy §7). Each Checkout makes a new
-    customer and the row keeps the last, so an account that subscribed twice leaves its earlier
-    one in Stripe (`AGENTS.md`, the purge).
   - *"once a year that email comes 30 days before the renewal"* (terms §4). A monthly period can
     be 28 days long, and that notice then goes with fewer than 30 left (`renewal_notice.py`).
+- *"we delete … your customer record at Stripe"* (privacy §7) needs a person in one case: an
+  account that never had a subscription, whose purchase was undone for a billing address outside
+  the US. An error in the log names the customer to delete (`AGENTS.md`, the purge).
 - The pages ship before `BILLING_ENABLED=true` (launch order, project spec §6), so for a while
   the terms describe a subscription nobody can buy yet.
 - The terms promise notices on exact days. A renewal notice sent late (SB-21) is then a broken

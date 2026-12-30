@@ -11,6 +11,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -48,6 +49,12 @@ class Subscription(Base):
         nullable=False,
     )
     stripe_customer_id: Mapped[str] = mapped_column(Text, nullable=False)
+    # The account's other Stripe customers, which the purge deletes with this one (SB-13). Each
+    # Checkout makes a new customer, so a replaced subscription and an undone purchase each leave
+    # one. Assign a new list: a change made in place is not saved.
+    other_stripe_customer_ids: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
     stripe_subscription_id: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     plan: Mapped[str] = mapped_column(Text, nullable=False)

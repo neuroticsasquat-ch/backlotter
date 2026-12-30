@@ -141,8 +141,8 @@ class ExportWaitlist(BaseModel):
 
 
 class ExportSubscription(BaseModel):
-    """The account's subscription, ended or not (NEU-3441). Stripe's two identifiers name records
-    and open nothing, so they are not credentials (AM-12)."""
+    """The account's subscription, ended or not (NEU-3441). Stripe's identifiers name records and
+    open nothing, so they are not credentials (AM-12)."""
 
     plan: str
     status: str
@@ -154,6 +154,8 @@ class ExportSubscription(BaseModel):
     # What one paid period costs, in cents before tax.
     unit_amount: int | None
     stripe_customer_id: str
+    # The customers its replaced and undone purchases made.
+    other_stripe_customer_ids: list[str]
     stripe_subscription_id: str
 
 
@@ -355,6 +357,7 @@ async def build_export(db: AsyncSession, *, user: User, now: datetime) -> Accoun
                 paid_until=subscription.paid_until,
                 unit_amount=subscription.unit_amount,
                 stripe_customer_id=subscription.stripe_customer_id,
+                other_stripe_customer_ids=subscription.other_stripe_customer_ids,
                 stripe_subscription_id=subscription.stripe_subscription_id,
             )
         ),

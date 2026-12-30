@@ -1,6 +1,6 @@
 """What a Stripe subscription means for an account's access (SB-11), the webhook's events, whose
 a completed Checkout is (SB-6, SB-8, SB-9), who may open a Checkout or portal session, and what
-deleting an account does to its subscription and its Stripe customer (SB-13).
+deleting an account does to its subscription and its Stripe customers (SB-13).
 
 `apply_subscription` is the one writer of the mirror's status and dates. Everything that hears
 from Stripe goes through it with a subscription **just read from Stripe**, never with an event's
@@ -195,14 +195,10 @@ async def _complete_checkout(
     if checkout["subscription"] is None:
         return None
     subscription_id = expandable_id(checkout["subscription"])
+    customer_id = expandable_id(checkout["customer"])
     grace_days = settings.billing_grace_days
     buyer = checkout["customer_details"]
     email = buyer["email"]
-    if buyer["address"]["country"] != SOLD_IN:
-        refunded = await _undo_purchase(stripe, subscription_id)
-        logger.info("subscription %s ended: bought outside the US", subscription_id)
-        return billing_mail.us_only(email, refunded=refunded, settings=settings)
-
     user = await _account_of_buyer(
         db, client_reference_id=checkout["client_reference_id"], email=email
     )
@@ -212,6 +208,14 @@ async def _complete_checkout(
         # second sees what the first left.
         await user_repo.lock_and_reload(db, user)
         mirror = await subscription_repo.get_by_user_id(db, user.id)
+
+    if buyer["address"]["country"] != SOLD_IN:
+        refunded = await _undo_purchase(stripe, subscription_id)
+        if user is not None:
+            _keep_for_purge(user, mirror, customer_id)
+        logger.info("subscription %s ended: bought outside the US", subscription_id)
+        return billing_mail.us_only(email, refunded=refunded, settings=settings)
+
     if user is not None and mirror is not None:
         if mirror.stripe_subscription_id == subscription_id:
             # Stripe can report one completion as two events. This purchase is not a duplicate
@@ -227,6 +231,7 @@ async def _complete_checkout(
             )
         if mirror.status not in _TERMINAL_STATUSES:
             refunded = await _undo_purchase(stripe, subscription_id)
+            _keep_for_purge(user, mirror, customer_id)
             logger.info("subscription %s ended: user_id=%s has one", subscription_id, user.id)
             return billing_mail.duplicate(user, refunded=refunded, settings=settings)
 
@@ -235,6 +240,8 @@ async def _complete_checkout(
         # Ended by hand, or by an earlier delivery of this event that then failed. No mail here
         # would be true, and whether money is owed back is for a person to see.
         logger.error("subscription %s ended before it reached an account", subscription_id)
+        if user is not None:
+            _keep_for_purge(user, mirror, customer_id)
         return None
     if user is None:
         user = await account_service.create_for_buyer(db, email=email, name=buyer["name"])
@@ -244,10 +251,31 @@ async def _complete_checkout(
         mail = billing_mail.active(user, settings=settings)
     if mirror is None:
         mirror = Subscription(user_id=user.id)
+    else:
+        _keep_for_purge(user, mirror, mirror.stripe_customer_id)
     # One row per account: a new subscription takes the place of the ended one.
     mirror.stripe_subscription_id = subscription_id
     await _write_mirror(db, mirror, user, stripe_subscription, grace_days=grace_days)
     return mail
+
+
+def _keep_for_purge(user: User, mirror: Subscription | None, customer_id: str) -> None:
+    """Remember a Stripe customer that is no longer, or never was, the mirror's own, so that the
+    purge deletes it too (SB-13). Not deleted here: its payment may still be refunded or disputed.
+
+    An account that has never had a subscription has no row to keep it on, and a person has to
+    delete it. One completion can be reported as two events, so the ID may be there already."""
+    if mirror is None:
+        logger.error(
+            "stripe customer %s of user_id=%s will outlive the account: delete it in Stripe",
+            customer_id,
+            user.id,
+        )
+        return
+    if customer_id in mirror.other_stripe_customer_ids:
+        return
+    mirror.other_stripe_customer_ids = [*mirror.other_stripe_customer_ids, customer_id]
+    mirror.updated_at = datetime.now(UTC)
 
 
 async def _account_of_buyer(
@@ -355,7 +383,7 @@ async def _refund_unused(
     switch the other way.
 
     The credit stays on the Stripe customer. Nothing spends it: a later Checkout makes a new
-    customer, and the purge deletes this one."""
+    customer, and the purge deletes them all."""
     invoice = subscription.latest_invoice
     owed = 0
     if invoice is not None and not isinstance(invoice, str):
@@ -404,20 +432,25 @@ async def _refund_unused(
     return already, refunded
 
 
-async def delete_customer(db: AsyncSession, *, stripe: StripeGateway | None, user_id: UUID) -> None:
-    """Delete the account's Stripe customer, if it has one, for the purge (SB-13). Stripe cancels
-    whatever subscription it still has. One already gone is not an error.
+async def delete_customers(
+    db: AsyncSession, *, stripe: StripeGateway | None, user_id: UUID
+) -> None:
+    """Delete every Stripe customer the account has had, if any, for the purge (SB-13). Stripe
+    cancels whatever subscription one still has. One already gone is not an error. Any other
+    failure stops here, and the next call asks for all of them again.
 
     `BillingConfigurationError` when there is a customer and no Stripe key is set."""
     mirror = await subscription_repo.get_by_user_id(db, user_id)
     if mirror is None:
         return
-    try:
-        await _required(stripe).delete_customer(mirror.stripe_customer_id)
-    except StripeError as err:
-        if err.http_status != 404:
-            raise
-        logger.info("stripe customer of user_id=%s was already gone", user_id)
+    stripe = _required(stripe)
+    for customer_id in [*mirror.other_stripe_customer_ids, mirror.stripe_customer_id]:
+        try:
+            await stripe.delete_customer(customer_id)
+        except StripeError as err:
+            if err.http_status != 404:
+                raise
+            logger.info("stripe customer %s of user_id=%s was already gone", customer_id, user_id)
 
 
 def _required(stripe: StripeGateway | None) -> StripeGateway:

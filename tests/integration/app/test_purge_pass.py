@@ -300,6 +300,45 @@ async def test_an_account_whose_customer_cannot_be_deleted_is_kept_and_fails_the
     assert await _owned_rows(session, never_subscribed) == GONE
 
 
+async def test_every_customer_the_account_had_goes_and_one_failure_keeps_them_all_to_retry(
+    session, session_factory, former_subscriber, run_id, now, gateway, stripe_api
+):
+    """NEU-3443. The first customer is already gone, which stops nothing. The second fails once,
+    so the account stays and the next run asks for each of them again."""
+    user, subscription = former_subscriber
+    customers = ["cus_first", "cus_duplicate", subscription.stripe_customer_id]
+    subscription.other_stripe_customer_ids = customers[:2]
+    await session.commit()
+    there = httpx.Response(200, json={"object": "customer", "deleted": True})
+    asked: list[str] = []
+    answers = {
+        "cus_first": [GONE_IN_STRIPE, GONE_IN_STRIPE],
+        "cus_duplicate": [httpx.Response(500, json={"error": {}}), there],
+        subscription.stripe_customer_id: [there],
+    }
+
+    def delete(_: httpx.Request, id: str) -> httpx.Response:
+        asked.append(id)
+        return answers[id].pop(0)
+
+    stripe_api.delete(path__regex=r"/customers/(?P<id>\w+)$").mock(side_effect=delete)
+
+    async def purge() -> PurgeResult:
+        return await run_purge_pass(
+            session_factory=session_factory, run_id=run_id, stripe=gateway, now=now
+        )
+
+    failed = await purge()
+    assert (failed.accounts_purged, failed.failures) == (0, 1)
+    assert await _owned_rows(session, user) == KEPT
+
+    asked.clear()
+    retried = await purge()
+    assert (retried.accounts_purged, retried.failures) == (1, 0)
+    assert sorted(asked) == sorted(customers)
+    assert await _owned_rows(session, user) == GONE
+
+
 async def test_without_a_stripe_key_only_an_account_with_a_customer_fails(
     session, session_factory, account, former_subscriber, run_id, now
 ):

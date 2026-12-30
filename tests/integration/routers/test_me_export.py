@@ -264,6 +264,7 @@ async def test_the_subscription_is_exported_field_by_field(
     subscription.current_period_end = datetime(2026, 7, 16, tzinfo=UTC)
     subscription.cancel_at_period_end = True
     subscription.unit_amount = 4000
+    subscription.other_stripe_customer_ids = ["cus_earlier"]
     await session.commit()
 
     r = await authed_client.post("/me/export", json=BODY)
@@ -278,6 +279,7 @@ async def test_the_subscription_is_exported_field_by_field(
         "paid_until": "2026-07-18T00:00:00Z",
         "unit_amount": 4000,
         "stripe_customer_id": subscription.stripe_customer_id,
+        "other_stripe_customer_ids": ["cus_earlier"],
         "stripe_subscription_id": subscription.stripe_subscription_id,
     }
 
