@@ -719,8 +719,19 @@ this order, each with one mail:
   the password, verifies the address and signs the reader in. A buyer who lost it uses "forgot
   password". **When support corrects a mistyped address by hand, delete the account's
   `app.email_token` rows too**: the wrong inbox still holds a link that sets its password.
+- **`set_password` and `subscription_active` carry the purchase confirmation** (NEU-3440): the plan
+  and price, the first or next charge, renewal, how to cancel, and the terms link. US auto-renewal law asks
+  for it, so its wording is the spec's. It is written once, in `mail/templates/_subscription_summary.txt`
+  and `.html`, and its values come from the mirror (`billing_mail._purchase_confirmation`).
 - **The mail goes after the commit**, and a failed send is logged as an error and not retried.
   `SUPPORT_EMAIL`, when set, is its reply-to in place of `MAIL_REPLY_TO`.
+
+**Consent in Checkout** (NEU-3440): every Checkout session has a checkbox the buyer must tick to pay.
+Its text is ours, the renewal clause and then the terms and privacy links, built by
+`billing_service._terms_acceptance` for the plan and for whether there is a trial. Stripe's session
+is the only record of the tick. **Stripe requires a terms of service URL in the account's public
+details** (dashboard; check it in test mode and in live mode) and refuses every session without one, so
+nothing can be sold: `/billing/checkout` answers `503 stripe_unavailable`. Nothing checks it at boot.
 
 **The support address** (NEU-3406, SB-19) is `support@backlotter.com`, a Google Workspace address
 that delivers to an inbox a person reads. `/support` gives it, and every billing mail links that page.

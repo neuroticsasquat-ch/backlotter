@@ -1,0 +1,12 @@
+Your subscription
+
+Plan: {{ plan_name }}, {{ amount }} a {{ period }}, plus any sales tax.
+{% if trial %}
+Free trial: your first charge is on {{ first_charge_date }}. Cancel before {{ first_charge_time }} Eastern time that day and you are charged nothing.
+{% else %}
+First charge: we charged your card when you subscribed. The next charge is on {{ next_charge_date }}.
+{% endif %}
+Renewal: your subscription renews automatically. Every {{ period }} we charge your card for the next {{ period }}, until you cancel.
+To cancel: open Settings and choose Manage subscription: {{ settings_url }}
+If you cannot sign in, reply to this email and we will cancel it for you.
+Terms: {{ terms_url }}

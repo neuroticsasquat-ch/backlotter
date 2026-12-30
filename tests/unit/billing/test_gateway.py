@@ -94,8 +94,11 @@ def _fields(encoded: str) -> dict[str, str]:
 # --- Checkout and the portal ----------------------------------------------------
 
 
+TERMS = "**It renews.** I agree to the [Terms](https://app.test/terms)."
 CHECKOUT_FIELDS = {
     "mode": "subscription",
+    "consent_collection[terms_of_service]": "required",
+    "custom_text[terms_of_service_acceptance][message]": TERMS,
     "line_items[0][quantity]": "1",
     "billing_address_collection": "required",
     "automatic_tax[enabled]": "true",
@@ -115,6 +118,7 @@ async def test_a_checkout_session_sells_the_plans_price_to_a_visitor(gateway, pl
 
     url = await gateway.create_checkout_session(
         plan=plan,
+        terms_acceptance=TERMS,
         success_url="https://app.test/subscribe/done",
         cancel_url="https://app.test/subscribe",
     )
@@ -134,6 +138,7 @@ async def test_a_checkout_session_carries_the_account_and_the_trial(gateway):
 
     await gateway.create_checkout_session(
         plan="monthly",
+        terms_acceptance=TERMS,
         success_url="https://app.test/subscribe/done",
         cancel_url="https://app.test/subscribe",
         client_reference_id="user-1",
@@ -156,7 +161,10 @@ async def test_a_plan_without_a_price_is_refused_before_stripe_is_called():
     ) as gateway:
         with pytest.raises(BillingConfigurationError, match="STRIPE_PRICE_ANNUAL"):
             await gateway.create_checkout_session(
-                plan="annual", success_url="https://app.test/a", cancel_url="https://app.test/b"
+                plan="annual",
+                terms_acceptance=TERMS,
+                success_url="https://app.test/a",
+                cancel_url="https://app.test/b",
             )
 
 

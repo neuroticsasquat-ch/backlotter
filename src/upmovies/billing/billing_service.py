@@ -96,13 +96,33 @@ async def open_checkout(
     # Nothing was written. This gives the connection back before the wait on Stripe, and a
     # visitor can hold one too: looking up an expired session's cookie took it.
     await db.commit()
+    trial = subscription is None
     return await stripe.create_checkout_session(
         plan=plan,
+        terms_acceptance=_terms_acceptance(plan, trial=trial, settings=settings),
         success_url=_site_url(settings, "/subscribe/done"),
         cancel_url=_site_url(settings, "/subscribe"),
         client_reference_id=str(user.id) if user is not None else None,
         customer_email=user.email if user is not None else None,
-        trial_days=TRIAL_DAYS if subscription is None else None,
+        trial_days=TRIAL_DAYS if trial else None,
+    )
+
+
+def _terms_acceptance(plan: Plan, *, trial: bool, settings: Settings) -> str:
+    """What the buyer ticks in Checkout (NEU-3440, whose spec holds the approved wording).
+
+    The renewal clause is in it, and in bold, because the tick is the separate consent to renewal
+    that some states ask for. It names no figure: Stripe shows the price beside it."""
+    period = billing_mail.PERIOD[plan]
+    charged = (
+        f"when the {TRIAL_DAYS}-day free trial ends, and then every {period}, my card is charged"
+        if trial
+        else f"every {period} my card is charged"
+    )
+    return (
+        f"**I agree that my subscription renews automatically: {charged} the price shown here, "
+        f"until I cancel.** I agree to the [Terms of Service]({_site_url(settings, '/terms')}) "
+        f"and [Privacy Policy]({_site_url(settings, '/privacy')})."
     )
 
 
@@ -243,12 +263,10 @@ async def _complete_checkout(
         if user is not None:
             _keep_for_purge(user, mirror, customer_id)
         return None
+    set_password_token = None
     if user is None:
         user = await account_service.create_for_buyer(db, email=email, name=buyer["name"])
-        token = await reset_service.issue_set_password(db, user=user)
-        mail = billing_mail.welcome(user, token=token, settings=settings)
-    else:
-        mail = billing_mail.active(user, settings=settings)
+        set_password_token = await reset_service.issue_set_password(db, user=user)
     if mirror is None:
         mirror = Subscription(user_id=user.id)
     else:
@@ -256,7 +274,10 @@ async def _complete_checkout(
     # One row per account: a new subscription takes the place of the ended one.
     mirror.stripe_subscription_id = subscription_id
     await _write_mirror(db, mirror, user, stripe_subscription, grace_days=grace_days)
-    return mail
+    # After the write: both mails state the mirror's plan, price and dates.
+    if set_password_token is not None:
+        return billing_mail.welcome(user, mirror, token=set_password_token, settings=settings)
+    return billing_mail.active(user, mirror, settings=settings)
 
 
 def _keep_for_purge(user: User, mirror: Subscription | None, customer_id: str) -> None:

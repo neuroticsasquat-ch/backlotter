@@ -1,0 +1,26 @@
+          <h2 style="margin:0 0 12px;font-size:16px;line-height:1.5;">Your subscription</h2>
+          <p style="margin:0 0 12px;font-size:14px;line-height:1.5;">
+            <strong>Plan:</strong> {{ plan_name }}, {{ amount }} a {{ period }}, plus any sales tax.
+          </p>
+          <p style="margin:0 0 12px;font-size:14px;line-height:1.5;">
+            {% if trial %}
+            <strong>Free trial:</strong> your first charge is on {{ first_charge_date }}. Cancel before
+            {{ first_charge_time }} Eastern time that day and you are charged nothing.
+            {% else %}
+            <strong>First charge:</strong> we charged your card when you subscribed. The next charge is
+            on {{ next_charge_date }}.
+            {% endif %}
+          </p>
+          <p style="margin:0 0 12px;font-size:14px;line-height:1.5;">
+            <strong>Renewal:</strong> your subscription renews automatically. Every {{ period }} we
+            charge your card for the next {{ period }}, until you cancel.
+          </p>
+          <p style="margin:0 0 12px;font-size:14px;line-height:1.5;">
+            <strong>To cancel:</strong> open Settings and choose Manage subscription:
+            <a href="{{ settings_url }}" style="color:#1a56db;word-break:break-all;">{{ settings_url }}</a><br>
+            If you cannot sign in, reply to this email and we will cancel it for you.
+          </p>
+          <p style="margin:0 0 24px;font-size:14px;line-height:1.5;">
+            <strong>Terms:</strong>
+            <a href="{{ terms_url }}" style="color:#1a56db;word-break:break-all;">{{ terms_url }}</a>
+          </p>

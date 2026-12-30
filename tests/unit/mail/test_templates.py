@@ -1,6 +1,10 @@
 """Template rendering — the three strictnesses in `mail/templates.py`, each asserted by the
 bad mail it is there to prevent."""
 
+import html
+import re
+import shutil
+
 import pytest
 
 from upmovies.mail import (
@@ -215,6 +219,8 @@ def test_validate_templates_reports_an_incomplete_template(tmp_path, monkeypatch
     half = tmp_path / "halfdone"
     half.mkdir()
     (half / "subject.txt").write_text("Subject")
+    for partial in templates_module._PARTIALS:
+        (tmp_path / partial).write_text("")
     monkeypatch.setattr(templates_module, "_TEMPLATE_ROOT", tmp_path)
 
     problems = templates_module.validate_templates()
@@ -222,6 +228,22 @@ def test_validate_templates_reports_an_incomplete_template(tmp_path, monkeypatch
     assert len(problems) == 1
     assert "halfdone" in problems[0]
     assert "body.txt" in problems[0] and "body.html" in problems[0]
+
+
+def test_validate_templates_reports_a_missing_partial(tmp_path, monkeypatch):
+    """A partial is in no template's directory, so a build could drop it and leave every template
+    complete (NEU-3440)."""
+    from upmovies.mail import templates as templates_module
+
+    root = tmp_path / "templates"
+    shutil.copytree(templates_module._TEMPLATE_ROOT, root)
+    (root / "_subscription_summary.html").unlink()
+    monkeypatch.setattr(templates_module, "_TEMPLATE_ROOT", root)
+
+    problems = templates_module.validate_templates()
+
+    assert len(problems) == 1
+    assert "_subscription_summary.html" in problems[0]
 
 
 def test_validate_templates_reports_a_missing_template_directory(tmp_path, monkeypatch):
@@ -243,6 +265,14 @@ BILLING_CONTEXT: dict[str, object] = {
     "forgot_url": "https://app.example.com/forgot",
     "support_url": "https://app.example.com/support",
     "refunded": False,
+    "plan_name": "Annual",
+    "amount": "$40.00",
+    "period": "year",
+    "trial": True,
+    "first_charge_date": "Wednesday, January 13, 2027",
+    "first_charge_time": "3:05 PM",
+    "settings_url": "https://app.example.com/me/settings",
+    "terms_url": "https://app.example.com/terms",
 }
 
 
@@ -290,3 +320,53 @@ def test_a_cancelled_purchase_says_when_it_was_refunded(name):
     for part in (envelope.text, envelope.html):
         assert "We refunded what it charged." in part
         assert "Nothing was charged" not in part
+
+
+# --- the purchase confirmation (NEU-3440) ---------------------------------------
+
+TRIAL_LINE = (
+    "Free trial: your first charge is on Wednesday, January 13, 2027. Cancel before 3:05 PM "
+    "Eastern time that day and you are charged nothing."
+)
+CHARGED_LINE = (
+    "First charge: we charged your card when you subscribed. The next charge is on "
+    "Thursday, December 30, 2027."
+)
+
+
+def _words(part: str) -> str:
+    """What a reader sees of a part, on one line, so both parts can be held to one wording."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", part)).split())
+
+
+@pytest.mark.parametrize("trial", [True, False], ids=["trial", "charged"])
+@pytest.mark.parametrize("name", ["set_password", "subscription_active"])
+def test_a_purchase_is_confirmed_in_both_parts(name, trial):
+    """The approved wording, whole and in order: US auto-renewal law asks for each line."""
+    context = dict(BILLING_CONTEXT)
+    if not trial:
+        del context["first_charge_date"], context["first_charge_time"]
+        context |= {"trial": False, "next_charge_date": "Thursday, December 30, 2027"}
+    envelope = render(name, context, sender="s@example.com", to="ada@example.com")
+
+    lines = [
+        "Your subscription",
+        "",
+        "Plan: Annual, $40.00 a year, plus any sales tax.",
+        TRIAL_LINE if trial else CHARGED_LINE,
+        "Renewal: your subscription renews automatically. Every year we charge your card for the "
+        "next year, until you cancel.",
+        "To cancel: open Settings and choose Manage subscription: "
+        "https://app.example.com/me/settings",
+        "If you cannot sign in, reply to this email and we will cancel it for you.",
+        "Terms: https://app.example.com/terms",
+    ]
+    assert "\n\n" + "\n".join(lines) + "\n\nQuestions? Reply to this email" in envelope.text
+    assert " ".join(filter(None, lines)) + " Questions? Reply to this email" in _words(
+        envelope.html
+    )
+    for link in ("https://app.example.com/me/settings", "https://app.example.com/terms"):
+        assert f'<a href="{link}"' in envelope.html
+    for part in (envelope.text, envelope.html):
+        assert ("Free trial" in part) is trial
+        assert ("we charged your card" in part) is not trial

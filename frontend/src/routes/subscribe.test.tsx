@@ -135,6 +135,24 @@ describe("subscribe page", () => {
     expect(container).toHaveTextContent("Free until January 11, then $40 a year");
   });
 
+  it("says what subscribing agrees to, under the plans, with both links (NEU-3440)", async () => {
+    const { container } = renderPage();
+    const annual = await planButton(/annual/i);
+    expect(container).toHaveTextContent(
+      "By subscribing you agree to our Terms of Service and Privacy Policy.",
+    );
+    const terms = screen.getByRole("link", { name: "Terms of Service" });
+    expect(terms).toHaveAttribute("href", "/terms");
+    expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute(
+      "href",
+      "/privacy",
+    );
+    const after = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(annual, terms)).toBe(true);
+    expect(after(terms, screen.getByText(/starts with a 14-day free trial/i))).toBe(true);
+  });
+
   it("links to support for a question before buying (NEU-3406)", async () => {
     const { container } = renderPage();
     await planButton(/monthly/i);
@@ -182,6 +200,7 @@ describe("subscribe page", () => {
     expect(await screen.findByRole("heading", { name: /you're subscribed/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /settings/i })).toHaveAttribute("href", "/me/settings");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByText(/by subscribing you agree/i)).not.toBeInTheDocument();
   });
 
   it("offers the plans to an account whose access is a comp", async () => {

@@ -1551,6 +1551,13 @@ One per renewal. It is *late* when it goes after its day, which only an annual o
 _Avoid_: reminder (Stripe's mail before a **trial** ends), receipt, invoice, upcoming (Stripe's
 event).
 
+**Purchase confirmation**:
+The part of the mail sent after a purchase that a **subscriber** keeps: the plan and its price,
+when the card is first charged, that the **subscription** renews until cancelled, how to cancel,
+and a link to the terms. It reads the same whichever mail carries it.
+_Avoid_: receipt (Stripe's mail for a payment), welcome mail (the whole mail to a new account, of
+which this is one part), **renewal notice** (that comes before a later charge).
+
 **Support address**:
 The one email address a customer writes to for help. The support page and the terms give it, the
 **renewal notice** names it, and a reply to any billing mail goes to it. A person reads it.

@@ -118,6 +118,7 @@ class StripeGateway:
         self,
         *,
         plan: Plan,
+        terms_acceptance: str,
         success_url: str,
         cancel_url: str,
         client_reference_id: str | None = None,
@@ -127,12 +128,18 @@ class StripeGateway:
         """Open a Checkout session selling `plan`, and return the URL to send the buyer to.
 
         Always collects a billing address, which the US-only check reads (SB-9), and always
-        calculates tax. Without `trial_days` the first charge is immediate."""
+        calculates tax. Without `trial_days` the first charge is immediate.
+
+        The buyer cannot pay without ticking a checkbox that reads `terms_acceptance`, in
+        Stripe's Markdown. Stripe requires the account to have a terms of service URL for that
+        (NEU-3440)."""
         params: SessionCreateParams = {
             "mode": "subscription",
             "line_items": [{"price": self._price_for(plan), "quantity": 1}],
             "billing_address_collection": "required",
             "automatic_tax": {"enabled": True},
+            "consent_collection": {"terms_of_service": "required"},
+            "custom_text": {"terms_of_service_acceptance": {"message": terms_acceptance}},
             "success_url": success_url,
             "cancel_url": cancel_url,
         }
