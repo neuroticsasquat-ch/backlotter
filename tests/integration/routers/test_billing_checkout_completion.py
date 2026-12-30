@@ -25,6 +25,7 @@ from upmovies.config import get_settings
 from upmovies.main import app
 
 BUYER = "buyer@example.com"
+SUPPORT_LINE = f"see {get_settings().public_base_url.rstrip('/')}/support."
 NEW_PASSWORD = "correct horse battery"
 PAST = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -144,6 +145,7 @@ async def test_a_new_address_gets_an_account_with_access_and_a_set_password_mail
     [mail] = mailbox.sent
     assert mail.to == BUYER
     assert mail.reply_to == SUPPORT_EMAIL
+    assert SUPPORT_LINE in mail.text
     assert "7 days" in mail.text
     assert token_in(mail)
 
@@ -249,6 +251,7 @@ async def test_a_purchase_goes_on_the_account_the_buyer_already_has(
     assert mail.to == account.email
     assert mail.subject == "Your Backlotter subscription is active"
     assert mail.reply_to == SUPPORT_EMAIL
+    assert SUPPORT_LINE in mail.text
 
 
 async def test_an_account_pending_deletion_is_subscribed_and_stays_pending(
@@ -327,6 +330,7 @@ async def test_a_second_subscription_is_cancelled_and_refunded(
     assert ("We refunded what it charged" in mail.text) is charged
     assert ("Nothing was charged" in mail.text) is not charged
     assert mail.reply_to == SUPPORT_EMAIL
+    assert SUPPORT_LINE in mail.text
 
 
 async def test_a_duplicate_reported_twice_is_remembered_once(client, session, stripe, subscriber):
@@ -406,6 +410,7 @@ async def test_a_buyer_outside_the_us_is_cancelled_and_told(
     assert mail.subject == "Backlotter subscriptions are US only"
     assert ("We refunded what it charged" in mail.text) is charged
     assert mail.reply_to == SUPPORT_EMAIL
+    assert SUPPORT_LINE in mail.text
 
 
 # --- delivery -------------------------------------------------------------------

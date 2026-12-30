@@ -284,7 +284,8 @@ services:
       # Optional (NEU-1534): where replies land, since MAIL_FROM cannot receive. Seeded empty
       # for the Coolify reason above; empty keeps today's behaviour (no reply-to on the wire).
       MAIL_REPLY_TO: "${MAIL_REPLY_TO:-}"
-      # Optional (NEU-3414): the billing mails' reply-to, in place of MAIL_REPLY_TO.
+      # The billing mails' reply-to, in place of MAIL_REPLY_TO (NEU-3414). Required with
+      # BILLING_ENABLED=true (NEU-3406).
       SUPPORT_EMAIL: "${SUPPORT_EMAIL:-}"
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
       # Email verification (NEU-1339). Both repeat the code default rather than being left
@@ -317,7 +318,8 @@ services:
       WAITLIST_OPEN: "${WAITLIST_OPEN:-true}"
       # Billing (SB-16, NEU-3404, ADR-0038). Seeded off, the state until launch; the four Stripe
       # values are seeded empty for the Coolify reason above, and boot refuses BILLING_ENABLED=true
-      # with any of them empty. Set them here and on backlotter-worker, whose purge reads them.
+      # with any of them, or SUPPORT_EMAIL, empty. Set them here and on backlotter-worker, whose
+      # purge reads them.
       # The grace period matches Stripe's one-week retry policy: change both together.
       BILLING_ENABLED: "${BILLING_ENABLED:-false}"
       STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}"

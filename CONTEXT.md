@@ -1551,6 +1551,12 @@ One per renewal. It is *late* when it goes after its day, which only an annual o
 _Avoid_: reminder (Stripe's mail before a **trial** ends), receipt, invoice, upcoming (Stripe's
 event).
 
+**Support address**:
+The one email address a customer writes to for help. The support page and the terms give it, the
+**renewal notice** names it, and a reply to any billing mail goes to it. A person reads it.
+_Avoid_: contact address, help desk, reply-to (that is one of its uses), privacy address (the
+separate address for requests about personal data).
+
 ### Accounts
 
 **Pending deletion**:

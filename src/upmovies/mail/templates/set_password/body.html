@@ -14,12 +14,16 @@
           <p style="margin:0 0 24px;">
             <a href="{{ set_password_url }}" style="display:inline-block;padding:12px 20px;background:#1a1a1a;color:#ffffff;text-decoration:none;border-radius:6px;font-size:16px;">Set your password</a>
           </p>
-          <p style="margin:0;font-size:14px;line-height:1.5;color:#555555;">
+          <p style="margin:0 0 24px;font-size:14px;line-height:1.5;color:#555555;">
             The link is good for {{ expires_in_days }} days and can only be used once. If the button
             does not work, paste this into your browser:<br>
             <a href="{{ set_password_url }}" style="color:#1a56db;word-break:break-all;">{{ set_password_url }}</a><br>
             If it has expired, ask for a new one here:<br>
             <a href="{{ forgot_url }}" style="color:#1a56db;word-break:break-all;">{{ forgot_url }}</a>
+          </p>
+          <p style="margin:0;font-size:14px;line-height:1.5;color:#555555;">
+            Questions? Reply to this email, or see
+            <a href="{{ support_url }}" style="color:#1a56db;word-break:break-all;">{{ support_url }}</a>.
           </p>
         </td>
       </tr>

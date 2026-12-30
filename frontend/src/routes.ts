@@ -24,6 +24,9 @@ export default [
     // Both answer 404 until the subscription is on sale (SB-16). Checkout returns to `done`.
     route("subscribe", "routes/subscribe.tsx"),
     route("subscribe/done", "routes/subscribe-done.tsx"),
+    route("support", "routes/support.tsx"),
+    // Every address no other route serves, in either tree: a 404 inside the site's own shell.
+    route("*", "routes/not-found.tsx"),
   ]),
 
   layout("routes/spa-layout.tsx", [

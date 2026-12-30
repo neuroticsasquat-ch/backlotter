@@ -39,7 +39,7 @@ export function GlobalFooter() {
           {/* The product is US-market (docs/adr/0024-the-product-is-us-market.md). */}
           Release dates and availability are for the US.
         </p>
-        <nav aria-label="Legal" className="flex gap-4">
+        <nav aria-label="Footer" className="flex gap-4">
           <Link
             to="/terms"
             className="inline-block py-0.5 underline underline-offset-4 transition-colors hover:text-foreground"
@@ -51,6 +51,12 @@ export function GlobalFooter() {
             className="inline-block py-0.5 underline underline-offset-4 transition-colors hover:text-foreground"
           >
             Privacy
+          </Link>
+          <Link
+            to="/support"
+            className="inline-block py-0.5 underline underline-offset-4 transition-colors hover:text-foreground"
+          >
+            Support
           </Link>
         </nav>
       </div>

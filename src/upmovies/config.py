@@ -826,7 +826,7 @@ class Settings(BaseSettings):
     # Selling the subscription through Stripe (SB-16, ADR-0038). Off by default, which is every
     # deployment until launch: off hides `/subscribe` and refuses a checkout or portal session,
     # and the webhook works either way. `GET /auth/signup-policy` reports it. On, the four
-    # `STRIPE_*` settings below are required, and boot refuses without them
+    # `STRIPE_*` settings below and `SUPPORT_EMAIL` are required, and boot refuses without them
     # (`billing.gateway.validate_billing_configuration`).
     billing_enabled: bool = Field(default=False, alias="BILLING_ENABLED")
     stripe_secret_key: SecretStr | None = Field(default=None, alias="STRIPE_SECRET_KEY")
@@ -866,9 +866,10 @@ class Settings(BaseSettings):
     # provider that transmits (`mail.gateway.validate_mail_configuration`).
     mail_reply_to: str = Field(default="", alias="MAIL_REPLY_TO")
     # The address a paying customer writes to (SB-19), in either of `MAIL_FROM`'s two forms: the
-    # reply-to of the billing mails, in place of `MAIL_REPLY_TO`. Optional, and checked at boot,
-    # on the same terms: empty leaves those mails with `MAIL_REPLY_TO`. The renewal notice alone
-    # needs it, because it has to name the address, and is not sent without it.
+    # reply-to of the billing mails, in place of `MAIL_REPLY_TO`, and the address the renewal
+    # notice names. Checked at boot as `MAIL_REPLY_TO` is, and required with `BILLING_ENABLED`
+    # (`billing.gateway.validate_billing_configuration`). The site gives the same address from a
+    # constant of its own (`frontend/src/lib/support.ts`): change both together.
     support_email: str = Field(default="", alias="SUPPORT_EMAIL")
     # Optional, deliberately unlike ADMIN_TOKEN above and for the same reason the two
     # non-Anthropic LLM keys are: requiring it would break every deploy that is not sending

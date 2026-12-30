@@ -82,7 +82,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # the API's deploy never waits on the inference service.
     validate_arrangement_configuration(settings)
     # And billing (SB-16): selling with a Stripe setting missing would show a visitor a price
-    # and then fail their checkout, or take their money and never hear of it.
+    # and then fail their checkout, or take their money and never hear of it. Without
+    # `SUPPORT_EMAIL` no renewal notice could be sent (NEU-3406).
     validate_billing_configuration(settings)
     async with SessionLocal() as session:
         await run_startup_cleanup(session, stale_after_minutes=settings.ingest_stale_run_minutes)

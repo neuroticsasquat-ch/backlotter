@@ -15,4 +15,6 @@ If you do not know the password, set a new one here:
 
 {{ forgot_url }}
 
+Questions? Reply to this email, or see {{ support_url }}.
+
 — {{ product_name }}

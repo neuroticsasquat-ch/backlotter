@@ -52,6 +52,7 @@ function meEntitledFrom(entitledFrom: number) {
   return { handler, reads };
 }
 
+const helpLink = () => screen.queryByRole("link", { name: "Get help" });
 const timelineLink = () => screen.queryByRole("link", { name: /my feed/i });
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -77,6 +78,8 @@ describe("subscribe/done page", () => {
     const { container } = renderPage();
     expect(await screen.findByRole("heading", { name: /check your email/i })).toBeInTheDocument();
     expect(container).toHaveTextContent(/link to set a password/i);
+    expect(container).toHaveTextContent("Nothing arrived, or something looks wrong? Get help.");
+    expect(helpLink()).toHaveAttribute("href", "/support");
     expect(timelineLink()).not.toBeInTheDocument();
   });
 
@@ -125,9 +128,11 @@ describe("subscribe/done page", () => {
     await screen.findByText(/confirming your payment/i);
     await advance(25_000);
     expect(screen.queryByText(/check back/i)).not.toBeInTheDocument();
+    expect(helpLink()).not.toBeInTheDocument();
 
     await advance(6_000);
     expect(await screen.findByText(/check back/i)).toBeInTheDocument();
+    expect(helpLink()).toHaveAttribute("href", "/support");
     expect(timelineLink()).not.toBeInTheDocument();
     const { count } = me.reads;
     await advance(10_000);

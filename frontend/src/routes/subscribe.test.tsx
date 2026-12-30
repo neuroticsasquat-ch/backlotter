@@ -135,6 +135,13 @@ describe("subscribe page", () => {
     expect(container).toHaveTextContent("Free until January 11, then $40 a year");
   });
 
+  it("links to support for a question before buying (NEU-3406)", async () => {
+    const { container } = renderPage();
+    await planButton(/monthly/i);
+    expect(container).toHaveTextContent("Questions before you buy? See Support.");
+    expect(screen.getByRole("link", { name: "Support" })).toHaveAttribute("href", "/support");
+  });
+
   it("server-renders a date no later than the buyer's, and corrects it without a mismatch", async () => {
     // Already December 28 for the buyer (UTC here), still the 27th in Honolulu.
     const now = "2026-12-28T05:00:00Z";

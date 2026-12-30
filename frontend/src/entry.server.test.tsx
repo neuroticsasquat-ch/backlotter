@@ -13,6 +13,7 @@ import { server } from "@/test/msw/server";
 import { EMPTY_ACTIVITY } from "@/api/public";
 import { cloudflareContext } from "@/lib/load-context";
 import * as entryServer from "@/entry.server";
+import * as notFoundRoute from "@/routes/not-found";
 import * as personRoute from "@/routes/person";
 
 vi.mock("@sentry/cloudflare", () => ({ captureException: vi.fn() }));
@@ -22,8 +23,8 @@ vi.mock("@sentry/react", () => ({ captureException: vi.fn() }));
 const BACKEND = "https://api.upmovies.localhost";
 
 /**
- * A document request for `/person/:ref` through React Router's own request handler, with the
- * real server entry and the real person route module (NEU-2273). The server build is the
+ * Document requests through React Router's own request handler, with the real server entry and
+ * the real person (NEU-2273) and catch-all (NEU-3406) route modules. The server build is the
  * smallest one that renders: a root that is only an `<Outlet />`, and an assets manifest whose
  * module URLs are never fetched because nothing renders `<Scripts />`. The boundary is wrapped
  * the way the framework's build wraps it, which is what hands it its `error` prop.
@@ -39,7 +40,7 @@ function entryRoute(id: string, path: string, parentId?: string) {
     hasClientAction: false,
     hasClientLoader: false,
     hasClientMiddleware: false,
-    hasErrorBoundary: id !== "root",
+    hasErrorBoundary: id === "routes/person",
     clientActionModule: undefined,
     clientLoaderModule: undefined,
     clientMiddlewareModule: undefined,
@@ -57,12 +58,19 @@ const build = {
       path: "person/:ref",
       module: { ...personRoute, ErrorBoundary: withErrorBoundaryProps(personRoute.ErrorBoundary) },
     },
+    "routes/not-found": {
+      id: "routes/not-found",
+      parentId: "root",
+      path: "*",
+      module: notFoundRoute,
+    },
   },
   assets: {
     entry: { imports: [], module: "/entry.client.js" },
     routes: {
       root: entryRoute("root", ""),
       "routes/person": entryRoute("routes/person", "person/:ref", "root"),
+      "routes/not-found": entryRoute("routes/not-found", "*", "root"),
     },
     url: "/manifest.js",
     version: "test",
@@ -76,15 +84,17 @@ const build = {
   routeDiscovery: { mode: "initial", manifestPath: "/__manifest" },
 } as unknown as ServerBuild;
 
-async function requestPerson(ref: string) {
+async function requestPage(path: string) {
   const context = new RouterContextProvider();
   context.set(cloudflareContext, { env: { API_BASE_URL: BACKEND } as never });
   const res = await createRequestHandler(build, "production")(
-    new Request(`https://backlotter.example/person/${ref}`),
+    new Request(`https://backlotter.example${path}`),
     context,
   );
   return { res, html: await res.text() };
 }
+
+const requestPerson = (ref: string) => requestPage(`/person/${ref}`);
 
 describe("a person page whose loader the API could not serve", () => {
   let consoleError: ReturnType<typeof vi.spyOn>;
@@ -170,4 +180,19 @@ describe("a person page whose loader the API could not serve", () => {
     expect(res.status).toBe(404);
     expect(Sentry.captureException).not.toHaveBeenCalled();
   });
+});
+
+describe("an address nothing serves (NEU-3406)", () => {
+  afterEach(() => vi.clearAllMocks());
+
+  it.each(["/no-such-page", "/no/such/page"])(
+    "answers %s with a 404 and the not-found page, unreported",
+    async (path) => {
+      const { res, html } = await requestPage(path);
+      expect(res.status).toBe(404);
+      expect(html).toContain("Page not found");
+      expect(Sentry.captureException).not.toHaveBeenCalled();
+      expect(BrowserSentry.captureException).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -87,6 +87,7 @@ export default function SubscribeDonePage() {
           </Link>
           . If we couldn&apos;t accept the purchase, the email says why.
         </p>
+        <GetHelp />
       </Panel>
     );
   }
@@ -113,7 +114,20 @@ export default function SubscribeDonePage() {
             ? "We're confirming your payment…"
             : "Loading…"}
       </p>
+      {gaveUp && <GetHelp />}
     </Panel>
+  );
+}
+
+function GetHelp() {
+  return (
+    <p className="mt-4">
+      Nothing arrived, or something looks wrong?{" "}
+      <Link to="/support" className="underline underline-offset-4 hover:text-foreground">
+        Get help
+      </Link>
+      .
+    </p>
   );
 }
 

@@ -42,7 +42,7 @@ _SUBSCRIPTION_EXPAND = ["latest_invoice.payments"]
 
 
 class BillingConfigurationError(RuntimeError):
-    """A setting a Stripe call needs is empty.
+    """A setting billing needs is empty.
 
     Raised at boot when billing is on (`validate_billing_configuration`), and by the gateway
     when it is used without one. The second is reachable because `BILLING_ENABLED=false` boots
@@ -50,10 +50,12 @@ class BillingConfigurationError(RuntimeError):
 
 
 def validate_billing_configuration(settings: Settings) -> None:
-    """Refuse to boot with `BILLING_ENABLED=true` and a Stripe setting empty (SB-16).
+    """Refuse to boot with `BILLING_ENABLED=true` and a setting it needs empty (SB-16).
 
     Every empty one is named at once, so the deploy that turns billing on learns of them all
-    from one failed boot. Off, nothing is checked: that is every deployment until launch."""
+    from one failed boot. `SUPPORT_EMAIL` is one: a renewal notice is not sent without it, and
+    that would first show weeks after launch (NEU-3406). Off, nothing is checked: that is every
+    deployment until launch."""
     if not settings.billing_enabled:
         return
     missing = [
@@ -63,6 +65,7 @@ def validate_billing_configuration(settings: Settings) -> None:
             ("STRIPE_WEBHOOK_SECRET", secret_value(settings.stripe_webhook_secret)),
             ("STRIPE_PRICE_MONTHLY", settings.stripe_price_monthly),
             ("STRIPE_PRICE_ANNUAL", settings.stripe_price_annual),
+            ("SUPPORT_EMAIL", settings.support_email),
         )
         if not value
     ]

@@ -307,7 +307,10 @@ Terms, privacy, a support page and a 404 route.
 - The terms state SB-4 and SB-5 as decided. Their wording, the mailbox and the 404 page's
   content are not decided here: those tickets carry `planit`. The terms' and the privacy
   policy's wording is settled in `NEU-3405-terms-and-privacy-for-subscriptions.md`, which also
-  fixes a price change's notice at 30 days by email. Consent at purchase is NEU-3440.
+  fixes a price change's notice at 30 days by email. Consent at purchase is NEU-3440. The
+  mailbox (`support@backlotter.com`), the page's copy and the 404 page are settled in
+  `NEU-3406-support-page-and-404-route.md`, which also makes `SUPPORT_EMAIL` required with
+  `BILLING_ENABLED=true`.
 
 ### M5 — Launch
 
