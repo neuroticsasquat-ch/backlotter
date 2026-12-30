@@ -48,6 +48,7 @@ SECTIONS = {
     "email_requests",
     "invites",
     "waitlist",
+    "subscription",
 }
 
 
@@ -247,11 +248,48 @@ async def test_a_seeded_account_gets_every_section_and_no_secret(authed_client, 
     assert datetime.fromisoformat(doc["waitlist"]["joined_at"]) == entry.created_at
 
 
-async def test_an_account_without_settings_or_a_waitlist_entry_gets_nulls(authed_client, session):
+async def test_the_subscription_is_exported_field_by_field(
+    authed_client, session, make_subscription
+):
+    """NEU-3441. Every value differs from the others, so a field filled from the wrong column
+    fails."""
+    subscription = await make_subscription(
+        authed_client.user,
+        paid_until=datetime(2026, 7, 18, tzinfo=UTC),
+        status="trialing",
+        plan="annual",
+    )
+    subscription.started_at = datetime(2026, 7, 1, tzinfo=UTC)
+    subscription.trial_end = datetime(2026, 7, 15, tzinfo=UTC)
+    subscription.current_period_end = datetime(2026, 7, 16, tzinfo=UTC)
+    subscription.cancel_at_period_end = True
+    subscription.unit_amount = 4000
+    await session.commit()
+
+    r = await authed_client.post("/me/export", json=BODY)
+
+    assert r.json()["subscription"] == {
+        "plan": "annual",
+        "status": "trialing",
+        "started_at": "2026-07-01T00:00:00Z",
+        "trial_end": "2026-07-15T00:00:00Z",
+        "current_period_end": "2026-07-16T00:00:00Z",
+        "cancel_at_period_end": True,
+        "paid_until": "2026-07-18T00:00:00Z",
+        "unit_amount": 4000,
+        "stripe_customer_id": subscription.stripe_customer_id,
+        "stripe_subscription_id": subscription.stripe_subscription_id,
+    }
+
+
+async def test_an_account_without_settings_a_waitlist_entry_or_a_subscription_gets_nulls(
+    authed_client, session
+):
     r = await authed_client.post("/me/export", json=BODY)
 
     assert r.json()["settings"] is None
     assert r.json()["waitlist"] is None
+    assert r.json()["subscription"] is None
     count = await session.scalar(
         select(func.count())
         .select_from(UserSettings)

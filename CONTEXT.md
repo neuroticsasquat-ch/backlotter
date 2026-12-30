@@ -1581,8 +1581,9 @@ clean up.
 The single file an account's owner downloads from the settings page holding everything the
 service records about them: the account itself, its digest cadence, its follows by name, its
 import history, its delivery history, its live sessions, the failed sign-in attempts against
-its address and when it joined the waitlist. It never contains a credential: no password hash,
-no session identifier, no token. It is a copy, not a backup: nothing can be imported from it.
+its address, when it joined the waitlist and its subscription. It never contains a credential: no
+password hash, no session identifier, no token. It is a copy, not a backup: nothing can be
+imported from it.
 _Avoid_: backup, archive, download (too vague), takeout, GDPR export (the product is US-market,
 ADR-0024).
 
