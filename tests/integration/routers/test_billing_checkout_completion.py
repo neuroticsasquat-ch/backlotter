@@ -14,7 +14,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.fixtures.stripe import PERIOD_END, stripe_object
+from tests.fixtures.stripe import PERIOD_END, stripe_object, ts
 from tests.fixtures.stripe.webhook import STRIPE_API, SUPPORT_EMAIL, an_event, deliver
 from upmovies.app import tokens
 from upmovies.app.models import EmailToken, User, WaitlistEntry
@@ -36,7 +36,13 @@ class Stripe:
     def __init__(self, router: respx.MockRouter) -> None:
         self.subscriptions = {
             "sub_1": stripe_object("subscription"),
-            "sub_2": stripe_object("subscription", id="sub_2", customer="cus_2", status="trialing"),
+            "sub_2": stripe_object(
+                "subscription",
+                id="sub_2",
+                customer="cus_2",
+                status="trialing",
+                trial_end=ts(PERIOD_END),
+            ),
         }
         # Paid invoices of `sub_2`. None: it began with a trial.
         self.paid_invoices: list[dict[str, Any]] = []
@@ -64,7 +70,7 @@ class Stripe:
 
     def charged_at_once(self) -> None:
         """`sub_2` was sold without a trial, as to an account that has had one."""
-        self.subscriptions["sub_2"]["status"] = "active"
+        self.subscriptions["sub_2"].update(status="active", trial_end=None)
         self.paid_invoices = [stripe_object("invoice", id="in_2")]
 
 
@@ -294,6 +300,69 @@ async def test_an_account_deleted_since_the_checkout_opened_is_made_again(
     [user] = await accounts(session)
     assert user.email == BUYER
     assert token_in(mailbox.sent[0])
+
+
+# --- the purchase confirmation (NEU-3440) ----------------------------------------
+
+
+@pytest.mark.parametrize("known", [False, True], ids=["new address", "known address"])
+async def test_the_mail_confirms_the_subscription_stripe_returned(
+    client, session, stripe, mailbox, make_user, known
+):
+    """An annual plan, in a trial that ends in New York's evening: the next day in UTC."""
+    if known:
+        await make_user(email=BUYER)
+    trial_end = ts(datetime(2099, 1, 15, 1, 5, tzinfo=UTC))
+    subscription = stripe.subscriptions["sub_2"]
+    subscription["trial_end"] = trial_end
+    item = subscription["items"]["data"][0]
+    item["current_period_end"] = trial_end
+    item["price"]["unit_amount"] = 4000
+    item["price"]["recurring"]["interval"] = "year"
+
+    assert (await deliver(client, completed())).status_code == 200
+
+    [mail] = mailbox.sent
+    assert ("/set-password?" in mail.text) is not known
+    assert "Plan: Annual, $40.00 a year, plus any sales tax." in mail.text
+    assert (
+        "Free trial: your first charge is on Wednesday, January 14, 2099. "
+        "Cancel before 8:05 PM Eastern time that day" in mail.text
+    )
+    assert "Every year we charge your card for the next year" in mail.text
+    site = get_settings().public_base_url.rstrip("/")
+    assert f"choose Manage subscription: {site}/me/settings" in mail.text
+    assert f"Terms: {site}/terms" in mail.text
+
+
+async def test_the_mail_for_a_purchase_without_a_trial_says_it_was_charged(
+    client, session, stripe, mailbox, make_user
+):
+    await make_user(email=BUYER)
+    stripe.charged_at_once()
+
+    assert (await deliver(client, completed())).status_code == 200
+
+    [mail] = mailbox.sent
+    assert "Plan: Monthly, $4.00 a month, plus any sales tax." in mail.text
+    # The period ends at midnight UTC on February 1, which is January 31 in New York.
+    assert (
+        "First charge: we charged your card when you subscribed. "
+        "The next charge is on Saturday, January 31, 2099." in mail.text
+    )
+    assert "Free trial" not in mail.text
+
+
+async def test_a_purchase_whose_price_cannot_be_stated_fails_loudly(
+    client, session, stripe, mailbox
+):
+    """A confirmation without its price would be a silent fault. Stripe retries a 500."""
+    stripe.subscriptions["sub_2"]["items"]["data"][0]["price"]["unit_amount"] = None
+
+    assert (await deliver(client, completed())).status_code == 500
+
+    assert await accounts(session) == []
+    assert mailbox.sent == []
 
 
 # --- a known account that is subscribed already ---------------------------------

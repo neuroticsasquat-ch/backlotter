@@ -114,6 +114,18 @@ export default function SubscribePage({ loaderData }: Route.ComponentProps) {
         ))}
       </div>
 
+      <p className="mt-4 text-sm text-muted-foreground">
+        By subscribing you agree to our{" "}
+        <Link to="/terms" className="underline underline-offset-4 hover:text-foreground">
+          Terms of Service
+        </Link>{" "}
+        and{" "}
+        <Link to="/privacy" className="underline underline-offset-4 hover:text-foreground">
+          Privacy Policy
+        </Link>
+        .
+      </p>
+
       {!known && !resolving && (
         <p role="alert" className="mt-4 text-sm text-destructive">
           We couldn&apos;t check your account. Reload the page to try again.

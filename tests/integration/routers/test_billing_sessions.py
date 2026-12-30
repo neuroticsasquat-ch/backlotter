@@ -24,8 +24,40 @@ CHECKOUT_URL = "https://checkout.test/cs_1"
 PORTAL_URL = "https://portal.test/bps_1"
 PAST = datetime(2026, 1, 1, tzinfo=UTC)
 
+# The checkbox's text (NEU-3440), by plan and by whether the session has a trial. Approved wording:
+# written out whole, so that no change to it goes unseen.
+TERMS_ACCEPTANCE = {
+    ("monthly", True): (
+        "**I agree that my subscription renews automatically: when the 14-day free trial ends, "
+        "and then every month, my card is charged the price shown here, until I cancel.** "
+        "I agree to the [Terms of Service](https://site.test/terms) and "
+        "[Privacy Policy](https://site.test/privacy)."
+    ),
+    ("annual", True): (
+        "**I agree that my subscription renews automatically: when the 14-day free trial ends, "
+        "and then every year, my card is charged the price shown here, until I cancel.** "
+        "I agree to the [Terms of Service](https://site.test/terms) and "
+        "[Privacy Policy](https://site.test/privacy)."
+    ),
+    ("monthly", False): (
+        "**I agree that my subscription renews automatically: every month my card is charged "
+        "the price shown here, until I cancel.** "
+        "I agree to the [Terms of Service](https://site.test/terms) and "
+        "[Privacy Policy](https://site.test/privacy)."
+    ),
+    ("annual", False): (
+        "**I agree that my subscription renews automatically: every year my card is charged "
+        "the price shown here, until I cancel.** "
+        "I agree to the [Terms of Service](https://site.test/terms) and "
+        "[Privacy Policy](https://site.test/privacy)."
+    ),
+}
+TERMS_FIELD = "custom_text[terms_of_service_acceptance][message]"
+
 VISITOR_SESSION = {
     "mode": "subscription",
+    "consent_collection[terms_of_service]": "required",
+    TERMS_FIELD: TERMS_ACCEPTANCE["monthly", True],
     "line_items[0][price]": "price_monthly",
     "line_items[0][quantity]": "1",
     "billing_address_collection": "required",
@@ -107,6 +139,24 @@ async def test_the_annual_plan_sells_the_annual_price(visitor, stripe):
     await visitor.post("/billing/checkout", json={"plan": "annual"})
 
     assert sent(stripe.checkout)["line_items[0][price]"] == "price_annual"
+
+
+@pytest.mark.parametrize("plan", ["monthly", "annual"])
+async def test_a_visitor_agrees_to_a_renewal_after_the_trial(visitor, stripe, plan):
+    await visitor.post("/billing/checkout", json={"plan": plan})
+
+    assert sent(stripe.checkout)[TERMS_FIELD] == TERMS_ACCEPTANCE[plan, True]
+
+
+@pytest.mark.parametrize("plan", ["monthly", "annual"])
+async def test_a_returning_subscriber_agrees_to_a_renewal_with_no_trial_in_it(
+    authed_client, stripe, make_subscription, plan
+):
+    await make_subscription(authed_client.user, paid_until=PAST, status="canceled")
+
+    await authed_client.post("/billing/checkout", json={"plan": plan})
+
+    assert sent(stripe.checkout)[TERMS_FIELD] == TERMS_ACCEPTANCE[plan, False]
 
 
 async def test_an_account_checks_out_as_itself(authed_client, stripe):

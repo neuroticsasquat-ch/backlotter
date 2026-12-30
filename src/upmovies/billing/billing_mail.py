@@ -28,11 +28,12 @@ DUPLICATE = "subscription_duplicate"
 US_ONLY = "subscription_us_only"
 RENEWAL = "subscription_renewal"
 
-# The clock a renewal's day is told by. We sell in the US only, and a renewal in the evening there
+# The clock a charge's day is told by. We sell in the US only, and a renewal in the evening there
 # is on the next day in UTC: that date, given as the last day to cancel, would be a day too late.
 RENEWAL_ZONE = ZoneInfo("America/New_York")
 
-_PERIOD = {"monthly": "month", "annual": "year"}
+# What each plan is charged for, by the plan's name in the mirror.
+PERIOD = {"monthly": "month", "annual": "year"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +43,9 @@ class BillingMail:
     context: dict[str, Any]
 
 
-def welcome(user: User, *, token: str, settings: Settings) -> BillingMail:
+def welcome(
+    user: User, subscription: Subscription, *, token: str, settings: Settings
+) -> BillingMail:
     """For an account the purchase created: the link that sets its first password."""
     return BillingMail(
         user.email,
@@ -54,13 +57,18 @@ def welcome(user: User, *, token: str, settings: Settings) -> BillingMail:
             "expires_in_days": reset_service.SET_PASSWORD_TTL_DAYS,
             "forgot_url": _forgot_url(settings),
             "support_url": _support_url(settings),
+            **_purchase_confirmation(subscription, settings),
         },
     )
 
 
-def active(user: User, *, settings: Settings) -> BillingMail:
+def active(user: User, subscription: Subscription, *, settings: Settings) -> BillingMail:
     """For an account that existed before the purchase."""
-    return BillingMail(user.email, ACTIVE, _account_context(user, settings))
+    return BillingMail(
+        user.email,
+        ACTIVE,
+        {**_account_context(user, settings), **_purchase_confirmation(subscription, settings)},
+    )
 
 
 def duplicate(user: User, *, refunded: bool, settings: Settings) -> BillingMail:
@@ -89,10 +97,7 @@ def renewal(user: User, subscription: Subscription, *, settings: Settings) -> Bi
     `ValueError` for a subscription whose price was never read."""
     if not settings.support_email:
         raise BillingConfigurationError("SUPPORT_EMAIL is unset, and a renewal notice names it")
-    if subscription.unit_amount is None:
-        raise ValueError(f"subscription {subscription.stripe_subscription_id} has no price")
     renews_at = subscription.current_period_end.astimezone(RENEWAL_ZONE)
-    site = settings.public_base_url.rstrip("/")
     return BillingMail(
         user.email,
         RENEWAL,
@@ -101,15 +106,50 @@ def renewal(user: User, subscription: Subscription, *, settings: Settings) -> Bi
             "product_name": settings.product_name,
             "renewal_date": day_heading(renews_at.date()),
             "renewal_time": _clock_time(renews_at),
-            "amount": f"${subscription.unit_amount / 100:.2f}",
-            "period": _PERIOD[subscription.plan],
-            "settings_url": f"{site}/me/settings",
+            **_terms_of_sale(subscription, settings),
             # The setting may be in the `Name <a@b.c>` form.
             "support_email": parseaddr(settings.support_email)[1],
             "support_url": _support_url(settings),
-            "terms_url": f"{site}/terms",
         },
     )
+
+
+def _purchase_confirmation(subscription: Subscription, settings: Settings) -> dict[str, Any]:
+    """The purchase confirmation's context (NEU-3440), for `templates/_subscription_summary.*`.
+
+    The law sets what it says, as for `renewal`, so a subscription without a price, or in a
+    trial with no end, raises `ValueError`. The webhook then answers 500 and Stripe retries.
+    Whether there is a trial is what Stripe says, not how the Checkout was opened."""
+    context = {
+        **_terms_of_sale(subscription, settings),
+        "plan_name": subscription.plan.capitalize(),
+        "trial": subscription.status == "trialing",
+    }
+    if not context["trial"]:
+        next_charge = subscription.current_period_end.astimezone(RENEWAL_ZONE)
+        return {**context, "next_charge_date": day_heading(next_charge.date())}
+    if subscription.trial_end is None:
+        raise ValueError(f"subscription {subscription.stripe_subscription_id} has no trial end")
+    first_charge = subscription.trial_end.astimezone(RENEWAL_ZONE)
+    return {
+        **context,
+        "first_charge_date": day_heading(first_charge.date()),
+        "first_charge_time": _clock_time(first_charge),
+    }
+
+
+def _terms_of_sale(subscription: Subscription, settings: Settings) -> dict[str, Any]:
+    """What it costs and how often, where to cancel it, and the terms. `ValueError` for a
+    subscription whose price was never read."""
+    if subscription.unit_amount is None:
+        raise ValueError(f"subscription {subscription.stripe_subscription_id} has no price")
+    site = settings.public_base_url.rstrip("/")
+    return {
+        "amount": f"${subscription.unit_amount / 100:.2f}",
+        "period": PERIOD[subscription.plan],
+        "settings_url": f"{site}/me/settings",
+        "terms_url": f"{site}/terms",
+    }
 
 
 def _clock_time(at: datetime) -> str:

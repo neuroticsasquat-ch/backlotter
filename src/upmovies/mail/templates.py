@@ -8,6 +8,9 @@ message, and the copy for a single mail stops being reviewable as a unit. It als
 "is this template complete?" a glob rather than a directory listing, which is what
 `validate_templates` below needs it to be.
 
+**A partial is a file at the root of `templates/`**, named with a leading underscore: words that
+more than one template includes. `_PARTIALS` lists them, for the same boot check.
+
 Three deliberate strictnesses, each of which turns a silent bad mail into a loud failure:
 
 * **`StrictUndefined`.** A missing context key raises instead of rendering empty. The whole
@@ -39,6 +42,8 @@ _SUBJECT = "subject.txt"
 _TEXT = "body.txt"
 _HTML = "body.html"
 _REQUIRED_PARTS: tuple[str, ...] = (_SUBJECT, _TEXT, _HTML)
+# Files at the root that templates include. A directory there would be taken for a template.
+_PARTIALS: tuple[str, ...] = ("_subscription_summary.txt", "_subscription_summary.html")
 
 _WHITESPACE = re.compile(r"\s+")
 
@@ -88,6 +93,11 @@ def validate_templates() -> list[str]:
         missing = [part for part in _REQUIRED_PARTS if not (_TEMPLATE_ROOT / name / part).is_file()]
         if missing:
             problems.append(f"mail template {name!r} is missing {', '.join(missing)}")
+    problems.extend(
+        f"mail template partial {partial!r} is missing"
+        for partial in _PARTIALS
+        if not (_TEMPLATE_ROOT / partial).is_file()
+    )
     return problems
 
 
