@@ -44,12 +44,16 @@ afterEach(() => {
 
 describe("AdminFeeds", () => {
   it("renders every column of a feed", async () => {
+    // Relative to now: a fixed date reads "last month" once it is 30 days old.
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
     server.use(
       feedsHandler([
         makeFeed({
           id: "a",
           name: "Deadline",
           url: "https://deadline.com/feed/",
+          last_fetched_at: twoHoursAgo,
+          last_succeeded_at: twoHoursAgo,
           story_count: 12,
         }),
         makeFeed({
@@ -81,7 +85,7 @@ describe("AdminFeeds", () => {
     expect(deadline.getByText("https://deadline.com/feed/")).toBeInTheDocument();
     expect(deadline.getByRole("checkbox", { name: "Enabled for Deadline" })).toBeChecked();
     expect(deadline.getByText("ok")).toBeInTheDocument();
-    expect(deadline.getAllByText(/ago$/)).toHaveLength(2);
+    expect(deadline.getAllByText("2 hours ago")).toHaveLength(2);
     expect(deadline.getByText("12")).toBeInTheDocument();
     expect(deadline.getByRole("button", { name: "Edit Deadline" })).toBeEnabled();
 

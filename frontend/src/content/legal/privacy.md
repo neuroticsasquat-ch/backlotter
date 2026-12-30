@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: 2026-12-02**
+**Last updated: 2026-12-30**
 
 This Privacy Policy explains how neuroticsasquat.ch, a trade name registered in Maryland ("we," "us," or "our") collects, uses, and shares information when you use Backlotter (the "Service"). It is incorporated into our [Terms of Service](/terms) by reference. By using the Service, you agree to the practices described here.
 
@@ -12,6 +12,7 @@ This Privacy Policy explains how neuroticsasquat.ch, a trade name registered in 
 - **Profile and preferences** — movies you track, watchlists, ratings, digest settings, and similar data you create in the Service.
 - **Communications** — messages you send us (e.g., support requests).
 - **Waitlist** — if you join the waitlist without an account, the email address you give us. We collect nothing else with it.
+- **Subscription and payment** — if you subscribe, you give your name, billing address and card details to Stripe, our payment processor, on Stripe's own pages. We do not receive or store your card number.
 
 **Information we collect automatically:**
 
@@ -22,6 +23,7 @@ This Privacy Policy explains how neuroticsasquat.ch, a trade name registered in 
 **Information from third parties:**
 
 - Movie metadata, images, and release information come from The Movie Database (TMDB). This is not your personal information.
+- From Stripe, if you subscribe: your email address, the name you gave at checkout, the country of your billing address, and the state of your subscription. We keep your Stripe customer and subscription identifiers, your plan and its price, the subscription's status, the dates of your trial, paid period and renewal, whether it is set to end, when a payment failed, and which renewal we last sent you a notice about. We read the billing country to confirm the sale is in the United States and do not keep it or the rest of your billing address.
 
 ## 2. How We Use Your Information
 
@@ -31,6 +33,8 @@ We use your information to:
 - Authenticate you and secure your account;
 - Send you account-related messages and Service email (e.g., the digest you've opted into);
 - Tell you when subscriptions open, if you joined the waitlist;
+- Take payment for a subscription and give your account the access it pays for;
+- Tell you before a subscription renews or its price changes;
 - Respond to your requests and provide support;
 - Analyze and improve the Service; and
 - Comply with legal obligations and enforce our Terms.
@@ -40,6 +44,8 @@ We use your information to:
 We use your email address to send account and transactional messages, and the digest you opt into. We will not send you marketing email from third parties, and we will not provide your email address to third parties for their marketing. You can change or turn off the digest in your account settings or unsubscribe via the link in any non-essential email.
 
 If you join the waitlist, we use your address to send you one email when subscriptions open, and for nothing else. That email includes a link that removes your address. Before then, you can ask us to remove it at privacy@backlotter.com, or leave the waitlist yourself if you joined while signed in to an account.
+
+If you subscribe, we email you about the subscription: a link to set your password, a notice before each renewal, and notice of a price change. Stripe sends receipts and a reminder before a trial ends on our behalf. These are not marketing, and you receive them for as long as you have a subscription.
 
 ## 4. We Do Not Sell Your Personal Information
 
@@ -65,10 +71,12 @@ This is the only category of data we may sell, and by definition it does not ide
 
 We share your personal information only as follows:
 
-- **Service providers** — vendors who process data on our behalf (e.g., hosting, email delivery, error monitoring), bound by confidentiality and permitted to use it only to provide services to us.
+- **Service providers** — vendors who process data on our behalf (e.g., hosting, email delivery, payment processing, error monitoring), bound by confidentiality and permitted to use it only to provide services to us.
 - **Legal and safety** — when required by law, subpoena, or legal process, or to protect the rights, property, or safety of us, our users, or the public.
 - **Business transfers** — in connection with a merger, acquisition, or sale of assets, in which case we will notify you of any change in how your information is handled.
 - **With your consent** — when you direct us to share it.
+
+Stripe processes subscription payments. It receives what you enter at checkout and, from us, the plan you chose and, if you are signed in, your email address and an identifier for your account. Stripe uses this to take payment, calculate sales tax, prevent fraud and meet its own legal obligations, under [its privacy policy](https://stripe.com/privacy).
 
 We do **not** share your personal information with third parties for their own marketing purposes.
 
@@ -78,9 +86,11 @@ We retain your personal information for as long as your account is active or as 
 
 We keep a waitlist address until you remove it or until we have sent the email announcing that subscriptions are open, and we delete it within 30 days of sending that email.
 
+When your account is deleted, we delete our record of your subscription and your customer record at Stripe. Stripe keeps records of the payments themselves for as long as tax and financial law requires.
+
 ## 8. Cookies
 
-We use cookies and similar technologies to keep you signed in, remember your preferences, and analyze usage. You can control cookies through your browser settings, though disabling them may affect functionality.
+We use cookies and similar technologies to keep you signed in, remember your preferences, and analyze usage. You can control cookies through your browser settings, though disabling them may affect functionality. Stripe's checkout and billing pages are on Stripe's own site and set their own cookies.
 
 ## 9. Security
 

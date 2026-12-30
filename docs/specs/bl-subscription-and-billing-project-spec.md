@@ -36,6 +36,10 @@ waitlist.
   trial-ending reminder (7 days before the end, Dashboard → *Subscriptions and emails*).
 - **SB-5 Refunds: none, except on deletion.** Cancel any time, access to the end of the paid
   period. A refund Tom makes by hand in the Stripe dashboard ends paid access through the webhook.
+  *Amended 2026-12-30 (NEU-3405, D-3):* two more exceptions, both made by hand in the dashboard.
+  We refund the unused part of the paid period when we end a subscription for any reason but the
+  subscriber's breach of the terms, or stop offering the service; and we refund where the law
+  requires it.
 
 **Getting in**
 
@@ -300,7 +304,9 @@ Terms, privacy, a support page and a 404 route.
 - `/support` is a new public route. The address is one setting, `SUPPORT_EMAIL`, also the
   reply-to of the billing mails.
 - The terms state SB-4 and SB-5 as decided. Their wording, the mailbox and the 404 page's
-  content are not decided here: those tickets carry `planit`.
+  content are not decided here: those tickets carry `planit`. The terms' and the privacy
+  policy's wording is settled in `NEU-3405-terms-and-privacy-for-subscriptions.md`, which also
+  fixes a price change's notice at 30 days by email. Consent at purchase is NEU-3440.
 
 ### M5 — Launch
 
