@@ -1,8 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { afterAll, afterEach, beforeAll } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { server } from "./msw/server";
 import { clearTimelineHint } from "@/lib/timeline-hint";
+
+// How long `findBy*` and `waitFor` wait, in place of 1 second. With the whole suite running, a
+// file's first `/me` answer can take longer than that. It costs a passing test nothing.
+configure({ asyncUtilTimeout: 3_000 });
 
 // jsdom does not implement some browser APIs used by UI primitives; polyfill them.
 if (typeof window !== "undefined") {

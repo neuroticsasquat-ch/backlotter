@@ -127,9 +127,9 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   `validate_stage_configuration(settings)` (a stage routed at an unpriced/uncredentialed
   `(provider, model)` kills the container at boot, not mid-publish),
   `validate_mail_configuration(settings)`, `validate_rate_limit_configuration(settings)` and
-  `validate_billing_configuration(settings)` (`BILLING_ENABLED=true` with a Stripe setting empty),
-  cancels runs orphaned by a crash, and opens the one process-wide `MailGateway` that
-  `deps.get_mailer` hands to routes.
+  `validate_billing_configuration(settings)` (`BILLING_ENABLED=true` with a Stripe setting or
+  `SUPPORT_EMAIL` empty), cancels runs orphaned by a crash, and opens the one process-wide
+  `MailGateway` that `deps.get_mailer` hands to routes.
 - **`python -m upmovies.pipeline_run {daily|hourly|sweep|providers|notify|digest {daily|weekly}|purge|images}`**
   — the scheduled jobs, a *separate process* that re-runs the stage and mail validation
   (not the rate-limit one — it serves no HTTP; the billing one for `purge` alone). `daily` = tmdb → feeds →
@@ -290,7 +290,9 @@ route silently reads the wrong environment (a build-time var where a request-tim
 vice versa):
 
 - **Public SSR routes** (`routes/public-layout.tsx` → `feed`, `calendar`, `film/:ref`, `terms`,
-  `privacy`, plus `robots.txt`/`sitemap.xml`) — server-rendered, unauthenticated. Their loaders call
+  `privacy`, `support`, plus `robots.txt`/`sitemap.xml`) — server-rendered, unauthenticated. The
+  last of them is the catch-all `*` (`routes/not-found.tsx`), a 404 inside the site's shell for any
+  address no route in either tree serves. Their loaders call
   the pure `fetch` functions in `api/public.ts`, passing a `baseUrl` read from the Worker env via
   `cloudflareContext` (`lib/load-context.ts`, set per-request in `workers/app.ts`). No credentials.
 - **SPA subtree** (`routes/spa-layout.tsx` → `pages/Login`, `pages/Signup`, and the admin pages)

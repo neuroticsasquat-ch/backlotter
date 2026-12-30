@@ -15,7 +15,7 @@ To cancel, open your settings and choose Manage subscription:
 
 If you want to stay subscribed, you do not need to do anything.
 
-Questions? Write to {{ support_email }}.
+Questions? Write to {{ support_email }}, or see {{ support_url }}.
 
 Terms: {{ terms_url }}
 

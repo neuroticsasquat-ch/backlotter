@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { WORDMARK } from "@/components/layout/nav-items";
 import { GlobalFooter } from "@/components/layout/GlobalFooter";
@@ -64,7 +64,18 @@ describe("release credit", () => {
   });
 });
 
-describe("legal links", () => {
+describe("site links", () => {
+  it("holds the three links in a nav named Footer (NEU-3406)", () => {
+    renderFooter();
+    const nav = screen.getByRole("navigation", { name: "Footer" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Terms", "/terms"],
+      ["Privacy", "/privacy"],
+      ["Support", "/support"],
+    ]);
+  });
+
   it("links to the Terms of Service page", () => {
     renderFooter();
     expect(screen.getByRole("link", { name: /terms/i })).toHaveAttribute("href", "/terms");

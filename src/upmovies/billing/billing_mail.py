@@ -53,6 +53,7 @@ def welcome(user: User, *, token: str, settings: Settings) -> BillingMail:
             "set_password_url": reset_service.set_password_url(token, settings),
             "expires_in_days": reset_service.SET_PASSWORD_TTL_DAYS,
             "forgot_url": _forgot_url(settings),
+            "support_url": _support_url(settings),
         },
     )
 
@@ -71,7 +72,15 @@ def duplicate(user: User, *, refunded: bool, settings: Settings) -> BillingMail:
 
 def us_only(to: str, *, refunded: bool, settings: Settings) -> BillingMail:
     """For a buyer outside the US, who may have no account: it goes to the Checkout address."""
-    return BillingMail(to, US_ONLY, {"product_name": settings.product_name, "refunded": refunded})
+    return BillingMail(
+        to,
+        US_ONLY,
+        {
+            "product_name": settings.product_name,
+            "support_url": _support_url(settings),
+            "refunded": refunded,
+        },
+    )
 
 
 def renewal(user: User, subscription: Subscription, *, settings: Settings) -> BillingMail:
@@ -97,6 +106,7 @@ def renewal(user: User, subscription: Subscription, *, settings: Settings) -> Bi
             "settings_url": f"{site}/me/settings",
             # The setting may be in the `Name <a@b.c>` form.
             "support_email": parseaddr(settings.support_email)[1],
+            "support_url": _support_url(settings),
             "terms_url": f"{site}/terms",
         },
     )
@@ -114,12 +124,18 @@ def _account_context(user: User, settings: Settings) -> dict[str, Any]:
         "login_url": login_url(settings),
         # The buyer may not have known they had an account.
         "forgot_url": _forgot_url(settings),
+        "support_url": _support_url(settings),
     }
 
 
 def _forgot_url(settings: Settings) -> str:
     """The frontend's `/forgot`, which mails a reset link."""
     return f"{settings.public_base_url.rstrip('/')}/forgot"
+
+
+def _support_url(settings: Settings) -> str:
+    """The frontend's `/support`. Every billing mail links it."""
+    return f"{settings.public_base_url.rstrip('/')}/support"
 
 
 async def deliver(mailer: Mailer, mail: BillingMail, *, settings: Settings) -> None:

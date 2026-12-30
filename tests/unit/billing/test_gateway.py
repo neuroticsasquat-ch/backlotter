@@ -34,6 +34,7 @@ BILLING_CONFIG: dict[str, object] = {
     "stripe_webhook_secret": SecretStr("webhook-secret-under-test"),
     "stripe_price_monthly": "price_monthly",
     "stripe_price_annual": "price_annual",
+    "support_email": "Backlotter <support@example.com>",
 }
 
 NO_BILLING: dict[str, object] = {
@@ -42,6 +43,7 @@ NO_BILLING: dict[str, object] = {
     "stripe_webhook_secret": None,
     "stripe_price_monthly": "",
     "stripe_price_annual": "",
+    "support_email": "",
 }
 
 SUBSCRIPTION: dict[str, Any] = {
@@ -464,6 +466,7 @@ def test_billing_on_boots_with_everything_set():
         ("stripe_webhook_secret", None),
         ("stripe_price_monthly", ""),
         ("stripe_price_annual", ""),
+        ("support_email", ""),
     ],
 )
 def test_billing_on_refuses_to_boot_with_a_setting_empty(field, empty):

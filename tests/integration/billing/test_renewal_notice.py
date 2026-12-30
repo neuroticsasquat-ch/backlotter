@@ -1,6 +1,7 @@
 """The renewal notices (NEU-3420, SB-20 to SB-23): who is mailed before a renewal, on which day,
 and once. The pass runs on a clock the test sets; the last tests run it as the purge job does."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -298,10 +299,13 @@ async def test_what_a_notice_says(subscriber, notify, plan, amount, term):
             term,
             "choose Manage subscription",
             "https://example.com/me/settings",
-            "support@example.com",
             "https://example.com/terms",
         ):
             assert said in part
+        words = re.sub(r"</?a\b[^>]*>", "", part)
+        assert (
+            "Questions? Write to support@example.com, or see https://example.com/support." in words
+        )
 
 
 async def test_the_day_is_the_one_in_the_us(subscriber, notify):

@@ -10,4 +10,6 @@ Nothing was charged.
 
 You can still read the site without a subscription.
 
+Questions? Reply to this email, or see {{ support_url }}.
+
 — {{ product_name }}

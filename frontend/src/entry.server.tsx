@@ -51,7 +51,8 @@ export default async function handleRequest(
  *
  * Logged but not reported: an error response, which is either one a route threw on purpose (a
  * 404, a redirect, the busy 503 `lib/overload.ts` makes of the API's overload answer) or React
- * Router's own for a URL nothing serves (404, 405), whose inner error its default handler logs.
+ * Router's own, such as the 405 for a POST to a URL nothing serves (a GET there is the catch-all
+ * route's), whose inner error its default handler logs.
  * Neither logged nor reported: an aborted request, as in the default handler; the visitor left.
  */
 export const handleError: HandleErrorFunction = (error, { request }) => {

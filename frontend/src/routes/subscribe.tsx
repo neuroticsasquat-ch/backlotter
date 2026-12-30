@@ -141,6 +141,13 @@ export default function SubscribePage({ loaderData }: Route.ComponentProps) {
           <li>You don&apos;t need an account first. We email you a link to set a password.</li>
         )}
       </ul>
+      <p className="mt-4 text-sm text-muted-foreground">
+        Questions before you buy? See{" "}
+        <Link to="/support" className="underline underline-offset-4 hover:text-foreground">
+          Support
+        </Link>
+        .
+      </p>
     </div>
   );
 }

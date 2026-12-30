@@ -632,8 +632,8 @@ the terms' "within 30 days" promise rests on it. Specific to it:
   An account being purged is not mailed (ADR-0030); the only deletion mail is the notice sent when
   the owner asks.
 - **It refuses to start on an unusable billing configuration** (NEU-3404): `BILLING_ENABLED=true`
-  with a `STRIPE_*` setting empty on the worker. No other job checks it. With billing off it
-  starts without them, but still needs `STRIPE_SECRET_KEY` for the next point, and skips the
+  with a `STRIPE_*` setting or `SUPPORT_EMAIL` empty on the worker. No other job checks it. With
+  billing off it starts without them, but still needs `STRIPE_SECRET_KEY` for the next point, and skips the
   reconcile and the renewal notices without it.
 - **It deletes the account's Stripe customers first** (NEU-3412, NEU-3443), for an account that ever
   had a subscription. If Stripe fails for any of them, or the worker has no `STRIPE_SECRET_KEY`, that
@@ -722,6 +722,15 @@ this order, each with one mail:
 - **The mail goes after the commit**, and a failed send is logged as an error and not retried.
   `SUPPORT_EMAIL`, when set, is its reply-to in place of `MAIL_REPLY_TO`.
 
+**The support address** (NEU-3406, SB-19) is `support@backlotter.com`, a Google Workspace address
+that delivers to an inbox a person reads. `/support` gives it, and every billing mail links that page.
+
+- **It is written in four places that move together:** `SUPPORT_EMAIL` in Coolify, on the API and on
+  the worker; the frontend constant `SUPPORT_EMAIL` (`frontend/src/lib/support.ts`); the terms
+  (`frontend/src/content/legal/terms.md`); and the address in Google Workspace. A test holds the
+  terms, and the privacy policy's `privacy@` address, to the constants. Nothing checks the other two.
+- **Boot refuses `BILLING_ENABLED=true` with `SUPPORT_EMAIL` empty**, on the API and for the purge.
+
 **Deleting an account** (`DELETE /me`, NEU-3412, SB-13, ADR-0030's amendment) ends its subscription
 in the request, before the account goes pending (`billing_service.end_for_deletion`):
 
@@ -783,7 +792,8 @@ gains `renewal notices: <n> sent, <l> late, <k> failed`.
   job did not run that day, or the send failed. One harmless cause: a subscriber who had cancelled
   took it back with fewer than 30 days left. A monthly notice is never called late.
 - **`<k> renewal notice(s) could not be sent`** also fails the run, and the next run tries again.
-  `SUPPORT_EMAIL` empty on the worker fails every one, because the mail must name it.
+  `SUPPORT_EMAIL` empty on the worker fails every one, because the mail must name it. That needs
+  billing off with a Stripe key set: with billing on, the purge does not start.
   `INGEST_CONSECUTIVE_FAILURE_THRESHOLD` failures in a row stop the step.
 - **The amount is the mirrored `unit_amount`**, the price before tax that the subscriber is on. The
   next reconcile fills it, and `started_at`, on a row from before NEU-3420.
@@ -1014,6 +1024,10 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
   constant `ACCOUNT_DELETION_GRACE_DAYS` (`lib/account-deletion.ts`) is the "14 days" the
   settings page promises (AM-20). Change one, change the other. The date the reader is shown
   always comes from the API.
+- **A URL no route serves is `routes/not-found.tsx`**, the `*` route in the public layout
+  (NEU-3406). Its loader returns the 404 and does not throw it, so nothing is reported. A
+  non-`GET` to such a URL is React Router's own 405, which the root `ErrorBoundary` renders.
+- **`/support` has no loader**, so it renders while the API is down. Keep it so.
 - **Types mirror the backend response shapes** (e.g. `IngestRun` ↔ `RunOut`). Keep them in sync
   when the API changes.
 - **Tests: TDD**, write the failing test first. MSW intercepts all HTTP

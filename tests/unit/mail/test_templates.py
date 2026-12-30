@@ -241,6 +241,7 @@ BILLING_CONTEXT: dict[str, object] = {
     "expires_in_days": 7,
     "login_url": "https://app.example.com/login",
     "forgot_url": "https://app.example.com/forgot",
+    "support_url": "https://app.example.com/support",
     "refunded": False,
 }
 
@@ -277,6 +278,8 @@ def test_each_billing_mail_says_the_same_in_both_parts(name, subject, says):
     for part in (envelope.text, envelope.html):
         for words in says:
             assert words in part
+        assert "Questions? Reply to this email, or see" in part
+        assert "https://app.example.com/support" in part
 
 
 @pytest.mark.parametrize("name", ["subscription_duplicate", "subscription_us_only"])
