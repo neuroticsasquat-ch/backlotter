@@ -34,7 +34,7 @@ Some features of the Service need a paid subscription.
 
 **Automatic renewal. Your subscription renews automatically. At the end of each paid period, a month or a year, we charge your card the plan's price for the next one, until you cancel.**
 
-**Notices.** We email you before each renewal: 30 days before an annual renewal and 7 days before a monthly one. On the monthly plan, once a year that email comes 30 days before the renewal instead of 7. Stripe, our payment processor, emails you a reminder 7 days before your trial ends.
+**Notices.** We email you before each renewal: 30 days before an annual renewal and 7 days before a monthly one. On the monthly plan, once a year that email comes about a month before the renewal instead of 7 days. Stripe, our payment processor, emails you a reminder 7 days before your trial ends.
 
 **Cancelling.** You can cancel at any time. To cancel, open Settings and choose Manage subscription. If you cannot sign in, write to support@backlotter.com and we will cancel it for you. After you cancel you are not charged again, and you keep access until the end of the period you have paid for, or the end of your trial.
 

@@ -8,6 +8,8 @@ Written by `/personal:planit NEU-3405` on 2026-12-30, from an interview with Tom
 in *The wording* below was approved in that interview and goes into the pages verbatim. Where
 this file and the ticket differ, this file governs. They differ on refunds (D-3): the ticket says
 "no refunds except the unused part on account deletion", and Tom added two more exceptions.
+NEU-3444 later changed one sentence of the terms, the yearly notice on the monthly plan, to
+wording Tom approved the same day.
 
 None of this is legal advice. The legal reading behind it is Tom's comment of 2026-12-28 on the
 ticket and SB-20 to SB-25.
@@ -110,7 +112,7 @@ the text.
 
    **Automatic renewal. Your subscription renews automatically. At the end of each paid period, a month or a year, we charge your card the plan's price for the next one, until you cancel.**
 
-   **Notices.** We email you before each renewal: 30 days before an annual renewal and 7 days before a monthly one. On the monthly plan, once a year that email comes 30 days before the renewal instead of 7. Stripe, our payment processor, emails you a reminder 7 days before your trial ends.
+   **Notices.** We email you before each renewal: 30 days before an annual renewal and 7 days before a monthly one. On the monthly plan, once a year that email comes about a month before the renewal instead of 7 days. Stripe, our payment processor, emails you a reminder 7 days before your trial ends.
 
    **Cancelling.** You can cancel at any time. To cancel, open Settings and choose Manage subscription. If you cannot sign in, write to support@backlotter.com and we will cancel it for you. After you cancel you are not charged again, and you keep access until the end of the period you have paid for, or the end of your trial.
 
@@ -191,7 +193,7 @@ is wrong.
 | Sales tax added at checkout | `gateway.py` `automatic_tax` |
 | Non-US address: cancelled, refunded if charged | NEU-3414, `subscription_us_only` mail |
 | One trial per account; a returning buyer is charged at once | SB-4; `/subscribe` prints "charged today". **Not for a signed-out buyer:** see Known limits |
-| Notices at 30 and 7 days, and the yearly 30-day one on monthly | NEU-3420, SB-20 to SB-22 |
+| Notices at 30 and 7 days, and the yearly one on monthly about a month before | NEU-3420, SB-20 to SB-22 |
 | Stripe's trial reminder 7 days before | SB-24; a dashboard setting on NEU-3418 |
 | Cancelling in the portal keeps access to the period's or trial's end | SB-11 (`trialing`, `active`: the period's end, cancelled or not) |
 | Deletion cancels at once and refunds the unused part | NEU-3412, SB-13 (a paid, active subscription only; a trial has nothing to refund) |
@@ -259,20 +261,18 @@ Each is checked in one sitting. Nothing here waits on a schedule.
 
 ## Known limits
 
-- **Two sentences the code does not fully honour,** found by the review of this change. Neither can
-  reach a buyer before NEU-3418 turns billing on, so settle each, in code or in wording, before it:
-  - *"Each account gets one trial"* (terms §4). `open_checkout` looks for an earlier subscription
-    only when the buyer is signed in, so one who subscribed before and buys signed out gets a
-    second trial, which completion then gives to the same account.
-  - *"once a year that email comes 30 days before the renewal"* (terms §4). A monthly period can
-    be 28 days long, and that notice then goes with fewer than 30 left (`renewal_notice.py`).
+- **One sentence the code does not fully honour,** found by the review of this change. It cannot
+  reach a buyer before NEU-3418 turns billing on, so settle it, in code or in wording, before it:
+  *"Each account gets one trial"* (terms §4). `open_checkout` looks for an earlier subscription
+  only when the buyer is signed in, so one who subscribed before and buys signed out gets a second
+  trial, which completion then gives to the same account.
 - *"we delete … your customer record at Stripe"* (privacy §7) needs a person in one case: an
   account that never had a subscription, whose purchase was undone for a billing address outside
   the US. An error in the log names the customer to delete (`AGENTS.md`, the purge).
 - The pages ship before `BILLING_ENABLED=true` (launch order, project spec §6), so for a while
   the terms describe a subscription nobody can buy yet.
-- The terms promise notices on exact days. A renewal notice sent late (SB-21) is then a broken
-  promise as well as a failed run.
+- The terms promise notices on exact days, except the yearly one on the monthly plan. A renewal
+  notice sent late (SB-21) is then a broken promise as well as a failed run.
 - Four state laws in Tom's comment were not confirmed from primary sources (Connecticut,
   Tennessee, New Jersey, Washington). Nothing here was written for them.
 
