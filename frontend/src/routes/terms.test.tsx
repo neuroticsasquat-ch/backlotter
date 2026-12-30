@@ -68,7 +68,7 @@ describe("terms route render", () => {
     ],
     [
       "Notices",
-      "Notices. We email you before each renewal: 30 days before an annual renewal and 7 days before a monthly one. On the monthly plan, once a year that email comes 30 days before the renewal instead of 7. Stripe, our payment processor, emails you a reminder 7 days before your trial ends.",
+      "Notices. We email you before each renewal: 30 days before an annual renewal and 7 days before a monthly one. On the monthly plan, once a year that email comes about a month before the renewal instead of 7 days. Stripe, our payment processor, emails you a reminder 7 days before your trial ends.",
     ],
     [
       "Cancelling",
