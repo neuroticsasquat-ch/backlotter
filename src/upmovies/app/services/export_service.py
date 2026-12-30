@@ -16,9 +16,9 @@ file.
 
 Most queries are here rather than in the repos, as `digest_sender`'s are: each is a plain
 "this account's rows of one table, oldest first", asked by nothing else, and a list function
-per repo would be seven wrappers with this module as their only caller. Settings and follows
-and the waitlist entry go through their repos, because those already answer exactly the question
-asked.
+per repo would be seven wrappers with this module as their only caller. Settings, follows, the
+waitlist entry and the subscription go through their repos, because those already answer exactly
+the question asked.
 """
 
 from datetime import UTC, datetime
@@ -42,6 +42,7 @@ from upmovies.app.models import (
 )
 from upmovies.app.passwords import verify_password
 from upmovies.app.repos import follow_repo, user_settings_repo, waitlist_repo
+from upmovies.billing import subscription_repo
 
 SCHEMA_VERSION: Literal[1] = 1
 
@@ -139,6 +140,23 @@ class ExportWaitlist(BaseModel):
     joined_at: datetime
 
 
+class ExportSubscription(BaseModel):
+    """The account's subscription, ended or not (NEU-3441). Stripe's two identifiers name records
+    and open nothing, so they are not credentials (AM-12)."""
+
+    plan: str
+    status: str
+    started_at: datetime | None
+    trial_end: datetime | None
+    current_period_end: datetime
+    cancel_at_period_end: bool
+    paid_until: datetime | None
+    # What one paid period costs, in cents before tax.
+    unit_amount: int | None
+    stripe_customer_id: str
+    stripe_subscription_id: str
+
+
 class AccountExport(BaseModel):
     """The file `POST /me/export` answers with (AM-11)."""
 
@@ -156,6 +174,8 @@ class AccountExport(BaseModel):
     # Null when the account is not on the waitlist. Added after `schema_version` 1 shipped;
     # additive, so the version stays.
     waitlist: ExportWaitlist | None
+    # Null when the account has never had one. Additive too.
+    subscription: ExportSubscription | None
 
 
 def _ip(value: object) -> str | None:
@@ -232,6 +252,7 @@ async def build_export(db: AsyncSession, *, user: User, now: datetime) -> Accoun
         .order_by(Invite.consumed_at, Invite.code)
     )
     waitlist_entry = await waitlist_repo.get_held(db, user_id=user.id)
+    subscription = await subscription_repo.get_by_user_id(db, user.id)
 
     return AccountExport(
         exported_at=now,
@@ -320,5 +341,21 @@ async def build_export(db: AsyncSession, *, user: User, now: datetime) -> Accoun
         invites=[ExportInvite(code=i.code, consumed_at=i.consumed_at) for i in invites],
         waitlist=(
             None if waitlist_entry is None else ExportWaitlist(joined_at=waitlist_entry.created_at)
+        ),
+        subscription=(
+            None
+            if subscription is None
+            else ExportSubscription(
+                plan=subscription.plan,
+                status=subscription.status,
+                started_at=subscription.started_at,
+                trial_end=subscription.trial_end,
+                current_period_end=subscription.current_period_end,
+                cancel_at_period_end=subscription.cancel_at_period_end,
+                paid_until=subscription.paid_until,
+                unit_amount=subscription.unit_amount,
+                stripe_customer_id=subscription.stripe_customer_id,
+                stripe_subscription_id=subscription.stripe_subscription_id,
+            )
         ),
     )
