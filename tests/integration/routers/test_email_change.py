@@ -551,6 +551,26 @@ async def test_moving_onto_a_listed_address_while_on_the_list_keeps_one_entry(
     assert (entry.id, entry.user_id, entry.email) == (held.id, authed_client.user.id, None)
 
 
+@pytest.mark.parametrize("on_the_list", [False, True])
+async def test_moving_onto_an_address_already_sent_the_launch_notice_keeps_it_sent(
+    authed_client, client, session, mailbox, on_the_list
+):
+    """The address has had its one mail (WL-1), whichever entry survives (NEU-3407)."""
+    if on_the_list:
+        await authed_client.put("/me/waitlist")
+    sent_at = datetime(2026, 12, 31, tzinfo=UTC)
+    session.add(
+        WaitlistEntry(email=NEW_EMAIL, remove_token="bare-token", launch_notice_sent_at=sent_at)
+    )
+    await session.commit()
+    token = await _confirm_token(authed_client, mailbox)
+
+    await client.post("/auth/email-change/confirm", json={"token": token})
+
+    [entry] = await _waitlist(session)
+    assert (entry.user_id, entry.launch_notice_sent_at) == (authed_client.user.id, sent_at)
+
+
 async def test_moving_leaves_other_entries_alone(authed_client, client, session, mailbox):
     session.add(WaitlistEntry(email="someone@example.com", remove_token="bare-token"))
     await session.commit()

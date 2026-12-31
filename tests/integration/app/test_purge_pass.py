@@ -221,6 +221,64 @@ async def test_an_account_restored_after_selection_is_kept(
     assert await _owned_rows(session, restored) == KEPT
 
 
+# --- the waitlist, once its launch notice is sent (WL-15, SB-17) -----------------
+
+
+@pytest.fixture
+async def waitlist(session, now) -> None:
+    """Three entries: the first notice went at `now`, another a week later, one never."""
+    session.add_all(
+        [
+            WaitlistEntry(email="first@example.com", remove_token="a", launch_notice_sent_at=now),
+            WaitlistEntry(
+                email="later@example.com",
+                remove_token="b",
+                launch_notice_sent_at=now + timedelta(days=7),
+            ),
+            WaitlistEntry(email="unsent@example.com", remove_token="c"),
+        ]
+    )
+    await session.commit()
+
+
+@pytest.mark.parametrize(("days", "left"), [(29, 3), (30, 0)])
+async def test_the_whole_waitlist_goes_30_days_after_the_first_notice(
+    session, session_factory, waitlist, run_id, now, days, left
+):
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now + timedelta(days=days)
+    )
+
+    assert await _count(session, WaitlistEntry) == left
+    assert result.waitlist_entries_deleted == 3 - left
+
+
+async def test_the_last_daily_run_inside_the_30_days_empties_the_waitlist(
+    session, session_factory, waitlist, run_id, now
+):
+    """The privacy policy says *within* 30 days, and the next run would be past them."""
+    last_run = now + timedelta(days=29, hours=11)
+
+    await run_purge_pass(session_factory=session_factory, run_id=run_id, stripe=None, now=last_run)
+
+    assert await _count(session, WaitlistEntry) == 0
+
+
+async def test_a_waitlist_not_yet_notified_is_kept_however_old(
+    session, session_factory, run_id, now
+):
+    session.add(
+        WaitlistEntry(
+            email="patient@example.com", remove_token="a", created_at=now - timedelta(days=400)
+        )
+    )
+    await session.commit()
+
+    await run_purge_pass(session_factory=session_factory, run_id=run_id, stripe=None, now=now)
+
+    assert await _count(session, WaitlistEntry) == 1
+
+
 # --- the Stripe customer (SB-13) ------------------------------------------------
 
 
@@ -384,4 +442,8 @@ def test_the_detail_line():
     assert (
         purge_detail(PurgeResult(accounts_purged=2, sessions_deleted=5, failures=1))
         == "purge: 2 accounts, 5 sessions, 1 failed"
+    )
+    assert (
+        purge_detail(PurgeResult(sessions_deleted=5, waitlist_entries_deleted=7))
+        == "purge: 0 accounts, 5 sessions, 7 waitlist entries, 0 failed"
     )

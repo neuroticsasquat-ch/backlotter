@@ -232,6 +232,20 @@ async def test_two_separate_sends_carry_different_idempotency_keys():
     assert len(keys) == 2
 
 
+@respx.mock
+async def test_an_envelope_with_a_key_of_its_own_carries_it_on_every_send():
+    """So Resend drops a mail that is tried again after it had in fact gone out (NEU-3407)."""
+    route = respx.post(EMAILS_URL).mock(return_value=httpx.Response(200, json={"id": "re-1"}))
+    envelope = replace(ENVELOPE, idempotency_key="launch-notice/1")
+
+    async with ResendClient(api_key="re_x", policy=_NO_WAIT) as client:
+        await client.send(envelope)
+        await client.send(envelope)
+
+    keys = [call.request.headers["idempotency-key"] for call in route.calls]
+    assert keys == ["launch-notice/1"] * 2
+
+
 def test_the_mail_timeout_is_short_enough_to_sit_inside_a_request():
     """`DEFAULT_RETRY_POLICY`'s 60s reproduces the Anthropic SDK's configuration — sensible
     for a model generating tokens, and over three minutes of a held signup request once the

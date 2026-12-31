@@ -1,5 +1,5 @@
 """The purge: remove every account whose pending deletion has run out, and every expired
-session (AM-22, ADR-0030).
+session (AM-22, ADR-0030), and the waitlist once its launch notice is sent (WL-15).
 
 `python -m upmovies.pipeline_run purge` runs this as its own daily job, with its own
 deadman; Prefect starts it on the worker (NEU-2658). It is the only thing that removes an
@@ -26,14 +26,18 @@ such an account keeps its customers too.
 
 **Expired sessions go after the accounts,** in one statement: `session_repo.get_active` already
 refuses them, so this only stops their IP and user agent from outliving the session.
+
+**The waitlist goes last,** all of it at once, counted from the earliest launch notice sent (SB-17,
+NEU-3407). The privacy policy promises *within* 30 days of that mail and this runs once a day, so
+it goes on the first run after 29 days: the next one would be past the thirtieth.
 """
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from upmovies.app.repos import login_attempt_repo, session_repo, user_repo
+from upmovies.app.repos import login_attempt_repo, session_repo, user_repo, waitlist_repo
 from upmovies.billing import billing_service
 from upmovies.billing.gateway import StripeGateway
 from upmovies.ingest.runs import record_progress
@@ -45,6 +49,9 @@ log = logging.getLogger(__name__)
 PURGE_RUN_KIND = "purge"
 """This pass's own `ingest_run.kind`."""
 
+WAITLIST_KEPT_AFTER_NOTICE = timedelta(days=29)
+"""30 days, less the one that can pass between two runs."""
+
 
 @dataclass
 class PurgeResult:
@@ -52,6 +59,7 @@ class PurgeResult:
 
     accounts_purged: int = 0
     sessions_deleted: int = 0
+    waitlist_entries_deleted: int = 0
     failures: int = 0
     """Accounts whose purge raised. Any at all fails the run, so the deadman goes red: each is
     an account kept past the date its owner was told."""
@@ -96,7 +104,8 @@ async def run_purge_pass(
     now: datetime | None = None,
 ) -> PurgeResult:
     """Purge every account due at `now` (default: the moment the pass starts), then every
-    session expired at `now`. Without `stripe`, an account that ever had a subscription fails.
+    session expired at `now`, then the waitlist if its time is up. Without `stripe`, an account
+    that ever had a subscription fails.
 
     Contract with the other passes: one session per item so a failure never rolls back the
     others, `record_progress` against the run id, and **no** `finalize_run` — the status, error
@@ -136,18 +145,24 @@ async def run_purge_pass(
         result.sessions_deleted = await session_repo.delete_expired(s, now=now)
         await s.commit()
 
-    log.info(
-        "purge: %d accounts, %d sessions, %d failed",
-        result.accounts_purged,
-        result.sessions_deleted,
-        result.failures,
-    )
+    async with owned_session(session_factory) as s:
+        result.waitlist_entries_deleted = await waitlist_repo.delete_all_if_notified_before(
+            s, before=now - WAITLIST_KEPT_AFTER_NOTICE
+        )
+        await s.commit()
+
+    log.info(purge_detail(result))
     return result
 
 
 def purge_detail(result: PurgeResult) -> str:
-    """The run's `ingest_run.detail` line."""
+    """The run's `ingest_run.detail` line. It names the waitlist only on the run that empties it."""
+    waitlist = (
+        f"{result.waitlist_entries_deleted} waitlist entries, "
+        if result.waitlist_entries_deleted
+        else ""
+    )
     return (
         f"purge: {result.accounts_purged} accounts, {result.sessions_deleted} sessions, "
-        f"{result.failures} failed"
+        f"{waitlist}{result.failures} failed"
     )

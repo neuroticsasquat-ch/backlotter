@@ -13,8 +13,9 @@ An admin reads the list a page at a time and deletes an entry by its id through
 `/admin/waitlist` (WL-20): `list_entries` and `remove_by_id`. The delete is how a visitor who
 writes to the privacy inbox before any mail exists is taken off (WL-14).
 
-Joining sends no mail (WL-5). `join_as_visitor`, `join_as_account`, `leave_as_account`,
-`remove_by_token` and `remove_by_id` commit, each the whole of its route's transaction.
+Joining sends no mail (WL-5); the launch notice is `launch_notice_service`'s. `join_as_visitor`,
+`join_as_account`, `leave_as_account`, `remove_by_token` and `remove_by_id` commit, each the
+whole of its route's transaction.
 `adopt_on_signup` and `absorb_on_email_change` flush into their caller's transaction, so the
 entry changes hands in the same commit that creates the account or moves its address, or not
 at all.
@@ -79,10 +80,10 @@ async def absorb_on_email_change(db: AsyncSession, *, user_id: UUID, email: str)
     """Fold the bare entry for `email`, the address the account `user_id` is moving to, into
     that account (WL-11). An account already on the list keeps its own entry and the bare one
     is deleted; otherwise the bare one becomes its held entry, keeping its id, token and the
-    date it was joined. No commit: called inside the email change's transaction, which moves
-    the address.
+    date it was joined. Either way a launch notice already sent stays sent. No commit: called
+    inside the email change's transaction, which moves the address.
 
-    Delete, then insert on conflict do nothing, rather than reading for a held entry and then
+    Delete, then insert on conflict, rather than reading for a held entry and then
     `adopt_bare`: `join_as_account` takes no lock, so the account's own join can commit between
     that read and the update, which would then break `uq_waitlist_entry_user_id`."""
     await waitlist_repo.lock_address(db, email=email)
@@ -94,6 +95,7 @@ async def absorb_on_email_change(db: AsyncSession, *, user_id: UUID, email: str)
             entry_id=bare.id,
             remove_token=bare.remove_token,
             created_at=bare.created_at,
+            launch_notice_sent_at=bare.launch_notice_sent_at,
         )
 
 

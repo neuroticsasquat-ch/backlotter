@@ -580,6 +580,10 @@ class WaitlistEntry(Base):
     `remove_token` is the bearer credential of the remove link (WL-13), stored as issued, like
     `app.invite.code`. `user_id` cascades, so a purged account takes its entry with it.
 
+    `launch_notice_sent_at` is when the launch notice was sent, or was found not to be needed
+    because the account is entitled (`launch_notice_service`). The earliest one on the list starts
+    the 30 days within which the purge deletes every entry (WL-15).
+
     Every constraint is named, so `tests/integration/test_migrations.py` can hold the migration
     to this model by name."""
 
@@ -608,4 +612,7 @@ class WaitlistEntry(Base):
     remove_token: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    launch_notice_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

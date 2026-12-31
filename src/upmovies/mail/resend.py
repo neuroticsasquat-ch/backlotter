@@ -152,9 +152,10 @@ class ResendClient:
         from one signup. One `Idempotency-Key` is minted per *logical* send and reused across
         that send's attempts, so a retry after a message Resend had already accepted returns
         the original id rather than delivering a second copy. Minting it here rather than in
-        `_post` is the whole mechanism — a key per attempt would be no key at all."""
+        `_post` is the whole mechanism — a key per attempt would be no key at all. An envelope
+        with a key of its own stretches that to a later call for the same mail."""
         body = _to_wire(envelope)
-        idempotency_key = str(uuid.uuid4())
+        idempotency_key = envelope.idempotency_key or str(uuid.uuid4())
         payload = await call_with_retry(
             lambda: self._post(body, idempotency_key),
             policy=self._policy,

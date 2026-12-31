@@ -253,7 +253,7 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all n
 |---|---|---|
 | `hourly` | — | feeds → link → synthesize, fail-fast: the daily chain's stages without tmdb and without the recheck (AF-13, NEU-3057, ADR-0037) |
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
-| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, and every expired session (AM-22, ADR-0030, NEU-2601), then reconciles subscriptions with Stripe (SB-18, NEU-3413), then mails the renewal notices due (SB-20, NEU-3420) |
+| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, every expired session (AM-22, ADR-0030, NEU-2601), and the waitlist within 30 days of its launch notice (WL-15, NEU-3407), then reconciles subscriptions with Stripe (SB-18, NEU-3413), then mails the renewal notices due (SB-20, NEU-3420) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
 | `images` | — (scheduled at 12:00, after the daily chain's timeout) | stores every image the catalog names, at every size, in the image host's bucket (IM-1, ADR-0036, NEU-3106) |
 | `daily` | `sweep` | tmdb → feeds → link (with the recheck) → synthesize, fail-fast |
@@ -646,6 +646,10 @@ the terms' "within 30 days" promise rests on it. Specific to it:
 - **An account that fails to purge fails the run** and pings the deadman down, but the others,
   and the expired sessions, are still removed. The run's `detail` reads
   `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
+- **It empties the waitlist once**, on the first run more than 29 days after the earliest
+  `launch_notice_sent_at` (NEU-3407), because the privacy policy says *within* 30 days and the next
+  run would be past them. Every entry goes, mailed or not, and that run's `detail` also has
+  `<n> waitlist entries`.
 - **A restore wins a race.** The delete re-checks the date, so an owner who restores while the
   job is running keeps the account, and it is counted as neither purged nor failed.
 - **Its last steps are the reconcile** (NEU-3413) **and the renewal notices** (NEU-3420), and each
@@ -812,6 +816,23 @@ gains `renewal notices: <n> sent, <l> late, <k> failed`.
   `INGEST_CONSECUTIVE_FAILURE_THRESHOLD` failures in a row stop the step.
 - **The amount is the mirrored `unit_amount`**, the price before tax that the subscriber is on. The
   next reconcile fills it, and `started_at`, on a row from before NEU-3420.
+
+**The launch notice** (SB-17, NEU-3407, `app/services/launch_notice_service.py`) is
+`POST /admin/waitlist/launch-notice`: session admin and CSRF, `404 billing_disabled` while
+`BILLING_ENABLED=false`, because the mail links `/subscribe` and cannot be recalled. It answers
+`{sent, skipped, failed}`.
+
+- **`app.waitlist_entry.launch_notice_sent_at` is what keeps an entry from a second mail.** It is
+  committed after each entry, so pressing again after a failure, a timeout or a restart mails only
+  the entries still NULL. If one of those had in fact gone out, Resend drops the repeat by its
+  idempotency key, but only within 24 hours: press again the same day.
+- **`skipped`** is an account pending deletion, left NULL because a restored one is still owed the
+  mail, or an entitled account, marked without a mail.
+- **`failed`** entries are still NULL. Three failures in a row stop the send and count the rest as
+  failed: the mail provider is down. An address Resend refuses does not count towards the three; it
+  fails on every press, so delete its entry. The logs name each entry by id.
+- **The first one marked starts the clock on the whole list**: the purge deletes every entry within
+  30 days of it, those who joined later included. So set `WAITLIST_OPEN=false` right after.
 
 **Opening a Stripe page** (NEU-3411). Both routes answer `{url}`, `404 billing_disabled` while
 `BILLING_ENABLED=false`, and `503 stripe_unavailable` (which Bugsink gets) when Stripe fails.

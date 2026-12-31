@@ -1,0 +1,13 @@
+Hi{% if display_name %} {{ display_name }}{% endif %},
+
+{{ product_name }} subscriptions are open. You joined the waitlist to be told, so here is where
+to see the plans and subscribe:
+
+{{ subscribe_url }}
+
+This is the only email the waitlist sends. We delete your place on it within 30 days. To remove
+it now, use this link:
+
+{{ remove_url }}
+
+— {{ product_name }}
