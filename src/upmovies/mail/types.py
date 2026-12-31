@@ -45,7 +45,11 @@ class Envelope:
 
     `reply_to` is where a reader's reply should go, because `sender` is an address nobody
     reads (NEU-1534). It rides on the envelope for `sender`'s reason too; `None` means the
-    provider sets none and a reply goes to `sender`."""
+    provider sets none and a reply goes to `sender`.
+
+    `idempotency_key` names the mail to the provider, which delivers a second send of it within a
+    day only once. For a caller that may try the same mail again (NEU-3407); `None` means each
+    send is a mail of its own."""
 
     sender: str
     to: str
@@ -54,6 +58,7 @@ class Envelope:
     html: str
     headers: Mapping[str, str] = field(default_factory=dict)
     reply_to: str | None = None
+    idempotency_key: str | None = None
 
 
 class MailError(RuntimeError):

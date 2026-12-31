@@ -83,6 +83,15 @@ class WaitlistEntryPage(BaseModel):
     items: list[WaitlistEntryOut]
 
 
+class LaunchNoticeOut(BaseModel):
+    """What one press of *Send launch notice* did (SB-17). `skipped` entries were not mailed on
+    purpose; `failed` ones are still owed the mail, and another press tries them again."""
+
+    sent: int
+    skipped: int
+    failed: int
+
+
 class SignupPolicyOut(BaseModel):
     """`GET /auth/signup-policy`'s answer (WL-17): what the signup page has to know before it
     renders, read from the switches in `config.py` rather than learned from a refused

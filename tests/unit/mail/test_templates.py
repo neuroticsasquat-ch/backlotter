@@ -72,6 +72,7 @@ def test_the_ship_has_exactly_the_templates_it_claims():
         "digest",
         "email_change",
         "email_change_notice",
+        "launch_notice",
         "reset",
         "set_password",
         "subscription_active",
@@ -416,3 +417,28 @@ def test_a_purchase_is_confirmed_in_both_parts(name, trial):
     for part in (envelope.text, envelope.html):
         assert ("Free trial" in part) is trial
         assert ("we charged your card" in part) is not trial
+
+
+# --- the launch notice (NEU-3407) -------------------------------------------------
+
+
+@pytest.mark.parametrize(("name", "greeting"), [("Ada", "Hi Ada,"), (None, "Hi,")])
+def test_the_launch_notice_links_subscribe_and_the_remove_link_in_both_parts(name, greeting):
+    """A visitor on the waitlist gave an address and no name."""
+    envelope = render(
+        "launch_notice",
+        {
+            "display_name": name,
+            "product_name": "Backlotter",
+            "subscribe_url": "https://app.example.com/subscribe",
+            "remove_url": "https://api.example.com/waitlist/remove/abc123",
+        },
+        sender="s@example.com",
+        to="ada@example.com",
+    )
+
+    assert envelope.subject == "Backlotter subscriptions are open"
+    for part in (envelope.text, envelope.html):
+        assert greeting in part
+        assert "https://app.example.com/subscribe" in part
+        assert "https://api.example.com/waitlist/remove/abc123" in part

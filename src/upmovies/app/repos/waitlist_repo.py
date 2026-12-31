@@ -83,13 +83,21 @@ async def delete_held(db: AsyncSession, *, user_id: UUID) -> None:
     await db.execute(delete(WaitlistEntry).where(WaitlistEntry.user_id == user_id))
 
 
-async def take_bare(db: AsyncSession, *, email: str) -> Row[UUID, str, datetime] | None:
-    """Delete the bare entry for `email`, if there is one, and answer its `id`, `remove_token`
-    and `created_at`. A held entry is never matched: its `email` is NULL."""
+async def take_bare(
+    db: AsyncSession, *, email: str
+) -> Row[UUID, str, datetime, datetime | None] | None:
+    """Delete the bare entry for `email`, if there is one, and answer its `id`, `remove_token`,
+    `created_at` and `launch_notice_sent_at`. A held entry is never matched: its `email` is
+    NULL."""
     result = await db.execute(
         delete(WaitlistEntry)
         .where(WaitlistEntry.email == email)
-        .returning(WaitlistEntry.id, WaitlistEntry.remove_token, WaitlistEntry.created_at)
+        .returning(
+            WaitlistEntry.id,
+            WaitlistEntry.remove_token,
+            WaitlistEntry.created_at,
+            WaitlistEntry.launch_notice_sent_at,
+        )
     )
     return result.one_or_none()
 
@@ -101,15 +109,29 @@ async def ensure_held_as(
     entry_id: UUID,
     remove_token: str,
     created_at: datetime,
+    launch_notice_sent_at: datetime | None,
 ) -> None:
-    """`ensure_held`, carrying over a taken bare entry's id, token and date, so the entry an
+    """`ensure_held`, carrying over a taken bare entry's id, token and dates, so the entry an
     account absorbs is the one the visitor joined with. Race-safe for `ensure_bare`'s reason:
     an account that already holds an entry, or gains one from a join committing meanwhile,
-    keeps it, and nothing is written."""
+    keeps it. All that one takes over is that the launch notice was sent, if it was: the address
+    has had its mail."""
+    insertion = insert(WaitlistEntry).values(
+        id=entry_id,
+        user_id=user_id,
+        remove_token=remove_token,
+        created_at=created_at,
+        launch_notice_sent_at=launch_notice_sent_at,
+    )
     await db.execute(
-        insert(WaitlistEntry)
-        .values(id=entry_id, user_id=user_id, remove_token=remove_token, created_at=created_at)
-        .on_conflict_do_nothing(constraint="uq_waitlist_entry_user_id")
+        insertion.on_conflict_do_update(
+            constraint="uq_waitlist_entry_user_id",
+            set_={
+                "launch_notice_sent_at": func.coalesce(
+                    WaitlistEntry.launch_notice_sent_at, insertion.excluded.launch_notice_sent_at
+                )
+            },
+        )
     )
 
 
@@ -155,3 +177,34 @@ async def delete_by_id(db: AsyncSession, *, entry_id: UUID) -> bool:
         delete(WaitlistEntry).where(WaitlistEntry.id == entry_id).returning(WaitlistEntry.id)
     )
     return result.one_or_none() is not None
+
+
+async def list_unnotified_ids(db: AsyncSession) -> list[UUID]:
+    """The entries whose launch notice has not been dealt with, oldest first."""
+    rows = await db.scalars(
+        select(WaitlistEntry.id)
+        .where(WaitlistEntry.launch_notice_sent_at.is_(None))
+        .order_by(WaitlistEntry.created_at, WaitlistEntry.id)
+    )
+    return list(rows)
+
+
+async def lock_unnotified(db: AsyncSession, *, entry_id: UUID) -> WaitlistEntry | None:
+    """The entry `entry_id`, locked until commit or rollback, or None if it is gone or its launch
+    notice has been dealt with. Waits for another holder of the lock, then sees what it wrote."""
+    return await db.scalar(
+        select(WaitlistEntry)
+        .where(WaitlistEntry.id == entry_id, WaitlistEntry.launch_notice_sent_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def delete_all_if_notified_before(db: AsyncSession, *, before: datetime) -> int:
+    """Delete every entry, sent the launch notice or not, if the earliest one sent is older than
+    `before`, and answer how many went."""
+    earliest = select(func.min(WaitlistEntry.launch_notice_sent_at)).scalar_subquery()
+    result = await db.execute(
+        delete(WaitlistEntry).where(earliest < before).returning(WaitlistEntry.id)
+    )
+    return len(result.all())

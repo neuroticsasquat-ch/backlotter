@@ -108,7 +108,8 @@ waitlist.
   with a confirm step showing the count. It mails each entry once (`launch_notice_sent_at` on
   the entry, so a retry never double-sends), with `/subscribe` and the remove link in the body
   and in `List-Unsubscribe`/`List-Unsubscribe-Post`. It skips accounts pending deletion and
-  entitled accounts. The daily purge deletes every entry 30 days after the first send (WL-15).
+  entitled accounts. The daily purge deletes every entry within 30 days of the first send (WL-15): on
+  its first run after 29 days, since the next would be past the thirtieth (NEU-3407).
   Setting `WAITLIST_OPEN=false` is a manual step beside it.
 - **SB-18 A daily reconcile that fails loudly.** A step in the `purge` job re-reads from Stripe
   every subscription the mirror holds as not ended, applies it through the webhook's own
@@ -228,7 +229,7 @@ Each line below is checkable in one sitting.
 6. With `BILLING_ENABLED=false`, `/subscribe` is a 404, no link to it renders, and both session
    routes refuse. Boot fails with it `true` and a key unset. *Backend and frontend tests.*
 7. The launch notice mails each eligible entry once across two presses, skips the two excluded
-   kinds, and the purge removes entries 30 days after the send. *Integration tests with a frozen
+   kinds, and the purge removes entries within 30 days of the send. *Integration tests with a frozen
    clock.*
 8. The reconcile repairs a mirror row that differs from Stripe and the run ends `failed`; with
    nothing to repair it ends `succeeded`. *Integration tests.*
@@ -324,8 +325,9 @@ Terms, privacy, a support page and a 404 route.
 
 The launch notice, the runbook, the test-clock run and go-live.
 
-- `POST /admin/waitlist/launch-notice` answers `{sent, skipped}`;
-  `app.waitlist_entry.launch_notice_sent_at`.
+- `POST /admin/waitlist/launch-notice` answers `{sent, skipped, failed}`, and `404
+  billing_disabled` while `BILLING_ENABLED=false`; `app.waitlist_entry.launch_notice_sent_at`.
+  `failed` entries are still owed the mail, and another press tries them again (NEU-3407).
 - Launch order as §6. The first real charge and renewal are the validation ticket's.
 
 References: Linear NEU-262, P-NEU-43, P-NEU-83; ADR-0038; Stripe docs read 2026-12-28 (Checkout

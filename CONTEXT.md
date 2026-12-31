@@ -1488,7 +1488,9 @@ _Avoid_: anonymous entry, linked entry, claimed entry.
 **Launch notice**:
 The one mail the **waitlist** is owed: subscriptions are open, and here is where. It is the
 first mail a visitor on the waitlist ever receives, since joining sends none, and it carries the
-link that takes them off.
+link that takes them off. An **entitled** account's entry is marked as done without one, having
+nothing to buy. Within 30 days of the first one sent, the daily **purge** job empties the whole
+waitlist.
 _Avoid_: announcement, launch email, newsletter, invite (an invite is a code that opens signup,
 and the waitlist does not promise one).
 
