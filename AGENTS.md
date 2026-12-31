@@ -667,6 +667,34 @@ writes the mirror's status or dates (`renewal_notice_for` is not Stripe's: the r
 write it, and a completed Checkout writes `other_stripe_customer_ids`), and nothing but
 `recompute` writes `entitled_until`.
 
+**Setting Stripe up, the test-clock run, going live and rolling back** are
+[`docs/deploy/billing.md`](docs/deploy/billing.md), a runbook whose commands are complete as written.
+
+**The settings**, the same on the API and the worker:
+
+| Setting | Default | What it is |
+|---|---|---|
+| `BILLING_ENABLED` | `false` | whether we sell. Off hides `/subscribe` and refuses a Checkout or portal session; the webhook, the reconcile, the renewal notices and a deletion's refund still work (SB-16). On, the API refuses to boot, and the worker's `purge` to start, with any of the next four or `SUPPORT_EMAIL` empty |
+| `STRIPE_SECRET_KEY` | empty | the API key. Its mode, test or live, is the mode of everything below |
+| `STRIPE_WEBHOOK_SECRET` | empty | the signing secret of the endpoint in that mode |
+| `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_ANNUAL` | empty | the two plans' Price IDs in that mode |
+| `BILLING_GRACE_DAYS` | `7` | how long access outlives a failed charge. The same week as Stripe's retries |
+| `RENEWAL_NOTICE_DAYS_ANNUAL`, `RENEWAL_NOTICE_DAYS_MONTHLY` | `30`, `7` | when a renewal notice goes. Leave the first at 30 |
+| `SUPPORT_EMAIL` | empty | the billing mails' reply-to, and the address a renewal notice names |
+
+**What the code assumes of the Stripe account.** Nothing checks these at boot, and each is a step in
+the runbook's §1:
+
+| In the dashboard | If it is wrong |
+|---|---|
+| The terms of service URL is set | every Checkout fails |
+| Stripe Tax is on, prices exclude tax | a Checkout can fail, or the price differs from the terms |
+| Cards only, no delayed payment method | a purchase we cancel may not be refunded |
+| Retries for 1 week, then *Cancel the subscription* | access and the subscription end on different days |
+| The trial reminder is on, the renewal email is off | a promised mail is missing, or a notice goes twice |
+| The portal cancels at the period's end, switches between the two prices, and cannot pause | a subscriber loses paid time |
+| The webhook endpoint is as below | access stops following Stripe, until the daily reconcile |
+
 **What `paid_until` is**, by the subscription's status in Stripe:
 
 | Status | `paid_until` |
