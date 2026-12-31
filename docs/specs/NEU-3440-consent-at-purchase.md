@@ -81,8 +81,8 @@ Implementation choices made while writing this, not put to Tom:
   would answer 500 and Stripe would retry, which is loud; a confirmation without its price would
   be silent.
 - **Whether there is a trial is read from the mirror** (`status == "trialing"`), never from how
-  the session was opened. A signed-out returning buyer gets a trial today (NEU-3442), and the
-  mail must say what Stripe will do.
+  the session was opened. A signed-out returning buyer got a trial when this was written
+  (NEU-3442 ended that), and the mail must say what Stripe will do.
 
 ## Rejected
 
@@ -267,8 +267,8 @@ Each is checked in one sitting. Nothing here waits on a schedule or on Stripe.
   - a line for the test-clock run: the first checkout's mail carries the purchase confirmation,
     and its first-charge date is the trial end Stripe shows.
 - **The wording of `/terms` and `/privacy`:** NEU-3405, shipped.
-- **A second trial for a signed-out returning buyer:** NEU-3442. This ticket's mail tells that
-  buyer the truth about the trial they got.
+- **A second trial for a signed-out returning buyer:** ended by NEU-3442. Until
+  then, this ticket's mail told that buyer the truth about the trial they got.
 - **Making `/subscribe`'s own renewal bullet bold or more prominent.** Not asked for here; the
   bold renewal clause a buyer must act on is the checkbox's.
 - No validation ticket: no criterion is slow.

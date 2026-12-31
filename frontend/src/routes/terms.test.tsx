@@ -23,7 +23,7 @@ describe("terms route render", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: /terms of service/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/last updated: 2026-12-30/i)).toBeInTheDocument();
+    expect(screen.getByText(/last updated: 2026-12-31/i)).toBeInTheDocument();
   });
 
   it("links to the privacy policy", async () => {
@@ -60,7 +60,7 @@ describe("terms route render", () => {
     ],
     [
       "Free trial",
-      "Free trial. Your first subscription starts with a 14-day free trial. We take your card details when you subscribe and charge the plan's price when the trial ends, unless you cancel before then. The date of that first charge is shown before you pay. Each account gets one trial: if you have subscribed before, you are charged when you subscribe.",
+      "Free trial. Your first subscription starts with a 14-day free trial. We take your card details when you subscribe and charge the plan's price when the trial ends, unless you cancel before then. The date of that first charge is shown before you pay. Each account gets one trial: if you have subscribed before, you are charged when you subscribe. A subscription that starts a second trial on the same account is cancelled, and nothing is charged for it.",
     ],
     [
       "Automatic renewal",

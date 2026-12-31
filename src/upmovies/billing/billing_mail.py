@@ -1,4 +1,4 @@
-"""The mails billing sends: the four a completed Checkout can end in (SB-6, SB-8, SB-9), each a
+"""The mails billing sends: the five a completed Checkout can end in (SB-6, SB-8, SB-9), each a
 value the webhook makes inside its transaction and sends after the commit, and the renewal notice
 (SB-23)."""
 
@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 # Names of templates under `mail/templates/`. The welcome mail's is `reset_service.SET_PASSWORD`.
 ACTIVE = "subscription_active"
 DUPLICATE = "subscription_duplicate"
+TRIAL_USED = "subscription_trial_used"
 US_ONLY = "subscription_us_only"
 RENEWAL = "subscription_renewal"
 
@@ -75,6 +76,22 @@ def duplicate(user: User, *, refunded: bool, settings: Settings) -> BillingMail:
     """For an account whose own subscription still runs, so the new one was cancelled."""
     return BillingMail(
         user.email, DUPLICATE, {**_account_context(user, settings), "refunded": refunded}
+    )
+
+
+def trial_used(user: User, *, trial_days: int, settings: Settings) -> BillingMail:
+    """For an account whose subscription has ended, so a purchase that would have started a second
+    trial was cancelled (SB-4). A trial charges nothing, so there is no refund to tell of.
+
+    The sign-in link goes on to `/subscribe`, which offers a signed-in account no trial."""
+    return BillingMail(
+        user.email,
+        TRIAL_USED,
+        {
+            **_account_context(user, settings),
+            "login_url": f"{login_url(settings)}?next=%2Fsubscribe",
+            "trial_days": trial_days,
+        },
     )
 
 

@@ -26,6 +26,7 @@ from upmovies.main import app
 
 BUYER = "buyer@example.com"
 SUPPORT_LINE = f"see {get_settings().public_base_url.rstrip('/')}/support."
+TRIAL_USED_SUBJECT = "Your Backlotter account has had its free trial"
 NEW_PASSWORD = "correct horse battery"
 PAST = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -62,6 +63,9 @@ class Stripe:
         assert self.subscriptions[id]["status"] != "canceled", "Stripe refuses a second cancel"
         self.changes.append(f"cancel {id}")
         self.subscriptions[id]["status"] = "canceled"
+        self.subscriptions[id]["cancellation_details"]["comment"] = request.url.params.get(
+            "cancellation_details[comment]"
+        )
         return httpx.Response(200, json=self.subscriptions[id])
 
     def _refund(self, request: httpx.Request) -> httpx.Response:
@@ -242,7 +246,9 @@ async def test_a_purchase_goes_on_the_account_the_buyer_already_has(
     client, session, stripe, mailbox, make_user, signed_in
 ):
     """Signed in, the session's ID names the account. The address is then only what the buyer
-    typed, and here it is nobody's."""
+    typed, and here it is nobody's.
+
+    The account never had a subscription, so it keeps the trial, signed in or not (NEU-3442)."""
     user = await make_user(email="account@example.com" if signed_in else BUYER.upper())
 
     event = completed(client_reference_id=str(user.id) if signed_in else None)
@@ -365,6 +371,56 @@ async def test_a_purchase_whose_price_cannot_be_stated_fails_loudly(
     assert mailbox.sent == []
 
 
+# --- a known account that has had its trial (NEU-3442) ----------------------------
+
+
+@pytest.mark.parametrize("signed_in", [True, False], ids=["signed in", "signed out"])
+async def test_a_second_trial_is_cancelled_and_the_buyer_told_how_to_subscribe(
+    client, session, stripe, mailbox, make_user, make_subscription, signed_in
+):
+    """Signed out, Checkout always carries the trial: the account is unknown until it completes."""
+    address = "account@example.com" if signed_in else BUYER
+    user = await make_user(email=address, entitled_until=PAST)
+    ended = await make_subscription(user, paid_until=PAST, status="canceled")
+    first, first_customer = ended.stripe_subscription_id, ended.stripe_customer_id
+
+    event = completed(client_reference_id=str(user.id) if signed_in else None)
+    assert (await deliver(client, event)).status_code == 200
+
+    assert stripe.changes == ["cancel sub_2"]
+    [account] = await accounts(session)
+    assert account.entitled_until == PAST
+    assert await mirrors(session) == {user.id: first}
+    assert await customers(session) == (first_customer, ["cus_2"])
+    [mail] = mailbox.sent
+    assert mail.to == address
+    assert mail.subject == TRIAL_USED_SUBJECT
+    assert mail.reply_to == SUPPORT_EMAIL
+    assert "It started with a 14-day free trial" in mail.text
+    site = get_settings().public_base_url.rstrip("/")
+    assert f"{site}/login?next=%2Fsubscribe" in mail.text.split()
+    assert SUPPORT_LINE in mail.text
+
+
+async def test_a_second_trial_heard_of_again_after_its_cancel_gets_the_same_mail(
+    client, session, stripe, mailbox, make_user, make_subscription
+):
+    """By then it is `canceled` and no longer in trial, as when the first delivery failed after
+    the cancel. The mark on it says whose cancel that was."""
+    user = await make_user(email=BUYER)
+    ended = await make_subscription(user, paid_until=PAST, status="canceled")
+    first_customer = ended.stripe_customer_id
+
+    await deliver(client, completed())
+    assert (await deliver(client, completed(event_id="evt_2"))).status_code == 200
+
+    assert stripe.changes == ["cancel sub_2"]
+    assert await customers(session) == (first_customer, ["cus_2"])
+    first, again = mailbox.sent
+    assert first.subject == TRIAL_USED_SUBJECT
+    assert again == first
+
+
 # --- a known account that is subscribed already ---------------------------------
 
 
@@ -450,12 +506,26 @@ async def test_a_first_subscription_that_ended_unheard_does_not_refuse_the_secon
 ):
     """The mirror says active. Stripe says it ended, and that event is still on its way."""
     stripe.subscriptions["sub_1"]["status"] = "canceled"
+    stripe.charged_at_once()
 
     await deliver(client, completed())
 
     assert stripe.changes == []
     assert await mirrors(session) == {subscriber.id: "sub_2"}
     assert [mail.subject for mail in mailbox.sent] == ["Your Backlotter subscription is active"]
+
+
+async def test_a_second_trial_after_a_first_subscription_ended_unheard_is_not_a_duplicate(
+    client, session, stripe, mailbox, subscriber
+):
+    """Nothing of the account's still runs, so the buyer is told of the trial, not a duplicate."""
+    stripe.subscriptions["sub_1"]["status"] = "canceled"
+
+    await deliver(client, completed())
+
+    assert stripe.changes == ["cancel sub_2"]
+    assert await mirrors(session) == {subscriber.id: "sub_1"}
+    assert [mail.subject for mail in mailbox.sent] == [TRIAL_USED_SUBJECT]
 
 
 # --- outside the US -------------------------------------------------------------

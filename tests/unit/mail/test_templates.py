@@ -77,6 +77,7 @@ def test_the_ship_has_exactly_the_templates_it_claims():
         "subscription_active",
         "subscription_duplicate",
         "subscription_renewal",
+        "subscription_trial_used",
         "subscription_us_only",
         "verify",
     )
@@ -265,6 +266,7 @@ BILLING_CONTEXT: dict[str, object] = {
     "forgot_url": "https://app.example.com/forgot",
     "support_url": "https://app.example.com/support",
     "refunded": False,
+    "trial_days": 14,
     "plan_name": "Annual",
     "amount": "$40.00",
     "period": "year",
@@ -295,6 +297,11 @@ BILLING_CONTEXT: dict[str, object] = {
             ["https://app.example.com/login", "/forgot", "Nothing was charged."],
         ),
         (
+            "subscription_trial_used",
+            "Your Backlotter account has had its free trial",
+            ["https://app.example.com/login", "/forgot", "Nothing was charged."],
+        ),
+        (
             "subscription_us_only",
             "Backlotter subscriptions are US only",
             ["United States", "Nothing was charged."],
@@ -320,6 +327,45 @@ def test_a_cancelled_purchase_says_when_it_was_refunded(name):
     for part in (envelope.text, envelope.html):
         assert "We refunded what it charged." in part
         assert "Nothing was charged" not in part
+
+
+# --- the second trial (NEU-3442) -------------------------------------------------
+
+
+def test_the_trial_used_mail_says_what_happened_and_how_to_subscribe_in_both_parts():
+    """The approved wording, whole in the text part and each sentence in the HTML one."""
+    sign_in = "https://app.example.com/login?next=%2Fsubscribe"
+    envelope = render(
+        "subscription_trial_used",
+        {**BILLING_CONTEXT, "login_url": sign_in},
+        sender="s@example.com",
+        to="ada@example.com",
+    )
+
+    assert envelope.text.strip() == (
+        "Hi Ada,\n\n"
+        "We cancelled the Backlotter subscription you just bought. Nothing was charged.\n\n"
+        "It started with a 14-day free trial, and your account has already had one. "
+        "Each account gets one trial.\n\n"
+        "You can still subscribe. Sign in first, then choose a plan. "
+        "You are charged when you subscribe:\n\n"
+        f"{sign_in}\n\n"
+        "If you do not know the password, set a new one here:\n\n"
+        "https://app.example.com/forgot\n\n"
+        "Questions? Reply to this email, or see https://app.example.com/support.\n\n"
+        "— Backlotter"
+    )
+    said = _words(envelope.html)
+    for sentence in (
+        "We cancelled the Backlotter subscription you just bought. Nothing was charged.",
+        "It started with a 14-day free trial, and your account has already had one.",
+        "Each account gets one trial.",
+        "You can still subscribe. Sign in first, then choose a plan.",
+        "You are charged when you subscribe",
+        "If you do not know the password, set a new one here:",
+    ):
+        assert sentence in said
+    assert f'<a href="{sign_in}"' in envelope.html
 
 
 # --- the purchase confirmation (NEU-3440) ---------------------------------------
