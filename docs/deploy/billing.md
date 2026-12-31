@@ -8,7 +8,8 @@ billing goes on sale, and how it comes off.
   How the code behaves, and what each log line means: `AGENTS.md` → *Billing*.
 - **The order:** §1 in a sandbox → §2 with the sandbox's keys → §3 → §4 → §5 → §1 again in live
   mode → §6. Nothing is sold before §6.
-- **Dashboard names** are from Stripe's docs, read 2026-12-31. If a label has moved, follow the link.
+- **Dashboard names** are from Stripe's docs and the setup of 2026-12-31. If a label has moved, follow
+  the link.
 - **Every command** runs from a machine that has `ssh vm-01`, and only reads, except the two that
   call `scripts/rehearse_billing.py`.
 
@@ -18,9 +19,14 @@ Do all of this **twice: in a sandbox first, then in live mode**. A sandbox's set
 so nothing set in it carries over. Use a sandbox and not the older *test mode*, which shares some
 settings with live mode.
 
-To make the sandbox: account picker → **Switch to sandbox** → **Create sandbox**, name it
-`backlotter-test-run`, leave **Copy live account to sandbox** on, **Create sandbox**. Check the
-banner says you are in it before each page below. For live mode, activate the account first.
+**The account.** Each app has a Stripe account of its own, all under one login,
+`vendors@neuroticsasquat.ch`. To add one: the menu at the top left → **New account**.
+
+**The sandbox.** Stripe makes one with the account, so there is none to create. Check the banner says
+you are in it before each page below.
+
+**Live mode.** Activate the account first: it asks for the business details, an identity and a bank
+account.
 
 ### 1.1 Public details
 
@@ -33,8 +39,13 @@ banner says you are in it before each page below. For live mode, activate the ac
 4. Terms of service: `https://backlotter.com/terms`.
 5. Privacy policy: `https://backlotter.com/privacy`.
 
-**Without the terms URL Stripe refuses every Checkout session**, and `/subscribe` says "We couldn't
-open checkout". A new sandbox has placeholder addresses here, so set them there too.
+**Until the account is activated this page is locked**, in the sandbox too ("You haven't added business
+information yet"). Do the test run without it: on 2026-12-31 the sandbox opened Checkout with no terms
+URL set, and the links in the checkbox are our own.
+
+**In live mode, set the terms URL before selling.** Stripe's API reference says a session that
+requires the terms checkbox needs one. If it refuses, `/subscribe` says "We couldn't open checkout".
+The API does not show either URL, so check them on the page.
 
 ### 1.2 Tax
 
@@ -52,8 +63,10 @@ open checkout". A new sandbox has placeholder addresses here, so set them there 
 <https://dashboard.stripe.com/products>
 
 1. **Create product**, named `Backlotter`, with the tax code from §1.2.
-2. Add a price: recurring, `4.00` USD, every **month**, tax exclusive.
-3. Add a second price to the same product: recurring, `40.00` USD, every **year**, tax exclusive.
+2. Add a price: recurring, `4.00` USD, every **month**, **Include tax in price: No**.
+3. Add a second price to the same product: recurring, `40.00` USD, every **year**, **Include tax in
+   price: No**. Check it on both: a price left without the setting saves anyway, and once set it
+   cannot be changed.
 4. Copy both price IDs (`price_…`). They go in Coolify (§2).
 
 The site repeats both figures in `frontend/src/lib/subscription.ts`.
@@ -66,15 +79,18 @@ The site repeats both figures in `frontend/src/lib/subscription.ts`.
 2. Turn everything else off, Link and bank debit (ACH) included.
 
 A purchase we cancel is refunded only if its payment has settled, and Stripe does not retry most
-other methods. A sandbox turns some on by itself, so check it there too.
+other methods. A sandbox turns some on by itself, so check it there too. Go by this page: the API also
+lists methods the page does not show, such as Affirm and PromptPay.
 
 ### 1.5 Failed payments
 
 <https://dashboard.stripe.com/revenue_recovery/retries>
 
-1. Smart Retries on, within **1 week**.
-2. If all retries fail: **Cancel the subscription**.
-3. Leave **Automations** (<https://dashboard.stripe.com/billing/automations>) empty: one can
+1. Card payments → **Manage**: Smart Retries, **8 times within 1 week**.
+2. When the first payment attempt for a renewal fails: leave the subscription **past due**.
+3. If all retries fail: **Cancel the subscription**, and leave the invoice past due.
+4. A subscription is active when its **most recent invoice** is settled.
+5. Leave **Automations** (<https://dashboard.stripe.com/billing/automations>) empty: one can
    override this policy, and a test clock cannot be put on a customer while any exists.
 
 `BILLING_GRACE_DAYS` (7) is the same week. Change the two together.
@@ -87,14 +103,19 @@ other methods. A sandbox turns some on by itself, so check it there too.
    (SB-24). The terms promise this mail.
 2. **Send emails about upcoming renewals: off.** We send that notice ourselves (SB-20), and
    leaving this on sends two.
+3. Emails about expiring cards: **on**. About failed bank debits: **off**, since we take none.
+4. The one-time "trial over" message in the statement descriptor: **on**.
+5. Payments that need confirmation: 3D Secure Radar rules **off**, a Stripe-hosted confirmation link
+   **on**, and a subscription incomplete for 7 days is **cancelled**.
+6. Disputed payments: leave the subscription past due.
 
 <https://dashboard.stripe.com/revenue_recovery/emails>
 
-3. **Send emails when card payments fail: on.** We send no such mail.
+7. **Send emails when card payments fail: on.** We send no such mail.
 
 <https://dashboard.stripe.com/settings/emails>
 
-4. **Successful payments** and **Refunds: on.** These are the receipts, which we do not send either.
+8. **Successful payments** and **Refunds: on.** These are the receipts, which we do not send either.
 
 In a sandbox, check these as settings and expect no mail: Stripe sends no receipt from one, and its
 docs disagree about the trial reminder.
@@ -106,10 +127,12 @@ docs disagree about the trial reminder.
 1. **Cancel subscription: on**, at the **end of the billing period**.
 2. **Switch plan: on**, with both prices from §1.3. Prorate, invoice at once, and apply a downgrade
    immediately.
-3. **Payment methods** and **Invoice history: on**.
-4. **Update quantities**, **Promotion codes**, **Pause subscriptions** and every retention offer:
+3. Under **Upgrades and downgrades**, **End trials on subscription updates: off**, so that switching
+   plans in the trial does not charge the card.
+4. **Payment methods** and **Invoice history: on**.
+5. **Update quantities**, **Promotion codes**, **Pause subscriptions** and every retention offer:
    **off**. A paused subscription gives no access.
-5. **Save**. A portal that was never saved does not open.
+6. **Save**. A portal that was never saved does not open.
 
 ### 1.8 The webhook
 
@@ -148,14 +171,17 @@ The worker runs the reconcile, the renewal notices and the purge, which deletes 
 
 | Variable | Test run | Live |
 |---|---|---|
-| `STRIPE_SECRET_KEY` | the sandbox's secret key (`sk_test_…`) | the live one (`sk_live_…`) |
+| `STRIPE_SECRET_KEY` | the sandbox's secret key (`sk_test_…`) | the live one (`rk_live_…` or `sk_live_…`) |
 | `STRIPE_WEBHOOK_SECRET` | the sandbox endpoint's | the live endpoint's |
 | `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_ANNUAL` | the sandbox's price IDs | the live ones |
-| `BILLING_ENABLED` | **`false`** | `true` |
+| `BILLING_ENABLED` | **`false`** | `false`, then `true` (§6 step 3) |
 | `SUPPORT_EMAIL` | set by NEU-3406: confirm it only | the same |
 | `BILLING_GRACE_DAYS`, `RENEWAL_NOTICE_DAYS_ANNUAL`, `RENEWAL_NOTICE_DAYS_MONTHLY` | leave at 7, 30 and 7 | the same |
 
-The secret keys are at <https://dashboard.stripe.com/apikeys>.
+The secret keys are at <https://dashboard.stripe.com/apikeys>. A new live account has none:
+**Create secret key**, with **Full access—except sensitive operations**. What that leaves out (payouts,
+issuing cards, fund transfers, Connect accounts) we never call. The key starts with `rk_live_`. Copy it
+to the password manager at once.
 
 1. Set the variables on `backlotter-backend`, then **Redeploy**.
 2. Set them on `backlotter-worker`, then **Redeploy**. The deploy gate refuses while a job runs:
@@ -309,9 +335,8 @@ ssh vm-01 'docker exec mqxxit45ifsivt17b5rl5d2s psql -U postgres -d postgres -c 
 16. Run the query. Expected: `past_due`, `past_due_since` the time of the failed charge, and
     `paid_until` and `entitled_until` exactly 7 days after `past_due_since`.
 
-    Stripe's docs do not say whether an event sent by a test clock carries simulated or real time. If
-    `past_due_since` is today's real date, the event carried real time: check only the 7 days.
-    In live mode the two are the same.
+    `past_due_since` is today's real date, not the simulated one: an event sent by a test clock
+    carries real time (seen on 2026-12-31). Check only the 7 days. In live mode the two are the same.
 
 **The week of retries, then cancellation**
 
@@ -349,7 +374,7 @@ ssh vm-01 'docker exec mqxxit45ifsivt17b5rl5d2s psql -U postgres -d postgres -c 
    ```
 
     This is what the site's own route does for a signed-in account. The route and the page are off
-    with billing, so §6 step 4 looks at the page.
+    with billing, so §6 step 5 looks at the page.
 10. Expected on the page: no trial, and $4.00 due today. Pay. Then the query shows `active`, a new
     `stripe_subscription_id`, and `entitled_until` a month from now.
 
@@ -420,13 +445,16 @@ themselves after 30 days.
 
 ## 6. Go live
 
-1. Do all of §1 in **live mode**. Read §1.1 twice: a missing terms URL stops every sale. Check that
-   the trial reminder (§1.6) is shown as on.
-2. Do §2 with the live values and `BILLING_ENABLED=true`. Expected from its check: `billing` `True`
-   and `key` `['live']`, twice. The API refuses to boot with a value missing, and its log names it.
+1. Do all of §1 in **live mode**. Read §1.1 twice: a missing terms URL can stop every sale. Check
+   that the trial reminder (§1.6) is shown as on.
+2. Do §2 with the live values, **`BILLING_ENABLED` still `false`**. Expected from its check: `billing`
+   `False` and `key` `['live']`, twice, with nothing empty. Nothing is on sale yet, so a wrong value can
+   be put right here.
+3. Set `BILLING_ENABLED=true` on both resources, and **Redeploy** both. Expected from §2's check:
+   `billing` `True`, twice. The API refuses to boot with a value missing, and its log names it.
    **The worker boots anyway**, and its next `purge` fails: so read the worker's line too.
    **Subscribing is open to everyone from here.**
-3. Check the site:
+4. Check the site:
 
    ```bash
    curl -s https://api.backlotter.com/auth/signup-policy
@@ -434,25 +462,25 @@ themselves after 30 days.
    ```
 
    Expected: `"billing_enabled":true`, then `200`.
-4. Sign in as `support+clock-c@backlotter.com` and open <https://backlotter.com/subscribe>. Expected:
+5. Sign in as `support+clock-c@backlotter.com` and open <https://backlotter.com/subscribe>. Expected:
    each plan says "charged today" and no trial is offered. Buy nothing. Then delete that account.
-5. Buy the **monthly** plan at <https://backlotter.com/subscribe> with a real card, on an address with
+6. Buy the **monthly** plan at <https://backlotter.com/subscribe> with a real card, on an address with
    no comp. NEU-3419 checks this subscription's first charge and first renewal, so leave it running.
-6. Check it, on the row with the address you bought with. Expected: `trialing`, and `entitled_until` equal to `trial_end`, 14 days from now. Stripe,
+7. Check it, on the row with the address you bought with. Expected: `trialing`, and `entitled_until` equal to `trial_end`, 14 days from now. Stripe,
    in live mode, shows the same.
 
    ```bash
    ssh vm-01 'docker exec -e PGTZ=America/New_York mqxxit45ifsivt17b5rl5d2s psql -U postgres -d postgres -x -c "SELECT u.email, s.status, s.plan, s.trial_end, s.paid_until, u.comp_until, u.entitled_until FROM app.subscription s JOIN app.user u ON u.id = s.user_id ORDER BY s.created_at DESC LIMIT 5"'
    ```
 
-7. If the address was new, set a password from the mail's link. Signed in as that account, open <https://backlotter.com/me/settings> → **Manage subscription**.
+8. If the address was new, set a password from the mail's link. Signed in as that account, open <https://backlotter.com/me/settings> → **Manage subscription**.
    Expected: Stripe's portal opens and shows the plan.
-8. Open <https://backlotter.com/admin/waitlist> → **Send launch notice**, and confirm. **It cannot be
+9. Open <https://backlotter.com/admin/waitlist> → **Send launch notice**, and confirm. **It cannot be
    recalled.** Expected: a `sent` count. If any failed, press it again the same day. An
    address Resend refuses fails on every press: delete its entry.
-9. Set `WAITLIST_OPEN=false` on both Coolify resources and **Redeploy** both. The first notice sent
-   starts the 30 days after which the whole list is deleted, late joiners included.
-10. Check it:
+10. Set `WAITLIST_OPEN=false` on both Coolify resources and **Redeploy** both. The first notice sent
+    starts the 30 days after which the whole list is deleted, late joiners included.
+11. Check it:
 
     ```bash
     curl -s https://api.backlotter.com/auth/signup-policy
