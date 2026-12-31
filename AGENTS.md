@@ -820,7 +820,9 @@ gains `renewal notices: <n> sent, <l> late, <k> failed`.
 **The launch notice** (SB-17, NEU-3407, `app/services/launch_notice_service.py`) is
 `POST /admin/waitlist/launch-notice`: session admin and CSRF, `404 billing_disabled` while
 `BILLING_ENABLED=false`, because the mail links `/subscribe` and cannot be recalled. It answers
-`{sent, skipped, failed}`.
+`{sent, skipped, failed}`. The button is on `/admin/waitlist` (NEU-3410); its confirm step states
+`launch_notice_unsent` from `GET /admin/waitlist`, which counts the entries still NULL, those the
+send will skip included.
 
 - **`app.waitlist_entry.launch_notice_sent_at` is what keeps an entry from a second mail.** It is
   committed after each entry, so pressing again after a failure, a timeout or a restart mails only

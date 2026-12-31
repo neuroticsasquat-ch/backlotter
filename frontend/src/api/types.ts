@@ -85,19 +85,31 @@ export interface WaitlistMembership {
 /** One entry as `GET /admin/waitlist` returns it (WL-20). `email` is the bare entry's address
  *  or the holding account's current one; `user_id` is null for a bare entry.
  *  `outstanding_invite_code` is the newest unconsumed invite hinted to that address, so the page
- *  offers Copy for it rather than minting a second (WL-21). */
+ *  offers Copy for it rather than minting a second (WL-21). `launch_notice_sent_at` is null
+ *  while the entry is still owed the launch notice (SB-17). */
 export interface WaitlistEntry {
   id: string;
   email: string;
   user_id: string | null;
   joined_at: string;
   outstanding_invite_code: string | null;
+  launch_notice_sent_at: string | null;
 }
 
-/** One page of `GET /admin/waitlist`, newest first; `total` counts the whole list. */
+/** One page of `GET /admin/waitlist`, newest first; `total` counts the whole list, and
+ *  `launch_notice_unsent` the entries on it with a null `launch_notice_sent_at`. */
 export interface WaitlistEntryPage {
   total: number;
+  launch_notice_unsent: number;
   items: WaitlistEntry[];
+}
+
+/** What one press of *Send launch notice* did, mirroring the backend `LaunchNoticeOut` (SB-17).
+ *  `skipped` entries were not mailed on purpose; `failed` ones are still owed the mail. */
+export interface LaunchNoticeResult {
+  sent: number;
+  skipped: number;
+  failed: number;
 }
 
 /** One live session of the caller's account, mirroring the backend `SessionOut` (AM-6). `id` is

@@ -9,6 +9,7 @@ import { meHandler } from "@/test/msw/me";
 import { invitesHandler } from "@/test/msw/invites";
 import { makeWaitlistEntry, waitlistAdminHandlers } from "@/test/msw/waitlist-admin";
 import { env } from "@/env";
+import { setCsrfToken } from "@/api/client";
 import { AuthProvider } from "@/components/AuthContext";
 import RequireAdmin from "@/components/RequireAdmin";
 import { AdminLayout } from "@/components/layout/AdminLayout";
@@ -250,6 +251,183 @@ describe("AdminWaitlist", () => {
       "person101@example.com",
     ]);
     expect(screen.queryByText("Show more")).not.toBeInTheDocument();
+  });
+});
+
+describe("AdminWaitlist launch notice", () => {
+  const route = `${base}/admin/waitlist/launch-notice`;
+  const sendButton = () => screen.getByRole("button", { name: "Send launch notice" });
+
+  beforeEach(() => setCsrfToken("test-csrf"));
+  afterEach(() => setCsrfToken(null));
+
+  /** Two entries owed the notice and one already sent it. */
+  function threeEntries() {
+    return waitlistAdminHandlers([
+      makeWaitlistEntry({ id: "e1", email: "alice@example.com" }),
+      makeWaitlistEntry({ id: "e2", email: "bob@example.com" }),
+      makeWaitlistEntry({
+        id: "e3",
+        email: "carol@example.com",
+        launch_notice_sent_at: "2026-12-20T12:00:00Z",
+      }),
+    ]);
+  }
+
+  async function openConfirm() {
+    await userEvent.click(await screen.findByRole("button", { name: "Send launch notice" }));
+    return screen.findByRole("dialog");
+  }
+
+  async function confirmSend() {
+    const send = within(await openConfirm()).getByRole("button", { name: "Send" });
+    // Held until the list has been reread for the count.
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+  }
+
+  it("states the unsent count in the confirm step, and cancelling sends nothing", async () => {
+    const { handlers, calls } = threeEntries();
+    server.use(...handlers);
+    renderPage();
+
+    const dialog = await openConfirm();
+    expect(dialog).toHaveTextContent("2 entries have not been sent the launch notice.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls.noticeCsrf).toEqual([]);
+  });
+
+  it("rereads the count when the confirm step opens, so late joiners are in it", async () => {
+    const { handlers } = waitlistAdminHandlers([
+      makeWaitlistEntry({ launch_notice_sent_at: "2026-12-20T12:00:00Z" }),
+    ]);
+    server.use(...handlers);
+    renderPage();
+    await screen.findByText("1 person is waiting.");
+    server.use(...threeEntries().handlers);
+
+    const dialog = await openConfirm();
+
+    expect(
+      await within(dialog).findByText(/^2 entries have not been sent the launch notice\./),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+
+  it("calls the route once with the CSRF header, then shows the counts and the dates", async () => {
+    const { handlers, calls } = threeEntries();
+    server.use(...handlers);
+    renderPage();
+
+    await confirmSend();
+
+    expect(await screen.findByText("2 sent, 0 skipped.")).toBeInTheDocument();
+    expect(calls.noticeCsrf).toEqual(["test-csrf"]);
+    const alice = rowFor("alice@example.com");
+    expect(await within(alice).findByText("Dec 31, 2026")).toBeInTheDocument();
+    // Nobody is left to send it to.
+    const dialog = await openConfirm();
+    expect(dialog).toHaveTextContent("0 entries have not been sent the launch notice.");
+    expect(within(dialog).getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("shows the date the notice was sent, and nothing for an entry still owed it", async () => {
+    const { handlers } = threeEntries();
+    server.use(...handlers);
+    renderPage();
+
+    await screen.findByText("3 people are waiting.");
+    const cells = (email: string) => within(rowFor(email)).getAllByRole("cell");
+    expect(screen.getAllByRole("columnheader")[3]).toHaveTextContent("Notice sent");
+    expect(cells("carol@example.com")[3]).toHaveTextContent("Dec 20, 2026");
+    expect(cells("alice@example.com")[3]).toBeEmptyDOMElement();
+  });
+
+  it("takes a deleted entry off the unsent count only if it was unsent", async () => {
+    const { handlers } = threeEntries();
+    server.use(...handlers);
+    renderPage();
+    const remove = async (email: string) => {
+      await userEvent.click(await screen.findByRole("button", { name: `Delete ${email}` }));
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(screen.queryByText(email)).not.toBeInTheDocument());
+    };
+
+    await remove("carol@example.com");
+    await remove("alice@example.com");
+
+    expect(await openConfirm()).toHaveTextContent("1 entry has not been sent the launch notice.");
+  });
+
+  it("disables the button while a send is in flight", async () => {
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const { handlers } = threeEntries();
+    server.use(
+      http.post(route, async () => {
+        await held;
+        return HttpResponse.json({ sent: 1, skipped: 1, failed: 0 });
+      }),
+      ...handlers,
+    );
+    renderPage();
+
+    await confirmSend();
+
+    expect(await screen.findByRole("button", { name: "Sending…" })).toBeDisabled();
+    finish();
+    expect(await screen.findByText("1 sent, 1 skipped.")).toBeInTheDocument();
+    expect(sendButton()).toBeEnabled();
+  });
+
+  it("says failed entries are still owed the notice", async () => {
+    const { handlers } = threeEntries();
+    server.use(
+      http.post(route, () => HttpResponse.json({ sent: 1, skipped: 0, failed: 1 })),
+      ...handlers,
+    );
+    renderPage();
+
+    await confirmSend();
+
+    expect(await screen.findByText(/^1 sent, 0 skipped, 1 failed\./)).toHaveTextContent(
+      /still owed the notice/,
+    );
+  });
+
+  it("says nothing was sent when subscriptions are not on sale", async () => {
+    const { handlers } = threeEntries();
+    server.use(
+      http.post(route, () => HttpResponse.json({ detail: "billing_disabled" }, { status: 404 })),
+      ...handlers,
+    );
+    renderPage();
+
+    await confirmSend();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Nothing was sent: subscriptions are not on sale yet.",
+    );
+  });
+
+  it("rereads the list after a send whose answer was lost, since part of it may have gone", async () => {
+    const { handlers, calls } = threeEntries();
+    server.use(
+      http.post(route, () => new HttpResponse(null, { status: 504 })),
+      ...handlers,
+    );
+    renderPage();
+
+    await confirmSend();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /some entries may have been mailed/i,
+    );
+    // The first read, the one the confirm step makes, and the one after the send.
+    await waitFor(() => expect(calls.offsets).toEqual([0, 0, 0]));
   });
 });
 

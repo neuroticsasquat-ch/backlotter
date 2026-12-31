@@ -42,10 +42,12 @@ async def list_waitlist(
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_session),
 ) -> WaitlistEntryPage:
-    """Entries, newest first, with the number of entries on the whole list."""
-    rows, total = await waitlist_service.list_entries(db, limit=limit, offset=offset)
+    """Entries, newest first, with the number of entries on the whole list, and how many of those
+    have not been sent the launch notice."""
+    rows, total, unsent = await waitlist_service.list_entries(db, limit=limit, offset=offset)
     return WaitlistEntryPage(
         total=total,
+        launch_notice_unsent=unsent,
         items=[
             WaitlistEntryOut(
                 id=row.id,
@@ -53,6 +55,7 @@ async def list_waitlist(
                 user_id=row.user_id,
                 joined_at=row.created_at,
                 outstanding_invite_code=row.outstanding_invite_code,
+                launch_notice_sent_at=row.launch_notice_sent_at,
             )
             for row in rows
         ],

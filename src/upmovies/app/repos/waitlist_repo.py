@@ -20,6 +20,7 @@ class ListedEntry:
     user_id: UUID | None
     created_at: datetime
     outstanding_invite_code: str | None
+    launch_notice_sent_at: datetime | None
 
 
 async def lock_address(db: AsyncSession, *, email: str) -> None:
@@ -135,9 +136,11 @@ async def ensure_held_as(
     )
 
 
-async def list_page(db: AsyncSession, *, limit: int, offset: int) -> tuple[list[ListedEntry], int]:
+async def list_page(
+    db: AsyncSession, *, limit: int, offset: int
+) -> tuple[list[ListedEntry], int, int]:
     """One page of entries for the admin page (WL-20), newest first, with the total the page
-    was drawn from.
+    was drawn from and how many of that total `list_unnotified_ids` would name (SB-17).
 
     The address is the bare entry's own, or the holding account's current one through the
     join: a held entry stores none (WL-7). The outstanding invite is the newest unconsumed one
@@ -153,7 +156,13 @@ async def list_page(db: AsyncSession, *, limit: int, offset: int) -> tuple[list[
         .correlate(WaitlistEntry, User)
         .scalar_subquery()
     )
-    total = await db.scalar(select(func.count()).select_from(WaitlistEntry))
+    counts = await db.execute(
+        select(
+            func.count(),
+            func.count().filter(WaitlistEntry.launch_notice_sent_at.is_(None)),
+        ).select_from(WaitlistEntry)
+    )
+    total, unsent = counts.one()
     rows = await db.execute(
         select(
             WaitlistEntry.id,
@@ -161,13 +170,14 @@ async def list_page(db: AsyncSession, *, limit: int, offset: int) -> tuple[list[
             WaitlistEntry.user_id,
             WaitlistEntry.created_at,
             outstanding.label("outstanding_invite_code"),
+            WaitlistEntry.launch_notice_sent_at,
         )
         .outerjoin(User, User.id == WaitlistEntry.user_id)
         .order_by(WaitlistEntry.created_at.desc(), WaitlistEntry.id)
         .limit(limit)
         .offset(offset)
     )
-    return [ListedEntry(*row) for row in rows.all()], total or 0
+    return [ListedEntry(*row) for row in rows.all()], total, unsent
 
 
 async def delete_by_id(db: AsyncSession, *, entry_id: UUID) -> bool:

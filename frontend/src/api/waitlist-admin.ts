@@ -1,5 +1,6 @@
 import {
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQueryClient,
   type InfiniteData,
@@ -8,7 +9,7 @@ import { toast } from "sonner";
 import { apiFetch } from "./client";
 import { createInvite, INVITES_QUERY_KEY } from "./invites";
 import { waitlistAdminKey } from "./query-keys";
-import type { WaitlistEntry, WaitlistEntryPage } from "./types";
+import type { LaunchNoticeResult, WaitlistEntry, WaitlistEntryPage } from "./types";
 
 /** Rows per page, and per "Show more" (WL-20). */
 export const WAITLIST_PAGE_SIZE = 100;
@@ -22,6 +23,10 @@ export const fetchWaitlistPage = (offset: number, limit: number = WAITLIST_PAGE_
 /** Delete one entry, bare or held; a held entry's account is left as it is (WL-20). */
 export const deleteWaitlistEntry = (id: string) =>
   apiFetch<void>(`/admin/waitlist/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+/** Mail the launch notice to every entry not yet sent it (SB-17). It cannot be recalled. */
+export const sendLaunchNotice = () =>
+  apiFetch<LaunchNoticeResult>("/admin/waitlist/launch-notice", { method: "POST" });
 
 type WaitlistData = InfiniteData<WaitlistEntryPage, number>;
 
@@ -72,6 +77,10 @@ export function useDeleteWaitlistEntry() {
       qc.setQueryData<WaitlistData>(waitlistAdminKey, (old) =>
         updatePages(old, (page) => ({
           total: Math.max(0, page.total - 1),
+          launch_notice_unsent: Math.max(
+            0,
+            page.launch_notice_unsent - (entry.launch_notice_sent_at === null ? 1 : 0),
+          ),
           items: page.items.filter((e) => e.id !== entry.id),
         })),
       );
@@ -83,6 +92,27 @@ export function useDeleteWaitlistEntry() {
       void qc.invalidateQueries({ queryKey: waitlistAdminKey });
     },
   });
+}
+
+const LAUNCH_NOTICE_KEY = ["send-launch-notice"] as const;
+
+/** Send the launch notice, then reread the list for the dates it set. Also after a failure: the
+ *  backend commits entry by entry, so a send whose answer was lost may have mailed some. */
+export function useSendLaunchNotice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: LAUNCH_NOTICE_KEY,
+    mutationFn: sendLaunchNotice,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: waitlistAdminKey });
+    },
+  });
+}
+
+/** Whether a send is in flight, started by this mount of the page or by one since left: a send
+ *  to a long list outlasts a look at another admin page. */
+export function useLaunchNoticeInFlight(): boolean {
+  return useIsMutating({ mutationKey: LAUNCH_NOTICE_KEY }) > 0;
 }
 
 /** Mint an invite hinted to the entry's address with the existing `POST /admin/invites`, then
