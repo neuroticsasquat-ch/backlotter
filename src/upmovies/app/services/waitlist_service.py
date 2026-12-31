@@ -128,9 +128,9 @@ async def leave_as_account(db: AsyncSession, *, user_id: UUID) -> None:
 
 async def list_entries(
     db: AsyncSession, *, limit: int, offset: int
-) -> tuple[list[ListedEntry], int]:
+) -> tuple[list[ListedEntry], int, int]:
     """One page of the waitlist for the admin page (WL-20), newest first, with the total the
-    page was drawn from."""
+    page was drawn from and how many of that total have not been sent the launch notice (SB-17)."""
     return await waitlist_repo.list_page(db, limit=limit, offset=offset)
 
 

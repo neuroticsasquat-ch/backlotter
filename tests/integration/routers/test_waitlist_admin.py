@@ -103,6 +103,7 @@ async def test_list_returns_bare_and_held_entries_newest_first(
         "user_id": None,
         "joined_at": "2026-11-03T00:00:00Z",
         "outstanding_invite_code": None,
+        "launch_notice_sent_at": None,
     }
     assert body["items"][1]["user_id"] == str(user.id)
 
@@ -137,7 +138,28 @@ async def test_total_counts_every_entry_when_the_page_is_shorter(admin_authed_cl
 
 async def test_an_empty_list(admin_authed_client):
     r = await admin_authed_client.get("/admin/waitlist")
-    assert r.json() == {"total": 0, "items": []}
+    assert r.json() == {"total": 0, "launch_notice_unsent": 0, "items": []}
+
+
+async def test_the_list_says_who_was_sent_the_launch_notice_and_how_many_were_not(
+    admin_authed_client, session
+):
+    """The count is of the whole list, not the page: it is what the confirm step states before a
+    mail that cannot be recalled (SB-17, NEU-3410)."""
+    for n in range(3):
+        await _add_bare(session, f"v{n}@example.com", DAY + timedelta(days=n))
+    sent = await _add_bare(session, "sent@example.com", DAY + timedelta(days=3))
+    sent.launch_notice_sent_at = DAY + timedelta(days=30)
+    await session.commit()
+
+    r = await admin_authed_client.get("/admin/waitlist", params={"limit": 2})
+
+    body = r.json()
+    assert (body["total"], body["launch_notice_unsent"]) == (4, 3)
+    assert [(i["email"], i["launch_notice_sent_at"]) for i in body["items"]] == [
+        ("sent@example.com", "2026-12-01T00:00:00Z"),
+        ("v2@example.com", None),
+    ]
 
 
 async def test_limit_is_capped_at_500(admin_authed_client):

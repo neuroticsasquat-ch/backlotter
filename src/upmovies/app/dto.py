@@ -66,20 +66,24 @@ class WaitlistEntryOut(BaseModel):
     `email` is the bare entry's address, or the holding account's current one: a held entry
     stores none of its own (WL-7). `user_id` is null for a bare entry. `outstanding_invite_code`
     is the newest unconsumed invite hinted to that address, else null, so the page shows Copy
-    for an invite already minted rather than minting a second (WL-21)."""
+    for an invite already minted rather than minting a second (WL-21). `launch_notice_sent_at`
+    is null while the entry is still owed the launch notice (SB-17)."""
 
     id: UUID
     email: str
     user_id: UUID | None
     joined_at: datetime
     outstanding_invite_code: str | None
+    launch_notice_sent_at: datetime | None
 
 
 class WaitlistEntryPage(BaseModel):
     """A page of the waitlist plus the number of entries in it, so the page can say how many
-    people are waiting and whether there is more to show (WL-20)."""
+    people are waiting and whether there is more to show (WL-20). `launch_notice_unsent` is how
+    many of `total` have a null `launch_notice_sent_at`, for the send's confirm step (SB-17)."""
 
     total: int
+    launch_notice_unsent: int
     items: list[WaitlistEntryOut]
 
 
