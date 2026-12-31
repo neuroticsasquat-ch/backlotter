@@ -58,6 +58,9 @@ SOLD_IN = "US"
 # knows to finish a refund that failed: nothing was written here, and by then the webhook may have
 # marked the mirror ended.
 _REFUND_OWED = "Account deletion: the unused part of the paid period is refunded."
+# Left on a purchase cancelled because it would start a second trial. The event may fail after the
+# cancel, and by its retry the subscription is no longer in trial: this says whose cancel it was.
+_TRIAL_USED = "The account has already had its free trial."
 # The metadata key, holding the subscription's ID, that marks a refund as a deletion's own.
 _DELETION_REFUND = "account_deletion"
 # A refund in one of these returned no money.
@@ -256,6 +259,13 @@ async def _complete_checkout(
             return billing_mail.duplicate(user, refunded=refunded, settings=settings)
 
     stripe_subscription = await stripe.retrieve_subscription(subscription_id)
+    if user is not None and mirror is not None and _starts_a_trial(stripe_subscription):
+        # The account's own subscription has ended, so it has had its trial (SB-4). A visitor's
+        # Checkout always carries one: whose it is was unknown until now.
+        await _undo_purchase(stripe, subscription_id, comment=_TRIAL_USED)
+        _keep_for_purge(user, mirror, customer_id)
+        logger.info("subscription %s ended: user_id=%s has had a trial", subscription_id, user.id)
+        return billing_mail.trial_used(user, trial_days=TRIAL_DAYS, settings=settings)
     if stripe_subscription.status in _TERMINAL_STATUSES:
         # Ended by hand, or by an earlier delivery of this event that then failed. No mail here
         # would be true, and whether money is owed back is for a person to see.
@@ -278,6 +288,17 @@ async def _complete_checkout(
     if set_password_token is not None:
         return billing_mail.welcome(user, mirror, token=set_password_token, settings=settings)
     return billing_mail.active(user, mirror, settings=settings)
+
+
+def _starts_a_trial(subscription: StripeSubscription) -> bool:
+    """Whether a purchase is in its trial, or was until `_complete_checkout` cancelled it for
+    that. Read from Stripe, never from how the Checkout was opened."""
+    if subscription.status == "trialing":
+        return True
+    details = subscription.cancellation_details
+    return (
+        subscription.status == "canceled" and details is not None and details.comment == _TRIAL_USED
+    )
 
 
 def _keep_for_purge(user: User, mirror: Subscription | None, customer_id: str) -> None:
@@ -311,15 +332,18 @@ async def _account_of_buyer(
     return await user_repo.get_by_email(db, email)
 
 
-async def _undo_purchase(stripe: StripeGateway, subscription_id: str) -> bool:
+async def _undo_purchase(
+    stripe: StripeGateway, subscription_id: str, *, comment: str | None = None
+) -> bool:
     """End a subscription we will not keep, and refund what was paid for it. Returns whether
-    anything was: a purchase without a trial is charged at once.
+    anything was: a purchase without a trial is charged at once. `comment` is left on the
+    subscription if this is what cancels it.
 
     Safe to run again, because the event is redelivered if anything after this fails."""
     payment_intent_id = await stripe.latest_payment_intent_id(subscription_id)
     subscription = await stripe.retrieve_subscription(subscription_id)
     if subscription.status not in _TERMINAL_STATUSES:
-        await stripe.cancel_subscription(subscription_id, prorate=False)
+        await stripe.cancel_subscription(subscription_id, prorate=False, comment=comment)
     if payment_intent_id is None:
         return False
     await stripe.refund(

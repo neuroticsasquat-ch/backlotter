@@ -1,6 +1,6 @@
 # Terms of Service
 
-**Last updated: 2026-12-30**
+**Last updated: 2026-12-31**
 
 ## 1. Acceptance of Terms
 
@@ -30,7 +30,7 @@ Some features of the Service need a paid subscription.
 
 **United States only.** Subscriptions are sold only to buyers with a billing address in the United States. If you give a billing address elsewhere, we cancel the subscription and refund anything it charged.
 
-**Free trial.** Your first subscription starts with a 14-day free trial. We take your card details when you subscribe and charge the plan's price when the trial ends, unless you cancel before then. The date of that first charge is shown before you pay. Each account gets one trial: if you have subscribed before, you are charged when you subscribe.
+**Free trial.** Your first subscription starts with a 14-day free trial. We take your card details when you subscribe and charge the plan's price when the trial ends, unless you cancel before then. The date of that first charge is shown before you pay. Each account gets one trial: if you have subscribed before, you are charged when you subscribe. A subscription that starts a second trial on the same account is cancelled, and nothing is charged for it.
 
 **Automatic renewal. Your subscription renews automatically. At the end of each paid period, a month or a year, we charge your card the plan's price for the next one, until you cancel.**
 

@@ -698,13 +698,14 @@ proration, so it lands on `canceled`. A partial refund, and one of an older char
   `charge.dispute.created`. An endpoint on a version older than `2025-03-31.basil` fails every
   invoice event.
 
-**A completed Checkout** (`checkout.session.completed`, NEU-3414) ends in one of four ways, tried in
+**A completed Checkout** (`checkout.session.completed`, NEU-3414) ends in one of five ways, tried in
 this order, each with one mail:
 
 | The buyer | What happens | Mail template |
 |---|---|---|
 | gave a billing country other than `US` | the subscription is cancelled, nothing is created | `subscription_us_only`, to the Checkout address |
 | has an account whose subscription has not ended (read again from Stripe first) | the new subscription is cancelled | `subscription_duplicate` |
+| has an account whose subscription has ended, and bought with a trial | the new subscription is cancelled: an account gets one trial (NEU-3442) | `subscription_trial_used` |
 | has an account otherwise, pending deletion or not | the subscription goes on it, in place of an ended one | `subscription_active` |
 | has no account | one is created, with the address unverified and a password nobody knows; a bare waitlist entry becomes its own | `set_password` |
 
@@ -713,6 +714,9 @@ this order, each with one mail:
   had its trial buys again.
   Only a payment already settled counts, so the Stripe account must offer cards and no delayed
   method such as bank debit.
+- **A purchase cancelled for a second trial carries a mark**, the comment "The account has already
+  had its free trial." in its cancellation details. A retry of the event reads it to send the mail,
+  so don't edit it by hand in the dashboard.
 - **A subscription that ended before its event was handled** goes to nobody and sends no mail. It is
   logged as an error: look in Stripe for a payment to refund.
 - **The set-password link** opens `/set-password` and lasts 7 days (`reset_service`). Spending it sets

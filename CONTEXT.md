@@ -1523,7 +1523,7 @@ kind), free tier, gift, invite (an invite opens signup and gives no access).
 **Trial**:
 The first 14 days of an account's first **subscription**, which are free. The card is taken at
 the start and charged when the trial ends unless the subscription was cancelled first. An account
-gets one.
+gets one: a purchase that would start a second is cancelled, with nothing charged (NEU-3442).
 _Avoid_: free tier, demo, preview, free month.
 
 **Paid period**:

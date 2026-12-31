@@ -150,7 +150,19 @@ export default function SubscribePage({ loaderData }: Route.ComponentProps) {
         </li>
         <li>US only: checkout needs a US billing address. Sales tax may be added there.</li>
         {!user && (
-          <li>You don&apos;t need an account first. We email you a link to set a password.</li>
+          <>
+            <li>You don&apos;t need an account first. We email you a link to set a password.</li>
+            <li>
+              Subscribed before?{" "}
+              <Link
+                to="/login?next=%2Fsubscribe"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                Sign in
+              </Link>{" "}
+              first. Each account gets one free trial.
+            </li>
+          </>
         )}
       </ul>
       <p className="mt-4 text-sm text-muted-foreground">

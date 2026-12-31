@@ -34,6 +34,9 @@ waitlist.
   `payment_method_collection` left at `always`. One trial per account: Checkout for an account
   that has ever had a subscription row is created without the trial. Stripe sends the
   trial-ending reminder (7 days before the end, Dashboard → *Subscriptions and emails*).
+  *Amended 2026-12-30 (NEU-3442):* a visitor's Checkout cannot know the account, so it always
+  carries the trial. Completion cancels a subscription in trial that lands on an account with a
+  subscription row, and the `subscription_trial_used` mail says how to subscribe signed in.
 - **SB-5 Refunds: none, except on deletion.** Cancel any time, access to the end of the paid
   period. A refund Tom makes by hand in the Stripe dashboard ends paid access through the webhook.
   *Amended 2026-12-30 (NEU-3405, D-3):* two more exceptions, both made by hand in the dashboard.
@@ -52,7 +55,8 @@ waitlist.
 - **SB-8 A known address attaches.** If the Checkout email already has an account, the
   subscription goes on that account and the mail says "your subscription is active, sign in". If
   that account already has a live subscription, the new one is cancelled, refunded if charged,
-  and the mail says so.
+  and the mail says so. If its subscription has ended and the new one is in trial, the new one
+  is cancelled too: the account has had its trial (SB-4, NEU-3442).
 - **SB-9 A non-US billing address is turned away after Checkout** (ADR-0038 decision 2):
   `billing_address_collection=required`; on completion the webhook reads
   `customer_details.address.country`, and for anything but `US` cancels the subscription (still
@@ -313,7 +317,8 @@ Terms, privacy, a support page and a 404 route.
   `NEU-3440-consent-at-purchase.md`. The
   mailbox (`support@backlotter.com`), the page's copy and the 404 page are settled in
   `NEU-3406-support-page-and-404-route.md`, which also makes `SUPPORT_EMAIL` required with
-  `BILLING_ENABLED=true`.
+  `BILLING_ENABLED=true`. The second trial a signed-out returning buyer could get is ended
+  by `NEU-3442-no-second-trial-signed-out.md`, which adds a sentence to the terms.
 
 ### M5 — Launch
 

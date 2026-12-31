@@ -9,7 +9,8 @@ in *The wording* below was approved in that interview and goes into the pages ve
 this file and the ticket differ, this file governs. They differ on refunds (D-3): the ticket says
 "no refunds except the unused part on account deletion", and Tom added two more exceptions.
 NEU-3444 later changed one sentence of the terms, the yearly notice on the monthly plan, to
-wording Tom approved the same day.
+wording Tom approved the same day. NEU-3442 added the last sentence of *Free trial*, also approved
+by Tom that day.
 
 None of this is legal advice. The legal reading behind it is Tom's comment of 2026-12-28 on the
 ticket and SB-20 to SB-25.
@@ -108,7 +109,7 @@ the text.
 
    **United States only.** Subscriptions are sold only to buyers with a billing address in the United States. If you give a billing address elsewhere, we cancel the subscription and refund anything it charged.
 
-   **Free trial.** Your first subscription starts with a 14-day free trial. We take your card details when you subscribe and charge the plan's price when the trial ends, unless you cancel before then. The date of that first charge is shown before you pay. Each account gets one trial: if you have subscribed before, you are charged when you subscribe.
+   **Free trial.** Your first subscription starts with a 14-day free trial. We take your card details when you subscribe and charge the plan's price when the trial ends, unless you cancel before then. The date of that first charge is shown before you pay. Each account gets one trial: if you have subscribed before, you are charged when you subscribe. A subscription that starts a second trial on the same account is cancelled, and nothing is charged for it.
 
    **Automatic renewal. Your subscription renews automatically. At the end of each paid period, a month or a year, we charge your card the plan's price for the next one, until you cancel.**
 
@@ -192,7 +193,7 @@ is wrong.
 | $4 a month, $40 a year; 14-day trial; first-charge date shown | `frontend/src/lib/subscription.ts` (`PLANS`, `TRIAL_DAYS`), `routes/subscribe.tsx` |
 | Sales tax added at checkout | `gateway.py` `automatic_tax` |
 | Non-US address: cancelled, refunded if charged | NEU-3414, `subscription_us_only` mail |
-| One trial per account; a returning buyer is charged at once | SB-4; `/subscribe` prints "charged today". **Not for a signed-out buyer:** see Known limits |
+| One trial per account; a returning buyer is charged at once | SB-4; `/subscribe` prints "charged today". A signed-out buyer's second trial is cancelled at completion (NEU-3442) |
 | Notices at 30 and 7 days, and the yearly one on monthly about a month before | NEU-3420, SB-20 to SB-22 |
 | Stripe's trial reminder 7 days before | SB-24; a dashboard setting on NEU-3418 |
 | Cancelling in the portal keeps access to the period's or trial's end | SB-11 (`trialing`, `active`: the period's end, cancelled or not) |
@@ -261,11 +262,6 @@ Each is checked in one sitting. Nothing here waits on a schedule.
 
 ## Known limits
 
-- **One sentence the code does not fully honour,** found by the review of this change. It cannot
-  reach a buyer before NEU-3418 turns billing on, so settle it, in code or in wording, before it:
-  *"Each account gets one trial"* (terms §4). `open_checkout` looks for an earlier subscription
-  only when the buyer is signed in, so one who subscribed before and buys signed out gets a second
-  trial, which completion then gives to the same account.
 - *"we delete … your customer record at Stripe"* (privacy §7) needs a person in one case: an
   account that never had a subscription, whose purchase was undone for a billing address outside
   the US. An error in the log names the customer to delete (`AGENTS.md`, the purge).

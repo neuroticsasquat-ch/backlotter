@@ -160,6 +160,27 @@ describe("subscribe page", () => {
     expect(screen.getByRole("link", { name: "Support" })).toHaveAttribute("href", "/support");
   });
 
+  it("tells a signed-out visitor who has subscribed before to sign in first (NEU-3442)", async () => {
+    const { container } = renderPage();
+    await planButton(/monthly/i);
+    expect(container).toHaveTextContent(
+      "Subscribed before? Sign in first. Each account gets one free trial.",
+    );
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/login?next=%2Fsubscribe",
+    );
+  });
+
+  it("does not tell a signed-in buyer to sign in (NEU-3442)", async () => {
+    server.use(meHandler());
+    const { container } = renderPage();
+    await waitFor(() => expect(container).not.toHaveTextContent(/don't need an account/i));
+    await planButton(/monthly/i);
+    expect(container).not.toHaveTextContent(/subscribed before/i);
+    expect(screen.queryByRole("link", { name: "Sign in" })).not.toBeInTheDocument();
+  });
+
   it("server-renders a date no later than the buyer's, and corrects it without a mismatch", async () => {
     // Already December 28 for the buyer (UTC here), still the 27th in Honolulu.
     const now = "2026-12-28T05:00:00Z";
