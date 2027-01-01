@@ -120,9 +120,10 @@ to carry over.
   `POST /auth/verify/request` take an optional `next`. It is put in the verification mail's
   link, `/verify?token=…&next=…`, and stored nowhere. After confirming, `/verify` sends the
   reader to `next`, or through `/login?next=…` if that browser is signed out. Only a same-site
-  path is accepted (starts with one `/`, no scheme, no `//`, no backslash): the backend drops
-  anything else, and the frontend checks again with one shared helper that `/login`, `/signup`
-  and `/verify` all use. `/login` navigates to `next` unchecked today.
+  path is accepted (starts with one `/`, no scheme, no `//` anywhere, no backslash, no control
+  character or lone surrogate, at most 2048 characters): the backend drops anything else
+  (`verification_service.safe_next`), and the frontend checks again with one shared helper that
+  `/login`, `/signup` and `/verify` all use. `/login` navigates to `next` unchecked today.
 - **FT-20 An unverified account is told to verify wherever it would follow.** The Follow button
   opens a prompt: "Confirm your email to follow", with *Send the link again*. The existing
   verification banner stays.

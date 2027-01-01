@@ -29,7 +29,7 @@ async def client(session):
         yield c
 
 
-async def _signup(client, make_invite, email: str = "new@example.com") -> None:
+async def _signup(client, make_invite, email: str = "new@example.com", **extra: str) -> None:
     invite = await make_invite()
     r = await client.post(
         "/auth/signup",
@@ -39,16 +39,20 @@ async def _signup(client, make_invite, email: str = "new@example.com") -> None:
             "display_name": "Newcomer",
             "turnstile_token": "solved",
             "invite_code": invite,
+            **extra,
         },
     )
     assert r.status_code == 201
     assert r.json()["email_verified"] is False
 
 
+def _link_in(envelope) -> str:
+    """The link as the reader would get it: pulled out of the plain-text part."""
+    return next(word for word in envelope.text.split() if "/verify?" in word)
+
+
 def _token_in(envelope) -> str:
-    """The token as the reader would get it: pulled out of the link in the plain-text part."""
-    link = next(word for word in envelope.text.split() if "/verify?" in word)
-    return parse_qs(urlparse(link).query)["token"][0]
+    return parse_qs(urlparse(_link_in(envelope)).query)["token"][0]
 
 
 def _token_from(mailbox) -> str:
@@ -135,6 +139,50 @@ async def test_requesting_again_mails_a_fresh_link_without_killing_the_first(
     # and over, while the mail tells her to ask for another one.
     assert (await client.post("/auth/verify", json={"token": first})).status_code == 204
     assert (await client.post("/auth/verify", json={"token": second})).status_code == 204
+
+
+async def test_next_travels_in_the_link_from_signup_and_from_a_resend(client, make_invite, mailbox):
+    await _signup(client, make_invite, next="/film/some-film")
+    r = await client.post(
+        "/auth/verify/request", json={"email": "new@example.com", "next": "/film/some-film"}
+    )
+    assert r.status_code == 202
+
+    assert len(mailbox.sent) == 2
+    for sent in mailbox.sent:
+        link = f"/verify?token={_token_in(sent)}&next=%2Ffilm%2Fsome-film"
+        assert _link_in(sent).endswith(link)
+        assert link.replace("&", "&amp;") in sent.html
+
+
+async def test_an_unsafe_next_is_dropped_and_blocks_neither_signup_nor_resend(
+    client, make_invite, mailbox
+):
+    await _signup(client, make_invite, next="https://evil.example")
+    r = await client.post(
+        "/auth/verify/request", json={"email": "new@example.com", "next": "//evil.example"}
+    )
+    assert r.status_code == 202
+
+    assert len(mailbox.sent) == 2
+    for sent in mailbox.sent:
+        assert _link_in(sent).endswith(f"/verify?token={_token_in(sent)}")
+
+
+async def test_a_next_no_url_can_encode_is_dropped_and_does_not_fail_the_resend(
+    client, make_invite, mailbox
+):
+    """A lone surrogate is valid JSON and a `str`, but encoding it raises. Were that to escape,
+    signup would answer 500 with the account already committed, and this route would answer
+    differently for an address that has one."""
+    await _signup(client, make_invite)
+    r = await client.post(
+        "/auth/verify/request",
+        content=r'{"email": "new@example.com", "next": "/film/\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 202
+    assert _link_in(mailbox.sent[1]).endswith(f"/verify?token={_token_in(mailbox.sent[1])}")
 
 
 async def test_requesting_for_an_unknown_or_verified_address_says_the_same_thing_and_sends_nothing(
