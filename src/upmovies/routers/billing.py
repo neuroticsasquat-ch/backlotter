@@ -9,6 +9,7 @@ from upmovies.app.dto import CheckoutRequest, StripeSessionOut
 from upmovies.app.errors import AlreadySubscribed
 from upmovies.app.models import User
 from upmovies.app.rate_limit import rate_limit
+from upmovies.app.verification import require_verified
 from upmovies.billing import billing_service
 from upmovies.billing.gateway import (
     BillingConfigurationError,
@@ -19,14 +20,16 @@ from upmovies.billing.gateway import (
 from upmovies.config import Settings, get_settings
 from upmovies.deps import (
     get_mailer,
-    get_optional_user,
     get_session,
     get_stripe,
     require_billing_enabled,
+    require_csrf,
 )
 from upmovies.mail import Mailer
 
 logger = logging.getLogger(__name__)
+
+verified = require_verified()
 
 router = APIRouter(prefix="/billing", tags=["billing"])
 
@@ -47,20 +50,24 @@ def stripe_unavailable(err: StripeError) -> HTTPException:
 @router.post(
     "/checkout",
     response_model=StripeSessionOut,
-    dependencies=[Depends(require_billing_enabled), Depends(rate_limit("checkout"))],
+    # In this order, so that a caller with no session is told so, and not that its token is missing.
+    dependencies=[
+        Depends(require_billing_enabled),
+        Depends(rate_limit("checkout")),
+        Depends(verified),
+        Depends(require_csrf),
+    ],
 )
 async def checkout(
     payload: CheckoutRequest,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(verified),
     db: AsyncSession = Depends(get_session),
     stripe: StripeGateway = Depends(get_stripe),
     settings: Settings = Depends(get_settings),
 ) -> StripeSessionOut:
-    """The URL of a Checkout session for a plan, for a visitor or a signed-in account (SB-6,
-    SB-7). `409 already_subscribed` for an account whose subscription has not ended.
-
-    No CSRF check, because a visitor has no token to send. A forged call gains nothing: it
-    changes nothing here, and its caller cannot read the URL."""
+    """The URL of a Checkout session for a plan, for a signed-in account with a verified address
+    and nobody else (FT-13), so that a purchase always has an account its buyer can sign in to.
+    `409 already_subscribed` for one whose subscription has not ended."""
     try:
         url = await billing_service.open_checkout(
             db, stripe=stripe, user=user, plan=payload.plan, settings=settings

@@ -1,11 +1,9 @@
-"""The one display-name type both routes that set a name validate through (NEU-2597, AM-4), and
-the name a buyer's new account gets, which no route validates (NEU-3414)."""
+"""The one display-name type both routes that set a name validate through (NEU-2597, AM-4)."""
 
 import pytest
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, ValidationError
 
-from upmovies.app.dto import DisplayName, DisplayNameChangeRequest, SignupRequest
-from upmovies.app.services.account_service import buyer_display_name
+from upmovies.app.dto import DisplayNameChangeRequest, SignupRequest
 
 _SIGNUP = {
     "email": "a@example.com",
@@ -40,21 +38,3 @@ def test_both_models_carry_the_one_constraint():
     rename = DisplayNameChangeRequest.model_fields["display_name"]
     assert signup.annotation is rename.annotation
     assert signup.metadata == rename.metadata
-
-
-@pytest.mark.parametrize(
-    ("given", "name"),
-    [
-        ("Ada Lovelace", "Ada Lovelace"),
-        ("  Ada\n\tLovelace\x7f ", "Ada Lovelace"),
-        ("x" * 101, "x" * 100),
-        (None, "ada"),
-        ("", "ada"),
-        (" \x00\n", "ada"),
-    ],
-)
-def test_a_buyers_name_is_made_to_fit_the_type(given, name):
-    made = buyer_display_name(given, email="ada@example.com")
-
-    assert made == name
-    TypeAdapter(DisplayName).validate_python(made)

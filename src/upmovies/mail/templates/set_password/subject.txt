@@ -1,1 +1,0 @@
-Set a password for your {{ product_name }} account

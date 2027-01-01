@@ -4,11 +4,12 @@
 A module of its own, beside the entitlement seam (`app/entitlements.py`), so that every caller
 imports a named rule and none re-derives `email_verified_at is not None`.
 
-Verification gates two things. Outbound mail: the notify and digest passes mail a verified
+Verification gates three things. Outbound mail: the notify and digest passes mail a verified
 address only (D-31). And, since ADR-0039, following (FT-4): `POST /me/follows` and the routes
 that start or confirm an import carry `require_verified()`, for every account, entitled or
 not, because each follow adds its person or film to what the sweep and the provider poll fetch
-from TMDB. A route that changes which follows are live takes it too. Reading is not gated by
+from TMDB. A route that changes which follows are live takes it too. And opening a Checkout
+(FT-13), so that nobody pays for an account they cannot sign in to. Reading is not gated by
 it: an unverified account keeps its feed, its calendar and its settings.
 
 Three entry points, shaped like the entitlement module's:
@@ -34,7 +35,7 @@ def is_verified(user: User) -> bool:
 
 def require_verified() -> Callable[[User], Awaitable[User]]:
     """The request-time gate: `Depends(require_verified())` on a route that makes a follow or
-    changes which are live (FT-4).
+    changes which are live (FT-4), or opens a Checkout (FT-13).
 
     A factory returning the dependency, as `require_entitled()` is, so the two read alike at a
     call site that carries both. `403 verification_required`, and 403 for the reason that gate

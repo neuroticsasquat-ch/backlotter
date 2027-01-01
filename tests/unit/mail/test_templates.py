@@ -74,11 +74,9 @@ def test_the_ship_has_exactly_the_templates_it_claims():
         "email_change_notice",
         "launch_notice",
         "reset",
-        "set_password",
         "subscription_active",
         "subscription_duplicate",
         "subscription_renewal",
-        "subscription_trial_used",
         "subscription_us_only",
         "verify",
     )
@@ -261,13 +259,10 @@ def test_validate_templates_reports_a_missing_template_directory(tmp_path, monke
 BILLING_CONTEXT: dict[str, object] = {
     "display_name": "Ada",
     "product_name": "Backlotter",
-    "set_password_url": "https://app.example.com/set-password?token=abc123",
-    "expires_in_days": 7,
     "login_url": "https://app.example.com/login",
     "forgot_url": "https://app.example.com/forgot",
     "support_url": "https://app.example.com/support",
     "refunded": False,
-    "trial_days": 14,
     "plan_name": "Annual",
     "amount": "$40.00",
     "period": "year",
@@ -283,11 +278,6 @@ BILLING_CONTEXT: dict[str, object] = {
     ("name", "subject", "says"),
     [
         (
-            "set_password",
-            "Set a password for your Backlotter account",
-            ["https://app.example.com/set-password?token=abc123", "7 days", "/forgot"],
-        ),
-        (
             "subscription_active",
             "Your Backlotter subscription is active",
             ["https://app.example.com/login", "/forgot"],
@@ -298,14 +288,9 @@ BILLING_CONTEXT: dict[str, object] = {
             ["https://app.example.com/login", "/forgot", "Nothing was charged."],
         ),
         (
-            "subscription_trial_used",
-            "Your Backlotter account has had its free trial",
-            ["https://app.example.com/login", "/forgot", "Nothing was charged."],
-        ),
-        (
             "subscription_us_only",
             "Backlotter subscriptions are US only",
-            ["United States", "Nothing was charged."],
+            ["Hi Ada,", "United States", "Nothing was charged.", "Your account is unchanged."],
         ),
     ],
 )
@@ -330,45 +315,6 @@ def test_a_cancelled_purchase_says_when_it_was_refunded(name):
         assert "Nothing was charged" not in part
 
 
-# --- the second trial (NEU-3442) -------------------------------------------------
-
-
-def test_the_trial_used_mail_says_what_happened_and_how_to_subscribe_in_both_parts():
-    """The approved wording, whole in the text part and each sentence in the HTML one."""
-    sign_in = "https://app.example.com/login?next=%2Fsubscribe"
-    envelope = render(
-        "subscription_trial_used",
-        {**BILLING_CONTEXT, "login_url": sign_in},
-        sender="s@example.com",
-        to="ada@example.com",
-    )
-
-    assert envelope.text.strip() == (
-        "Hi Ada,\n\n"
-        "We cancelled the Backlotter subscription you just bought. Nothing was charged.\n\n"
-        "It started with a 14-day free trial, and your account has already had one. "
-        "Each account gets one trial.\n\n"
-        "You can still subscribe. Sign in first, then choose a plan. "
-        "You are charged when you subscribe:\n\n"
-        f"{sign_in}\n\n"
-        "If you do not know the password, set a new one here:\n\n"
-        "https://app.example.com/forgot\n\n"
-        "Questions? Reply to this email, or see https://app.example.com/support.\n\n"
-        "— Backlotter"
-    )
-    said = _words(envelope.html)
-    for sentence in (
-        "We cancelled the Backlotter subscription you just bought. Nothing was charged.",
-        "It started with a 14-day free trial, and your account has already had one.",
-        "Each account gets one trial.",
-        "You can still subscribe. Sign in first, then choose a plan.",
-        "You are charged when you subscribe",
-        "If you do not know the password, set a new one here:",
-    ):
-        assert sentence in said
-    assert f'<a href="{sign_in}"' in envelope.html
-
-
 # --- the purchase confirmation (NEU-3440) ---------------------------------------
 
 TRIAL_LINE = (
@@ -387,14 +333,13 @@ def _words(part: str) -> str:
 
 
 @pytest.mark.parametrize("trial", [True, False], ids=["trial", "charged"])
-@pytest.mark.parametrize("name", ["set_password", "subscription_active"])
-def test_a_purchase_is_confirmed_in_both_parts(name, trial):
+def test_a_purchase_is_confirmed_in_both_parts(trial):
     """The approved wording, whole and in order: US auto-renewal law asks for each line."""
     context = dict(BILLING_CONTEXT)
     if not trial:
         del context["first_charge_date"], context["first_charge_time"]
         context |= {"trial": False, "next_charge_date": "Thursday, December 30, 2027"}
-    envelope = render(name, context, sender="s@example.com", to="ada@example.com")
+    envelope = render("subscription_active", context, sender="s@example.com", to="ada@example.com")
 
     lines = [
         "Your subscription",

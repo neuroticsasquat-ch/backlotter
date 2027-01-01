@@ -54,7 +54,8 @@ TERMS_ACCEPTANCE = {
 }
 TERMS_FIELD = "custom_text[terms_of_service_acceptance][message]"
 
-VISITOR_SESSION = {
+# What every first Checkout asks for, besides whose it is.
+TRIAL_SESSION = {
     "mode": "subscription",
     "consent_collection[terms_of_service]": "required",
     TERMS_FIELD: TERMS_ACCEPTANCE["monthly", True],
@@ -127,102 +128,125 @@ def sent(route: respx.Route) -> dict[str, str]:
 # --- Checkout -------------------------------------------------------------------
 
 
-async def test_a_visitor_gets_a_checkout_with_a_trial_and_no_account(visitor, stripe):
-    r = await visitor.post("/billing/checkout", json={"plan": "monthly"})
+async def test_a_first_checkout_is_the_accounts_own_and_has_a_trial(free_client, stripe):
+    r = await free_client.post("/billing/checkout", json={"plan": "monthly"})
 
     assert (r.status_code, r.json()) == (200, {"url": CHECKOUT_URL})
-    # The whole body, so nothing else about the visitor can slip in.
-    assert sent(stripe.checkout) == VISITOR_SESSION
+    # The whole body, so nothing else about the account can slip in.
+    assert sent(stripe.checkout) == {
+        **TRIAL_SESSION,
+        "client_reference_id": str(free_client.user.id),
+        "customer_email": free_client.user.email,
+    }
 
 
-async def test_the_annual_plan_sells_the_annual_price(visitor, stripe):
-    await visitor.post("/billing/checkout", json={"plan": "annual"})
+async def test_a_checkout_needs_a_session_a_verified_address_and_a_csrf_token(
+    visitor, authed_client, free_client, stripe
+):
+    """FT-13. `authed_client`'s address is unverified."""
+    plan = {"plan": "monthly"}
+
+    signed_out = await visitor.post("/billing/checkout", json=plan)
+    unverified = await authed_client.post("/billing/checkout", json=plan)
+    forged = await free_client.post(
+        "/billing/checkout", json=plan, headers={"X-CSRF-Token": "wrong"}
+    )
+    del free_client.headers["X-CSRF-Token"]
+    bare = await free_client.post("/billing/checkout", json=plan)
+
+    assert (signed_out.status_code, signed_out.json()["detail"]) == (401, "auth_required")
+    assert (unverified.status_code, unverified.json()["detail"]) == (403, "verification_required")
+    for refused in (forged, bare):
+        assert (refused.status_code, refused.json()["detail"]) == (403, "csrf_invalid")
+    assert not stripe.checkout.called
+
+
+async def test_an_entitled_account_is_asked_to_verify_too(session, entitled_client, stripe):
+    entitled_client.user.email_verified_at = None
+    await session.commit()
+
+    r = await entitled_client.post("/billing/checkout", json={"plan": "monthly"})
+
+    assert (r.status_code, r.json()) == (403, {"detail": "verification_required"})
+    assert not stripe.checkout.called
+
+
+async def test_the_annual_plan_sells_the_annual_price(free_client, stripe):
+    await free_client.post("/billing/checkout", json={"plan": "annual"})
 
     assert sent(stripe.checkout)["line_items[0][price]"] == "price_annual"
 
 
 @pytest.mark.parametrize("plan", ["monthly", "annual"])
-async def test_a_visitor_agrees_to_a_renewal_after_the_trial(visitor, stripe, plan):
-    await visitor.post("/billing/checkout", json={"plan": plan})
+async def test_a_first_subscriber_agrees_to_a_renewal_after_the_trial(free_client, stripe, plan):
+    await free_client.post("/billing/checkout", json={"plan": plan})
 
     assert sent(stripe.checkout)[TERMS_FIELD] == TERMS_ACCEPTANCE[plan, True]
 
 
 @pytest.mark.parametrize("plan", ["monthly", "annual"])
 async def test_a_returning_subscriber_agrees_to_a_renewal_with_no_trial_in_it(
-    authed_client, stripe, make_subscription, plan
+    free_client, stripe, make_subscription, plan
 ):
-    await make_subscription(authed_client.user, paid_until=PAST, status="canceled")
+    await make_subscription(free_client.user, paid_until=PAST, status="canceled")
 
-    await authed_client.post("/billing/checkout", json={"plan": plan})
+    await free_client.post("/billing/checkout", json={"plan": plan})
 
     assert sent(stripe.checkout)[TERMS_FIELD] == TERMS_ACCEPTANCE[plan, False]
 
 
-async def test_an_account_checks_out_as_itself(authed_client, stripe):
-    r = await authed_client.post("/billing/checkout", json={"plan": "monthly"})
-
-    assert (r.status_code, r.json()) == (200, {"url": CHECKOUT_URL})
-    assert sent(stripe.checkout) == {
-        **VISITOR_SESSION,
-        "client_reference_id": str(authed_client.user.id),
-        "customer_email": "user@example.com",
-    }
-
-
 @pytest.mark.parametrize("status", ["canceled", "incomplete_expired"])
 async def test_an_account_whose_subscription_ended_gets_no_second_trial(
-    authed_client, stripe, make_subscription, status
+    free_client, stripe, make_subscription, status
 ):
-    await make_subscription(authed_client.user, paid_until=PAST, status=status)
+    await make_subscription(free_client.user, paid_until=PAST, status=status)
 
-    r = await authed_client.post("/billing/checkout", json={"plan": "monthly"})
+    r = await free_client.post("/billing/checkout", json={"plan": "monthly"})
 
     assert r.status_code == 200
     body = sent(stripe.checkout)
-    assert body["client_reference_id"] == str(authed_client.user.id)
+    assert body["client_reference_id"] == str(free_client.user.id)
+    assert body["customer_email"] == free_client.user.email
     assert not [field for field in body if field.startswith("subscription_data")]
 
 
 # The last has no access but has not ended in Stripe, so a second would run beside it.
 @pytest.mark.parametrize("status", ["trialing", "active", "past_due", "unpaid"])
 async def test_an_account_with_a_live_subscription_is_refused(
-    authed_client, stripe, make_subscription, status
+    free_client, stripe, make_subscription, status
 ):
-    await make_subscription(authed_client.user, paid_until=PAST, status=status)
+    await make_subscription(free_client.user, paid_until=PAST, status=status)
 
-    r = await authed_client.post("/billing/checkout", json={"plan": "annual"})
+    r = await free_client.post("/billing/checkout", json={"plan": "annual"})
 
     assert (r.status_code, r.json()) == (409, {"detail": "already_subscribed"})
     assert not stripe.checkout.called
 
 
-async def test_an_unknown_plan_is_refused(visitor, stripe):
-    r = await visitor.post("/billing/checkout", json={"plan": "weekly"})
+async def test_an_unknown_plan_is_refused(free_client, stripe):
+    r = await free_client.post("/billing/checkout", json={"plan": "weekly"})
 
     assert r.status_code == 422
     assert not stripe.checkout.called
 
 
 async def test_the_eleventh_checkout_from_one_address_is_refused(
-    visitor, stripe, use_settings, monkeypatch
+    free_client, stripe, use_settings, monkeypatch
 ):
     """On the bucket's default size, with the clock stopped."""
     use_settings(rate_limit_enabled=True)
     store = MemoryStore(clock=lambda: 1000.0)
     monkeypatch.setitem(app.dependency_overrides, get_rate_limit_store, lambda: store)
 
-    answers = [await visitor.post("/billing/checkout", json={"plan": "monthly"}) for _ in range(11)]
+    answers = [
+        await free_client.post("/billing/checkout", json={"plan": "monthly"}) for _ in range(11)
+    ]
 
     assert [r.status_code for r in answers] == [200] * 10 + [429]
     assert answers[-1].json()["bucket"] == "checkout"
 
 
-@pytest.mark.parametrize("cookie", [None, "an-expired-session"])
-async def test_no_connection_is_held_while_stripe_answers(
-    visitor, authed_client, stripe, monkeypatch, cookie
-):
-    """Signed in, or with a cookie whose session is gone: both read the database first."""
+async def test_no_connection_is_held_while_stripe_answers(free_client, stripe, monkeypatch):
     in_transaction: list[bool] = []
 
     async def one_session() -> AsyncIterator[AsyncSession]:
@@ -238,10 +262,8 @@ async def test_no_connection_is_held_while_stripe_answers(
             yield db
 
     monkeypatch.setitem(app.dependency_overrides, get_session, one_session)
-    headers = {"Cookie": f"upmovies_session={cookie}"} if cookie else {}
-    client = visitor if cookie else authed_client
 
-    r = await client.post("/billing/checkout", json={"plan": "monthly"}, headers=headers)
+    r = await free_client.post("/billing/checkout", json={"plan": "monthly"})
 
     assert r.status_code == 200
     assert in_transaction == [False]
@@ -307,14 +329,14 @@ async def test_both_are_404_while_billing_is_off(
     assert not stripe.portal.called
 
 
-async def test_a_failure_at_stripe_is_a_503(authed_client, stripe, make_subscription, caplog):
-    await make_subscription(authed_client.user, paid_until=PAST, status="canceled")
+async def test_a_failure_at_stripe_is_a_503(free_client, stripe, make_subscription, caplog):
+    await make_subscription(free_client.user, paid_until=PAST, status="canceled")
     stripe.checkout.respond(400, json={"error": {"message": "No such price"}})
     stripe.portal.respond(500)
 
     answers = [
-        await authed_client.post("/billing/checkout", json={"plan": "monthly"}),
-        await authed_client.post("/me/billing/portal"),
+        await free_client.post("/billing/checkout", json={"plan": "monthly"}),
+        await free_client.post("/me/billing/portal"),
     ]
 
     assert [(r.status_code, r.json()) for r in answers] == [

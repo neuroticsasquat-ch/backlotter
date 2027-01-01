@@ -1,5 +1,5 @@
 """What a Stripe subscription means for an account's access (SB-11), the webhook's events, whose
-a completed Checkout is (SB-6, SB-8, SB-9), who may open a Checkout or portal session, and what
+a completed Checkout is (FT-14, FT-15, SB-9), who may open a Checkout or portal session, and what
 deleting an account does to its subscription and its Stripe customers (SB-13).
 
 `apply_subscription` is the one writer of the mirror's status and dates. Everything that hears
@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from upmovies.app.errors import AlreadySubscribed, NotFound
 from upmovies.app.models import User
 from upmovies.app.repos import user_repo
-from upmovies.app.services import account_service, entitlement_service, reset_service
+from upmovies.app.services import entitlement_service
 from upmovies.billing import billing_mail, stripe_event_repo, subscription_repo
 from upmovies.billing.billing_mail import BillingMail
 from upmovies.billing.gateway import (
@@ -58,9 +58,6 @@ SOLD_IN = "US"
 # knows to finish a refund that failed: nothing was written here, and by then the webhook may have
 # marked the mirror ended.
 _REFUND_OWED = "Account deletion: the unused part of the paid period is refunded."
-# Left on a purchase cancelled because it would start a second trial. The event may fail after the
-# cancel, and by its retry the subscription is no longer in trial: this says whose cancel it was.
-_TRIAL_USED = "The account has already had its free trial."
 # The metadata key, holding the subscription's ID, that marks a refund as a deletion's own.
 _DELETION_REFUND = "account_deletion"
 # A refund in one of these returned no money.
@@ -83,21 +80,18 @@ HANDLED_EVENTS = (
 
 
 async def open_checkout(
-    db: AsyncSession, *, stripe: StripeGateway, user: User | None, plan: Plan, settings: Settings
+    db: AsyncSession, *, stripe: StripeGateway, user: User, plan: Plan, settings: Settings
 ) -> str:
-    """Open a Checkout session for `plan` and return its URL. `user` is None for a visitor, whose
-    address Stripe collects (SB-6).
+    """Open a Checkout session for `plan` and return its URL. The account's ID goes on it, and is
+    how the completed purchase finds the account (FT-14).
 
     An account that has ever had a subscription gets no second trial (SB-4). `AlreadySubscribed`
     if the one it has has not ended. That includes one Stripe is no longer collecting for, which
     gives no access: a second would leave two to be paid for."""
-    subscription = None
-    if user is not None:
-        subscription = await subscription_repo.get_by_user_id(db, user.id)
-        if subscription is not None and subscription.status not in _TERMINAL_STATUSES:
-            raise AlreadySubscribed()
-    # Nothing was written. This gives the connection back before the wait on Stripe, and a
-    # visitor can hold one too: looking up an expired session's cookie took it.
+    subscription = await subscription_repo.get_by_user_id(db, user.id)
+    if subscription is not None and subscription.status not in _TERMINAL_STATUSES:
+        raise AlreadySubscribed()
+    # Nothing was written. This gives the connection back before the wait on Stripe.
     await db.commit()
     trial = subscription is None
     return await stripe.create_checkout_session(
@@ -105,8 +99,8 @@ async def open_checkout(
         terms_acceptance=_terms_acceptance(plan, trial=trial, settings=settings),
         success_url=_site_url(settings, "/subscribe/done"),
         cancel_url=_site_url(settings, "/subscribe"),
-        client_reference_id=str(user.id) if user is not None else None,
-        customer_email=user.email if user is not None else None,
+        client_reference_id=str(user.id),
+        customer_email=user.email,
         trial_days=TRIAL_DAYS if trial else None,
     )
 
@@ -207,39 +201,45 @@ async def handle_event(
 async def _complete_checkout(
     db: AsyncSession, *, stripe: StripeGateway, checkout: Any, settings: Settings
 ) -> BillingMail | None:
-    """Give a completed Checkout's subscription to an account, or end it, and return the one
-    mail that says which. Caller commits, then sends it.
+    """Give a completed Checkout's subscription to the account that opened it, or end it, and
+    return the one mail that says which. Caller commits, then sends it.
 
     `checkout` is the event's own session. Who bought, and from where, is settled once a session
     completes, so unlike a subscription there is nothing newer to read from Stripe.
 
-    Two completions racing for one new address, or one racing a signup, leave the loser with an
-    `IntegrityError`. Stripe sends its event again, and that time the account is found."""
+    The address typed in Checkout is never read: nobody has proved they hold it. A purchase that
+    names no account is undone and mailed to nobody (FT-15)."""
     if checkout["subscription"] is None:
         return None
     subscription_id = expandable_id(checkout["subscription"])
     customer_id = expandable_id(checkout["customer"])
     grace_days = settings.billing_grace_days
-    buyer = checkout["customer_details"]
-    email = buyer["email"]
-    user = await _account_of_buyer(
-        db, client_reference_id=checkout["client_reference_id"], email=email
-    )
-    mirror = None
-    if user is not None:
-        # Before the mirror is read, so that of two purchases for one account at once the
-        # second sees what the first left.
-        await user_repo.lock_and_reload(db, user)
-        mirror = await subscription_repo.get_by_user_id(db, user.id)
-
-    if buyer["address"]["country"] != SOLD_IN:
+    user = await _account_named(db, checkout["client_reference_id"])
+    if user is None:
         refunded = await _undo_purchase(stripe, subscription_id)
-        if user is not None:
-            _keep_for_purge(user, mirror, customer_id)
-        logger.info("subscription %s ended: bought outside the US", subscription_id)
-        return billing_mail.us_only(email, refunded=refunded, settings=settings)
+        # No route opens such a Checkout, so this is a fault of ours, or an account purged while
+        # its Checkout was open. An error, so that Bugsink reports it.
+        logger.error(
+            "checkout %s names no account: subscription %s was cancelled and %s. "
+            "Delete customer %s in Stripe",
+            checkout["id"],
+            subscription_id,
+            "its payment refunded" if refunded else "had charged nothing",
+            customer_id,
+        )
+        return None
+    # Before the mirror is read, so that of two purchases for one account at once the second
+    # sees what the first left.
+    await user_repo.lock_and_reload(db, user)
+    mirror = await subscription_repo.get_by_user_id(db, user.id)
 
-    if user is not None and mirror is not None:
+    if checkout["customer_details"]["address"]["country"] != SOLD_IN:
+        refunded = await _undo_purchase(stripe, subscription_id)
+        _keep_for_purge(user, mirror, customer_id)
+        logger.info("subscription %s ended: bought outside the US", subscription_id)
+        return billing_mail.us_only(user, refunded=refunded, settings=settings)
+
+    if mirror is not None:
         if mirror.stripe_subscription_id == subscription_id:
             # Stripe can report one completion as two events. This purchase is not a duplicate
             # of itself.
@@ -259,24 +259,12 @@ async def _complete_checkout(
             return billing_mail.duplicate(user, refunded=refunded, settings=settings)
 
     stripe_subscription = await stripe.retrieve_subscription(subscription_id)
-    if user is not None and mirror is not None and _starts_a_trial(stripe_subscription):
-        # The account's own subscription has ended, so it has had its trial (SB-4). A visitor's
-        # Checkout always carries one: whose it is was unknown until now.
-        await _undo_purchase(stripe, subscription_id, comment=_TRIAL_USED)
-        _keep_for_purge(user, mirror, customer_id)
-        logger.info("subscription %s ended: user_id=%s has had a trial", subscription_id, user.id)
-        return billing_mail.trial_used(user, trial_days=TRIAL_DAYS, settings=settings)
     if stripe_subscription.status in _TERMINAL_STATUSES:
         # Ended by hand, or by an earlier delivery of this event that then failed. No mail here
         # would be true, and whether money is owed back is for a person to see.
         logger.error("subscription %s ended before it reached an account", subscription_id)
-        if user is not None:
-            _keep_for_purge(user, mirror, customer_id)
+        _keep_for_purge(user, mirror, customer_id)
         return None
-    set_password_token = None
-    if user is None:
-        user = await account_service.create_for_buyer(db, email=email, name=buyer["name"])
-        set_password_token = await reset_service.issue_set_password(db, user=user)
     if mirror is None:
         mirror = Subscription(user_id=user.id)
     else:
@@ -284,21 +272,8 @@ async def _complete_checkout(
     # One row per account: a new subscription takes the place of the ended one.
     mirror.stripe_subscription_id = subscription_id
     await _write_mirror(db, mirror, user, stripe_subscription, grace_days=grace_days)
-    # After the write: both mails state the mirror's plan, price and dates.
-    if set_password_token is not None:
-        return billing_mail.welcome(user, mirror, token=set_password_token, settings=settings)
+    # After the write: the mail states the mirror's plan, price and dates.
     return billing_mail.active(user, mirror, settings=settings)
-
-
-def _starts_a_trial(subscription: StripeSubscription) -> bool:
-    """Whether a purchase is in its trial, or was until `_complete_checkout` cancelled it for
-    that. Read from Stripe, never from how the Checkout was opened."""
-    if subscription.status == "trialing":
-        return True
-    details = subscription.cancellation_details
-    return (
-        subscription.status == "canceled" and details is not None and details.comment == _TRIAL_USED
-    )
 
 
 def _keep_for_purge(user: User, mirror: Subscription | None, customer_id: str) -> None:
@@ -320,30 +295,27 @@ def _keep_for_purge(user: User, mirror: Subscription | None, customer_id: str) -
     mirror.updated_at = datetime.now(UTC)
 
 
-async def _account_of_buyer(
-    db: AsyncSession, *, client_reference_id: str | None, email: str
-) -> User | None:
-    """The account that was signed in when the Checkout was opened, or else the one that holds
-    the address given there (SB-8). None when there is neither."""
-    if client_reference_id is not None:
-        user = await user_repo.get_by_id(db, UUID(client_reference_id))
-        if user is not None:
-            return user
-    return await user_repo.get_by_email(db, email)
+async def _account_named(db: AsyncSession, client_reference_id: str | None) -> User | None:
+    """The account whose ID a Checkout session carries. None for a session with no ID, with one
+    that is not ours, or with that of an account deleted since."""
+    if client_reference_id is None:
+        return None
+    try:
+        user_id = UUID(client_reference_id)
+    except ValueError:
+        return None
+    return await user_repo.get_by_id(db, user_id)
 
 
-async def _undo_purchase(
-    stripe: StripeGateway, subscription_id: str, *, comment: str | None = None
-) -> bool:
+async def _undo_purchase(stripe: StripeGateway, subscription_id: str) -> bool:
     """End a subscription we will not keep, and refund what was paid for it. Returns whether
-    anything was: a purchase without a trial is charged at once. `comment` is left on the
-    subscription if this is what cancels it.
+    anything was: a purchase without a trial is charged at once.
 
     Safe to run again, because the event is redelivered if anything after this fails."""
     payment_intent_id = await stripe.latest_payment_intent_id(subscription_id)
     subscription = await stripe.retrieve_subscription(subscription_id)
     if subscription.status not in _TERMINAL_STATUSES:
-        await stripe.cancel_subscription(subscription_id, prorate=False, comment=comment)
+        await stripe.cancel_subscription(subscription_id, prorate=False)
     if payment_intent_id is None:
         return False
     await stripe.refund(

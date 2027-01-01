@@ -714,8 +714,8 @@ proration, so it lands on `canceled`. A partial refund, and one of an older char
   empty it answers `503 billing_unconfigured`. It does not look at `BILLING_ENABLED`.
 - **An event's payload is never applied.** It names a subscription or a charge, and the handler
   reads that from Stripe again, because events arrive in any order. The one thing taken from an
-  event, besides a completed Checkout's buyer (below), is the time of a first
-  `invoice.payment_failed`. The account's row is locked before the read, so
+  event, besides the account a completed Checkout names and its billing country (below), is the time
+  of a first `invoice.payment_failed`. The account's row is locked before the read, so
   two events at once cannot leave the older state behind.
 - **`app.stripe_event` holds the IDs handled**, committed with what the event changed. A replay is
   a `200` that does nothing. A failure is a `500` that stores no ID, and Stripe retries for three
@@ -730,32 +730,28 @@ proration, so it lands on `canceled`. A partial refund, and one of an older char
   `charge.dispute.created`. An endpoint on a version older than `2025-03-31.basil` fails every
   invoice event.
 
-**A completed Checkout** (`checkout.session.completed`, NEU-3414) ends in one of five ways, tried in
-this order, each with one mail:
+**A completed Checkout** (`checkout.session.completed`, NEU-3414) ends in one of four ways, tried in
+this order. A mail goes to the account's own address:
 
-| The buyer | What happens | Mail template |
+| The Checkout | What happens | Mail template |
 |---|---|---|
-| gave a billing country other than `US` | the subscription is cancelled, nothing is created | `subscription_us_only`, to the Checkout address |
-| has an account whose subscription has not ended (read again from Stripe first) | the new subscription is cancelled | `subscription_duplicate` |
-| has an account whose subscription has ended, and bought with a trial | the new subscription is cancelled: an account gets one trial (NEU-3442) | `subscription_trial_used` |
-| has an account otherwise, pending deletion or not | the subscription goes on it, in place of an ended one | `subscription_active` |
-| has no account | one is created, with the address unverified and a password nobody knows; a bare waitlist entry becomes its own | `set_password` |
+| names no account | the subscription is cancelled, and an error is logged | none |
+| gave a billing country other than `US` | the subscription is cancelled, and the account stays as it was | `subscription_us_only` |
+| is for an account whose subscription has not ended (read again from Stripe first) | the new subscription is cancelled | `subscription_duplicate` |
+| is for any other account, pending deletion or not | the subscription goes on it, in place of an ended one | `subscription_active` |
 
-- **Whose account** is `client_reference_id`'s, else the one holding the Checkout address.
+- **Whose account** is `client_reference_id`'s and nobody else's (NEU-3479, FT-14). The address typed
+  in Checkout is never read, and **the webhook never makes an account**.
+- **`checkout … names no account` in the log, as an error,** is a Checkout no route of ours opens, or
+  an account purged while its Checkout was open (FT-15). The purchase is already undone. The line
+  names the Stripe customer, which no purge will delete: delete it in Stripe by hand.
 - **A cancelled purchase is refunded if it was charged**, which happens when an account that has
   had its trial buys again.
   Only a payment already settled counts, so the Stripe account must offer cards and no delayed
   method such as bank debit.
-- **A purchase cancelled for a second trial carries a mark**, the comment "The account has already
-  had its free trial." in its cancellation details. A retry of the event reads it to send the mail,
-  so don't edit it by hand in the dashboard.
 - **A subscription that ended before its event was handled** goes to nobody and sends no mail. It is
   logged as an error: look in Stripe for a payment to refund.
-- **The set-password link** opens `/set-password` and lasts 7 days (`reset_service`). Spending it sets
-  the password, verifies the address and signs the reader in. A buyer who lost it uses "forgot
-  password". **When support corrects a mistyped address by hand, delete the account's
-  `app.email_token` rows too**: the wrong inbox still holds a link that sets its password.
-- **`set_password` and `subscription_active` carry the purchase confirmation** (NEU-3440): the plan
+- **`subscription_active` carries the purchase confirmation** (NEU-3440): the plan
   and price, the first or next charge, renewal, how to cancel, and the terms link. US auto-renewal law asks
   for it, so its wording is the spec's. It is written once, in `mail/templates/_subscription_summary.txt`
   and `.html`, and its values come from the mirror (`billing_mail._purchase_confirmation`).
@@ -867,9 +863,10 @@ send will skip included.
 **Opening a Stripe page** (NEU-3411). Both routes answer `{url}`, `404 billing_disabled` while
 `BILLING_ENABLED=false`, and `503 stripe_unavailable` (which Bugsink gets) when Stripe fails.
 
-- **`POST /billing/checkout`** (`{plan}`) works signed in or out, on the `checkout` rate bucket. A
-  signed-in account's ID and address go on the session, and that ID is how the completed purchase
-  finds its account. The 14-day trial is left out for an account that has ever had an
+- **`POST /billing/checkout`** (`{plan}`) is for a signed-in account with a verified address (NEU-3479,
+  FT-13), on the `checkout` rate bucket: `401 auth_required`, then `403 verification_required`, then
+  `403 csrf_invalid`. The account's ID and address go on the session, and that ID is how the completed
+  purchase finds its account. The 14-day trial is left out for an account that has ever had an
   `app.subscription` row. An account whose subscription has not ended in Stripe gets
   `409 already_subscribed`, even if it no longer gives access (`unpaid`, `paused`).
 - **`POST /me/billing/portal`** is not behind `require_entitled()`: a subscriber who has lost
