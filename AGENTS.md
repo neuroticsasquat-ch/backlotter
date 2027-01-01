@@ -258,8 +258,8 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all n
 | `images` | — (scheduled at 12:00, after the daily chain's timeout) | stores every image the catalog names, at every size, in the image host's bucket (IM-1, ADR-0036, NEU-3106) |
 | `daily` | `sweep` | tmdb → feeds → link (with the recheck) → synthesize, fail-fast |
 | `notify` | `daily` | the M7 decision pass: queues digest rows, sends nothing (D-31, NEU-1379, ADR-0021) |
-| `digest daily` | `notify` | the daily digest: one mail per `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
-| `digest weekly` | `notify`, weekly on `SLATE_WEEKDAY` | the weekly digest with the "your slate" section, for `weekly` users — the default (D-33, NEU-1381) |
+| `digest daily` | `notify` | the daily digest: one mail per entitled `digest_cadence = daily` user, with the slate on `SLATE_WEEKDAY` (D-33, DC-2, NEU-1381/1462) |
+| `digest weekly` | `notify`, weekly on `SLATE_WEEKDAY` | the weekly digest with the "your slate" section, for `weekly` users — the default — and for a free account that stored `daily` (D-33, FT-11, NEU-1381, NEU-3477) |
 
 **The images job** (NEU-3106, ADR-0036, spec §6) waits for no other job and none waits for it.
 It lists the bucket, downloads what the catalog names and the bucket lacks, and writes the file

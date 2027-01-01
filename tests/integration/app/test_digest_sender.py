@@ -1124,9 +1124,9 @@ async def test_render_digest_ignores_the_gate_that_the_send_still_applies(
     send,
     settings,
 ):
-    """A lapsed subscriber's mail — slate included — is still there to preview; the send pass
-    suppresses it exactly as before."""
-    user = await subscriber(entitled_until=LAPSED)
+    """The mail of an account pending deletion — slate included — is still there to preview; the
+    send pass suppresses it exactly as before."""
+    user = await subscriber(purge_after=PENDING_PURGE)
     dune = await make_film(slug="dune", title="Dune")
     await watchlist(user_id=user.id, film_id=dune.id)
     await add_release_date(film=dune, release_date=_on(TODAY + timedelta(days=3)))
@@ -1206,7 +1206,7 @@ async def test_no_settings_row_is_written_for_a_reader_who_is_not_mailed(
 ):
     """The row is written for a user the pass is *about to mail*, and nobody else: not one the
     gate refuses, and not one with nothing to say (`settings_service`'s rule)."""
-    refused = await subscriber("lapsed@example.com", entitled_until=LAPSED)
+    refused = await subscriber("leaving@example.com", purge_after=PENDING_PURGE)
     quiet = await subscriber("quiet@example.com")
     film = await make_film(slug="dune", title="Dune")
     event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)
@@ -1268,6 +1268,129 @@ async def test_each_slot_mails_only_the_users_on_its_cadence(
     assert sorted(e.to for e in weekly_box.sent) == ["bob@example.com", "cy@example.com"]
     statuses = {row.user_id: row.status for row in await _rows(session)}
     assert statuses == {ada.id: "sent", bob.id: "sent", cy.id: "sent", dee.id: "queued"}
+
+
+@pytest.fixture
+def queued_card(session, make_film, add_event, queue_digest):
+    """One film, and its one card `queued` for each user given, who follows the film."""
+
+    async def _queue(*users) -> None:
+        film = await make_film(slug="dune", title="Dune")
+        event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)
+        for user in users:
+            await queue_digest(user_id=user.id, event_id=event.id)
+
+    return _queue
+
+
+@pytest.mark.parametrize("entitled_until", [None, LAPSED], ids=["never entitled", "lapsed"])
+async def test_a_free_account_is_in_the_weekly_whatever_it_stored_and_never_in_the_daily(
+    session, subscriber, queued_card, set_cadence, send, entitled_until
+):
+    """FT-10, FT-11: the weekly slot mails a free account that stored `daily` as well as one that
+    stored `weekly` or nothing. The daily slot considers none of them, and `off` is still off."""
+    emails = {}
+    for stored in ("daily", "weekly", "off", None):
+        user = await subscriber(f"{stored}@example.com", entitled_until=entitled_until)
+        if stored is not None:
+            await set_cadence(user.id, stored)
+        emails[stored] = user
+    await queued_card(*emails.values())
+
+    daily, daily_box = await send("daily")
+    weekly, weekly_box = await send("weekly")
+
+    assert (daily.users_considered, daily_box.sent) == (0, [])
+    assert (weekly.users_considered, weekly.mails_sent, weekly.suppressed) == (3, 3, 0)
+    assert {mail.to for mail in weekly_box.sent} == {
+        "daily@example.com",
+        "weekly@example.com",
+        "None@example.com",
+    }
+    assert all("this weekly digest" in mail.text for mail in weekly_box.sent)
+
+
+async def test_a_stored_daily_is_daily_again_once_the_account_is_entitled(
+    session, subscriber, queued_card, set_cadence, send
+):
+    """FT-11: the stored value is read as weekly and never rewritten, a weekly mail sent in
+    between included, so becoming entitled is the whole of what brings the daily back."""
+
+    async def _stored() -> str | None:
+        return await session.scalar(
+            select(UserSettings.digest_cadence)
+            .where(UserSettings.user_id == user.id)
+            .execution_options(populate_existing=True)
+        )
+
+    user = await subscriber(entitled_until=LAPSED)
+    await set_cadence(user.id, "daily")
+    await queued_card(user)
+    assert (await send("weekly"))[0].mails_sent == 1
+    assert await _stored() == "daily"
+
+    user.entitled_until = GRANTED
+    await session.execute(update(Notification).values(status="queued", sent_at=None))
+    await session.commit()
+
+    assert (await send("weekly"))[0].users_considered == 0
+    assert (await send("daily"))[0].mails_sent == 1
+    assert await _stored() == "daily"
+
+
+async def test_a_free_accounts_mail_carries_its_live_follows_alone(
+    session, subscriber, make_film, add_event, add_release_date, queue_digest, send
+):
+    """FT-8: the slate lists the live title follow's film and not the dormant one's. A row queued
+    before its follow went dormant is not a line either: nothing reaches the card any more."""
+    user = await subscriber(entitled_until=None)
+    dormant = await make_film(slug="heat-2", title="Heat 2")
+    live = await make_film(slug="dune", title="Dune")
+    for film, live_at in ((dormant, OLDER_DAY), (live, NEWER_DAY)):
+        session.add(
+            Follow(
+                user_id=user.id,
+                entity_type="title",
+                entity_id=str(film.id),
+                source="manual",
+                live_at=live_at,
+            )
+        )
+        await add_release_date(film=film, release_date=_on(TODAY + timedelta(days=3)))
+        event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)
+        await queue_digest(user_id=user.id, event_id=event.id, follow_title=False)
+
+    result, mailbox = await send("weekly", overrides={"free_follow_limit": 1})
+
+    assert (result.sent, result.failed, result.slate_dates) == (1, 1, 1)
+    (mail,) = mailbox.sent
+    assert mail.subject == "Dune — casting"
+    assert "Heat 2" not in mail.text
+    assert "Heat 2" not in mail.html
+
+
+@pytest.mark.parametrize("billing_enabled", [True, False])
+async def test_only_a_free_accounts_digest_offers_the_subscription_and_only_while_it_is_sold(
+    session, subscriber, queued_card, send, billing_enabled
+):
+    """FT-12, in both parts."""
+    free = await subscriber("free@example.com", entitled_until=None)
+    paid = await subscriber("paid@example.com")
+    await queued_card(free, paid)
+
+    _result, mailbox = await send("weekly", overrides={"billing_enabled": billing_enabled})
+
+    offered = {
+        mail.to: (
+            "You are on a free account" in mail.text,
+            "You are on a free account" in mail.html,
+        )
+        for mail in mailbox.sent
+    }
+    assert offered == {
+        "free@example.com": (billing_enabled, billing_enabled),
+        "paid@example.com": (False, False),
+    }
 
 
 async def test_a_user_with_nothing_queued_and_an_empty_slate_gets_no_mail(
@@ -1578,13 +1701,12 @@ async def test_a_followed_film_with_no_slug_is_not_on_the_slate(
     assert (result.mails_sent, result.slate_dates) == (0, 0)
 
 
-# --- the access gate, re-read at send time and covering the slate (D-37, D-39) -
+# --- the gate, re-read at send time and covering the slate (D-39) --------------
 
 
 @pytest.mark.parametrize(
     ("field", "value", "why"),
     [
-        ("entitled_until", LAPSED, "entitlement lapsed"),
         ("email_verified_at", None, "unverified"),
         ("purge_after", PENDING_PURGE, "pending deletion"),
     ],
@@ -1602,10 +1724,10 @@ async def test_a_user_the_gate_refuses_gets_no_digest_and_no_slate(
     value,
     why,
 ):
-    """The ticket's test: rows queued while the grant was live, the grant lapsed since — or the
-    address went unverified, or the owner asked for the account to be deleted (AM-18). No
-    mail, the rows `suppressed` — and no slate either, which is the case only this pass can
-    get wrong, since the slate is built from a watchlist D-40 keeps intact."""
+    """Rows queued while the account could be mailed, and since then the address went unverified,
+    or the owner asked for the account to be deleted (AM-18). No mail, the rows `suppressed` —
+    and no slate either, which is the case only this pass can get wrong, since the slate is
+    built from follows the account keeps."""
     user = await subscriber(**{field: value})
     dune = await make_film(slug="dune", title="Dune")
     await watchlist(user_id=user.id, film_id=dune.id)
@@ -1632,7 +1754,7 @@ async def test_a_refused_user_with_only_a_slate_is_counted_as_gated(
 ):
     """No row to suppress, so `users_gated` is the only trace that the user was considered
     and refused rather than never looked at."""
-    user = await subscriber(entitled_until=LAPSED)
+    user = await subscriber(purge_after=PENDING_PURGE)
     dune = await make_film(slug="dune", title="Dune")
     await watchlist(user_id=user.id, film_id=dune.id)
     await add_release_date(film=dune, release_date=_on(TODAY + timedelta(days=3)))
@@ -1646,7 +1768,7 @@ async def test_a_refused_user_with_only_a_slate_is_counted_as_gated(
 async def test_one_refused_user_does_not_cost_the_next_their_digest(
     session, subscriber, make_film, add_event, queue_digest, send
 ):
-    ada = await subscriber("ada@example.com", entitled_until=LAPSED)
+    ada = await subscriber("ada@example.com", purge_after=PENDING_PURGE)
     bob = await subscriber("bob@example.com")
     film = await make_film(slug="dune", title="Dune")
     event = await add_event(film=film, event_type="casting", created_at=NEWER_DAY)

@@ -71,12 +71,12 @@ def run_pass(session_factory):
     """Run the pass the way `pipeline_run.run_notify_stage` does — its own run row, its own
     sessions — so the watermark this run leaves behind is the real one."""
 
-    async def _run() -> NotifyResult:
+    async def _run(*, free_follow_limit: int = 5) -> NotifyResult:
         async with session_factory() as s:
             run_id = await create_run(s, kind="notify")
             await s.commit()
         result = await run_notify_pass(
-            session_factory=session_factory, run_id=run_id, free_follow_limit=5
+            session_factory=session_factory, run_id=run_id, free_follow_limit=free_follow_limit
         )
         async with session_factory() as s:
             await finalize_run(s, run_id, status="failed" if result.aborted else "succeeded")
@@ -110,13 +110,18 @@ async def _rows(session) -> list[Notification]:
     )
 
 
-async def _follow_title(session, *, user_id: UUID, film_id: UUID) -> None:
+async def _follow_title(
+    session, *, user_id: UUID, film_id: UUID, live_at: datetime | None = None
+) -> None:
     """Follow a film by title — which, since M8, is what puts it on the watchlist *and* on the
     timeline. There is no way to have one without the other, and that is the model: a follow is
-    the only thing a user keeps (D-42)."""
-    session.add(
-        Follow(user_id=user_id, entity_type="title", entity_id=str(film_id), source="manual")
-    )
+    the only thing a user keeps (D-42).
+
+    `live_at` is for the tests about a free account, whose live follows are its latest by it."""
+    row = Follow(user_id=user_id, entity_type="title", entity_id=str(film_id), source="manual")
+    if live_at is not None:
+        row.live_at = live_at
+    session.add(row)
     await session.commit()
 
 
@@ -670,31 +675,44 @@ async def test_the_first_run_ever_establishes_the_watermark_and_queues_nothing(
     assert await _rows(session) == []
 
 
-async def test_an_unentitled_user_is_suppressed(
-    session, session_factory, make_user, make_film, add_event, seed_watermark, run_pass
+async def test_a_free_accounts_live_follows_are_queued_and_its_dormant_ones_earn_no_row(
+    session, session_factory, subscriber, make_film, add_event, seed_watermark, run_pass
 ):
-    """D-39's batch checkpoint. A row, not an absence: "we decided not to mail you" has to be
-    distinguishable from "nobody considered you"."""
+    """FT-10, FT-8: a verified free account is decided for like any other, over its live follows
+    alone. A dormant follow is an absence and not a `suppressed` row, so becoming entitled again
+    sends no catch-up."""
     await seed_watermark()
-    user = await make_user(email="lapsed@example.com", email_verified_at=VERIFIED)
-    film = await make_film(slug="dune", title="Dune")
-    await _follow_title(session, user_id=user.id, film_id=film.id)
-    await add_event(film=film, event_type="release_date", created_at=NEW)
+    user = await subscriber(entitled_until=None)
+    live = await make_film(slug="dune", title="Dune")
+    dormant = await make_film(slug="heat-2", title="Heat 2")
+    await _follow_title(session, user_id=user.id, film_id=dormant.id, live_at=OLD)
+    await _follow_title(session, user_id=user.id, film_id=live.id, live_at=NEW)
+    card = await add_event(film=live, event_type="release_date", created_at=NEW)
+    await add_event(film=dormant, event_type="release_date", created_at=NEW)
 
-    result = await run_pass()
+    result = await run_pass(free_follow_limit=1)
 
-    assert (result.digests_queued, result.suppressed) == (0, 1)
+    assert (result.digests_queued, result.suppressed) == (1, 0)
     (row,) = await _rows(session)
-    assert (row.kind, row.status) == ("digest", "suppressed")
+    assert (row.event_id, row.kind, row.status) == (card.id, "digest", "queued")
 
 
+@pytest.mark.parametrize("entitled_until", [GRANTED, None], ids=["entitled", "free"])
 async def test_an_unverified_user_is_suppressed(
-    session, session_factory, make_user, make_film, add_event, seed_watermark, run_pass
+    session,
+    session_factory,
+    make_user,
+    make_film,
+    add_event,
+    seed_watermark,
+    run_pass,
+    entitled_until,
 ):
-    """D-31's half of the same decision — an entitled subscriber who never confirmed their
-    address. Verification gates outbound mail and nothing else, so they keep the app."""
+    """D-31: an account whose address was never confirmed, entitled or free. A row, not an
+    absence: "we decided not to mail you" has to be distinguishable from "nobody considered
+    you" (D-39)."""
     await seed_watermark()
-    user = await make_user(email="unconfirmed@example.com", entitled_until=GRANTED)
+    user = await make_user(email="unconfirmed@example.com", entitled_until=entitled_until)
     film = await make_film(slug="dune", title="Dune")
     await _follow_title(session, user_id=user.id, film_id=film.id)
     await add_event(film=film, event_type="release_date", created_at=NEW)
@@ -708,7 +726,7 @@ async def test_an_unverified_user_is_suppressed(
 async def test_an_account_pending_deletion_is_suppressed(
     session, session_factory, subscriber, make_film, add_event, seed_watermark, run_pass
 ):
-    """AM-18's third cause of "not deliverable": a verified, entitled account whose owner has
+    """AM-18's cause of "not deliverable": a verified, entitled account whose owner has
     asked for it to be deleted keeps its follows for a restore, and is still decided for — as a
     `suppressed` row, not a `queued` one."""
     await seed_watermark()
@@ -724,7 +742,7 @@ async def test_an_account_pending_deletion_is_suppressed(
     assert (row.kind, row.status) == ("digest", "suppressed")
 
 
-async def test_a_grant_that_lapses_between_runs_suppresses_the_next_window(
+async def test_a_grant_that_lapses_between_runs_narrows_the_next_window_to_the_live_follows(
     session,
     session_factory,
     subscriber,
@@ -735,27 +753,33 @@ async def test_a_grant_that_lapses_between_runs_suppresses_the_next_window(
     move_watermark,
 ):
     """The case a single-run test cannot show: entitlement is read per run, not per account, so
-    the same user is queued on one pass and suppressed on the next. The first window's row is
-    left exactly as it was — revoking suppresses, it never destroys (D-40)."""
+    both follows are queued on one pass and only the live one on the next. The first window's
+    rows are left exactly as they were — losing access destroys nothing (D-40)."""
     await seed_watermark()
     user = await subscriber()
-    film = await make_film(slug="dune", title="Dune")
-    await _follow_title(session, user_id=user.id, film_id=film.id)
-    first_event = await add_event(film=film, event_type="release_date", created_at=NEW)
+    older = await make_film(slug="heat-2", title="Heat 2")
+    newer = await make_film(slug="dune", title="Dune")
+    await _follow_title(session, user_id=user.id, film_id=older.id, live_at=OLD)
+    await _follow_title(session, user_id=user.id, film_id=newer.id, live_at=NEW)
+    first = {
+        (await add_event(film=film, event_type="release_date", created_at=NEW)).id
+        for film in (older, newer)
+    }
 
-    assert (await run_pass()).digests_queued == 1
+    assert (await run_pass(free_follow_limit=1)).digests_queued == 2
     await move_watermark(BETWEEN)
 
     user.entitled_until = LAPSED
     await session.commit()
-    second_event = await add_event(film=film, event_type="trailer", created_at=LATER)
+    await add_event(film=older, event_type="trailer", created_at=LATER)
+    of_the_live_follow = await add_event(film=newer, event_type="trailer", created_at=LATER)
 
-    result = await run_pass()
+    result = await run_pass(free_follow_limit=1)
 
-    assert (result.digests_queued, result.suppressed) == (0, 1)
-    rows = {row.event_id: row for row in await _rows(session)}
-    assert rows[first_event.id].status == "queued"
-    assert rows[second_event.id].status == "suppressed"
+    assert (result.digests_queued, result.suppressed) == (1, 0)
+    assert {(row.event_id, row.status) for row in await _rows(session)} == {
+        (event_id, "queued") for event_id in (*first, of_the_live_follow.id)
+    }
 
 
 async def test_a_story_that_merely_names_a_followed_person_is_not_in_their_digest(

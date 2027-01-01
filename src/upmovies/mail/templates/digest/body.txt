@@ -82,5 +82,9 @@ Or unsubscribe in one click:
 
 {{ unsubscribe_url }}
 {% endif %}
+{% if subscription_offer %}
+
+{{ subscription_offer.text }} {{ subscription_offer.url }}
+{% endif %}
 
 — {{ product_name }}

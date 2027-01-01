@@ -5,8 +5,10 @@ users through. Both routes call `digest_sender.render_digest`, the one function 
 renders through too, so what an admin sees here cannot drift from what the slot mails.
 
 Neither route marks a row or commits: the queue is the send's to drain, and looking at a mail
-must not change what the next slot carries. Both ignore the entitlement gate — an admin may
-want to see a lapsed user's mail, and whether it would *go out* is the slot's question."""
+must not change what the next slot carries. Both ignore the send's gate — an admin may want to
+see the mail of an unverified user or one pending deletion, and whether it would *go out* is the
+slot's question. `daily` for a free account renders the weekly form, the only one it is sent
+(FT-11)."""
 
 import logging
 from datetime import UTC, date, datetime

@@ -10,6 +10,13 @@ when, which is what `user_settings.digest_cadence` answers. A user with no setti
 never opened the settings screen and holds the default, which is weekly (D-33), so the cadence
 is read through a `COALESCE` rather than an inner join that would drop them.
 
+**A free account is mailed, weekly or not at all (FT-10, FT-11).** What is matched against the
+slot is the **effective cadence** (`entitlements.effective_cadence_clause`): a stored `daily` is
+read as `weekly` while the account is free, and never rewritten, so it is daily again when the
+account is entitled again. Its lines and its slate come from its **live** follows, because
+everything here reads follows through `follow_queries`. While the subscription is on sale its
+mail ends with one line offering it (`subscription_offer`, FT-12).
+
 **One mail per user per run, and the daily is the timeline day, reproduced (FB-18,
 ADR-0022).** Each queued row is a card; `follow_attribution_pairs` says which of the user's
 follows reached it — the title arm a title follow, the entity arms a person, studio or
@@ -30,9 +37,9 @@ groups, but no day headings: one **film entry** per film and one **entity entry*
 across the week, in each group it touched, its lines in publication order and each dated; one
 poster strip over the week's films. A film with cards in two groups is an entry in both.
 
-A card no follow reaches any more — the reader unfollowed between the decision pass and this
-one — is not a line: the timeline no longer shows it, so the mail does not either, and its row
-is failed with the reason rather than left `queued` (see below).
+A card no follow reaches any more — the reader unfollowed, or the follow went dormant, between
+the decision pass and this one — is not a line: the timeline no longer shows it, so the mail
+does not either, and its row is failed with the reason rather than left `queued` (see below).
 
 The subject and preheader (DC-7, DC-10) are computed over every line of every reach: the
 **lead film** is the film carrying the most significant beat in the mail (a film reached
@@ -63,16 +70,15 @@ read from the release-date card that set or moved it — see `load_slate_markers
 is worse than no digest, and it is the ordinary case for a quiet week. The converse holds on
 both cadences whenever the slate is in: nothing queued and a non-empty slate is a mail.
 
-**The access gate is re-read here, and it covers the slate** (D-37, D-39). The decision pass
-already suppressed rows for unentitled and unverified users, so on the row side this is belt
-and braces against a grant that lapsed after the rows were queued. The slate side is the case
-that makes it necessary rather than merely consistent: the slate is built from the follows,
-which D-40 keeps intact when a grant lapses, so without this check an unentitled user with
-nothing queued would still receive a slate-only mail every week. The gate is one answer per user —
-`entitled_user_clause()` AND `verified_user_clause()` AND `not_pending_deletion_clause()`, the
-three named rules every other pass uses — and a user it refuses has their queued rows marked
-`suppressed` and gets no slate. Rows queued before a deletion request (AM-18) are refused here
-exactly as rows queued before a grant lapsed are.
+**The gate is re-read here, and it covers the slate** (D-39). The decision pass already
+suppressed rows for unverified and pending-deletion users, so on the row side this is belt and
+braces against a deletion requested after the rows were queued (AM-18). The slate side is the
+case that makes it necessary rather than merely consistent: the slate is built from the follows,
+which an account pending deletion keeps for a restore, so without this check one with nothing
+queued would still receive a slate-only mail every week. The gate is one answer per user —
+`verified_user_clause()` AND `not_pending_deletion_clause()`, the two named rules the decision
+pass uses — and a user it refuses has their queued rows marked `suppressed` and gets no slate.
+Entitlement is not part of it.
 
 **The queue outlives the run that wrote it, and everything else follows from that**: the copy
 is the summary the ledger holds now; a row whose event was superseded or lost its summary is
@@ -102,16 +108,16 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import httpx
-from sqlalchemy import Row, and_, exists, func, or_, select, update
+from sqlalchemy import Row, and_, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app import tokens
 from upmovies.app.deletion import not_pending_deletion_clause
-from upmovies.app.entitlements import entitled_user_clause
+from upmovies.app.entitlements import effective_cadence_clause, entitled_user_clause
 from upmovies.app.entity_names import entity_names
 from upmovies.app.follow_queries import follow_attribution_pairs, title_follow_film_ids
 from upmovies.app.models import (
@@ -368,6 +374,12 @@ def settings_url(base_url: str) -> str:
     `digest_cadence` lives (D-33). The one-click unsubscribe (DC-10) sits beside it rather than
     replacing it — a reader who wants a different cadence is not asking to leave."""
     return f"{base_url.rstrip('/')}/settings"
+
+
+def subscribe_url(base_url: str) -> str:
+    """The page that sells the subscription — a 404 while billing is off (SB-16), so
+    `subscription_offer` links it only while it is on."""
+    return f"{base_url.rstrip('/')}/subscribe"
 
 
 async def mark(
@@ -992,8 +1004,10 @@ class DigestRecipient:
     email: str
     display_name: str
     deliverable: bool
-    """Verified *and* entitled *and* not pending deletion, re-read at send time — see the
-    module docstring."""
+    """Verified *and* not pending deletion, re-read at send time — see the module docstring."""
+    entitled: bool
+    """False for a free account, whose mail carries `subscription_offer`. Says nothing about
+    whether the account is mailed: that is `deliverable`."""
     unsubscribe_token: str | None = None
     """The settings row's, or None for a user who has no row yet — `send_batch` creates one
     before it mails them (DC-10)."""
@@ -1050,8 +1064,8 @@ class DigestSendResult:
     """Rows marked `suppressed` because the gate answered no at send time."""
     users_gated: int = 0
     """Users the gate refused, whether or not they held rows — the slate side has no row to
-    mark, so without this number a lapsed subscriber with an empty queue would leave no trace
-    of having been considered and refused (D-39)."""
+    mark, so without this number an account pending deletion with an empty queue would leave no
+    trace of having been considered and refused (D-39)."""
     slate_dates: int = 0
     """Slate entries — (film, release type) dates — across every mail sent."""
     failures: int = 0
@@ -1086,7 +1100,9 @@ async def load_recipients(
     The cadence is `COALESCE`d over an outer join because the settings row is created lazily
     (`app.models.UserSettings`): a user who has never opened the settings screen has no row and
     holds the default, and an inner join would silently drop every one of them from the weekly
-    digest — which is the digest most users get.
+    digest — which is the digest most users get. It is the **effective** cadence that has to
+    match: a free account's stored `daily` is in the weekly slot and never in the daily one
+    (FT-11).
 
     The gate is read as a column rather than a filter, because a user it refuses is owed
     `suppressed` rows, not silence (D-39). The `EXISTS` terms keep the pass
@@ -1111,14 +1127,16 @@ async def load_recipients(
             User.id,
             User.email,
             User.display_name,
-            and_(
-                entitled_user_clause(), verified_user_clause(), not_pending_deletion_clause()
-            ).label("deliverable"),
+            and_(verified_user_clause(), not_pending_deletion_clause()).label("deliverable"),
+            entitled_user_clause().label("entitled"),
             UserSettings.unsubscribe_token,
         )
         .outerjoin(UserSettings, UserSettings.user_id == User.id)
         .where(
-            func.coalesce(UserSettings.digest_cadence, DEFAULT_DIGEST_CADENCE) == cadence,
+            effective_cadence_clause(
+                func.coalesce(UserSettings.digest_cadence, DEFAULT_DIGEST_CADENCE)
+            )
+            == cadence,
             owed,
         )
         .order_by(User.created_at, User.id)
@@ -1129,6 +1147,7 @@ async def load_recipients(
             email=row.email,
             display_name=row.display_name,
             deliverable=row.deliverable,
+            entitled=row.entitled,
             unsubscribe_token=row.unsubscribe_token,
         )
         for row in rows
@@ -1491,7 +1510,7 @@ async def load_batch(
     or the daily on the slate day) *and* only for a user the gate admits: for a refused user
     the answer is already "no mail", and reading their follows would be work in service of a
     section that must not be sent (D-39). `include_slate` overrides that rule when given —
-    `render_digest` uses it to show a lapsed user's slate to an admin without touching the
+    `render_digest` uses it to show a refused user's slate to an admin without touching the
     send path."""
     lines, unsendable = await load_lines(session, user_id=recipient.user_id, settings=settings)
     if include_slate is None:
@@ -1749,6 +1768,23 @@ def digest_context(
         "slate": _slate_context(batch.slate, settings=settings),
         **_timeline_context(batch.lines, cadence=cadence, today=today),
         "unsubscribe_url": recipient_unsubscribe_url(batch.recipient, settings),
+        "subscription_offer": subscription_offer(batch.recipient, settings),
+    }
+
+
+def subscription_offer(recipient: DigestRecipient, settings: Settings) -> dict[str, str] | None:
+    """The one line a free account's digest ends with (FT-12), as its words and the link that
+    finishes it, or None: for an entitled account, and for everyone while `BILLING_ENABLED` is
+    off, when there is nothing to buy and `/subscribe` is a 404."""
+    if recipient.entitled or not settings.billing_enabled:
+        return None
+    return {
+        "text": (
+            f"You are on a free account: {_plural(settings.free_follow_limit, 'follow')} and a "
+            "weekly digest. Subscribe for unlimited follows, a daily digest, imports and a "
+            "calendar feed:"
+        ),
+        "url": subscribe_url(settings.public_base_url),
     }
 
 
@@ -1819,11 +1855,14 @@ async def render_digest(
     """The digest this user would get on `cadence` today, rendered and not sent — what the
     admin preview and test-send call, and nothing else (M3).
 
+    The **effective** cadence is what renders: `daily` for a free account is the weekly form,
+    as it is the weekly slot that mails it (FT-11), its slate and its footer line included.
+
     The gate is ignored (`deliverable=True`) and the slate follows the cadence and the day
     alone (`carries_slate`), so a daily preview on the slate day shows the slate: an admin
-    looking at a lapsed user's mail wants to see what it would say, and whether it would be
-    *sent* is `send_digests`' question, which still answers it. Marks nothing, commits
-    nothing. None when there is nothing to say; `LookupError` for an unknown user.
+    looking at the mail of a user the gate refuses wants to see what it would say, and whether
+    it would be *sent* is `send_digests`' question, which still answers it. Marks nothing,
+    commits nothing. None when there is nothing to say; `LookupError` for an unknown user.
 
     `with_unsubscribe=False` renders the mail as a rowless user's would be — no
     `List-Unsubscribe` header and no token link in the footer. The test-send needs that: the
@@ -1832,18 +1871,26 @@ async def render_digest(
     `routers/digest.py`'s module docstring)."""
     user = (
         await session.execute(
-            select(User.email, User.display_name, UserSettings.unsubscribe_token)
+            select(
+                User.email,
+                User.display_name,
+                entitled_user_clause().label("entitled"),
+                effective_cadence_clause(literal(cadence)).label("cadence"),
+                UserSettings.unsubscribe_token,
+            )
             .outerjoin(UserSettings, UserSettings.user_id == User.id)
             .where(User.id == user_id)
         )
     ).one_or_none()
     if user is None:
         raise LookupError(f"no user {user_id}")
+    cadence = cast(DigestCadence, user.cadence)
     recipient = DigestRecipient(
         user_id=user_id,
         email=user.email,
         display_name=user.display_name,
         deliverable=True,
+        entitled=user.entitled,
         unsubscribe_token=user.unsubscribe_token if with_unsubscribe else None,
     )
     batch = await load_batch(
@@ -2028,7 +2075,7 @@ async def send_digests(
 def digest_detail(result: DigestSendResult) -> str:
     """The run's `ingest_run.detail` line. `gated` sits beside `suppressed` because the two
     answer different questions: rows the gate refused, and users it refused — a weekly user
-    with an empty queue and a lapsed grant is one of the second and none of the first."""
+    pending deletion with an empty queue is one of the second and none of the first."""
     line = (
         f"digest {result.cadence}: {result.mails_sent} mails to {result.users_considered} users, "
         f"{result.sent} sent, {result.failed} failed, {result.suppressed} suppressed, "

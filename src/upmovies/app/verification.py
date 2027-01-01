@@ -56,7 +56,8 @@ def verified_user_clause() -> ColumnElement[bool]:
     """The batch form of the same rule: a predicate over `app.user` for a pass that selects
     recipients rather than answering a request.
 
-    Beside `entitlements.entitled_user_clause()` and shaped like it deliberately — D-31's
-    suppression and D-39's are one decision at one place in the notify pass, and a rule spelled
-    in Python here and in SQL there would be two definitions of "may we mail this person"."""
+    Beside `deletion.not_pending_deletion_clause()` and shaped like it deliberately — D-31's
+    suppression and AM-18's are one decision, made in the notify pass and read again by the
+    digest before it sends, and a rule spelled in Python here and in SQL there would be two
+    definitions of "may we mail this person"."""
     return User.email_verified_at.is_not(None)

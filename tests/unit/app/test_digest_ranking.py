@@ -54,7 +54,11 @@ TODAY = date(2026, 9, 24)
 T0 = datetime(2026, 9, 22, 9, tzinfo=UTC)
 
 RECIPIENT = DigestRecipient(
-    user_id=UUID(int=1), email="ada@example.com", display_name="Ada", deliverable=True
+    user_id=UUID(int=1),
+    email="ada@example.com",
+    display_name="Ada",
+    deliverable=True,
+    entitled=True,
 )
 
 _films: dict[str, DigestFilm] = {}

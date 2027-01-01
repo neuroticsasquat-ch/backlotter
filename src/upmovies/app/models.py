@@ -512,7 +512,7 @@ class Notification(Base):
     route — which is why nothing in this ticket inserts here: the pass that does is NEU-1379.
     The row exists before the mail does, so a send that fails is a `failed` row with its reason
     rather than a silence, and a recipient who must not be mailed at all (unverified, D-31; or
-    unentitled, D-39) is a `suppressed` row rather than an absence that looks the same as the
+    pending deletion, AM-18) is a `suppressed` row rather than an absence that looks the same as the
     pass never having considered them.
 
     The unique key on `(user_id, event_id, kind, channel)` is what makes that pass re-runnable:
