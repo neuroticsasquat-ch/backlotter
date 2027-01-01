@@ -353,11 +353,13 @@ async def get_calendar_feed(
     is more than a release date needs — clients poll on their own schedule anyway, and the
     ceiling on how stale this can be is the daily ingest.
     """
-    events = await service.get_ical_feed(session, token=token)
+    settings = get_settings()
+    events = await service.get_ical_feed(
+        session, token=token, free_follow_limit=settings.free_follow_limit
+    )
     await _release(session)
     if events is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="calendar not found")
-    settings = get_settings()
     return Response(
         content=render_calendar(events, base_url=settings.public_base_url),
         media_type="text/calendar; charset=utf-8",

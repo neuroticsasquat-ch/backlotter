@@ -7,6 +7,15 @@ dependency. So these are **query builders, not queries**: each takes a `user_id`
 `Select` (or a WHERE predicate), holds no session, and reads nothing request-scoped — that is
 what makes them callable from `pipeline_run` as well as from a route.
 
+**One account's follows are read through `live_follows`, and nowhere else (FT-6, ADR-0039).** A
+free account holding more than the follow limit keeps every follow, and only the limit's worth
+are **live**: the rest are **dormant** and deliver nothing (FT-8). So every builder that takes a
+`user_id` also takes `free_follow_limit`, the caller's `Settings.free_follow_limit`, and gets
+its rows from that one subquery. The builders that take no user (`followed_people`,
+`followed_companies`, `followed_franchises`, `title_followed_by_any_user_clause`) read the
+table, every row: what a dormant follow's entity does must already be recorded when the follow
+is live again (FT-9).
+
 **A title follow selects films; an entity follow selects events (EF-3, ADR-0019).** That is the
 whole shape of the module now, and it replaced D-11's "every film any follow reaches":
 
@@ -79,6 +88,7 @@ from sqlalchemy import (
     false,
     func,
     literal,
+    null,
     or_,
     select,
     union,
@@ -89,7 +99,8 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement, Label
 from sqlalchemy.sql.selectable import Subquery
 
-from upmovies.app.models import Follow
+from upmovies.app.entitlements import entitled_user_clause
+from upmovies.app.models import Follow, User
 from upmovies.catalog.models import (
     COLLECTION_FIELD,
     Film,
@@ -243,10 +254,77 @@ def _int_id_guard(entity_id: Any) -> ColumnElement[bool]:
     )
 
 
+def live_follows(user_id: UUID, *, free_follow_limit: int) -> Subquery:
+    """One account's **live** follows, as rows of `app.follow` (FT-6, ADR-0039 decision 5).
+
+    **The only place this module reads one account's follows.** Every builder that takes a
+    `user_id` gets its rows here, so the timeline, the calendars, the decision pass and the
+    digest cannot come to different answers about which follows deliver. A **dormant** follow is
+    a row this leaves out: it delivers nothing (FT-8). The builders with no `user_id` read the
+    table itself, every row, because what a dormant follow's entity does must already be
+    recorded when the follow is live again (FT-9).
+
+    An entitled account's follows are all live. Any other account's are its first
+    `free_follow_limit` by `live_at DESC, created_at DESC, entity_type, entity_id`: the ones
+    followed or made live most recently, with the key as the last tie-break so two reads always
+    agree. Spelled as one ordered select whose `LIMIT` is a scalar subquery, NULL for an entitled
+    account (`entitled_user_clause()`), which Postgres reads as no limit. So nothing is stored
+    about which follows are live, and the answer changes the instant `entitled_until` does.
+
+    **The limit is over all four kinds at once**, so it is applied here and every narrowing (a
+    type, a shape guard, one named entity) is applied by the caller to what this returns. A
+    filter inside would turn "the latest 5 follows" into "the latest 5 people".
+
+    `free_follow_limit` is `Settings.free_follow_limit`, passed in by the caller: a query
+    module holds no settings.
+    """
+    limit = (
+        select(case((entitled_user_clause(), null()), else_=cast(free_follow_limit, Integer)))
+        .where(User.id == user_id)
+        .correlate(None)
+        .scalar_subquery()
+    )
+    return (
+        select(
+            Follow.entity_type.label("entity_type"),
+            Follow.entity_id.label("entity_id"),
+            Follow.created_at.label("created_at"),
+            Follow.live_at.label("live_at"),
+        )
+        .where(Follow.user_id == user_id)
+        .order_by(
+            Follow.live_at.desc(),
+            Follow.created_at.desc(),
+            Follow.entity_type,
+            Follow.entity_id,
+        )
+        .limit(limit)
+        .subquery("live_follows")
+    )
+
+
+@dataclass(frozen=True)
+class Account:
+    """Whose follows a branch reads: the account, and the follow limit a free account's live
+    follows are cut to.
+
+    What the branch builders below take where they used to take a bare `user_id`, so none of
+    them can reach the follows without the limit. `None` in its place still means what it
+    meant: nobody's follows, the one entity a public entity page names.
+    """
+
+    user_id: UUID
+    free_follow_limit: int
+
+    def live_follows(self) -> Subquery:
+        return live_follows(self.user_id, free_follow_limit=self.free_follow_limit)
+
+
 def followed_tmdb_ids(
-    user_id: UUID, entity_type: str, *, entity_id: str | None = None
+    user_id: UUID, entity_type: str, *, free_follow_limit: int, entity_id: str | None = None
 ) -> Select[int]:
-    """The TMDB ids this user follows under `entity_type`, or just `entity_id` when one is named.
+    """The TMDB ids of this user's **live** follows under `entity_type`, or just `entity_id`
+    when one is named.
 
     `entity_id` narrows the graph to one row for the callers that ask about a single follow —
     the want/stop service asking "does anything *else* cover this film" — so they cost one
@@ -261,28 +339,30 @@ def followed_tmdb_ids(
     non-numeric id out of the table — but it is a boundary rule, applied by the follow routes'
     request models, while `follow_service.follow` takes an `entity_id` straight from its caller
     and the imports (D-15, D-16) are such callers."""
-    stmt = select(cast(Follow.entity_id, Integer)).where(
-        Follow.user_id == user_id,
-        Follow.entity_type == entity_type,
-        _int_id_guard(Follow.entity_id),
+    live = live_follows(user_id, free_follow_limit=free_follow_limit)
+    stmt = select(cast(live.c.entity_id, Integer)).where(
+        live.c.entity_type == entity_type,
+        _int_id_guard(live.c.entity_id),
     )
-    return stmt if entity_id is None else stmt.where(Follow.entity_id == entity_id)
+    return stmt if entity_id is None else stmt.where(live.c.entity_id == entity_id)
 
 
-def followed_film_uuids(user_id: UUID, *, entity_id: str | None = None) -> Select[UUID]:
-    """The film ids this user follows by title — `entity_id` is our UUID for that type — or just
-    `entity_id` when one is named, on the same terms as `followed_tmdb_ids`.
+def followed_film_uuids(
+    user_id: UUID, *, free_follow_limit: int, entity_id: str | None = None
+) -> Select[UUID]:
+    """The film ids of this user's **live** title follows — `entity_id` is our UUID for that
+    type — or just `entity_id` when one is named, on the same terms as `followed_tmdb_ids`.
 
     Shape-guarded for the same reason and at the same cost as the digit guard above: `title` is
     the one type whose id is not an integer, so it needs its own pattern, and a row that is not
     a UUID would abort the statement rather than degrade it. The batch callers are what make
     that expensive — the notify pass (NEU-1379) would raise for every user at once."""
-    stmt = select(cast(Follow.entity_id, PGUUID(as_uuid=True))).where(
-        Follow.user_id == user_id,
-        Follow.entity_type == "title",
-        Follow.entity_id.regexp_match(_UUID_PATTERN),
+    live = live_follows(user_id, free_follow_limit=free_follow_limit)
+    stmt = select(cast(live.c.entity_id, PGUUID(as_uuid=True))).where(
+        live.c.entity_type == "title",
+        live.c.entity_id.regexp_match(_UUID_PATTERN),
     )
-    return stmt if entity_id is None else stmt.where(Follow.entity_id == entity_id)
+    return stmt if entity_id is None else stmt.where(live.c.entity_id == entity_id)
 
 
 def _followed_by_anyone(entity_type: str) -> Select[int]:
@@ -356,30 +436,33 @@ def followed_franchises() -> Select[int]:
     return _followed_by_anyone("franchise")
 
 
-def _title_follows(*, user_id: UUID | None = None) -> Subquery:
-    """Title follows, with the film UUID cast out as `key` and the whole row beside it.
+def _title_follows(*, account: Account | None = None) -> Subquery:
+    """Title follows, with the film UUID cast out as `key` and the row's id and date beside it.
 
     The one follow type whose id is not an integer, so it needs its own pattern and its own
-    cast. `user_id` is optional because `title_followed_by_any_user_clause` asks the same
+    cast. `account` is optional because `title_followed_by_any_user_clause` asks the same
     question of the whole table: the provider poll wants "is *anybody* waiting on this film",
     and spelling that branch a second time is how it would come to disagree with the per-user
-    one."""
-    stmt = select(
-        cast(Follow.entity_id, PGUUID(as_uuid=True)).label("key"),
-        Follow.user_id.label("user_id"),
-        Follow.entity_id.label("entity_id"),
-        Follow.created_at.label("created_at"),
-    ).where(
-        Follow.entity_type == "title",
-        Follow.entity_id.regexp_match(_UUID_PATTERN),
+    one. The two read different rows on purpose: one account's are its **live** follows
+    (`live_follows`), and the whole table's are every follow, dormant ones included (FT-9)."""
+    follows = Follow.__table__ if account is None else account.live_follows()
+    return (
+        select(
+            cast(follows.c.entity_id, PGUUID(as_uuid=True)).label("key"),
+            follows.c.entity_id.label("entity_id"),
+            follows.c.created_at.label("created_at"),
+        )
+        .where(
+            follows.c.entity_type == "title",
+            follows.c.entity_id.regexp_match(_UUID_PATTERN),
+        )
+        .subquery()
     )
-    if user_id is not None:
-        stmt = stmt.where(Follow.user_id == user_id)
-    return stmt.subquery()
 
 
-def title_follow_film_ids(user_id: UUID) -> Select[UUID]:
-    """`SELECT film.id` for every film this user follows **by title**, in any state.
+def title_follow_film_ids(user_id: UUID, *, free_follow_limit: int) -> Select[UUID]:
+    """`SELECT film.id` for every film this user follows **by title**, in any state, through a
+    **live** follow (`live_follows`).
 
     Written to be used as `Film.id.in_(title_follow_film_ids(u))` — or, on the timeline and in
     the notify pass, as `Event.film_id.in_(...)`, which is safe because `news.event.film_id` is
@@ -401,10 +484,16 @@ def title_follow_film_ids(user_id: UUID) -> Select[UUID]:
     selects from `catalog.film` too, and SQLAlchemy would otherwise auto-correlate this
     subquery's own `film` to the outer one and render it without a FROM.
     """
-    return select(Film.id).where(Film.id.in_(followed_film_uuids(user_id))).correlate(None)
+    return (
+        select(Film.id)
+        .where(Film.id.in_(followed_film_uuids(user_id, free_follow_limit=free_follow_limit)))
+        .correlate(None)
+    )
 
 
-def follow_reach(user_id: UUID) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+def follow_reach(
+    user_id: UUID, *, free_follow_limit: int
+) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     """The two halves of `follow_scope`, kept apart: `(via a title follow, via an entity
     follow)` over `news.event`.
 
@@ -419,12 +508,12 @@ def follow_reach(user_id: UUID) -> tuple[ColumnElement[bool], ColumnElement[bool
     The title half is `title_follow_reach`: a film's beats except its **follower-only** cards
     (NEU-3066). The entity half carries no such term — those cards are what it delivers."""
     return (
-        title_follow_reach(user_id),
-        Event.id.in_(entity_attachment_event_ids(user_id)),
+        title_follow_reach(user_id, free_follow_limit=free_follow_limit),
+        Event.id.in_(entity_attachment_event_ids(user_id, free_follow_limit=free_follow_limit)),
     )
 
 
-def title_follow_reach(user_id: UUID) -> ColumnElement[bool]:
+def title_follow_reach(user_id: UUID, *, free_follow_limit: int) -> ColumnElement[bool]:
     """WHERE predicate over `news.event`: this user's **title** follows deliver this card — it is
     on a film they follow by title, and it is not **follower-only** (NEU-3066, ADR-0019's
     amendment). A studio or franchise change no trade reported reaches that entity's followers, not
@@ -436,10 +525,13 @@ def title_follow_reach(user_id: UUID) -> ColumnElement[bool]:
 
     `title_follow_film_ids` itself does not narrow: the calendar reads it too, and a film is
     still followed whatever kind of card it holds."""
-    return and_(Event.film_id.in_(title_follow_film_ids(user_id)), for_everyone())
+    return and_(
+        Event.film_id.in_(title_follow_film_ids(user_id, free_follow_limit=free_follow_limit)),
+        for_everyone(),
+    )
 
 
-def follow_scope(user_id: UUID) -> ColumnElement[bool]:
+def follow_scope(user_id: UUID, *, free_follow_limit: int) -> ColumnElement[bool]:
     """WHERE predicate over `news.event`: this user's follows deliver this card (EF-3).
 
     The clause the module docstring states, spelled once for the readers that need it as a
@@ -453,7 +545,7 @@ def follow_scope(user_id: UUID) -> ColumnElement[bool]:
     Lives here, beside the two builders, so there is one place to look for "what does a follow
     deliver" — NEU-1440 reads the builders under it, and a clause with a home in
     `notify_service` is one they would each re-spell."""
-    return or_(*follow_reach(user_id))
+    return or_(*follow_reach(user_id, free_follow_limit=free_follow_limit))
 
 
 def _no_events() -> Select[UUID]:
@@ -463,18 +555,25 @@ def _no_events() -> Select[UUID]:
     return select(Event.id).where(false()).correlate(None)
 
 
-def _int_id_source(entity_type: str, *, user_id: UUID | None, entity_id: str | None) -> Select[int]:
-    """The TMDB ids a branch covers, as integers: this user's follows of `entity_type`, or the
-    single entity a public entity page names (`user_id is None`).
+def _int_id_source(
+    entity_type: str, *, account: Account | None, entity_id: str | None
+) -> Select[int]:
+    """The TMDB ids a branch covers, as integers: this account's live follows of `entity_type`,
+    or the single entity a public entity page names (`account is None`).
 
     The one place the two callers of every branch below differ. `/me/follows` asks "what do
     *my* follows deliver"; `GET /people/{ref}/events` asks "what does *this entity's* stream
     hold", for a visitor who may have no account at all (EF-18) — and the cards are the same
     cards, so the rule has to be the same rule. Swapping the id set at the bottom is what makes
     it one rule rather than two that drift."""
-    if user_id is not None:
-        return followed_tmdb_ids(user_id, entity_type, entity_id=entity_id)
-    # The entity-page builders are the only callers that pass no user, and they always name
+    if account is not None:
+        return followed_tmdb_ids(
+            account.user_id,
+            entity_type,
+            free_follow_limit=account.free_follow_limit,
+            entity_id=entity_id,
+        )
+    # The entity-page builders are the only callers that pass no account, and they always name
     # one. Asserted rather than defaulted: a `None` here would silently build a branch
     # selecting entity 0's cards, which is a page quietly showing the wrong thing.
     assert entity_id is not None
@@ -483,26 +582,28 @@ def _int_id_source(entity_type: str, *, user_id: UUID | None, entity_id: str | N
     return select(cast(literal(int(entity_id)), Integer))
 
 
-def _text_id_source(entity_type: str, *, user_id: UUID | None, entity_id: str | None) -> Subquery:
+def _text_id_source(
+    entity_type: str, *, account: Account | None, entity_id: str | None
+) -> Subquery:
     """`_int_id_source` as the follow graph spells ids — text — for the two branches that build
     a `subject_key` token by concatenation rather than casting to a catalog key.
 
     A subquery rather than a `Select` because those branches *join* it: the token they match is
     `'company:' || entity_id`, which is not a column of anything."""
-    if user_id is None:
+    if account is None:
         named = (
             bindparam(ENTITY_ID_TEXT_PARAM, type_=String)
             if entity_id == _BOUND_ENTITY_ID
             else literal(entity_id)
         )
         return select(cast(named, Text).label("entity_id")).subquery("named_entity")
-    stmt = select(Follow.entity_id.label("entity_id")).where(
-        Follow.user_id == user_id,
-        Follow.entity_type == entity_type,
-        _int_id_guard(Follow.entity_id),
+    live = account.live_follows()
+    stmt = select(live.c.entity_id.label("entity_id")).where(
+        live.c.entity_type == entity_type,
+        _int_id_guard(live.c.entity_id),
     )
     if entity_id is not None:
-        stmt = stmt.where(Follow.entity_id == entity_id)
+        stmt = stmt.where(live.c.entity_id == entity_id)
     return stmt.subquery("followed_organisations")
 
 
@@ -524,7 +625,7 @@ def _pair(
 
 
 def entity_attachment_event_ids(
-    user_id: UUID, *, only: tuple[str, str] | None = None
+    user_id: UUID, *, free_follow_limit: int, only: tuple[str, str] | None = None
 ) -> Select[UUID]:
     """`SELECT event.id` for every published card this user's **person, studio and franchise**
     follows deliver (EF-3, EF-13).
@@ -564,7 +665,7 @@ def entity_attachment_event_ids(
     `only` narrows the graph to one `(entity_type, entity_id)` — what `follow_last_activity`
     needs for a single row, and it costs one `if` per branch.
     """
-    pairs = _entity_event_pairs(user_id=user_id, only=only)
+    pairs = _entity_event_pairs(account=Account(user_id, free_follow_limit), only=only)
     if pairs is None:
         return _no_events()
     reached = pairs.subquery("entity_attachment")
@@ -623,7 +724,7 @@ def entity_event_params(entity_id: int) -> dict[str, Any]:
 
 
 def _entity_event_ids(entity_type: str, entity_id: str) -> Select[UUID]:
-    pairs = _entity_event_pairs(user_id=None, only=(entity_type, entity_id))
+    pairs = _entity_event_pairs(account=None, only=(entity_type, entity_id))
     if pairs is None:
         return _no_events()
     reached = pairs.subquery("entity_events")
@@ -631,7 +732,7 @@ def _entity_event_ids(entity_type: str, entity_id: str) -> Select[UUID]:
 
 
 def _entity_event_pairs(
-    *, user_id: UUID | None, only: tuple[str, str] | None
+    *, account: Account | None, only: tuple[str, str] | None
 ) -> CompoundSelect[str, str, UUID, datetime] | None:
     """`(entity_type, entity_id, event_id, created_at)` for every card an entity follow
     delivers — the shape every consumer in this module reduces.
@@ -643,6 +744,9 @@ def _entity_event_pairs(
 
     `None` when `only` names a type no branch here owns — `title`, whose follows select films —
     so the caller can answer with `_no_events()` rather than union nothing.
+
+    `account` is whose live follows the branches read, or `None` for an entity page, which
+    reads nobody's and names its entity in `only`.
     """
 
     def wants(entity_type: str) -> bool:
@@ -651,27 +755,27 @@ def _entity_event_pairs(
     scoped_id = None if only is None else only[1]
     branches: list[Select[str, str, UUID, datetime] | CompoundSelect[str, str, UUID, datetime]] = []
     if wants("person"):
-        branches.append(_person_attachment_pairs(user_id=user_id, entity_id=scoped_id))
+        branches.append(_person_attachment_pairs(account=account, entity_id=scoped_id))
     # Outside the per-type blocks, because the clause owns all three kinds now (EF-13,
     # NEU-1446) and does its own narrowing: one call, whatever `only` says.
-    first_association = first_association_clause(user_id=user_id, only=only)
+    first_association = first_association_clause(account=account, only=only)
     if first_association is not None:
         branches.append(first_association)
     if wants("company"):
         branches.append(
-            _organisation_attachment_pairs("company", user_id=user_id, entity_id=scoped_id)
+            _organisation_attachment_pairs("company", account=account, entity_id=scoped_id)
         )
     if wants("franchise"):
         branches.append(
-            _organisation_attachment_pairs("franchise", user_id=user_id, entity_id=scoped_id)
+            _organisation_attachment_pairs("franchise", account=account, entity_id=scoped_id)
         )
-    branches.extend(_canceled_pairs(user_id=user_id, only=only))
+    branches.extend(_canceled_pairs(account=account, only=only))
     if not branches:
         return None
     return union_all(*branches)
 
 
-def entity_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
+def entity_attribution_pairs(user_id: UUID, *, free_follow_limit: int) -> Select[str, str, UUID]:
     """`(entity_type, entity_id, event_id)` — which of this user's person, studio and franchise
     follows reached which published card: `follow_attribution_pairs`' entity arms on their own.
 
@@ -686,7 +790,7 @@ def entity_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
 
     No visibility term, as on every builder here.
     """
-    pairs = _entity_event_pairs(user_id=user_id, only=None)
+    pairs = _entity_event_pairs(account=Account(user_id, free_follow_limit), only=None)
     # `only=None` wants every type, so the person branch alone makes this non-empty.
     assert pairs is not None
     reached = pairs.subquery("reached")
@@ -697,7 +801,7 @@ def entity_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
     )
 
 
-def follow_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
+def follow_attribution_pairs(user_id: UUID, *, free_follow_limit: int) -> Select[str, str, UUID]:
     """`(entity_type, entity_id, event_id)` — which of this user's follows reached which
     published card (DC-6), across both grains.
 
@@ -735,15 +839,20 @@ def follow_attribution_pairs(user_id: UUID) -> Select[str, str, UUID]:
             cast(Event.film_id, Text).label("entity_id"),
             Event.id.label("event_id"),
         )
-        .where(Event.status == _PUBLISHED, title_follow_reach(user_id))
+        .where(
+            Event.status == _PUBLISHED,
+            title_follow_reach(user_id, free_follow_limit=free_follow_limit),
+        )
         .correlate(None)
     )
-    attributed = union(entity_attribution_pairs(user_id), title).subquery("attributed")
+    attributed = union(
+        entity_attribution_pairs(user_id, free_follow_limit=free_follow_limit), title
+    ).subquery("attributed")
     return select(attributed.c.entity_type, attributed.c.entity_id, attributed.c.event_id)
 
 
 def _person_attachment_pairs(
-    *, user_id: UUID | None, entity_id: str | None
+    *, account: Account | None, entity_id: str | None
 ) -> Select[str, str, UUID, datetime]:
     """The person branch: every published credit attach or detach card naming one of the people
     in scope, keyed to the person it names.
@@ -767,7 +876,7 @@ def _person_attachment_pairs(
         .where(
             Event.status == _PUBLISHED,
             Event.event_type.in_(PERSON_ATTACHMENT_EVENT_TYPES),
-            Person.id.in_(_int_id_source("person", user_id=user_id, entity_id=entity_id)),
+            Person.id.in_(_int_id_source("person", account=account, entity_id=entity_id)),
         )
         .correlate(None)
     )
@@ -911,7 +1020,7 @@ _ORGANISATION_BRANCHES: dict[str, _Organisation] = {
 
 
 def _organisation_attachment_pairs(
-    entity_type: str, *, user_id: UUID | None, entity_id: str | None
+    entity_type: str, *, account: Account | None, entity_id: str | None
 ) -> Select[str, str, UUID, datetime]:
     """The studio and franchise branches (D-1437.4): an exact match on the id token a card
     carries, which is what makes these two branches lossless where the person branch is not.
@@ -922,7 +1031,7 @@ def _organisation_attachment_pairs(
     same way."""
     org = _ORGANISATION_BRANCHES[entity_type]
     prefix, event_types = org.prefix, org.event_types
-    followed = _text_id_source(entity_type, user_id=user_id, entity_id=entity_id)
+    followed = _text_id_source(entity_type, account=account, entity_id=entity_id)
     return (
         select(*_pair(entity_type, followed.c.entity_id))
         .select_from(Event)
@@ -936,7 +1045,7 @@ def _organisation_attachment_pairs(
 
 
 def _canceled_pairs(
-    *, user_id: UUID | None, only: tuple[str, str] | None
+    *, account: Account | None, only: tuple[str, str] | None
 ) -> list[Select[str, str, UUID, datetime]]:
     """The `canceled` branches (D-1437.6): a film being called off reaches every follower of an
     entity **currently attached** to it — a credit of any kind, a production-company row, the
@@ -981,7 +1090,7 @@ def _canceled_pairs(
                 FilmCredit,
                 (FilmCredit.film_id == Event.film_id)
                 & FilmCredit.person_id.in_(
-                    _int_id_source("person", user_id=user_id, entity_id=scoped_id)
+                    _int_id_source("person", account=account, entity_id=scoped_id)
                 ),
             )
         )
@@ -993,7 +1102,7 @@ def _canceled_pairs(
                 FilmProductionCompany,
                 (FilmProductionCompany.film_id == Event.film_id)
                 & FilmProductionCompany.company_id.in_(
-                    _int_id_source("company", user_id=user_id, entity_id=scoped_id)
+                    _int_id_source("company", account=account, entity_id=scoped_id)
                 ),
             )
         )
@@ -1005,7 +1114,7 @@ def _canceled_pairs(
                 Film,
                 (Film.id == Event.film_id)
                 & Film.collection_id.in_(
-                    _int_id_source("franchise", user_id=user_id, entity_id=scoped_id)
+                    _int_id_source("franchise", account=account, entity_id=scoped_id)
                 ),
             )
         )
@@ -1013,7 +1122,7 @@ def _canceled_pairs(
 
 
 def first_association_clause(
-    *, user_id: UUID | None, only: tuple[str, str] | None = None
+    *, account: Account | None, only: tuple[str, str] | None = None
 ) -> CompoundSelect[str, str, UUID, datetime] | None:
     """The story-backed attach and detach cards whose resolved mentions make an entity's
     **first association** with, or first detachment from, the film (EF-13), as
@@ -1095,18 +1204,18 @@ def first_association_clause(
 
     arms: list[Select[str, str, UUID, datetime]] = []
     if wants("person"):
-        arms.append(_first_association_arm(user_id=user_id, entity_id=entity_id))
-        arms.append(_first_detachment_arm(user_id=user_id, entity_id=entity_id))
+        arms.append(_first_association_arm(account=account, entity_id=entity_id))
+        arms.append(_first_detachment_arm(account=account, entity_id=entity_id))
     for entity_type in _ORGANISATION_BRANCHES:
         if wants(entity_type):
             arms.append(
                 _organisation_association_arm(
-                    entity_type, user_id=user_id, entity_id=entity_id, attaching=True
+                    entity_type, account=account, entity_id=entity_id, attaching=True
                 )
             )
             arms.append(
                 _organisation_association_arm(
-                    entity_type, user_id=user_id, entity_id=entity_id, attaching=False
+                    entity_type, account=account, entity_id=entity_id, attaching=False
                 )
             )
     if not arms:
@@ -1115,7 +1224,7 @@ def first_association_clause(
 
 
 def first_association_event_ids(
-    *, user_id: UUID, only: tuple[str, str] | None = None
+    *, user_id: UUID, free_follow_limit: int, only: tuple[str, str] | None = None
 ) -> Select[UUID]:
     """`SELECT DISTINCT event.id` over `first_association_clause` — the clause as the readers
     that only ask *whether* a card qualifies want it.
@@ -1128,7 +1237,7 @@ def first_association_event_ids(
     its own. Kept rather than inlined into them: the projection is this module's business, and a
     test that spelled `select(distinct(...))` itself would be the second spelling the module
     exists to prevent. M4 (NEU-1446) is the caller it is waiting for."""
-    pairs = first_association_clause(user_id=user_id, only=only)
+    pairs = first_association_clause(account=Account(user_id, free_follow_limit), only=only)
     if pairs is None:
         return _no_events()
     arms = pairs.subquery("first_association")
@@ -1137,7 +1246,7 @@ def first_association_event_ids(
 
 def _mentioning_pairs(
     *,
-    user_id: UUID | None,
+    account: Account | None,
     entity_id: str | None,
     card_types: tuple[str, ...],
     mention_types: tuple[str, ...],
@@ -1168,7 +1277,7 @@ def _mentioning_pairs(
             Event.status == _PUBLISHED,
             Event.event_type.in_(card_types),
             mention.path.in_(RESOLVED_MENTION_PATHS),
-            mention.person_id.in_(_int_id_source("person", user_id=user_id, entity_id=entity_id)),
+            mention.person_id.in_(_int_id_source("person", account=account, entity_id=entity_id)),
             mention.features["event_type"].astext.in_(mention_types),
             *extra,
         )
@@ -1210,7 +1319,7 @@ def _card_names_person(
 
 
 def _first_association_arm(
-    *, user_id: UUID | None, entity_id: str | None
+    *, account: Account | None, entity_id: str | None
 ) -> Select[str, str, UUID, datetime]:
     """The attach arm of `first_association_clause` — see its docstring for the three terms."""
     mention = aliased(StoryPerson)
@@ -1232,7 +1341,7 @@ def _first_association_arm(
         .exists()
     )
     return _mentioning_pairs(
-        user_id=user_id,
+        account=account,
         entity_id=entity_id,
         card_types=card_types,
         mention_types=mention_types,
@@ -1249,7 +1358,7 @@ def _first_association_arm(
 
 
 def _first_detachment_arm(
-    *, user_id: UUID | None, entity_id: str | None
+    *, account: Account | None, entity_id: str | None
 ) -> Select[str, str, UUID, datetime]:
     """The **person** detach arm of `first_association_clause`, which selects nothing while
     `STORY_PERSON_DETACH_MENTION_TYPES` is empty — spelled in full because the day a prompt
@@ -1308,7 +1417,7 @@ def _first_detachment_arm(
         .exists()
     )
     return _mentioning_pairs(
-        user_id=user_id,
+        account=account,
         entity_id=entity_id,
         card_types=CREDIT_DETACHMENT_EVENT_TYPES,
         mention_types=STORY_PERSON_DETACH_MENTION_TYPES,
@@ -1321,7 +1430,7 @@ def _first_detachment_arm(
 def _organisation_mentioning_pairs(
     entity_type: str,
     *,
-    user_id: UUID | None,
+    account: Account | None,
     entity_id: str | None,
     card_type: str,
     mention: type[StoryEntity],
@@ -1354,7 +1463,7 @@ def _organisation_mentioning_pairs(
             mention.kind == org.kind,
             mention.path.in_(RESOLVED_MENTION_PATHS),
             mention.entity_id.in_(
-                _int_id_source(entity_type, user_id=user_id, entity_id=entity_id)
+                _int_id_source(entity_type, account=account, entity_id=entity_id)
             ),
             mention.features["event_type"].astext == card_type,
             *extra,
@@ -1421,7 +1530,7 @@ def _card_reports_organisation(
 
 
 def _organisation_association_arm(
-    entity_type: str, *, user_id: UUID | None, entity_id: str | None, attaching: bool
+    entity_type: str, *, account: Account | None, entity_id: str | None, attaching: bool
 ) -> Select[str, str, UUID, datetime]:
     """One organisation arm of `first_association_clause` — attach when `attaching`, detach
     otherwise. See that docstring for the terms; this is the person arms' rule over
@@ -1490,7 +1599,7 @@ def _organisation_association_arm(
         extra = [~detached_since]
     return _organisation_mentioning_pairs(
         entity_type,
-        user_id=user_id,
+        account=account,
         entity_id=entity_id,
         card_type=card_type,
         mention=mention,
@@ -1532,10 +1641,12 @@ def _credit_carded_by_this_event(mention: type[StoryPerson]) -> ColumnElement[bo
 
 
 def follow_last_activity(
-    user_id: UUID, *, only: tuple[str, str] | None = None
+    user_id: UUID, *, free_follow_limit: int, only: tuple[str, str] | None = None
 ) -> Select[str, str, datetime]:
     """`(entity_type, entity_id, last_activity_at)` — the `created_at` of the newest visible
     card each of this user's follows delivers (EF-15), for every follow that has delivered one.
+    A **dormant** follow delivers nothing (FT-8), so it is absent like any other follow with
+    no card.
 
     **One statement for the whole page, not one per row.** The follows page sorts by last
     activity, so the column is needed for every row before the first one can be drawn; an
@@ -1568,10 +1679,11 @@ def follow_last_activity(
     `only` narrows to one `(entity_type, entity_id)`, for the follow routes that answer with a
     single row — the same seam, and the same reason, as on the builders above.
     """
+    account = Account(user_id, free_follow_limit)
     arms: list[Select[str, str, datetime]] = []
 
     if only is None or only[0] == "title":
-        title_follows = _title_follows(user_id=user_id)
+        title_follows = _title_follows(account=account)
         title = (
             select(
                 cast(literal("title"), Text).label("entity_type"),
@@ -1590,7 +1702,7 @@ def follow_last_activity(
             title = title.where(title_follows.c.entity_id == only[1])
         arms.append(title)
 
-    pairs = _entity_event_pairs(user_id=user_id, only=only)
+    pairs = _entity_event_pairs(account=account, only=only)
     if pairs is not None:
         reached = pairs.subquery("delivered")
         arms.append(

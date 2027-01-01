@@ -75,7 +75,9 @@ def run_pass(session_factory):
         async with session_factory() as s:
             run_id = await create_run(s, kind="notify")
             await s.commit()
-        result = await run_notify_pass(session_factory=session_factory, run_id=run_id)
+        result = await run_notify_pass(
+            session_factory=session_factory, run_id=run_id, free_follow_limit=5
+        )
         async with session_factory() as s:
             await finalize_run(s, run_id, status="failed" if result.aborted else "succeeded")
             await s.commit()
@@ -895,7 +897,7 @@ async def test_the_pass_reaches_the_one_first_association_builder(
 
     assert result.digests_queued == 1
     assert len(calls) == 1, "once, from the digest branch"
-    assert calls[0]["user_id"] == user.id
+    assert calls[0]["account"].user_id == user.id
 
 
 async def test_a_user_with_no_graph_is_never_considered(

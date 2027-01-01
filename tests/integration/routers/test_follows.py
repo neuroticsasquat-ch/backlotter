@@ -941,7 +941,7 @@ async def test_one_statement_dates_every_row(entitled_client, make_film, add_eve
             "/me/follows", json={"entity_type": "title", "entity_id": str(film.id)}
         )
 
-    calls: list[object] = []
+    calls: list[dict] = []
     real = follow_service.follow_last_activity
 
     def spy(*args, **kwargs):
@@ -955,7 +955,7 @@ async def test_one_statement_dates_every_row(entitled_client, make_film, add_eve
     assert len(rows) == 3
     assert all(at(r["last_activity_at"]) == OLD for r in rows)
     assert len(calls) == 1, calls
-    assert calls[0] == {"only": None}, "the list route asks for every row at once, not row by row"
+    assert calls[0]["only"] is None, "the list route asks for every row at once, not row by row"
 
 
 # --- the measured ceiling (NEU-1451) -------------------------------------------------------

@@ -1407,6 +1407,7 @@ async def test_the_slate_is_the_my_films_calendar_over_its_window(
     attach_credits,
     attach_genres,
     record_date_change,
+    settings,
 ):
     """FB-26: the slate's rows are `GET /me/calendar`'s for the window — the same films, dates,
     buckets, within-date order and fields — and nothing past the window's end; the marker rides
@@ -1443,8 +1444,14 @@ async def test_the_slate_is_the_my_films_calendar_over_its_window(
     await add_release_date(film=other, release_type=3, release_date=_on(today + timedelta(days=2)))
     await record_date_change(film=edge, created_at=_on(today, 0), changes=[(3, "moved")])
 
-    slate = await load_slate(session, user_id=user.id, today=today)
-    calendar = await get_my_films_calendar(session, user_id=user.id, limit=100, offset=0)
+    slate = await load_slate(session, user_id=user.id, today=today, settings=settings)
+    calendar = await get_my_films_calendar(
+        session,
+        user_id=user.id,
+        free_follow_limit=settings.free_follow_limit,
+        limit=100,
+        offset=0,
+    )
 
     window_end = today + timedelta(days=SLATE_WINDOW_DAYS)
     in_window = [item for item in calendar.items if item.release_date < window_end]

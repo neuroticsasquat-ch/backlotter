@@ -113,7 +113,7 @@ from upmovies.app import tokens
 from upmovies.app.deletion import not_pending_deletion_clause
 from upmovies.app.entitlements import entitled_user_clause
 from upmovies.app.entity_names import entity_names
-from upmovies.app.follow_queries import follow_attribution_pairs
+from upmovies.app.follow_queries import follow_attribution_pairs, title_follow_film_ids
 from upmovies.app.models import (
     DEFAULT_DIGEST_CADENCE,
     Follow,
@@ -1269,7 +1269,9 @@ async def _load_reaches(
     the page and the mail cannot disagree — with the title arm as `None` and each entity arm
     named and linked through `entity_names`, one lookup per entity table. An entity the catalog
     cannot name keeps its line under the type's fallback headline (FB-10)."""
-    pairs = follow_attribution_pairs(user_id).subquery("pairs")
+    pairs = follow_attribution_pairs(
+        user_id, free_follow_limit=settings.free_follow_limit
+    ).subquery("pairs")
     rows = (
         await session.execute(
             select(pairs.c.entity_type, pairs.c.entity_id, pairs.c.event_id).where(
@@ -1303,13 +1305,15 @@ async def _load_reaches(
     return {event_id: tuple(reaches) for event_id, reaches in reached.items()}
 
 
-async def load_slate(session: AsyncSession, *, user_id: UUID, today: date) -> tuple[SlateKind, ...]:
+async def load_slate(
+    session: AsyncSession, *, user_id: UUID, today: date, settings: Settings
+) -> tuple[SlateKind, ...]:
     """The my-films calendar for the slate window: the upcoming US dates for the films this
     user follows by title, soonest first (D-33), as the calendar page builds them (FB-26), split
     by calendar kind (`group_slate`, D-1543.2).
 
     Not a query of its own: `public.service._calendar_page` over the my-films governing CTE
-    (`title_follow_user_id`) and the my-films cuts (`_my_films_visible`), with the window's end
+    (`title_follow_films`) and the my-films cuts (`_my_films_visible`), with the window's end
     added. So the set, the governing-date collapse, the region, the slug rule, the within-date
     order and every field a row shows are the calendar page's — the slate cannot name a date,
     or describe a film, differently from it. The window is `SLATE_WINDOW_DAYS` dates starting
@@ -1321,7 +1325,12 @@ async def load_slate(session: AsyncSession, *, user_id: UUID, today: date) -> tu
     Each row's marker is `load_slate_markers`' answer for its (film, bucket) — the one thing
     the slate shows that the calendar page does not.
     """
-    governing = _calendar_governing_cte(name="slate_governing", title_follow_user_id=user_id)
+    governing = _calendar_governing_cte(
+        name="slate_governing",
+        title_follow_films=title_follow_film_ids(
+            user_id, free_follow_limit=settings.free_follow_limit
+        ),
+    )
     page = await _calendar_page(
         session,
         governing=governing,
@@ -1489,7 +1498,7 @@ async def load_batch(
         include_slate = carries_slate(cadence, today, settings) and recipient.deliverable
     slate: tuple[SlateKind, ...] = ()
     if include_slate:
-        slate = await load_slate(session, user_id=recipient.user_id, today=today)
+        slate = await load_slate(session, user_id=recipient.user_id, today=today, settings=settings)
     return DigestBatch(recipient=recipient, lines=lines, unsendable=unsendable, slate=slate)
 
 

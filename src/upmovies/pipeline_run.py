@@ -643,6 +643,7 @@ async def run_notify_stage(run_id: UUID, settings: Settings) -> None:
         decided = await run_notify_pass(
             session_factory=_session_factory,
             run_id=run_id,
+            free_follow_limit=settings.free_follow_limit,
             failure_threshold=settings.ingest_consecutive_failure_threshold,
         )
         # Inside the `try`, for the reason `run_sweep_stage` gives: the write that finalizes

@@ -39,6 +39,7 @@ from upmovies.app.repos import follow_repo
 from upmovies.app.services import follow_service
 from upmovies.app.services.follow_service import _last_activity
 from upmovies.catalog.headline_release import headline_releases
+from upmovies.config import get_settings
 from upmovies.routers.follows import _to_out
 
 BENCH_DB = "upmovies_bench"
@@ -159,6 +160,8 @@ async def measure(engine: AsyncEngine, user_id: uuid.UUID) -> dict[str, float]:
         user = await db.get(User, user_id)
         assert user is not None
         today = datetime.now(tz=UTC).date()
+        # The bench user is entitled, so every follow is live whatever the limit is.
+        free_follow_limit = get_settings().free_follow_limit
 
         t0 = time.perf_counter()
         follows = await follow_repo.list_for_user(db, user.id)
@@ -167,7 +170,7 @@ async def measure(engine: AsyncEngine, user_id: uuid.UUID) -> dict[str, float]:
         t2 = time.perf_counter()
         await headline_releases(db, [uuid.UUID(f.entity_id) for f in follows], today=today)
         t3 = time.perf_counter()
-        await _last_activity(db, user_id=user.id)
+        await _last_activity(db, user_id=user.id, free_follow_limit=free_follow_limit)
         t4 = time.perf_counter()
 
         # A cold identity map for the whole-service window, so it pays for its own row loads.
@@ -175,7 +178,9 @@ async def measure(engine: AsyncEngine, user_id: uuid.UUID) -> dict[str, float]:
         user = await db.get(User, user_id)
         assert user is not None
         t5 = time.perf_counter()
-        rows = await follow_service.list_follows(db, user=user)
+        rows = await follow_service.list_follows(
+            db, user=user, free_follow_limit=free_follow_limit
+        )
         t6 = time.perf_counter()
         items = [_to_out(r.follow, r.label, r.headline, r.last_activity) for r in rows]
         t7 = time.perf_counter()

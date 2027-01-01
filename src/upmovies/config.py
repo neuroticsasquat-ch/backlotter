@@ -822,6 +822,13 @@ class Settings(BaseSettings):
     # by default because open is the state every deployment runs in until billing ships, so
     # nothing has to be set by hand in Coolify. `GET /auth/signup-policy` reports it.
     waitlist_open: bool = Field(default=True, alias="WAITLIST_OPEN")
+    # The follow limit (FT-3, FT-6, ADR-0039): how many of a free account's follows are live.
+    # One number across all four kinds. An entitled account has no limit. Read on every read of
+    # one account's follows (`follow_queries.live_follows`), so a change takes effect at the
+    # next deploy with nothing to migrate: lowering it makes follows dormant on existing free
+    # accounts, raising it makes dormant ones live. At least 1, because 0 would be a free
+    # account that can follow nothing, which is the locked account ADR-0039 removed.
+    free_follow_limit: int = Field(default=5, ge=1, alias="FREE_FOLLOW_LIMIT")
 
     # Selling the subscription through Stripe (SB-16, ADR-0038). Off by default, which is every
     # deployment until launch: off hides `/subscribe` and refuses a checkout or portal session,
