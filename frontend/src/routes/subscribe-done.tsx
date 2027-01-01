@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- route files intentionally export loader + meta + ErrorBoundary alongside the component */
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
 import type { Route } from "./+types/subscribe-done";
 import { useAuth } from "@/components/AuthContext";
 import { SubscribeErrorBoundary } from "@/components/subscribe/SubscribeErrorBoundary";
@@ -68,7 +68,8 @@ function useWaitForAccess(): boolean {
 /**
  * `/subscribe/done` (SB-15): where Stripe Checkout returns a buyer. The webhook that gives them
  * access can land after they do, so this says only what it can see (project spec §7): access
- * once `/me` reports it, and to a signed-out buyer, that a mail is coming.
+ * once `/me` reports it. Only a signed-in account can open Checkout (FT-13), so a signed-out
+ * reader has lost their session and is sent to sign in and come back.
  */
 export default function SubscribeDonePage() {
   const { user, known, resolving } = useAuth();
@@ -77,19 +78,7 @@ export default function SubscribeDonePage() {
   // A null account is only the signed-out answer once a read has given it and none is in flight:
   // one cached before a sign-in elsewhere on the site is being replaced.
   if (known && !user && !resolving) {
-    return (
-      <Panel heading="Check your email">
-        <p>
-          We&apos;re writing to the address you gave at checkout. For a new account, the email has a
-          link to set a password. If you already have one, you can{" "}
-          <Link to="/login" className="underline underline-offset-4 hover:text-foreground">
-            log in
-          </Link>
-          . If we couldn&apos;t accept the purchase, the email says why.
-        </p>
-        <GetHelp />
-      </Panel>
-    );
+    return <Navigate to={`/login?next=${encodeURIComponent("/subscribe/done")}`} replace />;
   }
   if (user?.entitled) {
     return (

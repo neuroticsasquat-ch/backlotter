@@ -27,7 +27,8 @@ type AuthContextValue = {
    *  makes `useFollowAccess` answer `hinted` rather than `anonymous` (NEU-1468, D-1468.4). */
   resolving: boolean;
   /** An account read has answered, with an account or with a 401. False before the first answer
-   *  and after a first read that failed, when `user` is null and does not mean signed out. */
+   *  and after a read that failed with no account cached, when `user` is null and does not mean
+   *  signed out: a cached 401 can be from before a sign-in on the other layout's client. */
   known: boolean;
   /** Answers with the account it just signed in, which the `user` field does not yet hold
    *  when the caller's handler resumes — `/login` branches its landing on `entitled` and
@@ -37,9 +38,6 @@ type AuthContextValue = {
    *  and signs it in, answering as `login` does. */
   restore: (email: string, password: string) => Promise<AuthedUser>;
   signup: (args: SignupArgs) => Promise<void>;
-  /** Set a buyer's first password with the token they were mailed, which signs them in as
-   *  `login` does (NEU-3414). */
-  setFirstPassword: (token: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   /** Ask for the account to be deleted (AM-20). Once the server accepts, `leave` runs with the
    *  date the account may be purged after, and then this tab is signed out exactly as `logout`
@@ -115,10 +113,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     mutationFn: (vars: { email: string; password: string }) => authApi.restore(vars),
     onSuccess: signedIn,
   });
-  const setFirstPasswordMut = useMutation({
-    mutationFn: (vars: { token: string; new_password: string }) => authApi.setFirstPassword(vars),
-    onSuccess: signedIn,
-  });
   const signupMut = useMutation({
     mutationFn: (vars: {
       email: string;
@@ -143,7 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user: meQuery.data ?? null,
       loading: meQuery.isLoading,
       resolving: meQuery.isFetching,
-      known: meQuery.data !== undefined,
+      known: meQuery.data !== undefined && !(meQuery.data === null && meQuery.isError),
       login: (email, password) => loginMut.mutateAsync({ email, password }),
       restore: (email, password) => restoreMut.mutateAsync({ email, password }),
       signup: async ({ email, password, displayName, turnstileToken, inviteCode }) => {
@@ -156,9 +150,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // blank string would fail a signup the user never meant to gate on an invite.
           ...(inviteCode ? { invite_code: inviteCode } : {}),
         });
-      },
-      setFirstPassword: async (token, password) => {
-        await setFirstPasswordMut.mutateAsync({ token, new_password: password });
       },
       logout: async () => {
         await logoutMut.mutateAsync();
@@ -179,10 +170,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       meQuery.data,
       meQuery.isLoading,
       meQuery.isFetching,
+      meQuery.isError,
       loginMut,
       restoreMut,
       signupMut,
-      setFirstPasswordMut,
       logoutMut,
       qc,
       refresh,

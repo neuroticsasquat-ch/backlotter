@@ -58,12 +58,6 @@ export const requestPasswordReset = (body: { email: string }) =>
 export const resetPassword = (body: { token: string; new_password: string }) =>
   apiFetch<void>("/auth/reset", { method: "POST", body: JSON.stringify(body) });
 
-/** Spend the link a buyer's new account was mailed (NEU-3414): sets its first password,
- *  confirms its address, and signs in, answering as login does. 400 `invalid_token` for a
- *  spent or expired link. */
-export const setFirstPassword = (body: { token: string; new_password: string }) =>
-  apiFetch<AuthedUser>("/auth/set-password", { method: "POST", body: JSON.stringify(body) });
-
 // --- Account changes from the settings page (NEU-1382) ---
 
 /** Set a new password against the current one. The backend rotates the session as it does
