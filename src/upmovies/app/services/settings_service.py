@@ -71,8 +71,9 @@ async def update(
 
     `EntitlementRequired` for `daily` from a free account, whose digest is weekly or off
     (FT-11). Refused before anything is written, the row's creation included. A `daily` stored
-    while the account was entitled is not touched by this: it is kept, and is daily again when
-    the account is."""
+    while the account was entitled is not touched by this: it is kept, the digest reads it as
+    weekly (`entitlements.effective_cadence_clause`), and it is daily again when the account is
+    entitled again."""
     if digest_cadence == "daily" and not is_entitled(user):
         raise EntitlementRequired()
     row = await get_or_create(db, user=user)

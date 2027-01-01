@@ -125,6 +125,9 @@
             <a href="{{ settings_url }}" style="color:#1a56db;">Change how often it arrives</a> — or stop it.
             {% endif %}
           </p>
+          {% if subscription_offer %}
+          <p style="margin:12px 0 0;font-size:13px;line-height:1.5;color:#777777;">{{ subscription_offer.text }} <a href="{{ subscription_offer.url }}" style="color:#1a56db;">{{ subscription_offer.url }}</a></p>
+          {% endif %}
         </td>
       </tr>
     </table>

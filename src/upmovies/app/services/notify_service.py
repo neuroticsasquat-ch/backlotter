@@ -16,13 +16,17 @@ preference: a `rumored` card is a digest line marked Unconfirmed (DC-5), and a r
 about any beat at the cadence they chose and no sooner.
 
 **Suppression is a row, not an absence** — and this is the checkpoint most easily missed
-(D-39). The pass decides for unverified (D-31), unentitled (D-37) and pending-deletion (AM-18)
-users exactly as it does for anyone else, then writes `status = suppressed` instead of
-`queued`. Skipping them silently would make "we decided not to mail you" indistinguishable from
-"nobody ever considered you", which is the question a support ticket actually asks. All three
-filters are applied where the *users* are selected, in SQL, through the named rules —
-`entitled_user_clause()`, `verified_user_clause()` and `not_pending_deletion_clause()` — rather
-than re-derived here.
+(D-39). The pass decides for unverified (D-31) and pending-deletion (AM-18) users exactly as it
+does for anyone else, then writes `status = suppressed` instead of `queued`. Skipping them
+silently would make "we decided not to mail you" indistinguishable from "nobody ever considered
+you", which is the question a support ticket actually asks. Both filters are applied where the
+*users* are selected, in SQL, through the named rules — `verified_user_clause()` and
+`not_pending_deletion_clause()` — rather than re-derived here.
+
+**A free account is decided for like any other** (FT-10): entitlement is not read to decide who
+is deliverable. What it changes is which follows deliver. The follow builders read an account's
+**live** follows (`follow_queries.live_follows`), so a **dormant** follow earns no row at all,
+not a `suppressed` one, and an account that is entitled again is sent no catch-up (FT-8).
 
 **Idempotent by the unique key, not by care.** The window is since the last *successful*
 notify run, so a failed run's window is re-read in full, and a run whose window overlaps a crash
@@ -47,7 +51,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.deletion import not_pending_deletion_clause
-from upmovies.app.entitlements import entitled_user_clause
 from upmovies.app.follow_queries import follow_scope, title_follow_reach
 from upmovies.app.models import Follow, Notification, User
 from upmovies.app.verification import verified_user_clause
@@ -83,9 +86,9 @@ class NotifyResult:
     events_considered: int = 0
     digests_queued: int = 0
     suppressed: int = 0
-    """Rows written for a user who may not be mailed — unverified (D-31) or unentitled (D-39).
-    Counted apart from `digests_queued` because a number that climbs here while that one stays
-    flat is the access gate working, not the pass failing."""
+    """Rows written for a user who may not be mailed — unverified (D-31) or pending deletion
+    (AM-18). Counted apart from `digests_queued` because a number that climbs here while that
+    one stays flat is the gate working, not the pass failing."""
     failures: int = 0
     aborted: bool = False
     abort_error: str | None = None
@@ -100,9 +103,9 @@ class Recipient:
 
     user_id: UUID
     deliverable: bool
-    """Verified *and* entitled *and* not pending deletion. The three suppress by the same rule
-    and in the same place (D-39, AM-18), so they are one answer here rather than three flags a
-    caller could combine differently."""
+    """Verified *and* not pending deletion, entitled or not (FT-10). The two suppress by the
+    same rule and in the same place (D-39, AM-18), so they are one answer here rather than two
+    flags a caller could combine differently."""
 
     @property
     def status(self) -> str:
@@ -201,16 +204,13 @@ async def load_recipients(session: AsyncSession) -> list[Recipient]:
     working set — an account that follows nothing is owed no decision by definition, and
     selecting it would buy three statements per signup on every run.
 
-    The entitlement, verification and pending-deletion rules are read here, as columns rather
-    than as filters, because this pass owes a `suppressed` row to the users they exclude (D-39,
-    AM-18) — filtering them out in SQL is exactly the silent skip the decision is meant to
-    replace."""
+    The verification and pending-deletion rules are read here, as a column rather than as
+    filters, because this pass owes a `suppressed` row to the users they exclude (D-39, AM-18) —
+    filtering them out in SQL is exactly the silent skip the decision is meant to replace."""
     rows = await session.execute(
         select(
             User.id,
-            and_(
-                entitled_user_clause(), verified_user_clause(), not_pending_deletion_clause()
-            ).label("deliverable"),
+            and_(verified_user_clause(), not_pending_deletion_clause()).label("deliverable"),
         )
         .where(exists().where(Follow.user_id == User.id))
         .order_by(User.created_at, User.id)
@@ -401,7 +401,7 @@ def notify_detail(result: NotifyResult) -> str:
     """The run's `ingest_run.detail` line.
 
     `suppressed` sits beside the queued count rather than folded into a total, for the reason
-    the field itself gives: it is the access gate's own counter, and an operator reading a run
+    the field itself gives: it is the gate's own counter, and an operator reading a run
     that queued nothing needs to know at a glance whether nobody was owed anything or nobody
     was allowed anything."""
     if result.cold_start:

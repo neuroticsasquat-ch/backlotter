@@ -22,7 +22,7 @@ TODAY = date(2026, 9, 18)
 SLATE_DAY = date(2026, 9, 17)
 """A Thursday, the default `SLATE_WEEKDAY` (DC-2)."""
 GRANTED = datetime(2099, 1, 1, tzinfo=UTC)
-LAPSED = datetime(2026, 1, 1, tzinfo=UTC)
+PENDING_PURGE = datetime(2026, 10, 2, tzinfo=UTC)
 VERIFIED = datetime(2026, 1, 1, tzinfo=UTC)
 PUBLISHED = datetime(2026, 9, 17, 9, 0, tzinfo=UTC)
 TOKEN = "unsub-the-users-own"
@@ -40,10 +40,14 @@ def subscriber(session, make_user):
         *,
         cadence: str = "weekly",
         email: str = "reader@example.com",
-        entitled_until: datetime = GRANTED,
+        entitled_until: datetime | None = GRANTED,
+        purge_after: datetime | None = None,
     ):
         user = await make_user(
-            email=email, entitled_until=entitled_until, email_verified_at=VERIFIED
+            email=email,
+            entitled_until=entitled_until,
+            email_verified_at=VERIFIED,
+            purge_after=purge_after,
         )
         session.add(
             UserSettings(
@@ -171,9 +175,9 @@ async def test_preview_of_nothing_says_so(admin_authed_client, subscriber):
 
 
 async def test_preview_ignores_the_gate(admin_authed_client, session, subscriber, queued):
-    """A lapsed reader's rows would be `suppressed` by the slot; the preview still shows the
-    mail they would have got, and leaves the rows where they are."""
-    user = await subscriber(entitled_until=LAPSED)
+    """The rows of a reader pending deletion would be `suppressed` by the slot; the preview still
+    shows the mail they would have got, and leaves the rows where they are."""
+    user = await subscriber(purge_after=PENDING_PURGE)
     await queued(user.id)
 
     r = await admin_authed_client.get(PREVIEW, params=_preview_params(user.id))
@@ -206,6 +210,36 @@ async def test_preview_date_drives_the_daily_slate_day(
 
     assert "Arrival" in on_the_day.text
     assert off_the_day.text == "Nothing to send."
+
+
+@pytest.mark.parametrize("fmt", ["html", "text"])
+async def test_preview_of_a_free_accounts_daily_is_the_weekly_form(
+    admin_authed_client, session, subscriber, queued, add_release_date, fmt
+):
+    """FT-11: a stored `daily` is sent weekly while the account is free, so that is what its
+    preview shows. The weekly has no day headings, dates each line, and carries the slate off
+    the slate day too."""
+    user = await subscriber(cadence="daily", entitled_until=None)
+    await queued(user.id)
+    dune = (await session.scalars(select(Film))).one()
+    on = TODAY + timedelta(days=3)
+    await add_release_date(
+        film=dune, release_date=datetime(on.year, on.month, on.day, 12, tzinfo=UTC)
+    )
+
+    daily, weekly = [
+        await admin_authed_client.get(
+            PREVIEW, params=_preview_params(user.id, cadence=cadence, format=fmt)
+        )
+        for cadence in ("daily", "weekly")
+    ]
+
+    assert daily.status_code == 200
+    assert "this weekly digest" in daily.text
+    assert "your slate" in daily.text.lower()
+    assert "17 Sep" in daily.text
+    assert "September 17, 2026" not in daily.text
+    assert daily.text == weekly.text
 
 
 async def test_preview_on_the_slate_day_renders_the_slate_after_the_timeline(
@@ -297,7 +331,7 @@ async def test_test_send_carries_no_unsubscribe(admin_authed_client, subscriber,
 async def test_test_send_ignores_the_gate(
     admin_authed_client, session, subscriber, queued, mailbox
 ):
-    user = await subscriber(entitled_until=LAPSED)
+    user = await subscriber(purge_after=PENDING_PURGE)
     await queued(user.id)
 
     r = await admin_authed_client.post(

@@ -193,13 +193,20 @@ ALL_BLOCKS = (
 reached; an entity the catalog cannot name; a `now_available` under Film updates."""
 
 
-def _mail(*lines: DigestLine, cadence: str = "daily", mail_reply_to: str = "") -> Envelope:
+def _mail(
+    *lines: DigestLine,
+    cadence: str = "daily",
+    mail_reply_to: str = "",
+    entitled: bool = True,
+    overrides: dict[str, object] | None = None,
+) -> Envelope:
     batch = DigestBatch(
         recipient=DigestRecipient(
             user_id=uuid4(),
             email="ada@example.com",
             display_name="Ada",
             deliverable=True,
+            entitled=entitled,
             unsubscribe_token="tok-ada",
         ),
         lines=lines,
@@ -210,7 +217,11 @@ def _mail(*lines: DigestLine, cadence: str = "daily", mail_reply_to: str = "") -
         cadence=cadence,  # type: ignore[arg-type]
         today=TODAY,
         settings=get_settings().model_copy(
-            update={"product_name": "Backlotter", "mail_reply_to": mail_reply_to}
+            update={
+                "product_name": "Backlotter",
+                "mail_reply_to": mail_reply_to,
+                **(overrides or {}),
+            }
         ),
     )
     assert envelope is not None
@@ -364,6 +375,31 @@ def test_the_digest_carries_the_configured_reply_to():
         "Tom <hello@example.com>"
     )
     assert _mail(*ALL_BLOCKS).reply_to is None
+
+
+def test_a_free_accounts_mail_ends_with_one_line_offering_the_subscription():
+    """FT-12, the copy of the spec's §3.7: the last thing in each part, with the limit read from
+    the setting."""
+    mail = _mail(
+        *ALL_BLOCKS,
+        cadence="weekly",
+        entitled=False,
+        overrides={
+            "billing_enabled": True,
+            "free_follow_limit": 7,
+            "public_base_url": "https://site.example/",
+        },
+    )
+
+    words = (
+        "You are on a free account: 7 follows and a weekly digest. Subscribe for unlimited "
+        "follows, a daily digest, imports and a calendar feed: "
+    )
+    link = "https://site.example/subscribe"
+    assert mail.text.rstrip().endswith(f"\n\n{words}{link}\n\n— Backlotter")
+    footer = mail.html[mail.html.index("You are getting this") :]
+    assert f'{words}<a href="{link}" style="color:#1a56db;">{link}</a></p>' in footer
+    assert footer.index("/digest/unsubscribe/") < footer.index(words)
 
 
 def test_the_retired_furniture_is_gone_from_both_parts():
@@ -603,6 +639,7 @@ def _digest(
         "days": list(days),
         "week": None,
         "unsubscribe_url": UNSUBSCRIBE_URL,
+        "subscription_offer": None,
         **overrides,
     }
     return render(

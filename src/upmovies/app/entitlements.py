@@ -17,9 +17,10 @@ dependency (D-39):
   wholly a locked feature: both import routers, the iCal token rotation and
   `POST /me/onboarding/complete`.
 - `entitled_user_clause()` — the batch-time checkpoint, a SQL predicate for a statement that
-  gets no protection from a route dependency: the passes that fan out over every user, the
-  token-addressed `.ics` feed, and `follow_queries.live_follows`, where it is what gives an
-  entitled account no limit.
+  gets no protection from a route dependency: the token-addressed `.ics` feed,
+  `follow_queries.live_follows`, where it is what gives an entitled account no limit, and
+  `effective_cadence_clause()` below, where it is what gives one the daily digest. It does not
+  decide who is mailed: a free account is (FT-10).
 
 Note what is deliberately absent: any way to open access globally. There is no settings flag:
 an account is entitled by its own row, which `entitlement_service.recompute` alone writes, from
@@ -29,7 +30,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, status
-from sqlalchemy import ColumnElement, and_, func
+from sqlalchemy import ColumnElement, and_, case, func, not_
 
 from upmovies.app.models import User
 from upmovies.deps import get_current_user
@@ -81,3 +82,15 @@ def entitled_user_clause() -> ColumnElement[bool]:
     recipients under one clock and half under another — but a pass that needs the wall clock as
     it advances must commit between batches rather than reach for `clock_timestamp()`."""
     return and_(User.entitled_until.is_not(None), User.entitled_until > func.now())
+
+
+def effective_cadence_clause(cadence: ColumnElement[str]) -> ColumnElement[str]:
+    """The digest cadence an account gets when `cadence` is the one it stored or is being shown:
+    `weekly` for `daily` on a free account, else `cadence` as it is (FT-11). For a query that
+    selects from `app.user`.
+
+    Worked out on every read and stored nowhere, so a `daily` chosen while entitled is daily
+    again the moment the account is. The digest's recipient query and `render_digest` both read
+    it, so the admin preview cannot disagree with the send. `settings_service.update` refuses to
+    store `daily` for a free account by the same rule, over the row it holds (`is_entitled`)."""
+    return case((and_(cadence == "daily", not_(entitled_user_clause())), "weekly"), else_=cadence)
