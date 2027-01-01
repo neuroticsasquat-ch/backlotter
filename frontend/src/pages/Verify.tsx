@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import * as authApi from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/components/AuthContext";
 import { Input } from "@/components/ui/input";
+import { safeNext, withNext } from "@/lib/safe-next";
 import { SITE_NAME } from "@/lib/seo";
 
 type Outcome = "verifying" | "verified" | "invalid" | "failed" | "no-token";
@@ -18,12 +19,17 @@ type Outcome = "verifying" | "verified" | "invalid" | "failed" | "no-token";
  * React's development double-invoke would otherwise spend the token and then report the
  * replay as an expired link.
  *
+ * A link that carries `next` (FT-19) goes on there once the address is confirmed, by way of
+ * sign-in when this browser is signed out.
+ *
  * Reached without a token it becomes the re-send form, which is where the verification mail
  * points when it says the link can expire.
  */
 export function Verify() {
   const [params] = useSearchParams();
   const token = params.get("token");
+  const next = safeNext(params.get("next"));
+  const navigate = useNavigate();
   const { user, loading, refresh } = useAuth();
   const [outcome, setOutcome] = useState<Outcome>(token ? "verifying" : "no-token");
   const consumed = useRef(false);
@@ -38,7 +44,10 @@ export function Verify() {
         if (!cancelled) setOutcome("verified");
         // A signed-out visitor has no `["me"]` to update; for a signed-in one this is what
         // flips `email_verified` and retires the banner.
-        await refresh();
+        const account = await refresh();
+        if (cancelled || !next) return;
+        // Replaced, so Back does not return to a link that is now spent.
+        navigate(account ? next : withNext("/login", next), { replace: true });
       } catch (err) {
         // Only a 400 means the token itself is dead. Calling a 500 or a dropped connection an
         // expired link would send the user to burn a fresh token when this one is still good.
@@ -52,7 +61,7 @@ export function Verify() {
       // oxlint-disable-next-line react/immutability
       cancelled = true;
     };
-  }, [token, refresh]);
+  }, [token, next, refresh, navigate]);
 
   if (outcome === "verifying") {
     return (
@@ -107,7 +116,7 @@ export function Verify() {
       </p>
       {/* `/me` resolves after the first paint, so mounting the form before auth settles would
           seed it with a blank address and never correct it — the default is read once. */}
-      {loading ? null : <ResendForm defaultEmail={user?.email ?? ""} />}
+      {loading ? null : <ResendForm defaultEmail={user?.email ?? ""} next={next} />}
       <p className="mt-4 text-sm">
         <Link to="/" className="underline">
           Go to the feed
@@ -121,7 +130,7 @@ export function Verify() {
  * Re-send the verification mail. Like the reset request it is answered 202 for every address,
  * so the confirmation below is worded to claim nothing about whether the account exists.
  */
-function ResendForm({ defaultEmail }: { defaultEmail: string }) {
+function ResendForm({ defaultEmail, next }: { defaultEmail: string; next: string | null }) {
   const [email, setEmail] = useState(defaultEmail);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +141,7 @@ function ResendForm({ defaultEmail }: { defaultEmail: string }) {
     setError(null);
     setSubmitting(true);
     try {
-      await authApi.requestVerification({ email });
+      await authApi.requestVerification({ email, ...(next ? { next } : {}) });
       setSent(true);
     } catch {
       setError("Something went wrong. Please try again.");

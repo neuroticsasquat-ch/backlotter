@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { MemoryRouter, Routes, Route } from "react-router";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
 import {
@@ -17,6 +17,15 @@ import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
 import { Signup } from "./Signup";
 
+function Onboarding() {
+  return (
+    <>
+      <div>onboarding</div>
+      <div data-testid="search">{useLocation().search}</div>
+    </>
+  );
+}
+
 function renderAt(path: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -26,7 +35,7 @@ function renderAt(path: string) {
           <Routes>
             <Route path="/signup" element={<Signup />} />
             <Route path="/" element={<div>home feed</div>} />
-            <Route path="/welcome" element={<div>onboarding</div>} />
+            <Route path="/welcome" element={<Onboarding />} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
@@ -90,9 +99,10 @@ describe("Signup", () => {
     });
     // Omitted entirely rather than sent empty — the backend validates any code it is given.
     expect(body).not.toHaveProperty("invite_code");
+    expect(body).not.toHaveProperty("next");
   });
 
-  it("sends an invite code when the user opens the field and enters one", async () => {
+  it("drops a return address that leaves the site (FT-19)", async () => {
     let body: Record<string, unknown> | undefined;
     server.use(
       loggedOut(),
@@ -101,36 +111,67 @@ describe("Signup", () => {
         return createdUser();
       }),
     );
-    renderAt("/signup");
+    renderAt("/signup?next=%2F%2Fevil.example");
     await fillCommonFields();
-    await userEvent.click(screen.getByRole("button", { name: /have an invite code/i }));
-    await userEvent.type(screen.getByLabelText(/invite code/i), "comp-code");
     await submit();
-    await waitFor(() => expect(screen.getByText("onboarding")).toBeInTheDocument());
-    expect(body).toMatchObject({ invite_code: "comp-code" });
+    expect(await screen.findByText("onboarding")).toBeInTheDocument();
+    expect(screen.getByTestId("search")).toBeEmptyDOMElement();
+    expect(body).not.toHaveProperty("next");
   });
 
-  it("keeps the invite field collapsed until asked for", async () => {
+  it("posts the return address and keeps it on the page it lands on (FT-19)", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      loggedOut(),
+      http.post(`${env.apiBaseUrl}/auth/signup`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return createdUser();
+      }),
+    );
+    renderAt("/signup?next=/film/x");
+    await fillCommonFields();
+    expect(screen.getByRole("link", { name: /log in/i })).toHaveAttribute(
+      "href",
+      "/login?next=%2Ffilm%2Fx",
+    );
+    await submit();
+    expect(await screen.findByText("onboarding")).toBeInTheDocument();
+    expect(body).toMatchObject({ next: "/film/x" });
+    // For the verification banner there, whose re-send needs it.
+    expect(screen.getByTestId("search")).toHaveTextContent("?next=%2Ffilm%2Fx");
+  });
+
+  it("says what a free account is, with the limit from the policy (FT-21, FT-28)", async () => {
+    server.use(signupPolicyHandler({ free_follow_limit: 7 }));
     renderAt("/signup");
-    await waitFor(() => expect(turnstile.renderCount()).toBe(1));
-    expect(screen.queryByLabelText(/invite code/i)).not.toBeInTheDocument();
-    const disclosure = screen.getByRole("button", { name: /have an invite code/i });
-    expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(disclosure);
-    expect(screen.getByLabelText(/invite code/i)).toBeInTheDocument();
-    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByText(
+        "A free account follows up to 7 films, people, studios or franchises, with your own feed and a weekly digest. Backlotter covers US release dates, and the subscription is sold in the US only.",
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("opens and pre-fills the invite field from ?invite=", async () => {
+  it("has no invite field under open signup, and sends no code from a link", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      loggedOut(),
+      http.post(`${env.apiBaseUrl}/auth/signup`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return createdUser();
+      }),
+    );
     renderAt("/signup?invite=abc123");
-    const input = await screen.findByLabelText(/invite code/i);
-    expect(input).toHaveValue("abc123");
+    await fillCommonFields();
+    expect(screen.queryByText(/invite/i)).not.toBeInTheDocument();
+    await submit();
+    expect(await screen.findByText("onboarding")).toBeInTheDocument();
+    // A code gives nothing open signup does not, and a spent one would refuse the signup.
+    expect(body).not.toHaveProperty("invite_code");
   });
 
-  it("pre-fills email from ?email= as well", async () => {
-    renderAt("/signup?invite=XYZ&email=foo%40bar.com");
-    expect(await screen.findByLabelText(/invite code/i)).toHaveValue("XYZ");
-    expect(screen.getByLabelText(/email/i)).toHaveValue("foo@bar.com");
+  it("pre-fills email from ?email=", async () => {
+    renderAt("/signup?email=foo%40bar.com");
+    expect(await screen.findByLabelText(/email/i)).toHaveValue("foo@bar.com");
   });
 
   it("refuses to submit before the bot check is solved", async () => {
@@ -157,21 +198,6 @@ describe("Signup", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/bot check didn't go through/i);
     // The token was spent by siteverify, so a retry needs a new widget, not the old token.
     await waitFor(() => expect(turnstile.renderCount()).toBe(2));
-  });
-
-  it("surfaces a bad invite (403 invalid_invite) distinctly from a bad bot check", async () => {
-    server.use(
-      loggedOut(),
-      http.post(`${env.apiBaseUrl}/auth/signup`, () =>
-        HttpResponse.json({ detail: "invalid_invite" }, { status: 403 }),
-      ),
-    );
-    renderAt("/signup");
-    await fillCommonFields();
-    await userEvent.click(screen.getByRole("button", { name: /have an invite code/i }));
-    await userEvent.type(screen.getByLabelText(/invite code/i), "bogus");
-    await submit();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/invite code is invalid/i);
   });
 
   it("surfaces email_in_use (409)", async () => {
@@ -259,8 +285,8 @@ describe("Signup", () => {
     await fillCommonFields();
     await submit();
     expect(await screen.findByRole("alert")).toHaveTextContent(/invite-only right now/i);
-    // And the field is opened so there is somewhere to put the code being asked for.
-    expect(screen.getByLabelText(/invite code/i)).toBeInTheDocument();
+    // And the field appears, so there is somewhere to put the code being asked for.
+    expect(screen.getByLabelText(/invite code/i)).toBeRequired();
   });
 
   it("explains a bot check that cannot load at all", async () => {
@@ -292,11 +318,19 @@ describe("Signup", () => {
     // A failed read never shows the waitlist: whether it is open is unknown.
     expect(screen.queryByRole("button", { name: /join the waitlist/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
-    // Today's optional disclosure, not the invite-only page's required field.
-    expect(screen.getByRole("button", { name: /have an invite code/i })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    // The limit is unknown, so only the sentence that does not need it.
+    expect(
+      screen.getByText(
+        "Backlotter covers US release dates, and the subscription is sold in the US only.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/invite/i)).not.toBeInTheDocument();
+  });
+
+  it("asks for the code of an invite link when the policy read fails", async () => {
+    server.use(signupPolicyFails());
+    renderAt("/signup?invite=abc123");
+    expect(await screen.findByLabelText(/invite code/i)).toHaveValue("abc123");
   });
 
   describe("under invite-only signup (WL-18)", () => {
@@ -406,6 +440,27 @@ describe("Signup", () => {
         screen.getByRole("heading", { name: /create your backlotter account/i }),
       ).toBeInTheDocument();
       expect(screen.getByLabelText(/email/i)).toHaveValue("foo@bar.com");
+    });
+
+    it("surfaces a bad invite (403 invalid_invite) distinctly from a bad bot check", async () => {
+      server.use(
+        loggedOut(),
+        http.post(`${env.apiBaseUrl}/auth/signup`, () =>
+          HttpResponse.json({ detail: "invalid_invite" }, { status: 403 }),
+        ),
+      );
+      renderAt("/signup?invite=bogus");
+      await fillCommonFields();
+      await submit();
+      expect(await screen.findByRole("alert")).toHaveTextContent(/invite code is invalid/i);
+    });
+
+    it("carries the return address to sign-in before there is a code (FT-19)", async () => {
+      renderAt("/signup?next=/film/x");
+      expect(await screen.findByRole("link", { name: /log in/i })).toHaveAttribute(
+        "href",
+        "/login?next=%2Ffilm%2Fx",
+      );
     });
 
     it("sends the carried code with the signup", async () => {

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import * as authApi from "@/api/auth";
+import { safeNext, withNext } from "@/lib/safe-next";
 import { useAuth } from "./AuthContext";
 
 /** Dismissal lives in `sessionStorage`, not `localStorage`: the nudge should come back next
@@ -33,9 +34,14 @@ function writeDismissed(): void {
  * unconditionally in the SPA layout rather than threading it through each authed page.
  * Verification gates outbound mail only (D-18) — the account keeps full access — so this is
  * worded as a prompt, not a warning, and it is dismissible.
+ *
+ * On a page with a `?next=`, as `/welcome` has after a signup that carried one, the re-sent
+ * link carries it too (FT-19).
  */
 export function VerifyEmailBanner() {
   const { user } = useAuth();
+  const [params] = useSearchParams();
+  const next = safeNext(params.get("next"));
   const [dismissed, setDismissed] = useState(readDismissed);
   const [resent, setResent] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -48,7 +54,7 @@ export function VerifyEmailBanner() {
     setSending(true);
     setFailed(false);
     try {
-      await authApi.requestVerification({ email: user.email });
+      await authApi.requestVerification({ email: user.email, ...(next ? { next } : {}) });
       setResent(true);
     } catch {
       // The route answers 202 for every address, so reaching here means the request never
@@ -72,7 +78,7 @@ export function VerifyEmailBanner() {
           ) : (
             <>
               Confirm your email address so we can send you your digest.{" "}
-              <Link to="/verify" className="underline">
+              <Link to={withNext("/verify", next)} className="underline">
                 How this works
               </Link>
               {failed && <span className="ml-2">Couldn't send just now — try again.</span>}

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WaitlistForm } from "@/components/waitlist/WaitlistForm";
 import { detailOf, retryHint } from "@/lib/api-errors";
+import { safeNext, withNext } from "@/lib/safe-next";
 import { SITE_NAME } from "@/lib/seo";
 
 /**
@@ -23,14 +24,15 @@ export function Signup() {
   const { user, known, signup } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  // Where the visitor was (FT-19): the verification link brings them back to it.
+  const next = safeNext(params.get("next"));
   const policy = useSignupPolicy();
   const [email, setEmail] = useState(() => params.get("email") ?? "");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState(() => params.get("invite") ?? "");
-  // An `?invite=` link is someone being handed a comp code: open the field for them rather
-  // than pre-filling something they'd have to go looking for to see.
-  const [inviteOpen, setInviteOpen] = useState(() => params.has("invite"));
+  // The API refused a signup for having no code: signup is invite-only whatever the policy said.
+  const [inviteRefused, setInviteRefused] = useState(false);
   // Under invite-only signup (WL-18), whether the visitor has a code to bring to the account
   // form: arrived with `?invite=`, or entered one and pressed Continue. Until then the page
   // says invite-only instead of offering a form that would be refused.
@@ -43,9 +45,16 @@ export function Signup() {
   // a retry with the one already in hand would be refused as a replay.
   const [challenge, setChallenge] = useState(0);
 
+  const inviteRequired = policy.data?.invite_required === true;
+  // The invite field is for invite-only signup alone. Under open signup a code from a link is
+  // neither shown nor sent: it gives nothing, and a spent one would refuse the signup. While the
+  // policy is unknown, a link's code is the best sign of which it is.
+  const askForCode = inviteRefused || (policy.data ? inviteRequired : params.has("invite"));
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    const code = askForCode ? inviteCode.trim() : "";
     if (password.length < 8) {
       setError("Password must be at least 8 characters.");
       return;
@@ -65,12 +74,14 @@ export function Signup() {
         password,
         displayName,
         turnstileToken,
-        inviteCode: inviteCode.trim() || undefined,
+        inviteCode: code || undefined,
+        next: next ?? undefined,
       });
       // Onboarding, not the feed (D-17). An account without a grant is not bounced back
       // from there — `/welcome` renders the locked state itself (D-41), which is what a new
-      // signup needs to be told before it goes looking for a timeline.
-      navigate("/welcome");
+      // signup needs to be told before it goes looking for a timeline. `next` goes along for the
+      // verification banner there, whose re-sent link has to carry it too.
+      navigate(withNext("/welcome", next));
       return;
     } catch (err) {
       if (err instanceof ApiError) {
@@ -78,11 +89,11 @@ export function Signup() {
         if (err.status === 403 && detail === "invalid_invite") {
           // With SIGNUP_OPEN off the API raises this for a caller who supplied no code at
           // all, so the message has to ask for one rather than blame one they never typed.
-          if (inviteCode.trim()) {
+          if (code) {
             setError("That invite code is invalid, already used, or doesn't match this email.");
           } else {
             setError("Signups are invite-only right now. Enter the invite code you were sent.");
-            setInviteOpen(true);
+            setInviteRefused(true);
           }
         } else if (err.status === 403) {
           setError("That bot check didn't go through. Please try it again.");
@@ -122,7 +133,6 @@ export function Signup() {
       </div>
     );
   }
-  const inviteRequired = policy.data?.invite_required === true;
 
   if (inviteRequired && !codeInHand) {
     return (
@@ -131,6 +141,7 @@ export function Signup() {
         // This page does not turn a signed-in reader away, and one with access needs no offer.
         offerSubscribe={known && !user?.entitled}
         waitlistOpen={policy.data?.waitlist_open === true}
+        next={next}
         code={inviteCode}
         onCodeChange={setInviteCode}
         onContinue={() => {
@@ -141,9 +152,18 @@ export function Signup() {
     );
   }
 
+  // What a free account is (FT-21, FT-28). The limit is the API's to say, so that sentence waits
+  // for a policy that was read.
+  const freeFollowLimit = policy.data?.free_follow_limit;
+
   return (
     <div className="mx-auto max-w-sm py-12">
-      <h1 className="text-2xl font-semibold mb-6">Create your {SITE_NAME} account</h1>
+      <h1 className="text-2xl font-semibold mb-2">Create your {SITE_NAME} account</h1>
+      <p className="mb-6 text-sm text-muted-foreground">
+        {freeFollowLimit !== undefined &&
+          `A free account follows up to ${freeFollowLimit} films, people, studios or franchises, with your own feed and a weekly digest. `}
+        Backlotter covers US release dates, and the subscription is sold in the US only.
+      </p>
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
           <label htmlFor="email" className="block text-sm">
@@ -195,9 +215,9 @@ export function Signup() {
           />
           <p className="text-xs text-gray-500 mt-1">At least 8 characters.</p>
         </div>
-        {inviteRequired ? (
-          // Code in hand (WL-18): the code is what lets this form through, so it is a visible,
-          // required field rather than something behind a disclosure.
+        {askForCode && (
+          // The code is what lets this form through (WL-18), so it is a visible, required field
+          // rather than something behind a disclosure.
           <div>
             <label htmlFor="invite_code" className="block text-sm">
               Invite code
@@ -215,37 +235,6 @@ export function Signup() {
             <p id="invite-code-help" className="text-xs text-gray-500 mt-1">
               The code you were sent with your invite.
             </p>
-          </div>
-        ) : (
-          <div>
-            <button
-              type="button"
-              onClick={() => setInviteOpen((open) => !open)}
-              aria-expanded={inviteOpen}
-              aria-controls="invite-code-field"
-              className="text-sm text-gray-600 underline"
-            >
-              Have an invite code?
-            </button>
-            {inviteOpen && (
-              <div id="invite-code-field" className="mt-2">
-                <label htmlFor="invite_code" className="block text-sm">
-                  Invite code
-                </label>
-                <Input
-                  id="invite_code"
-                  type="text"
-                  value={inviteCode}
-                  onChange={(e) => setInviteCode(e.target.value)}
-                  aria-describedby="invite-code-help"
-                  className="mt-1"
-                  autoComplete="off"
-                />
-                <p id="invite-code-help" className="text-xs text-gray-500 mt-1">
-                  Enter the code you were sent, if you have one.
-                </p>
-              </div>
-            )}
           </div>
         )}
         <Turnstile
@@ -271,7 +260,7 @@ export function Signup() {
       </form>
       <p className="mt-4 text-sm">
         Already have an account?{" "}
-        <Link to="/login" className="underline">
+        <Link to={withNext("/login", next)} className="underline">
           Log in
         </Link>
       </p>
@@ -295,6 +284,7 @@ function InviteOnly({
   billingEnabled,
   offerSubscribe,
   waitlistOpen,
+  next,
   code,
   onCodeChange,
   onContinue,
@@ -305,6 +295,8 @@ function InviteOnly({
   offerSubscribe: boolean;
   /** Known to be open: the policy read succeeded and said so (WL-17). */
   waitlistOpen: boolean;
+  /** The checked return address, for the link to sign in. */
+  next: string | null;
   code: string;
   onCodeChange: (code: string) => void;
   onContinue: () => void;
@@ -383,7 +375,7 @@ function InviteOnly({
       </div>
       <p className="mt-6 text-sm">
         Already have an account?{" "}
-        <Link to="/login" className="underline">
+        <Link to={withNext("/login", next)} className="underline">
           Log in
         </Link>
       </p>

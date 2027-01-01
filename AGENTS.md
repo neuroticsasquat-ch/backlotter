@@ -1083,6 +1083,10 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
   redirects non-admins → `/`. Admin-only nav/UI keys off `user.is_admin`. A page that signs the
   reader out and navigates somewhere of its own must navigate first, with `flushSync: true`, or
   the guard's redirect wins (the delete flow, NEU-2604).
+- **A return address (`?next=`) is read only through `safeNext`** (`lib/safe-next.ts`, FT-19),
+  and passed on with `withNext`. It mirrors the backend's `verification_service.safe_next`, so
+  change both together. Signup carries it into the verification mail, and through `/welcome`,
+  where the verification banner's re-send needs it.
 - **The deletion grace period is in two places that move together:** the Coolify setting
   `ACCOUNT_DELETION_GRACE_DAYS` (backend, default 14) decides the purge date, and the frontend
   constant `ACCOUNT_DELETION_GRACE_DAYS` (`lib/account-deletion.ts`) is the "14 days" the

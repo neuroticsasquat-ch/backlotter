@@ -13,6 +13,7 @@ export const signupPolicyHandler = (policy: Partial<SignupPolicy> = {}) =>
       invite_required: false,
       waitlist_open: true,
       billing_enabled: false,
+      free_follow_limit: 5,
       ...policy,
     }),
   );

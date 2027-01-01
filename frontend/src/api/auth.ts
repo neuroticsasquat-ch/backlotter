@@ -7,12 +7,16 @@ export const fetchMe = () => apiFetch<AuthedUser>("/me");
 // required and `invite_code` is the optional admin comp path. Supplied, a code is still
 // validated and consumed -- a bad one fails the signup rather than being ignored -- so the
 // field is omitted entirely rather than sent empty when the user didn't enter one.
+//
+// `next`, here and on the re-send, is a path on this site for the mail's link to carry, so
+// `/verify` can send the reader back to where they were (FT-19).
 export const signup = (body: {
   email: string;
   password: string;
   display_name: string;
   turnstile_token: string;
   invite_code?: string;
+  next?: string;
 }) => apiFetch<AuthedUser>("/auth/signup", { method: "POST", body: JSON.stringify(body) });
 
 export const login = (body: { email: string; password: string }) =>
@@ -46,7 +50,7 @@ export const exportAccount = (body: { current_password: string }) =>
 // turn either route into an address oracle. Neither consume route opens a session, so a
 // signed-in caller re-reads `/me` (via `refresh()`) rather than reading a user back here.
 
-export const requestVerification = (body: { email: string }) =>
+export const requestVerification = (body: { email: string; next?: string }) =>
   apiFetch<void>("/auth/verify/request", { method: "POST", body: JSON.stringify(body) });
 
 export const verifyEmail = (body: { token: string }) =>

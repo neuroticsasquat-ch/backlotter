@@ -173,6 +173,42 @@ describe("Login landing (IO-10)", () => {
   );
 });
 
+describe("Login — the return address (FT-19)", () => {
+  it.each(["//evil.example", "https://evil.example", "/\\evil"])(
+    "lands on the default page when ?next= is %s, which leaves the site",
+    async (next) => {
+      server.use(loggedOutMe(), loginAs({ entitled: true, onboarded: false }));
+      renderAt(`/login?next=${encodeURIComponent(next)}`);
+      await signIn();
+
+      expect(await screen.findByText("onboarding")).toBeInTheDocument();
+    },
+  );
+
+  it("carries it to signup", async () => {
+    renderAt("/login?next=%2Ffilm%2Fx");
+    await waitFor(() => expect(qc.getQueryState(signupPolicyKey)?.status).toBe("success"));
+    expect(screen.getByRole("link", { name: /^sign up$/i })).toHaveAttribute(
+      "href",
+      "/signup?next=%2Ffilm%2Fx",
+    );
+  });
+
+  it("carries it to signup for an invitee too", async () => {
+    server.use(inviteOnlyPolicy());
+    renderAt("/login?next=%2Ffilm%2Fx");
+    expect(await screen.findByRole("link", { name: /create your account/i })).toHaveAttribute(
+      "href",
+      "/signup?next=%2Ffilm%2Fx",
+    );
+  });
+
+  it("does not pass on one that leaves the site", async () => {
+    renderAt("/login?next=%2F%2Fevil.example");
+    expect(screen.getByRole("link", { name: /^sign up$/i })).toHaveAttribute("href", "/signup");
+  });
+});
+
 /** The 409 `/auth/login` answers for an account pending deletion with the right password
  *  (AM-15). */
 const pendingLogin = () =>
