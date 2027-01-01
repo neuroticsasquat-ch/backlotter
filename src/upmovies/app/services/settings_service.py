@@ -11,9 +11,8 @@ functions are the three things the `/me/settings` routes do, and all of them cre
 `get_or_create` is a write on a read path by design (D-33's lazy creation). That is safe for a
 request made by the row's owner, and wrong for a pass that fans out over every user: the digest
 pass (NEU-1379) would write and commit a settings row for each user it merely *considered*,
-including the unentitled ones it is about to mark `suppressed` — turning the row from "this
-subscriber opened their settings" into "this account was once looked at", and quietly leaving a
-live `ical_token` on accounts that never held a grant (D-39, D-40).
+including the ones it is about to mark `suppressed`, turning the row from "this account opened
+its settings" into "this account was once looked at".
 
 The read-only half the batch passes need is not here and deliberately never has been: they
 read the row as a **column** in the query that selects their users, `COALESCE`d over an outer
@@ -23,12 +22,18 @@ the thing tempting it back.
 
 The one row a batch pass does write is the digest's, for a user it is **about to mail**
 (`digest_sender.ensure_unsubscribe_token`): the mail's unsubscribe link needs a token, and the
-token lives on this row. That user is entitled and verified by then, so the row it leaves is
-one a subscriber would have been given on their first visit anyway."""
+token lives on this row. That user is deliverable by then, so the row it leaves is one the
+account would have been given on its first visit anyway.
+
+A free account has a row like any other (FT-2), token included: the iCal feed is locked to it
+where the token is used and shown (`public/service.py`, `routers/user_settings.py`), not by
+keeping the row from existing."""
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app import tokens
+from upmovies.app.entitlements import is_entitled
+from upmovies.app.errors import EntitlementRequired
 from upmovies.app.models import User, UserSettings
 from upmovies.app.repos import user_settings_repo
 
@@ -62,7 +67,14 @@ async def update(
 
     Creates the row if this is the first thing the user ever did with it — a PATCH from a
     client that never issued the GET is a perfectly ordinary first touch, and refusing it would
-    make the settings screen's order load-bearing."""
+    make the settings screen's order load-bearing.
+
+    `EntitlementRequired` for `daily` from a free account, whose digest is weekly or off
+    (FT-11). Refused before anything is written, the row's creation included. A `daily` stored
+    while the account was entitled is not touched by this: it is kept, and is daily again when
+    the account is."""
+    if digest_cadence == "daily" and not is_entitled(user):
+        raise EntitlementRequired()
     row = await get_or_create(db, user=user)
     await user_settings_repo.set_digest_cadence(db, row, digest_cadence=digest_cadence)
     await db.commit()

@@ -418,6 +418,7 @@ async def test_the_signup_policy_answers_without_a_session(client):
         "invite_required": False,
         "waitlist_open": True,
         "billing_enabled": False,
+        "free_follow_limit": 5,
     }
     assert not r.cookies.jar
 
@@ -448,6 +449,7 @@ async def test_the_signup_policy_reports_each_switch_on_its_own(
         "invite_required": not signup_open,
         "waitlist_open": waitlist_open,
         "billing_enabled": billing_enabled,
+        "free_follow_limit": 5,
     }
 
 

@@ -104,6 +104,8 @@ class SignupPolicyOut(BaseModel):
     invite_required: bool
     waitlist_open: bool
     billing_enabled: bool
+    # The follow limit (FT-3), for the signed-out pages that say what a free account is.
+    free_follow_limit: int
 
 
 class LoginRequest(BaseModel):
@@ -237,7 +239,7 @@ class UserOut(BaseModel):
     # populated from the signup and login replies too.
     email_verified: bool
     # Derived from `entitled_until` on the same terms (D-41): the frontend's AuthContext branches
-    # on a yes/no, locked panel or timeline. Every authed response carries it, so a comp given
+    # on a yes/no, free account or entitled. Every authed response carries it, so a comp given
     # while the user is signed in takes effect on their next `GET /me` rather than needing a
     # sign-out.
     entitled: bool
@@ -250,6 +252,9 @@ class UserOut(BaseModel):
     # Null for an account that has never had one, a comp included. Not a second answer to
     # `entitled`: it says what to show about the subscription, never whether to let someone in.
     subscription: SubscriptionOut | None
+    # The follow limit this account is held to (FT-3): the number for a free account, null for
+    # an entitled one, which has none. The site reads the limit from here and never types it.
+    follow_limit: int | None
     created_at: datetime
 
 
@@ -591,12 +596,14 @@ class UserSettingsOut(BaseModel):
     `ical_token` is returned rather than only the rendered URL: the calendar panel has to show
     the URL, offer it as a `webcal:` link and let the user copy it, and the base it hangs off is
     the frontend's own knowledge of the API origin. Returning the token to its owner is not a
-    disclosure — it is theirs, over an authenticated, entitlement-gated request (D-39)."""
+    disclosure: it is theirs, over an authenticated request. It is `null` for a free account,
+    to which the iCal feed is locked (FT-2): the row keeps the token and the answer withholds
+    it, so the address is not handed out while it answers 404."""
 
     model_config = ConfigDict(from_attributes=True)
 
     digest_cadence: DigestCadence
-    ical_token: str
+    ical_token: str | None
     created_at: datetime
     updated_at: datetime
 

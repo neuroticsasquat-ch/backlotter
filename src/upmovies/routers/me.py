@@ -48,7 +48,12 @@ async def me(
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthedUserOut:
-    return await authed_user_out(db, user, csrf_token=_held_csrf_token(request, settings))
+    return await authed_user_out(
+        db,
+        user,
+        csrf_token=_held_csrf_token(request, settings),
+        free_follow_limit=settings.free_follow_limit,
+    )
 
 
 @router.patch(
@@ -77,7 +82,12 @@ async def update_me(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
         ) from err
-    return await authed_user_out(db, user, csrf_token=_held_csrf_token(request, settings))
+    return await authed_user_out(
+        db,
+        user,
+        csrf_token=_held_csrf_token(request, settings),
+        free_follow_limit=settings.free_follow_limit,
+    )
 
 
 @router.post(
@@ -94,15 +104,20 @@ async def complete_onboarding(
     settings: Settings = Depends(get_settings),
 ) -> AuthedUserOut:
     """Mark the account as having reached the last onboarding step (IO-8). No body. Entitled
-    accounts only, since onboarding is the subscriber's walk-through: an account without a
-    grant that reaches the locked panel has not finished it, and is sent to `/welcome` at its
-    first sign-in after a grant (IO-10).
+    accounts only (FT-29): a free account that walks `/welcome` meets the import step as a
+    locked feature, so it has not finished, and it is sent there once more at its first sign-in
+    after it becomes entitled (IO-10), when the import is open to it.
 
     Idempotent: a second call leaves the first date in place and still answers 200. The answer
     carries the CSRF token the caller already holds, as `PATCH /me` does, so the frontend can
     write it straight into its `["me"]` query. No rate limit, as `PATCH /me` has none."""
     user = await account_service.complete_onboarding(db, user=user)
-    return await authed_user_out(db, user, csrf_token=_held_csrf_token(request, settings))
+    return await authed_user_out(
+        db,
+        user,
+        csrf_token=_held_csrf_token(request, settings),
+        free_follow_limit=settings.free_follow_limit,
+    )
 
 
 @router.delete(

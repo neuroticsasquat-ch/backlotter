@@ -1,12 +1,18 @@
-"""`/me/follows` (D-10): the follow graph's CRUD, behind the entitlement gate (D-39)."""
+"""`/me/follows` (D-10): the follow graph's CRUD, open to every signed-in account, with a
+verified address to follow and the follow limit on a free account (FT-2 to FT-4)."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import func, select, text
 
 from tests.fixtures.catalog import add_film
+from tests.fixtures.users import ENTITLED_UNTIL, _build_authed_client
+from upmovies.app.models import Follow, User
+from upmovies.catalog.models import Person
 
 
 def film_uuid() -> str:
@@ -30,17 +36,193 @@ async def test_list_requires_auth(client):
     assert r.status_code == 401
 
 
-@pytest.mark.parametrize("method", ["GET", "POST", "DELETE"])
-async def test_every_verb_is_403_for_an_unentitled_user(authed_client, method):
-    # `authed_client`'s user has `entitled_until` NULL — the state every signup starts in
-    # (D-37). Each verb is named so that a refactor that drops the gate from one of them fails
-    # here rather than shipping.
-    path = "/me/follows/person/1" if method == "DELETE" else "/me/follows"
-    r = await authed_client.request(
-        method, path, json={"entity_type": "person", "entity_id": "1"} if method == "POST" else None
+@pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE"])
+async def test_every_write_requires_auth(client, method):
+    path = "/me/follows" if method == "POST" else "/me/follows/person/1"
+    r = await client.request(method, path, json={"entity_type": "person", "entity_id": "1"})
+    assert r.status_code == 401
+
+
+# --- the free account (FT-2, FT-3) -----------------------------------------------------------
+
+
+async def _add_people(session, ids) -> None:
+    session.add_all(Person(id=i, name=f"Person {i}") for i in ids)
+    await session.commit()
+
+
+async def _hold_follows(session, user, ids) -> None:
+    """Rows written directly: what the account already holds is the setup, not the subject."""
+    session.add_all(
+        Follow(user_id=user.id, entity_type="person", entity_id=str(i), source="manual")
+        for i in ids
     )
+    await session.commit()
+
+
+async def _follow_count(session, user) -> int:
+    count = await session.scalar(
+        select(func.count()).select_from(Follow).where(Follow.user_id == user.id)
+    )
+    return count or 0
+
+
+def _follow_person(client, person_id: int):
+    return client.post("/me/follows", json={"entity_type": "person", "entity_id": str(person_id)})
+
+
+async def test_a_free_account_reads_its_follows(free_client, session):
+    await _add_people(session, [1])
+    await _hold_follows(session, free_client.user, [1])
+
+    r = await free_client.get("/me/follows")
+
+    assert r.status_code == 200
+    assert [f["entity_id"] for f in r.json()["items"]] == ["1"]
+
+
+async def test_a_free_accounts_fifth_follow_is_made_and_its_sixth_refused(free_client, session):
+    await _add_people(session, range(1, 7))
+
+    made = [(await _follow_person(free_client, i)).status_code for i in range(1, 6)]
+    sixth = await _follow_person(free_client, 6)
+
+    assert made == [201] * 5
+    assert sixth.status_code == 403
+    assert sixth.json()["detail"] == "follow_limit_reached"
+    assert await _follow_count(session, free_client.user) == 5
+
+    # One it already holds is still answered, at the limit (FT-3): the button is not an error.
+    again = await _follow_person(free_client, 1)
+    assert again.status_code == 200
+
+    # And unfollowing one makes room for another.
+    assert (await free_client.delete("/me/follows/person/1")).status_code == 204
+    assert (await _follow_person(free_client, 6)).status_code == 201
+
+
+async def test_an_account_holding_seven_that_became_free_is_refused(free_client, session):
+    """Dormant follows count (FT-3): with 5 live and 2 dormant the account is over the limit,
+    not under it, and what it holds is untouched (FT-5)."""
+    await _add_people(session, range(1, 9))
+    await _hold_follows(session, free_client.user, range(1, 8))
+
+    r = await _follow_person(free_client, 8)
+
     assert r.status_code == 403
-    assert r.json()["detail"] == "entitlement_required"
+    assert r.json()["detail"] == "follow_limit_reached"
+    assert await _follow_count(session, free_client.user) == 7
+    # A repeat of any of the seven is a 200, over the limit as at it.
+    assert [(await _follow_person(free_client, i)).status_code for i in (1, 7)] == [200, 200]
+
+
+async def test_an_entitled_account_is_never_refused(entitled_client, session):
+    await _add_people(session, range(1, 9))
+    await _hold_follows(session, entitled_client.user, range(1, 8))
+
+    r = await _follow_person(entitled_client, 8)
+
+    assert r.status_code == 201
+    assert await _follow_count(session, entitled_client.user) == 8
+
+
+async def test_the_follow_limit_is_the_setting(free_client, session):
+    from upmovies.config import get_settings
+    from upmovies.main import app
+
+    await _add_people(session, [1, 2])
+    settings = get_settings().model_copy(update={"free_follow_limit": 1})
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        statuses = [(await _follow_person(free_client, i)).status_code for i in (1, 2)]
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
+
+    assert statuses == [201, 403]
+
+
+async def _answers_once_both_wait_on_the_row_lock(session, session_factory, user, send_both):
+    """Run two requests against the account's row lock: hold it first, wait until both are
+    queued behind it, then let go and collect their answers. Without the lock in
+    `follow_service.follow` neither request would wait, and this fails saying so."""
+    await session.execute(select(User.id).where(User.id == user.id).with_for_update(key_share=True))
+    requests = [asyncio.create_task(send) for send in send_both]
+    try:
+        async with session_factory() as watcher:
+            for _ in range(500):
+                waiting = await watcher.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                )
+                if waiting == 2:
+                    break
+                # End the transaction: Postgres shows one snapshot of `pg_stat_activity` for
+                # the length of one, so without this every poll would repeat the first answer.
+                await watcher.rollback()
+                await asyncio.sleep(0.01)
+            else:
+                pytest.fail("the two follows never queued behind the account's row lock")
+    finally:
+        await session.rollback()
+    await session.refresh(user)  # the rollback expired it
+    return await asyncio.gather(*requests)
+
+
+async def test_two_concurrent_follows_by_a_free_account_holding_four_leave_it_with_five(
+    free_client, session, session_factory
+):
+    """Whichever request gets the lock first makes the fifth follow, and the other counts
+    that follow and is refused."""
+    user = free_client.user
+    await _add_people(session, range(1, 7))
+    await _hold_follows(session, user, range(1, 5))
+
+    answers = await _answers_once_both_wait_on_the_row_lock(
+        session, session_factory, user, [_follow_person(free_client, i) for i in (5, 6)]
+    )
+
+    assert sorted(r.status_code for r in answers) == [201, 403]
+    refused = next(r for r in answers if r.status_code == 403)
+    assert refused.json()["detail"] == "follow_limit_reached"
+    assert await _follow_count(session, user) == 5
+
+
+async def test_a_fifth_follow_sent_twice_at_once_is_made_once_and_never_refused(
+    free_client, session, session_factory
+):
+    """A double-clicked button. The request that waited finds the follow the other just made
+    and answers it, 200, instead of counting five and saying the limit was reached."""
+    user = free_client.user
+    await _add_people(session, range(1, 6))
+    await _hold_follows(session, user, range(1, 5))
+
+    answers = await _answers_once_both_wait_on_the_row_lock(
+        session, session_factory, user, [_follow_person(free_client, 5) for _ in range(2)]
+    )
+
+    assert sorted(r.status_code for r in answers) == [200, 201]
+    assert await _follow_count(session, user) == 5
+
+
+# --- a verified address (FT-4) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("entitled_until", [None, ENTITLED_UNTIL], ids=["free", "entitled"])
+async def test_an_unverified_account_cannot_follow(session, make_user, entitled_until):
+    user = await make_user(email="unverified@example.com", entitled_until=entitled_until)
+    await _add_people(session, [1])
+
+    async with await _build_authed_client(session, user) as c:
+        r = await _follow_person(c, 1)
+        # Reading is not gated by it.
+        listed = await c.get("/me/follows")
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "verification_required"
+    assert listed.status_code == 200
+    assert await _follow_count(session, user) == 0
 
 
 # --- following -----------------------------------------------------------------------------
@@ -495,12 +677,6 @@ async def test_patching_a_follow_requires_the_csrf_header(entitled_client, sessi
     r = await entitled_client.patch("/me/follows/person/491", json={})
     assert r.status_code == 403
     assert r.json()["detail"] == "csrf_invalid"
-
-
-async def test_patching_a_follow_is_403_for_an_unentitled_user(authed_client):
-    r = await authed_client.patch("/me/follows/person/1", json={})
-    assert r.status_code == 403
-    assert r.json()["detail"] == "entitlement_required"
 
 
 # --- entity names on the list (NEU-1396) ---------------------------------------------------

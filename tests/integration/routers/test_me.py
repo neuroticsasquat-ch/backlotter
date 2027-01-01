@@ -64,6 +64,21 @@ async def test_me_returns_401_when_no_session():
     assert r.json()["detail"] == "auth_required"
 
 
+async def test_me_answers_the_follow_limit_for_a_free_account(free_client):
+    """FT-3: the site reads the limit from the account and never types it."""
+    r = await free_client.get("/me")
+
+    assert r.json()["entitled"] is False
+    assert r.json()["follow_limit"] == 5
+
+
+async def test_me_answers_no_follow_limit_for_an_entitled_account(entitled_client):
+    r = await entitled_client.get("/me")
+
+    assert r.json()["entitled"] is True
+    assert r.json()["follow_limit"] is None
+
+
 @pytest.mark.asyncio
 async def test_delete_me_requires_password(authed_client):
     r = await authed_client.request(

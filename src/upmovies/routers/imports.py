@@ -39,6 +39,7 @@ from upmovies.app.entitlements import require_entitled
 from upmovies.app.models import ImportJob, User
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.repos import import_candidate_repo, import_job_repo
+from upmovies.app.verification import require_verified
 from upmovies.config import Settings, get_settings
 from upmovies.deps import get_session, require_csrf
 from upmovies.ingest.imports.letterboxd import (
@@ -64,6 +65,10 @@ caller who somehow reaches the parser cannot spend meaningful bandwidth."""
 UPLOAD_FIELD = "file"
 
 entitled = require_entitled()
+# An import ends in follows, which the confirm writes, so starting one and confirming one need
+# a verified address as `POST /me/follows` does (FT-4). After the router's entitlement gate,
+# so a free account is told the feature is locked. The polls only read, and do not carry it.
+verified = require_verified()
 
 router = APIRouter(prefix="/me/import", tags=["me"], dependencies=[Depends(entitled)])
 
@@ -97,7 +102,7 @@ _UPLOAD_BODY: dict[str, Any] = {
     "/letterboxd",
     response_model=ImportJobStartedOut,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_csrf), Depends(rate_limit("import"))],
+    dependencies=[Depends(verified), Depends(require_csrf), Depends(rate_limit("import"))],
     openapi_extra=_UPLOAD_BODY,
 )
 async def start_letterboxd_import(
@@ -177,7 +182,11 @@ async def get_import_job(
     return await _job_out(db, job)
 
 
-@router.post("/{job_id}/confirm", response_model=ImportJobOut, dependencies=[Depends(require_csrf)])
+@router.post(
+    "/{job_id}/confirm",
+    response_model=ImportJobOut,
+    dependencies=[Depends(verified), Depends(require_csrf)],
+)
 async def confirm_import_job(
     job_id: UUID,
     body: ImportConfirmIn,

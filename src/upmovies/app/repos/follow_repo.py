@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
@@ -127,6 +127,15 @@ async def list_for_user(db: AsyncSession, user_id: UUID) -> list[Follow]:
         .order_by(Follow.created_at.desc(), Follow.entity_type, Follow.entity_id)
     )
     return list(rows.scalars().all())
+
+
+async def count_for_user(db: AsyncSession, user_id: UUID) -> int:
+    """How many follows the account holds, live and dormant together: what the follow limit is
+    checked against when a free account adds one (FT-3)."""
+    count = await db.scalar(
+        select(func.count()).select_from(Follow).where(Follow.user_id == user_id)
+    )
+    return count or 0
 
 
 async def delete(db: AsyncSession, follow: Follow) -> None:

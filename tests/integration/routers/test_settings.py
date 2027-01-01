@@ -1,5 +1,5 @@
-"""`/me/settings` (D-33, D-34): the digest cadence and the calendar token, behind the
-entitlement gate (D-39)."""
+"""`/me/settings` (D-33, D-34): the digest cadence and the calendar token. Open to every
+signed-in account, with the iCal feed and the daily digest locked to a free one (FT-2)."""
 
 import pytest
 from sqlalchemy import select
@@ -19,22 +19,47 @@ async def test_every_verb_requires_auth(client, method, path):
     assert r.status_code == 401
 
 
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [("GET", ""), ("PATCH", ""), ("POST", "/ical-token/rotate")],
-)
-async def test_every_verb_is_403_for_an_unentitled_user(authed_client, session, method, path):
-    # `authed_client`'s user has `entitled_until` NULL — the state every signup starts in
-    # (D-37). Each verb is named so that a refactor that drops the gate from one of them fails
-    # here rather than shipping.
-    r = await authed_client.request(method, f"/me/settings{path}", json=_body(method))
+# --- the free account (FT-2, FT-11) ----------------------------------------------------------
+
+
+async def test_a_free_account_reads_its_settings_without_the_ical_token(free_client, session):
+    r = await free_client.get("/me/settings")
+
+    assert r.status_code == 200
+    assert r.json()["digest_cadence"] == "weekly"
+    assert r.json()["ical_token"] is None
+
+    # The row holds a token all the same (D-40), and its address answers 404 while the feed
+    # is locked: the answer above withholds an address that would not work.
+    row = (await session.execute(select(UserSettings))).scalars().one()
+    assert row.ical_token
+    assert (await free_client.get(f"/calendar/{row.ical_token}.ics")).status_code == 404
+
+
+@pytest.mark.parametrize("cadence", ["weekly", "off"])
+async def test_a_free_account_sets_the_digest_to_weekly_or_off(free_client, cadence):
+    r = await free_client.patch("/me/settings", json={"digest_cadence": cadence})
+
+    assert r.status_code == 200
+    assert r.json()["digest_cadence"] == cadence
+    assert r.json()["ical_token"] is None
+
+
+async def test_a_free_account_cannot_set_the_digest_to_daily(free_client, session):
+    r = await free_client.patch("/me/settings", json={"digest_cadence": "daily"})
+
     assert r.status_code == 403
     assert r.json()["detail"] == "entitlement_required"
+    # Refused before anything was written, the lazily created row included.
+    assert (await session.execute(select(UserSettings))).scalars().all() == []
 
-    # And the refusal wrote nothing: the lazily created row is a subscriber artefact, so an
-    # unentitled account must not acquire one (and with it a working calendar URL) by asking.
-    rows = (await session.execute(select(UserSettings))).scalars().all()
-    assert rows == []
+
+async def test_a_free_account_cannot_rotate_the_ical_token(free_client, session):
+    r = await free_client.post("/me/settings/ical-token/rotate")
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "entitlement_required"
+    assert (await session.execute(select(UserSettings))).scalars().all() == []
 
 
 def _body(method: str) -> dict | None:
@@ -156,8 +181,8 @@ async def test_rotating_creates_the_row_when_nothing_read_it_first(entitled_clie
 
 
 async def test_losing_entitlement_leaves_the_row_and_its_token_in_place(entitled_client, session):
-    """Revocation suppresses and never destroys: a renewed grant resumes on the same calendar
-    URL rather than breaking one the user already added to their phone."""
+    """Losing access withholds and never destroys: an account entitled again resumes on the
+    same calendar URL instead of breaking one the user already added to their phone."""
     from upmovies.app.services import entitlement_service
 
     issued = (await entitled_client.get("/me/settings")).json()["ical_token"]
@@ -167,7 +192,8 @@ async def test_losing_entitlement_leaves_the_row_and_its_token_in_place(entitled
     )
 
     r = await entitled_client.get("/me/settings")
-    assert r.status_code == 403
+    assert r.status_code == 200
+    assert r.json()["ical_token"] is None
 
     row = (await session.execute(select(UserSettings))).scalars().one()
     assert row.ical_token == issued

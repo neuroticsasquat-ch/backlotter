@@ -36,9 +36,9 @@ class User(Base):
     # notify pass suppresses mail to an unverified user, and a support ticket about a mail
     # that did not arrive is answered by the date, not by `false`.
     #
-    # Deliberately gates nothing but outbound mail (D-18): an unverified user keeps full app
-    # access, and `app.verification.is_verified` is the single place that reads this column so
-    # the milestones that do gate on it do not each re-derive the rule.
+    # Gates outbound mail (D-18) and following (FT-4), and nothing else: an unverified user
+    # signs in and reads like any other. `app.verification` is the single place that reads
+    # this column, so nothing that gates on it re-derives the rule.
     email_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -465,11 +465,11 @@ class UserSettings(Base):
     at signup. Signup would have to write a row for every account including the ones that never
     reach a settings screen, and a backfill would have to invent one for every account that
     already exists; a default-valued row that no one has looked at yet carries no information
-    that the defaults do not. Because every route that reaches this table is behind
-    `require_entitled()` (D-39), the row only ever appears for a user who holds a grant — and
-    D-40 keeps it, token included, when that grant lapses, so a renewed subscription resumes on
-    the same calendar URL rather than silently breaking one the user has already added to their
-    phone.
+    that the defaults do not. Any signed-in account gets one, a free account included (FT-2):
+    its token is stored like any other and withheld from the answer while the iCal feed is
+    locked to it. D-40 keeps the row, token included, when an account stops being entitled, so
+    a renewed subscription resumes on the same calendar URL rather than silently breaking one
+    the user has already added to their phone.
 
     `ical_token` is `NOT NULL` and unique: it is the whole of `/calendar/{token}.ics`'s lookup,
     so a duplicate would hand one user another's dates, and a NULL would be a settings row whose
