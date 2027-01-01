@@ -158,20 +158,29 @@ describe("an unreachable API", () => {
     ],
     ["a 502", () => new HttpResponse("Bad Gateway", { status: 502 })],
     ["a 504", () => new HttpResponse(null, { status: 504 })],
+    // Cloudflare proxies the API, and answers for an origin it cannot reach (NEU-3044).
+    ["Cloudflare's 520", () => new HttpResponse(null, { status: 520 })],
+    ["Cloudflare's 521", () => new HttpResponse(null, { status: 521 })],
+    ["Cloudflare's 522", () => new HttpResponse(null, { status: 522 })],
+    ["Cloudflare's 523", () => new HttpResponse(null, { status: 523 })],
+    ["Cloudflare's 524", () => new HttpResponse(null, { status: 524 })],
   ])("throws ApiUnavailableError for %s", async (_label, respond) => {
     server.use(http.get(`${BACKEND}/films/down`, respond));
     const error = await getFilm(BACKEND, "down").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiUnavailableError);
     expect(error).not.toBeInstanceOf(ApiOverloadedError);
     expect((error as ApiUnavailableError).name).toBe("ApiUnavailableError");
-    expect((error as ApiUnavailableError).message).toMatch(/^GET \/films\/down failed: 50[234]$/);
+    expect((error as ApiUnavailableError).message).toMatch(
+      /^GET \/films\/down failed: 5(0[234]|2[0-4])$/,
+    );
   });
 
-  it("keeps a 500 a plain error", async () => {
-    server.use(http.get(`${BACKEND}/films/down`, () => new HttpResponse(null, { status: 500 })));
+  // A 500 is the API's own bug, and a 525 or 526 a certificate to fix: neither is an outage.
+  it.each([500, 525, 526])("keeps a %i a plain error", async (status) => {
+    server.use(http.get(`${BACKEND}/films/down`, () => new HttpResponse(null, { status })));
     const error = await getFilm(BACKEND, "down").catch((e: unknown) => e);
     expect(error).not.toBeInstanceOf(ApiUnavailableError);
-    expect(error).toMatchObject({ message: "GET /films/down failed: 500" });
+    expect(error).toMatchObject({ message: `GET /films/down failed: ${status}` });
   });
 });
 

@@ -73,13 +73,16 @@ export class ApiOverloadedError extends Error {
  *  reason as {@link API_OVERLOADED_ERROR_NAME}; `lib/sentry.ts` groups on it. */
 export const API_UNAVAILABLE_ERROR_NAME = "ApiUnavailableError";
 
-/** The statuses a proxy answers with when no API is behind it (NEU-2284). */
-const UNAVAILABLE_STATUSES = new Set([502, 503, 504]);
+/** The statuses a proxy answers with when no API is behind it: Traefik's 502, 503 and 504
+ *  (NEU-2284), and Cloudflare's 520 to 524 for an origin it cannot reach (NEU-3044). Not 525 or
+ *  526, a certificate Cloudflare rejects, which needs fixing rather than waiting out. */
+const UNAVAILABLE_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
 
 /**
  * The API could not be reached (NEU-2284): a 502, 503 or 504 that is not its own `overloaded`
- * answer. Traefik sends these when the backend is out of rotation: a 503 "no available server",
- * or a 502 when the connection is refused or reset. Unlike {@link ApiOverloadedError} this is a
+ * answer, or a Cloudflare 520 to 524 (NEU-3044). Traefik sends the first when the backend is out
+ * of rotation: a 503 "no available server", or a 502 when the connection is refused or reset.
+ * Cloudflare, which proxies the API, sends the second when it cannot reach Traefik at all. Unlike {@link ApiOverloadedError} this is a
  * real outage, so it is still reported, but `lib/sentry.ts` gives every one of them the same
  * fingerprint per status: the message names the path, and Bugsink would otherwise file one issue
  * per URL a crawl touched. The SSR loaders render it as the busy page too (`lib/overload.ts`).
@@ -135,7 +138,8 @@ function retryAfterSeconds(retryAfter: unknown): number {
  * The error a fetcher throws for a non-OK response it has no answer of its own for.
  *
  * A 429 is {@link ApiRateLimitedError}; a 503 that says `overloaded` is
- * {@link ApiOverloadedError}; any other 502, 503 or 504 is {@link ApiUnavailableError};
+ * {@link ApiOverloadedError}; any other 502, 503 or 504, or a Cloudflare 520 to 524, is
+ * {@link ApiUnavailableError};
  * everything else is a plain, reported `Error`. The delay is read from the body rather than the
  * `Retry-After` header because the browser cannot see that header on a cross-origin response;
  * the two carry the same value.

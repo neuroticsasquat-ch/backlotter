@@ -14,8 +14,8 @@ import {
 /**
  * Run a public loader, turning an API that cannot answer into a thrown route response the
  * route's ErrorBoundary renders as the busy page. A 503 for its overload answer (`ApiOverloadedError`, NEU-2271,
- * NEU-2273), and a proxy's 502, 503 or 504 when the API is out of rotation
- * (`ApiUnavailableError`, NEU-2284). A visitor the API rate-limited (`ApiRateLimitedError`,
+ * NEU-2273), and a proxy's 502, 503 or 504, or Cloudflare's 520 to 524, when the API is out of
+ * rotation or unreachable (`ApiUnavailableError`, NEU-2284, NEU-3044). A visitor the API rate-limited (`ApiRateLimitedError`,
  * NEU-2322) gets the same busy page as a 429 with the API's own wait, unreported: a crawler that
  * reads a 429 and `Retry-After` backs off, where a 500 only tells it the site is broken.
  *
