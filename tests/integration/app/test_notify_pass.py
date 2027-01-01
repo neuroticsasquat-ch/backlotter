@@ -38,7 +38,7 @@ TODAY = date(2026, 9, 18)
 """Only a fixture date now. The pass itself takes no `today`, no excluded statuses and no age
 bound since M3: the pass reads the timeline's own clause, and neither half of it has a
 window to bound (EF-3, D-1437.7)."""
-GRANTED = datetime(2027, 1, 1, tzinfo=UTC)
+GRANTED = datetime(2099, 1, 1, tzinfo=UTC)
 LAPSED = datetime(2026, 1, 1, tzinfo=UTC)
 VERIFIED = datetime(2026, 1, 1, tzinfo=UTC)
 
