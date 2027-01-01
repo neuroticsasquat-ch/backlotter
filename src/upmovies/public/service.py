@@ -1693,7 +1693,7 @@ async def _film_day_items(
 
 
 async def _entity_day_items(
-    session: AsyncSession, *, user_id: UUID, days: list[date]
+    session: AsyncSession, *, user_id: UUID, free_follow_limit: int, days: list[date]
 ) -> list[FeedDayItem]:
     """The timeline's entity rows over `days`: one per (followed entity, film, day, section),
     each holding only the cards that reached the user through that entity (FB-13).
@@ -1707,7 +1707,7 @@ async def _entity_day_items(
     """
     if not days:
         return []
-    reach = entity_attribution_pairs(user_id).subquery("reach")
+    reach = entity_attribution_pairs(user_id, free_follow_limit=free_follow_limit).subquery("reach")
     day = _publication_day()
     event_rows = (
         await session.execute(
@@ -1811,7 +1811,7 @@ async def get_feed_grouped(session: AsyncSession, *, limit: int, offset: int) ->
 
 
 async def get_timeline(
-    session: AsyncSession, *, user_id: UUID, limit: int, offset: int
+    session: AsyncSession, *, user_id: UUID, free_follow_limit: int, limit: int, offset: int
 ) -> FeedDayResponse:
     """The grouped feed restricted to what this user's follows deliver (EF-3, D-12), one row per
     **reach** (FB-13, ADR-0022).
@@ -1854,12 +1854,14 @@ async def get_timeline(
     from `require_entitled()` and never arrives here, because an empty timeline would read as
     "nothing happened" rather than "you do not have access" (D-41).
     """
-    by_title, by_entity = follow_reach(user_id)
+    by_title, by_entity = follow_reach(user_id, free_follow_limit=free_follow_limit)
     total, days = await _feed_day_window(
         session, (or_(by_title, by_entity),), limit=limit, offset=offset
     )
     title_items = await _film_day_items(session, days, (by_title,))
-    entity_items = await _entity_day_items(session, user_id=user_id, days=days)
+    entity_items = await _entity_day_items(
+        session, user_id=user_id, free_follow_limit=free_follow_limit, days=days
+    )
     # Stable, so each day keeps its title rows (in the feed's order) ahead of its entity rows.
     items = sorted([*title_items, *entity_items], key=lambda item: item.day, reverse=True)
     return FeedDayResponse(items=items, total=total, limit=limit, offset=offset)
@@ -1996,7 +1998,7 @@ def _calendar_type_rank(release_type: ColumnElement[int]) -> ColumnElement[int]:
 def _calendar_governing_cte(
     *,
     name: str,
-    title_follow_user_id: UUID | None = None,
+    title_follow_films: Select[UUID] | None = None,
     release_types: frozenset[int] | None = None,
 ) -> CTE:
     """The governing release date per (film, category): the earliest date in the subject,
@@ -2012,11 +2014,11 @@ def _calendar_governing_cte(
     CTE are that kind's alone. `None` keeps every displayable type — both kinds, which is what
     an older client sends and what the `.ics` feed and the slate are (D-1542.4).
 
-    `title_follow_user_id` narrows the set to the films that user follows **by title** (EF-14)
-    — the whole of "my films" now that nothing indirect reaches a film. It belongs here rather
-    than in a later predicate for the reason `get_ical_feed` puts it here: the collapse is per
-    subject, so a user filter applied after it would be collapsing over rows the caller cannot
-    see.
+    `title_follow_films` narrows the set to the films one user follows **by title** (EF-14),
+    as `title_follow_film_ids` selects them: through a live follow — the whole of "my films"
+    now that nothing indirect reaches a film. It belongs here rather than in a later predicate
+    for the reason `get_ical_feed` puts it here: the collapse is per subject, so a user filter
+    applied after it would be collapsing over rows the caller cannot see.
     """
     governing = select(
         FilmReleaseDate.film_id.label("film_id"),
@@ -2025,10 +2027,8 @@ def _calendar_governing_cte(
             "governing_date"
         ),
     )
-    if title_follow_user_id is not None:
-        governing = governing.where(
-            FilmReleaseDate.film_id.in_(title_follow_film_ids(title_follow_user_id))
-        )
+    if title_follow_films is not None:
+        governing = governing.where(FilmReleaseDate.film_id.in_(title_follow_films))
     return (
         governing.where(
             FilmReleaseDate.iso_3166_1 == PRIMARY_REGION,
@@ -2154,6 +2154,7 @@ async def get_my_films_calendar(
     session: AsyncSession,
     *,
     user_id: UUID,
+    free_follow_limit: int,
     kind: CalendarKind | None = None,
     limit: int,
     offset: int,
@@ -2186,7 +2187,9 @@ async def get_my_films_calendar(
     """
     today = datetime.now(tz=UTC).date()  # Python-side, NOT SQL CURRENT_DATE
     governing = _calendar_governing_cte(
-        name="my_films_governing", title_follow_user_id=user_id, release_types=_kind_types(kind)
+        name="my_films_governing",
+        title_follow_films=title_follow_film_ids(user_id, free_follow_limit=free_follow_limit),
+        release_types=_kind_types(kind),
     )
     return await _calendar_page(
         session,
@@ -2207,7 +2210,7 @@ def _my_films_visible(governing: CTE, *, today: date) -> tuple[ColumnElement[boo
 
 
 async def get_ical_feed(
-    session: AsyncSession, *, token: str
+    session: AsyncSession, *, token: str, free_follow_limit: int
 ) -> tuple[CalendarFeedEvent, ...] | None:
     """The subscriber's calendar feed events, or None when there is no feed to serve (D-34).
 
@@ -2281,7 +2284,9 @@ async def get_ical_feed(
             ),
         )
         .where(
-            FilmReleaseDate.film_id.in_(title_follow_film_ids(user_id)),
+            FilmReleaseDate.film_id.in_(
+                title_follow_film_ids(user_id, free_follow_limit=free_follow_limit)
+            ),
             FilmReleaseDate.iso_3166_1 == PRIMARY_REGION,
             FilmReleaseDate.release_type.in_(tuple(RELEASE_TYPE_BUCKETS)),
         )

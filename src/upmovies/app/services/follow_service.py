@@ -79,7 +79,7 @@ async def follow(
     return created, label, True
 
 
-async def list_follows(db: AsyncSession, *, user: User) -> list[FollowRow]:
+async def list_follows(db: AsyncSession, *, user: User, free_follow_limit: int) -> list[FollowRow]:
     """Every follow with the label its entity carries in the catalog, in one grouped lookup per
     entity type. A follow the catalog cannot resolve keeps its place in the list with a `None`
     label — see `FollowOut`.
@@ -109,7 +109,7 @@ async def list_follows(db: AsyncSession, *, user: User) -> list[FollowRow]:
     headlines = await headline_releases(
         db, [i for i in film_ids if i is not None], today=datetime.now(tz=UTC).date()
     )
-    activity = await _last_activity(db, user_id=user.id)
+    activity = await _last_activity(db, user_id=user.id, free_follow_limit=free_follow_limit)
     return [
         FollowRow(
             follow=f,
@@ -122,7 +122,11 @@ async def list_follows(db: AsyncSession, *, user: User) -> list[FollowRow]:
 
 
 async def _last_activity(
-    db: AsyncSession, *, user_id: UUID, only: tuple[str, str] | None = None
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    free_follow_limit: int,
+    only: tuple[str, str] | None = None,
 ) -> dict[tuple[str, str], datetime]:
     """`{(entity_type, entity_id): last_activity_at}` for this user's follows, or for the one
     `only` names (EF-15).
@@ -135,11 +139,17 @@ async def _last_activity(
     A follow that has delivered nothing is absent from the mapping, and the caller's `.get`
     turns that into the null `FollowOut` documents. Missing and NULL are the same answer here —
     "nothing yet" — so there is nothing for an outer join to add."""
-    rows = (await db.execute(follow_last_activity(user_id, only=only))).all()
+    rows = (
+        await db.execute(
+            follow_last_activity(user_id, free_follow_limit=free_follow_limit, only=only)
+        )
+    ).all()
     return {(entity_type, entity_id): at for entity_type, entity_id, at in rows}
 
 
-async def last_activity_for(db: AsyncSession, follow: Follow) -> datetime | None:
+async def last_activity_for(
+    db: AsyncSession, follow: Follow, *, free_follow_limit: int
+) -> datetime | None:
     """The newest card a single follow has delivered, for the three single-row routes.
 
     What `headline_for` is to the date column: the write responses have to carry the same
@@ -150,7 +160,10 @@ async def last_activity_for(db: AsyncSession, follow: Follow) -> datetime | None
     Reads the same builder the list route batches, narrowed to one row, so a follow's date
     cannot depend on which route reported it."""
     key = (follow.entity_type, follow.entity_id)
-    return (await _last_activity(db, user_id=follow.user_id, only=key)).get(key)
+    activity = await _last_activity(
+        db, user_id=follow.user_id, free_follow_limit=free_follow_limit, only=key
+    )
+    return activity.get(key)
 
 
 async def headline_for(db: AsyncSession, follow: Follow) -> HeadlineRelease | None:

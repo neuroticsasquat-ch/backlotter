@@ -248,6 +248,14 @@ class Follow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+    live_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    """When this follow was made, or last made live (FT-6, FT-7, ADR-0039 decision 5): the one
+    thing stored about which follows are **live**. A free account's live follows are its first
+    `FREE_FOLLOW_LIMIT` by this, latest first; an entitled account's are all live. Nothing else
+    is kept, so the answer is worked out on every read (`follow_queries.live_follows`) and
+    changes the instant access does."""
 
 
 # The import jobs (D-15, D-16). A Letterboxd or TMDB import is minutes of TMDB requests for a

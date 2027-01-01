@@ -975,6 +975,22 @@ def test_waitlist_open_reads_from_env(monkeypatch):
     assert Settings().waitlist_open is False  # type: ignore[call-arg]
 
 
+def test_the_free_follow_limit_defaults_to_five(monkeypatch):
+    """FT-3: one number across all four kinds."""
+    _set_required(monkeypatch)
+    monkeypatch.delenv("FREE_FOLLOW_LIMIT", raising=False)
+    assert Settings().free_follow_limit == 5  # type: ignore[call-arg]
+
+
+def test_a_free_follow_limit_of_zero_is_refused(monkeypatch):
+    """Zero would be a free account that can follow nothing, the locked account ADR-0039
+    removed."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("FREE_FOLLOW_LIMIT", "0")
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]
+
+
 def test_a_zero_day_deletion_grace_is_refused(monkeypatch):
     """A grace of zero would be the immediate delete ADR-0030 replaced."""
     _set_required(monkeypatch)

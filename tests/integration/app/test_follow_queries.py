@@ -20,6 +20,7 @@ from upmovies.app.follow_queries import (
     STORY_DETACH_MENTION_TYPES,
     STORY_PERSON_ATTACH_MENTION_TYPES,
     STORY_PERSON_DETACH_MENTION_TYPES,
+    Account,
     entity_attachment_event_ids,
     entity_event_ids,
     first_association_clause,
@@ -61,6 +62,11 @@ matches this person by name goes through `sql_normalized_name` rather than past 
 COMPANY = 508
 COLLECTION = 726871
 
+LIMIT = 5
+"""`FREE_FOLLOW_LIMIT`'s default. Every builder that reads one account's follows takes it
+(NEU-3472); no test in this file follows more than that, so every follow here is live. What the
+limit cuts is `test_live_follows.py`'s."""
+
 OLDER = datetime(2026, 9, 1, 12, tzinfo=UTC)
 NEWER = datetime(2026, 9, 18, 9, tzinfo=UTC)
 """Two instants `follow_last_activity`'s assertions can read a `max` between."""
@@ -88,11 +94,11 @@ async def _ids(session, stmt) -> set:
 
 
 def _titles(user_id):
-    return title_follow_film_ids(user_id)
+    return title_follow_film_ids(user_id, free_follow_limit=LIMIT)
 
 
 def _events(user_id, **kwargs):
-    return entity_attachment_event_ids(user_id, **kwargs)
+    return entity_attachment_event_ids(user_id, free_follow_limit=LIMIT, **kwargs)
 
 
 async def _attach_story(session, event, *, url: str) -> Story:
@@ -622,7 +628,7 @@ async def test_last_activity_is_one_row_per_follow_across_both_grains(
     rows = dict(
         ((entity_type, entity_id), at)
         for entity_type, entity_id, at in (
-            await session.execute(follow_last_activity(user.id))
+            await session.execute(follow_last_activity(user.id, free_follow_limit=LIMIT))
         ).all()
     )
 
@@ -640,7 +646,9 @@ async def test_a_follow_that_has_delivered_nothing_has_no_row(session, user, mak
     await _follow(session, user, "title", str(film.id))
     await _follow(session, user, "person", str(DIRECTOR))
 
-    assert (await session.execute(follow_last_activity(user.id))).all() == []
+    assert (
+        await session.execute(follow_last_activity(user.id, free_follow_limit=LIMIT))
+    ).all() == []
 
 
 async def test_last_activity_narrows_to_one_follow(session, user, make_film, add_event):
@@ -654,7 +662,9 @@ async def test_last_activity_narrows_to_one_follow(session, user, make_film, add
     await _follow(session, user, "title", str(other.id))
 
     rows = (
-        await session.execute(follow_last_activity(user.id, only=("title", str(film.id))))
+        await session.execute(
+            follow_last_activity(user.id, free_follow_limit=LIMIT, only=("title", str(film.id)))
+        )
     ).all()
 
     assert rows == [("title", str(film.id), OLDER)]
@@ -667,7 +677,9 @@ async def test_last_activity_is_bounded_by_an_int32_entity_id(session, user, mak
     await make_film(slug="theirs", title="Theirs")
     await _follow(session, user, "person", "9999999999")
 
-    assert (await session.execute(follow_last_activity(user.id))).all() == []
+    assert (
+        await session.execute(follow_last_activity(user.id, free_follow_limit=LIMIT))
+    ).all() == []
 
 
 # --- follow_attribution_pairs (DC-6) ---------------------------------------------------------
@@ -675,7 +687,12 @@ async def test_last_activity_is_bounded_by_an_int32_entity_id(session, user, mak
 
 async def _attribution(session, user_id) -> list[tuple]:
     """Sorted rather than a set, so a pair reached twice would show up twice."""
-    return sorted(tuple(row) for row in (await session.execute(follow_attribution_pairs(user_id))))
+    return sorted(
+        tuple(row)
+        for row in (
+            await session.execute(follow_attribution_pairs(user_id, free_follow_limit=LIMIT))
+        )
+    )
 
 
 async def test_attribution_keys_a_person_card_to_the_person(
@@ -822,7 +839,7 @@ def story_card(add_event, director):
 
 
 async def _first(session, user):
-    stmt = first_association_event_ids(user_id=user.id)
+    stmt = first_association_event_ids(user_id=user.id, free_follow_limit=LIMIT)
     return set((await session.execute(stmt)).scalars().all())
 
 
@@ -852,7 +869,15 @@ async def test_a_second_story_on_the_same_card_is_still_one_event(
     await _mention(session, card, story=second)
     await _follow(session, user, "person", str(DIRECTOR))
 
-    rows = (await session.execute(first_association_event_ids(user_id=user.id))).scalars().all()
+    rows = (
+        (
+            await session.execute(
+                first_association_event_ids(user_id=user.id, free_follow_limit=LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
     assert list(rows) == [card.id]
 
 
@@ -1024,10 +1049,19 @@ async def test_the_vocabulary_is_the_union_of_the_three_kinds(session, user, mak
 async def test_the_clause_is_not_reached_by_a_title_narrowing(session, user):
     """`title` is the one type no arm here owns — its follows select films — so the clause must
     come back `None` rather than union nothing or fall through to another kind's arm."""
-    assert first_association_clause(user_id=user.id, only=("title", str(uuid4()))) is None
-    assert first_association_clause(user_id=user.id, only=("company", str(COMPANY))) is not None
     assert (
-        first_association_clause(user_id=user.id, only=("franchise", str(COLLECTION))) is not None
+        first_association_clause(account=Account(user.id, LIMIT), only=("title", str(uuid4())))
+        is None
+    )
+    assert (
+        first_association_clause(account=Account(user.id, LIMIT), only=("company", str(COMPANY)))
+        is not None
+    )
+    assert (
+        first_association_clause(
+            account=Account(user.id, LIMIT), only=("franchise", str(COLLECTION))
+        )
+        is not None
     )
 
 
@@ -1163,7 +1197,15 @@ async def test_a_second_story_on_the_same_organisation_card_is_still_one_event(
     await _org_mention(session, card, kind=kind, entity_id=entity_id, story=second)
     await _follow(session, user, entity_type, str(entity_id))
 
-    rows = (await session.execute(first_association_event_ids(user_id=user.id))).scalars().all()
+    rows = (
+        (
+            await session.execute(
+                first_association_event_ids(user_id=user.id, free_follow_limit=LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
     assert list(rows) == [card.id]
 
 
@@ -1475,15 +1517,15 @@ async def test_the_one_builder_is_what_the_timeline_and_the_notify_pass_reach(mo
     calls: list[tuple[str, str] | None] = []
     real = fq.first_association_clause
 
-    def spy(*, user_id, only=None):
+    def spy(*, account, only=None):
         calls.append(only)
-        return real(user_id=user_id, only=only)
+        return real(account=account, only=only)
 
     monkeypatch.setattr(fq, "first_association_clause", spy)
     user_id = uuid4()
 
-    fq.entity_attachment_event_ids(user_id)
-    fq.entity_attachment_event_ids(user_id, only=("company", str(COMPANY)))
+    fq.entity_attachment_event_ids(user_id, free_follow_limit=LIMIT)
+    fq.entity_attachment_event_ids(user_id, free_follow_limit=LIMIT, only=("company", str(COMPANY)))
     fq.entity_event_ids("franchise", COLLECTION)
 
     assert calls == [None, ("company", str(COMPANY)), ("franchise", str(COLLECTION))]
@@ -1498,14 +1540,14 @@ async def test_the_notify_pass_reads_the_same_builder(monkeypatch):
     calls: list[tuple[str, str] | None] = []
     real = fq.first_association_clause
 
-    def spy(*, user_id, only=None):
+    def spy(*, account, only=None):
         calls.append(only)
-        return real(user_id=user_id, only=only)
+        return real(account=account, only=only)
 
     monkeypatch.setattr(fq, "first_association_clause", spy)
     user_id = uuid4()
 
-    fq.follow_scope(user_id)
+    fq.follow_scope(user_id, free_follow_limit=LIMIT)
 
     assert calls == [None]
 

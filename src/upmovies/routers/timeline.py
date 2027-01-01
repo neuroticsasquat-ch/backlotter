@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.entitlements import require_entitled
 from upmovies.app.models import User
+from upmovies.config import Settings, get_settings
 from upmovies.deps import get_session
 from upmovies.public import service
 from upmovies.public.dto import FeedDayResponse
@@ -32,5 +33,12 @@ async def get_timeline(
     offset: int = Query(default=0, ge=0),
     user: User = Depends(entitled),
     session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> FeedDayResponse:
-    return await service.get_timeline(session, user_id=user.id, limit=limit, offset=offset)
+    return await service.get_timeline(
+        session,
+        user_id=user.id,
+        free_follow_limit=settings.free_follow_limit,
+        limit=limit,
+        offset=offset,
+    )

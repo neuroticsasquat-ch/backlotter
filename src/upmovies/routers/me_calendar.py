@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.entitlements import require_entitled
 from upmovies.app.models import User
+from upmovies.config import Settings, get_settings
 from upmovies.deps import get_session
 from upmovies.public import service
 from upmovies.public.dto import CalendarKind, CalendarResponse
@@ -37,10 +38,16 @@ async def get_my_calendar(
     offset: int = Query(default=0, ge=0),
     user: User = Depends(entitled),
     session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> CalendarResponse:
     """Following no films, or none with anything upcoming, is a 200 with no items — never an
     error. The refusals are the gate's: 401 with no session, 403 `entitlement_required`
     without a live grant (D-39)."""
     return await service.get_my_films_calendar(
-        session, user_id=user.id, kind=kind, limit=limit, offset=offset
+        session,
+        user_id=user.id,
+        free_follow_limit=settings.free_follow_limit,
+        kind=kind,
+        limit=limit,
+        offset=offset,
     )

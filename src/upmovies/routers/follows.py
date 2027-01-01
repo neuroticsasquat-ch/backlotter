@@ -23,6 +23,7 @@ from upmovies.app.models import Follow, User
 from upmovies.app.repos.follow_repo import EntityLabel
 from upmovies.app.services import follow_service
 from upmovies.catalog.headline_release import HeadlineRelease
+from upmovies.config import Settings, get_settings
 from upmovies.deps import get_session, require_csrf
 
 entitled = require_entitled()
@@ -59,6 +60,7 @@ def _to_out(
 async def list_follows(
     user: User = Depends(entitled),
     db: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> FollowListResponse:
     """Every follow the user has, in one unpaginated response (EF-15). **Unpaginated by
     decision, not oversight — NEU-1451.** Read this before adding a pass or paging it.
@@ -92,7 +94,9 @@ async def list_follows(
     follows outside the alert window, that warning fires in production, or a fifth pass is
     proposed. Re-take the numbers with `scripts/bench_follows.py`; the full reasoning is
     `docs/specs/NEU-1451-follows-list-ceiling.md`."""
-    rows = await follow_service.list_follows(db, user=user)
+    rows = await follow_service.list_follows(
+        db, user=user, free_follow_limit=settings.free_follow_limit
+    )
     return FollowListResponse(
         items=[_to_out(r.follow, r.label, r.headline, r.last_activity) for r in rows],
     )
@@ -109,6 +113,7 @@ async def create_follow(
     response: Response,
     user: User = Depends(entitled),
     db: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> FollowOut:
     """Follow an entity. 201 with the new row, or 200 with the existing one: a follow button
     that is clicked twice should not fail the second time, and the caller can tell which.
@@ -132,7 +137,9 @@ async def create_follow(
         follow,
         label,
         await follow_service.headline_for(db, follow),
-        await follow_service.last_activity_for(db, follow),
+        await follow_service.last_activity_for(
+            db, follow, free_follow_limit=settings.free_follow_limit
+        ),
     )
 
 
@@ -146,6 +153,7 @@ async def update_follow(
     entity_id: str,
     user: User = Depends(entitled),
     db: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> FollowOut:
     """**A no-op that answers 200 with the follow unchanged** (EF-1).
 
@@ -175,7 +183,9 @@ async def update_follow(
         follow,
         label,
         await follow_service.headline_for(db, follow),
-        await follow_service.last_activity_for(db, follow),
+        await follow_service.last_activity_for(
+            db, follow, free_follow_limit=settings.free_follow_limit
+        ),
     )
 
 

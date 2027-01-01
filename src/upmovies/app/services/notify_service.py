@@ -223,6 +223,7 @@ async def digest_event_ids(
     *,
     user_id: UUID,
     since: datetime,
+    free_follow_limit: int,
 ) -> list[UUID]:
     """The window's events this user's follows deliver — their timeline, restricted to what is
     new (EF-3, EF-7, D-33).
@@ -242,8 +243,14 @@ async def digest_event_ids(
         select(Event.id)
         .where(
             or_(
-                and_(Event.id.in_(deliverable_events(since)), follow_scope(user_id)),
-                and_(Event.id.in_(newly_reported_events(since)), title_follow_reach(user_id)),
+                and_(
+                    Event.id.in_(deliverable_events(since)),
+                    follow_scope(user_id, free_follow_limit=free_follow_limit),
+                ),
+                and_(
+                    Event.id.in_(newly_reported_events(since)),
+                    title_follow_reach(user_id, free_follow_limit=free_follow_limit),
+                ),
             )
         )
         .order_by(Event.created_at, Event.id)
@@ -291,10 +298,13 @@ async def decide_for_user(
     *,
     recipient: Recipient,
     since: datetime,
+    free_follow_limit: int,
 ) -> list[Decision]:
     """The digest branch for one user, written in one statement. Returns the decisions
     written."""
-    digests = await digest_event_ids(session, user_id=recipient.user_id, since=since)
+    digests = await digest_event_ids(
+        session, user_id=recipient.user_id, since=since, free_follow_limit=free_follow_limit
+    )
     decisions: list[Decision] = [(event_id, "digest", EMAIL_CHANNEL) for event_id in digests]
     return await queue_decisions(session, recipient=recipient, decisions=decisions)
 
@@ -303,6 +313,7 @@ async def run_notify_pass(
     *,
     session_factory: SessionFactory,
     run_id: UUID,
+    free_follow_limit: int,
     failure_threshold: int = 10,
 ) -> NotifyResult:
     """Decide what every user is owed about the events published since the last successful run.
@@ -352,7 +363,9 @@ async def run_notify_pass(
         await heartbeat.tick()
         try:
             async with owned_session(session_factory) as s:
-                written = await decide_for_user(s, recipient=recipient, since=since)
+                written = await decide_for_user(
+                    s, recipient=recipient, since=since, free_follow_limit=free_follow_limit
+                )
                 if written:
                     # One unit of work is one user, as it is for every other per-item loop in
                     # the pipelines; the row counts are this pass's own counters and reach
