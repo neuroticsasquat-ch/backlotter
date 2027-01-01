@@ -44,6 +44,10 @@ class SignupRequest(BaseModel):
     # account instead would hide a mistake worth seeing. Required again when `SIGNUP_OPEN`
     # is off, which is that setting's whole job.
     invite_code: str | None = Field(default=None, min_length=1, max_length=128)
+    # The path the visitor came from, for the verification mail's link (FT-19). Deliberately
+    # unconstrained here: `verification_service.safe_next` drops a bad value, where a bound on
+    # the field would answer the signup with a 422.
+    next: str | None = None
 
 
 class WaitlistJoinRequest(BaseModel):
@@ -157,9 +161,13 @@ class DisplayNameChangeRequest(BaseModel):
 class VerificationRequest(BaseModel):
     """The address to (re-)send a verification mail to. Unauthenticated: the mail may be opened
     on a device that was never signed in, and the reset flow that follows in M1 has the same
-    shape."""
+    shape.
+
+    `next` is the path to return to, as on `SignupRequest`. It is stored nowhere, so a re-send
+    carries it only if the client passes it again (FT-19)."""
 
     email: EmailStr
+    next: str | None = None
 
 
 class VerificationConsumeRequest(BaseModel):

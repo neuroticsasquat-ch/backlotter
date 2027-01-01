@@ -112,7 +112,9 @@ async def signup(
     # having a bad minute (`verification_service` module docstring): the user is signed in
     # either way — verification gates following and outbound mail, not signing in (D-18,
     # FT-4) — and the recovery is `POST /auth/verify/request` below.
-    await verification_service.issue_and_send(db, user=user, mailer=mailer, settings=settings)
+    await verification_service.issue_and_send(
+        db, user=user, mailer=mailer, settings=settings, next_path=payload.next
+    )
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
     return await authed_user_out(
         db, user, csrf_token=csrf, free_follow_limit=settings.free_follow_limit
@@ -268,7 +270,7 @@ async def request_verification(
     the route puts mail in somebody else's inbox, so the limit is a bound on how much of it
     an anonymous caller can make this service send."""
     await verification_service.request(
-        db, email=str(payload.email), mailer=mailer, settings=settings
+        db, email=str(payload.email), mailer=mailer, settings=settings, next_path=payload.next
     )
     return Response(status_code=status.HTTP_202_ACCEPTED)
 

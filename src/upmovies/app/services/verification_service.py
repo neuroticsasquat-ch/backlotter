@@ -16,6 +16,7 @@ provider, and a provider failure is logged rather than raised. Both halves of th
   send at all (D-30), so what reaches here is a provider having a bad minute."""
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -43,16 +44,53 @@ logger = logging.getLogger(__name__)
 # so a typo in either place is an import error rather than a token nobody can spend.
 VERIFY = "verify"
 
+# The longest return address the link will carry. Both routes that take one are reachable
+# without a session and put the result in somebody's inbox, so it cannot be unbounded.
+MAX_NEXT_LENGTH = 2048
 
-def verify_url(token: str, settings: Settings) -> str:
+# Control characters, and lone surrogates: JSON can carry one, and `urlencode` raises on it,
+# which would fail a signup whose account is already committed.
+_UNUSABLE_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+
+
+def safe_next(value: str | None) -> str | None:
+    """`value` if it is a path on this site, else None (FT-19).
+
+    Dropped rather than refused: a return address is a convenience, and a bad one must not
+    cost anyone their signup. The link is mailed under our name, so an address that leaves the
+    site would make it an open redirect.
+
+    `//` is refused anywhere, not only at the start, because a browser resolves `/.//evil` to
+    `//evil`. Backslashes and control characters go for the same reason: a browser reads `\\`
+    as `/` and strips tabs and newlines. A scheme needs no check of its own, since a value that
+    starts with `/` has none."""
+    if (
+        value is None
+        or len(value) > MAX_NEXT_LENGTH
+        or not value.startswith("/")
+        or "//" in value
+        or "\\" in value
+        or _UNUSABLE_CHARACTER.search(value)
+    ):
+        return None
+    return value
+
+
+def verify_url(token: str, settings: Settings, *, next_path: str | None = None) -> str:
     """The link that goes in the mail: the *frontend's* `/verify` route, which posts the token
     back to `POST /auth/verify`.
 
     `public_base_url` is the public site origin (it is what the sitemap is built from), which
     is what a mail client has to be able to open — the API origin would be a JSON error page
-    in the reader's browser."""
+    in the reader's browser.
+
+    `next_path` is where `/verify` sends the reader afterwards. It is checked here, where the
+    link is built, so no caller can put an unchecked one in a mail."""
     base = settings.public_base_url.rstrip("/")
-    return f"{base}/verify?{urlencode({'token': token})}"
+    params = {"token": token}
+    if (kept := safe_next(next_path)) is not None:
+        params["next"] = kept
+    return f"{base}/verify?{urlencode(params)}"
 
 
 async def issue(db: AsyncSession, *, user: User, settings: Settings) -> str:
@@ -77,7 +115,9 @@ async def issue(db: AsyncSession, *, user: User, settings: Settings) -> str:
     return token
 
 
-async def send(mailer: Mailer, *, user: User, token: str, settings: Settings) -> MessageId | None:
+async def send(
+    mailer: Mailer, *, user: User, token: str, settings: Settings, next_path: str | None = None
+) -> MessageId | None:
     """Mail `user` their verification link. Returns the provider's id, or None if the send
     failed — see the module docstring for why that is not an exception."""
     try:
@@ -87,7 +127,7 @@ async def send(mailer: Mailer, *, user: User, token: str, settings: Settings) ->
             context={
                 "display_name": user.display_name,
                 "product_name": settings.product_name,
-                "verify_url": verify_url(token, settings),
+                "verify_url": verify_url(token, settings, next_path=next_path),
                 "expires_in_hours": settings.verify_token_ttl_hours,
             },
         )
@@ -101,14 +141,29 @@ async def send(mailer: Mailer, *, user: User, token: str, settings: Settings) ->
 
 
 async def issue_and_send(
-    db: AsyncSession, *, user: User, mailer: Mailer, settings: Settings
+    db: AsyncSession,
+    *,
+    user: User,
+    mailer: Mailer,
+    settings: Settings,
+    next_path: str | None = None,
 ) -> MessageId | None:
-    """Issue a token and mail it. What both signup and an explicit re-send request do."""
+    """Issue a token and mail it. What both signup and an explicit re-send request do.
+
+    `next_path` goes in the link and nowhere else: it is on neither the token row nor the
+    account (FT-19)."""
     token = await issue(db, user=user, settings=settings)
-    return await send(mailer, user=user, token=token, settings=settings)
+    return await send(mailer, user=user, token=token, settings=settings, next_path=next_path)
 
 
-async def request(db: AsyncSession, *, email: str, mailer: Mailer, settings: Settings) -> None:
+async def request(
+    db: AsyncSession,
+    *,
+    email: str,
+    mailer: Mailer,
+    settings: Settings,
+    next_path: str | None = None,
+) -> None:
     """Re-send verification to `email`, if there is anything to send.
 
     Silent about both the unknown address and the already-verified one, because the route
@@ -118,7 +173,7 @@ async def request(db: AsyncSession, *, email: str, mailer: Mailer, settings: Set
     user = await user_repo.get_by_email(db, email)
     if user is None or is_verified(user):
         return
-    await issue_and_send(db, user=user, mailer=mailer, settings=settings)
+    await issue_and_send(db, user=user, mailer=mailer, settings=settings, next_path=next_path)
 
 
 async def consume(db: AsyncSession, *, token: str) -> User:
