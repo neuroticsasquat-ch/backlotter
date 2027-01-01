@@ -250,6 +250,7 @@ async def test_the_public_routes_share_one_bucket(client, store, make_company, m
         # answers after the other eleven have spent every token.
         assert (await client.get("/films/0-nothing")).status_code == 429
         assert (await client.get("/sitemap.xml")).status_code == 200
+        assert (await client.get("/sitemap.xml?file=pages-1")).status_code == 200
     finally:
         app.dependency_overrides.pop(get_settings, None)
         app.dependency_overrides.pop(get_rate_limit_store, None)

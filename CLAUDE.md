@@ -291,7 +291,8 @@ route silently reads the wrong environment (a build-time var where a request-tim
 vice versa):
 
 - **Public SSR routes** (`routes/public-layout.tsx` → `feed`, `calendar`, `film/:ref`, `terms`,
-  `privacy`, `support`, plus `robots.txt`/`sitemap.xml`) — server-rendered, unauthenticated. The
+  `privacy`, `support`, plus `robots.txt`/`sitemap.xml`, an index whose child files are
+  `/sitemap.xml?file=<section>-<n>`) — server-rendered, unauthenticated. The
   last of them is the catch-all `*` (`routes/not-found.tsx`), a 404 inside the site's shell for any
   address no route in either tree serves. Their loaders call
   the pure `fetch` functions in `api/public.ts`, passing a `baseUrl` read from the Worker env via
@@ -311,7 +312,9 @@ Every SSR fetch leaves Cloudflare from a shared egress IP, so loaders sign their
 the public fetchers take them as an optional `headers` argument. Browser-side calls to the same
 fetchers pass nothing — they already arrive with the visitor's own IP. `sitemap.ts` is the one
 unsigned loader: the backend excludes `/sitemap.xml` from the rate-limit bucket (crawlers, cached
-upstream), so it has no visitor to key on.
+upstream), so it has no visitor to key on. It passes the backend's answer through and forwards one
+parameter, `file`: `/sitemap.xml` is a sitemap index, and each file it names, of at most 50,000
+URLs, is `/sitemap.xml?file=<section>-<n>` (NEU-3459).
 
 A **dedicated header, never `X-Forwarded-For`**: Traefik strips forwarded headers from senders
 outside its trusted set and the Worker is not in it, so an `X-Forwarded-For` from here dies at the

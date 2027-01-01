@@ -14,90 +14,82 @@ function contextWithEnv() {
   return context;
 }
 
+function load(url: string) {
+  return loader({
+    request: new Request(url),
+    context: contextWithEnv(),
+    params: {},
+  } as unknown as Route.LoaderArgs);
+}
+
 describe("sitemap.xml", () => {
-  it("proxies the backend sitemap as application/xml", async () => {
-    const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset></urlset>';
+  it("passes the backend's index through unchanged", async () => {
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      "  <sitemap><loc>https://upmovies.example/sitemap.xml?file=pages-1</loc></sitemap>",
+      "  <sitemap><loc>https://upmovies.example/sitemap.xml?file=films-1</loc></sitemap>",
+      "</sitemapindex>",
+      "",
+    ].join("\n");
+    let search: string | undefined;
     server.use(
-      http.get(`${BACKEND}/sitemap.xml`, () =>
-        HttpResponse.xml(xml, { headers: { "Content-Type": "application/xml" } }),
-      ),
+      http.get(`${BACKEND}/sitemap.xml`, ({ request }) => {
+        search = new URL(request.url).search;
+        return HttpResponse.xml(xml);
+      }),
     );
 
-    const res = await loader({
-      request: new Request("https://upmovies.example/sitemap.xml"),
-      context: contextWithEnv(),
-      params: {},
-    } as unknown as Route.LoaderArgs);
+    const res = await load("https://upmovies.example/sitemap.xml");
 
-    expect(res.headers.get("content-type")).toContain("application/xml");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/xml; charset=utf-8");
     expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
     expect(await res.text()).toBe(xml);
+    expect(search).toBe("");
   });
 
-  it("injects the public calendar url entries and preserves the root entry", async () => {
-    const APP_BASE = "https://app.upmovies.localhost";
-    const xml = [
-      '<?xml version="1.0" encoding="UTF-8"?>',
-      "<urlset>",
-      `<url><loc>${APP_BASE}/</loc></url>`,
-      "</urlset>",
-    ].join("\n");
+  it.each([
+    ["?file=people-2", "?file=people-2"],
+    ["?utm_source=x&file=people-2&page=3", "?file=people-2"],
+    ["?utm_source=x", ""],
+    // An empty name is still a name the backend refuses, not a request for the index.
+    ["?file=", "?file="],
+  ])("asks the backend for the file and nothing else: %s", async (query, forwarded) => {
+    let search: string | undefined;
     server.use(
-      http.get(`${BACKEND}/sitemap.xml`, () =>
-        HttpResponse.xml(xml, { headers: { "Content-Type": "application/xml" } }),
-      ),
+      http.get(`${BACKEND}/sitemap.xml`, ({ request }) => {
+        search = new URL(request.url).search;
+        return HttpResponse.xml("<urlset/>");
+      }),
     );
 
-    const res = await loader({
-      request: new Request("https://upmovies.example/sitemap.xml"),
-      context: contextWithEnv(),
-      params: {},
-    } as unknown as Route.LoaderArgs);
+    const res = await load(`https://upmovies.example/sitemap.xml${query}`);
 
-    expect(res.headers.get("content-type")).toContain("application/xml");
-    expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
-
-    const body = await res.text();
-    expect(body).toContain(`<loc>${APP_BASE}/</loc>`);
-    expect(body).toContain(`<loc>${APP_BASE}/calendar</loc>`);
-    expect(body).toContain(`<loc>${APP_BASE}/calendar/at-home</loc>`);
-    // The My films addresses canonical to their public twins and stay out of the sitemap.
-    expect(body).not.toContain("my-films");
+    expect(res.status).toBe(200);
+    expect(search).toBe(forwarded);
   });
 
-  it("anchors the injected entry to the site origin even when the first <loc> is a deep path", async () => {
-    const APP_BASE = "https://app.upmovies.localhost";
-    const xml = [
-      '<?xml version="1.0" encoding="UTF-8"?>',
-      "<urlset>",
-      `<url><loc>${APP_BASE}/film/the-odyssey-2026</loc></url>`,
-      "</urlset>",
-    ].join("\n");
-    server.use(
-      http.get(`${BACKEND}/sitemap.xml`, () =>
-        HttpResponse.xml(xml, { headers: { "Content-Type": "application/xml" } }),
-      ),
-    );
+  it.each([404, 500])(
+    "answers the backend's %i as itself, uncached and not XML",
+    async (status) => {
+      server.use(
+        http.get(`${BACKEND}/sitemap.xml`, () => HttpResponse.json({ detail: "no" }, { status })),
+      );
 
-    const res = await loader({
-      request: new Request("https://upmovies.example/sitemap.xml"),
-      context: contextWithEnv(),
-      params: {},
-    } as unknown as Route.LoaderArgs);
+      const res = await load("https://upmovies.example/sitemap.xml?file=nope-1");
 
-    const body = await res.text();
-    expect(body).toContain(`<loc>${APP_BASE}/calendar</loc>`);
-    expect(body).not.toContain("/film/the-odyssey-2026/calendar");
-  });
+      expect(res.status).toBe(status);
+      expect(res.headers.get("content-type")).toContain("text/plain");
+      expect(res.headers.get("cache-control")).toBeNull();
+      expect(await res.text()).not.toContain("detail");
+    },
+  );
 
   it("returns 503 with an empty sitemap when the backend is unreachable", async () => {
     server.use(http.get(`${BACKEND}/sitemap.xml`, () => HttpResponse.error()));
 
-    const res = await loader({
-      request: new Request("https://upmovies.example/sitemap.xml"),
-      context: contextWithEnv(),
-      params: {},
-    } as unknown as Route.LoaderArgs);
+    const res = await load("https://upmovies.example/sitemap.xml");
 
     expect(res.status).toBe(503);
     expect(res.headers.get("content-type")).toContain("application/xml");

@@ -5,7 +5,7 @@ from upmovies.app.rate_limit import rate_limit
 from upmovies.config import get_settings
 from upmovies.deps import get_session
 from upmovies.pagination import InvalidCursor
-from upmovies.public import service
+from upmovies.public import service, sitemap
 from upmovies.public.dto import (
     CalendarKind,
     CalendarResponse,
@@ -23,14 +23,16 @@ from upmovies.public.dto import (
     PopularPeopleResponse,
 )
 from upmovies.public.ical import render_calendar
-from upmovies.public.sitemap import render_sitemap
 
 router = APIRouter(tags=["public"])
 
 # Every read the anonymous site makes shares one bucket (spec §2). `/sitemap.xml` is
 # deliberately not in it: it is fetched by crawlers, cached upstream, and metering it would
 # throttle indexing rather than abuse. The bucket is inert until `RATE_LIMIT_PUBLIC_ENABLED`
-# is set — see `app/rate_limit.py` for why it ships off.
+# is set — see `app/rate_limit.py` for why it ships off. The sitemap's child files are a query
+# string on that same route, `?file=<section>-<n>`, because a sitemap may list only URLs under
+# its own directory and the site's router cannot match a root-level `/sitemap-people-1.xml`
+# (NEU-3459, D-1).
 _public_limit = Depends(rate_limit("public"))
 
 
@@ -43,8 +45,8 @@ async def _release(session: AsyncSession) -> None:
     is built and sent — under a burst, long after the query finished, which is how 15
     connections ran dry in a crawl of 50–150 ms reads. Ending it here is safe because the
     services return response models and plain dataclasses, never live ORM objects, so nothing
-    reads the database after it. A route with two reads (`get_sitemap`) releases once, after
-    both: a read after the release would check a connection out again.
+    reads the database after it. A route with several reads (`get_sitemap`'s index) releases
+    once, after the last: a read after the release would check a connection out again.
 
     A plain call, not a dependency: the release point is mid-handler, which a dependency's
     teardown cannot reach. `get_session`'s own close afterwards is a no-op."""
@@ -364,12 +366,44 @@ async def get_calendar_feed(
 
 
 @router.get("/sitemap.xml")
-async def get_sitemap(session: AsyncSession = Depends(get_session)) -> Response:
-    settings = get_settings()
-    films = await service.get_sitemap_films(session)
-    entities = await service.get_sitemap_entities(session)
-    await _release(session)
-    return Response(
-        content=render_sitemap(settings.public_base_url, films, entities),
-        media_type="application/xml",
+async def get_sitemap(
+    file: str | None = None, session: AsyncSession = Depends(get_session)
+) -> Response:
+    """The sitemap index, or with `file` one of the files it names (NEU-3459).
+
+    A name that stands for no file is a 404 before any read, and a slice with no rows is one
+    after it: an empty `<urlset>` would tell a crawler the file exists."""
+    base_url = get_settings().public_base_url
+    if file is None:
+        counts = await service.get_sitemap_counts(session)
+        await _release(session)
+        return _xml(sitemap.render_sitemap_index(base_url, counts))
+
+    not_found = HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="sitemap file not found"
     )
+    name = sitemap.parse_sitemap_file(file)
+    if name is None:
+        raise not_found
+    section, number = name
+    if section == "pages":
+        return _xml(sitemap.render_sitemap_pages(base_url))
+
+    limit = sitemap.SITEMAP_MAX_URLS
+    offset = (number - 1) * limit
+    if section == "films":
+        films = await service.get_sitemap_films(session, offset=offset, limit=limit)
+        await _release(session)
+        if not films:
+            raise not_found
+        return _xml(sitemap.render_sitemap_films(base_url, films))
+
+    entities = await service.get_sitemap_entities(session, section, offset=offset, limit=limit)
+    await _release(session)
+    if not entities:
+        raise not_found
+    return _xml(sitemap.render_sitemap_entities(base_url, entities))
+
+
+def _xml(content: str) -> Response:
+    return Response(content=content, media_type="application/xml")

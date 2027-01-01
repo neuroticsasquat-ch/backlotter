@@ -939,7 +939,7 @@ Single-container FastAPI service. Python 3.13, SQLAlchemy 2 (async) + asyncpg, A
 - `catalog/` — Film/TMDB spine (models, TMDB client, upsert, seed grades)
 - `news/` — Story ingestion, feeds (`news.feed` rows an admin manages), fetcher
 - `ingest/` — run tracking (`IngestRun`), TMDB ingest, sweep
-- `public/` — API surfaces: feed (flat + grouped), film detail, calendar, sitemap
+- `public/` — API surfaces: feed (flat + grouped), film detail, calendar, sitemap (an index at `/sitemap.xml`, its files at `?file=<section>-<n>`)
 - `routers/` — FastAPI routers (public, admin, auth, etc.)
 - `llm/` — LLM gateway, adapters (Anthropic, DeepInfra, DeepSeek), pricing
 - `link/` — Story→film linking, retrieval, clustering
@@ -1093,6 +1093,13 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
 - **A URL no route serves is `routes/not-found.tsx`**, the `*` route in the public layout
   (NEU-3406). Its loader returns the 404 and does not throw it, so nothing is reported. A
   non-`GET` to such a URL is React Router's own 405, which the root `ErrorBoundary` renders.
+- **`/sitemap.xml` is an index** (NEU-3459), and each file it names is
+  `/sitemap.xml?file=<section>-<n>`: `pages`, `films`, `people`, `studios` or `franchises`,
+  numbered from 1, at most 50,000 URLs each (`SITEMAP_MAX_URLS`). `routes/sitemap.ts` only passes
+  the API's answer through. A public page that should be listed is one line in `_STATIC_PATHS`
+  (`src/upmovies/public/sitemap.py`), not a frontend change. `scripts/check_sitemap.sh`, run on
+  the host, checks the live index and every file it names; given a sitemap saved earlier, it
+  compares the two sets of URLs.
 - **`/support` has no loader**, so it renders while the API is down. Keep it so.
 - **Types mirror the backend response shapes** (e.g. `IngestRun` ↔ `RunOut`). Keep them in sync
   when the API changes.
