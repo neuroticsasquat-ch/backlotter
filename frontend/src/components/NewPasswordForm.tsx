@@ -10,7 +10,7 @@ const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
 
 /**
- * The password form behind a mailed link: `/reset` and `/set-password`.
+ * The password form behind the mailed `/reset` link.
  *
  * `onSubmit` spends the link's token with the password, and does whatever follows. What it
  * throws is explained here, a 400 being the one that means the link itself is dead.

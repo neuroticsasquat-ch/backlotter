@@ -879,11 +879,12 @@ whether the account has access is `entitled`.
 
 **The site's side** (NEU-3415). `/subscribe` and `/subscribe/done` are public SSR routes whose
 loaders answer 404 while `GET /auth/signup-policy` says `billing_enabled` is false
-(`frontend/src/lib/billing-gate.ts`). **`frontend/src/lib/subscription.ts` repeats three things
-that live elsewhere**, so change both: the prices (`PLANS`, the Stripe Price objects), `TRIAL_DAYS`
-(`billing_service.TRIAL_DAYS`) and the statuses that mean ended (`_TERMINAL_STATUSES`). The page
-states the date of the first charge on the buyer's own calendar (SB-25), and offers no trial to an
-account that has had a subscription.
+(`frontend/src/lib/billing-gate.ts`). `/subscribe/done` polls `/me` for the access the webhook
+gives, and sends a signed-out reader to `/login?next=%2Fsubscribe%2Fdone`.
+**`frontend/src/lib/subscription.ts` repeats three things that live elsewhere**, so change both: the
+prices (`PLANS`, the Stripe Price objects), `TRIAL_DAYS` (`billing_service.TRIAL_DAYS`) and the
+statuses that mean ended (`_TERMINAL_STATUSES`). The page states the date of the first charge on the
+buyer's own calendar (SB-25), and offers no trial to an account that has had a subscription.
 
 **Links to `/subscribe`** (NEU-3417, SB-15). Every slot that offers the waitlist or says there is
 nothing to buy shows *Subscribe* instead while `useBillingEnabled()` (`api/signup-policy.ts`) is
@@ -1076,7 +1077,7 @@ Its history was imported from the archived `upcoming-movies-frontend` repo (NEU-
   `refetchInterval: (query) => <condition on query.state.data> ? 5000 : false` (see `useRuns`,
   which polls only while a run is `running`).
 - **Auth/routing:** `useAuth()` exposes `user` (incl. `is_admin`), `login`/`restore`/`signup`/
-  `setFirstPassword`/`logout`/`deleteAccount`/`refresh`. Logout and a deletion request sign the tab out through one
+  `logout`/`deleteAccount`/`refresh`. Logout and a deletion request sign the tab out through one
   function, `clearSignedInState`: anything new a signed-in reader caches joins it there.
   `RequireAuth` redirects anon → `/login?next=`; `RequireAdmin` (nested inside `RequireAuth`)
   redirects non-admins → `/`. Admin-only nav/UI keys off `user.is_admin`. A page that signs the

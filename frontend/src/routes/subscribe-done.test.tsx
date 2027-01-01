@@ -1,13 +1,17 @@
-import { createRoutesStub, RouterContextProvider } from "react-router";
+import type { ReactNode } from "react";
+import { createRoutesStub, RouterContextProvider, useLocation } from "react-router";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "@/env";
 import { cloudflareContext } from "@/lib/load-context";
+import { AuthProvider } from "@/components/AuthContext";
 import { AuthProviders } from "@/test/auth-providers";
 import { makeAuthedUser, meHandler, unauthMeHandler } from "@/test/msw/me";
 import { server } from "@/test/msw/server";
 import { signupPolicyHandler } from "@/test/msw/signup-policy";
+import { publicQueryClient } from "@/routes/public-layout";
 import SubscribeDonePage, { loader, meta } from "@/routes/subscribe-done";
 
 beforeEach(() => {
@@ -16,6 +20,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  publicQueryClient.clear();
 });
 
 function callLoader() {
@@ -28,16 +33,32 @@ function callLoader() {
   } as unknown as Parameters<typeof loader>[0]);
 }
 
-function renderPage() {
+/** The address the sign-in page was opened at. */
+function LoginStub() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="login">{pathname + search}</div>;
+}
+
+/** The public layout's own query client, whose cache outlives a visit to the sign-in page. */
+function PublicProviders({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={publicQueryClient}>
+      <AuthProvider>{children}</AuthProvider>
+    </QueryClientProvider>
+  );
+}
+
+function renderPage(Providers = AuthProviders) {
   const Stub = createRoutesStub([
     {
       path: "/subscribe/done",
       Component: () => (
-        <AuthProviders>
+        <Providers>
           <SubscribeDonePage />
-        </AuthProviders>
+        </Providers>
       ),
     },
+    { path: "/login", Component: LoginStub },
   ]);
   return render(<Stub initialEntries={["/subscribe/done"]} />);
 }
@@ -73,14 +94,38 @@ describe("subscribe/done route loader", () => {
 });
 
 describe("subscribe/done page", () => {
-  it("tells a signed-out buyer to check their mail for the link to set a password", async () => {
+  it("sends a signed-out reader to sign in and come back", async () => {
     server.use(unauthMeHandler());
-    const { container } = renderPage();
-    expect(await screen.findByRole("heading", { name: /check your email/i })).toBeInTheDocument();
-    expect(container).toHaveTextContent(/link to set a password/i);
-    expect(container).toHaveTextContent("Nothing arrived, or something looks wrong? Get help.");
-    expect(helpLink()).toHaveAttribute("href", "/support");
-    expect(timelineLink()).not.toBeInTheDocument();
+    renderPage();
+    expect(await screen.findByTestId("login")).toHaveTextContent("/login?next=%2Fsubscribe%2Fdone");
+  });
+
+  it("does not send a reader back to sign in on the answer cached before they did", async () => {
+    publicQueryClient.setQueryData(["me"], null);
+    server.use(meHandler({ entitled: true }));
+    renderPage(PublicProviders);
+    expect(await screen.findByRole("link", { name: /my feed/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("login")).not.toBeInTheDocument();
+  });
+
+  it("does not take that cached answer for signed out when the read replacing it fails", async () => {
+    publicQueryClient.setQueryData(["me"], null);
+    let reads = 0;
+    server.use(
+      http.get(`${env.apiBaseUrl}/me`, () => {
+        reads += 1;
+        // The first read and the client's three retries of it.
+        return reads <= 4
+          ? HttpResponse.json({ detail: "overloaded" }, { status: 503 })
+          : HttpResponse.json(makeAuthedUser({ entitled: true }));
+      }),
+    );
+    renderPage(PublicProviders);
+    await advance(8_000);
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(4));
+    await advance(4_000);
+    expect(screen.queryByTestId("login")).not.toBeInTheDocument();
+    await waitFor(() => expect(timelineLink()).toBeInTheDocument());
   });
 
   it("links to the timeline at once for an account that already has access", async () => {
@@ -116,7 +161,7 @@ describe("subscribe/done page", () => {
     renderPage();
     await waitFor(() => expect(reads).toBe(1));
     await advance(500);
-    expect(screen.queryByText(/check your email/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("login")).not.toBeInTheDocument();
     await advance(3_000);
     await waitFor(() => expect(timelineLink()).toBeInTheDocument());
   });
