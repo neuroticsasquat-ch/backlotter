@@ -1850,9 +1850,8 @@ async def get_timeline(
     client renders either and a title row is byte-for-byte its feed row.
 
     Takes a `user_id` rather than a `User` so nothing request-scoped reaches the builders.
-    Entitlement is the route's gate (D-39), not this function's: an unentitled user gets 403
-    from `require_entitled()` and never arrives here, because an empty timeline would read as
-    "nothing happened" rather than "you do not have access" (D-41).
+    Entitlement is read inside them and nowhere else: a free account arrives here like any
+    other (FT-2), and `live_follows` is what narrows its timeline to its live follows.
     """
     by_title, by_entity = follow_reach(user_id, free_follow_limit=free_follow_limit)
     total, days = await _feed_day_window(
@@ -2159,8 +2158,8 @@ async def get_my_films_calendar(
     limit: int,
     offset: int,
 ) -> CalendarResponse:
-    """`GET /me/calendar`: the **my films calendar** (D-34, D-39) — the release calendar
-    narrowed to the films this user follows.
+    """`GET /me/calendar`: the **my films calendar** (D-34) — the release calendar
+    narrowed to the films this user follows, a free account's to its live follows (FT-2).
 
     Same response shape, same date-paging, same buckets, same governing-date rule and the same
     upcoming-only window as `get_calendar` — the frontend renders both tabs through one

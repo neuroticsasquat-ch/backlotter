@@ -1,23 +1,29 @@
-"""Whether a user may reach subscriber functionality — the one place that reads
-`User.entitled_until`.
+"""Whether an account is entitled — the one place that reads `User.entitled_until`.
 
-Beside `app/verification.py` and for the same reason: the callers are not here yet. The follow
-graph, timeline, imports, settings and the calendar feed all land in M3 and M7, and each
-should import a named rule rather than re-deriving `entitled_until > now()`. Unlike verification,
-this one *is* an access gate (D-37) — hence the dependency.
+An account is **entitled** while it has what only a subscription or a comp gives: follows
+without the follow limit, the daily digest, imports and the iCal feed (`CONTEXT.md`, ADR-0039).
+An account that is not entitled is a **free account**, never a locked one: once its address is
+verified it follows up to the limit and reads My feed, its own calendar and its settings, so
+none of those routes carries this gate. What the gate stays on is each **locked** feature.
+Every caller imports a named rule from here and none re-derives `entitled_until > now()`.
 
 Three entry points because the gate has two kinds of checkpoint and one of them cannot use a
 dependency (D-39):
 
-- `is_entitled(user)` — the rule itself, over a loaded row.
-- `require_entitled()` — the request-time checkpoint, a FastAPI dependency for the `/me/*` routes.
-- `entitled_user_clause()` — the batch-time checkpoint, a SQL predicate for the `notify`, `digest`
-  and sweep passes, which fan out over every user instead of answering a request and so get no
-  protection from a route dependency at all. That is the half that gets missed.
+- `is_entitled(user)` — the rule itself, over a loaded row. Also what decides the parts of an
+  open route that differ for a free account: the follow limit (`follow_service.follow`), the
+  daily cadence (`settings_service.update`) and the iCal token (`routers/user_settings.py`).
+- `require_entitled()` — the request-time checkpoint, a FastAPI dependency for a route that is
+  wholly a locked feature: both import routers, the iCal token rotation and
+  `POST /me/onboarding/complete`.
+- `entitled_user_clause()` — the batch-time checkpoint, a SQL predicate for a statement that
+  gets no protection from a route dependency: the passes that fan out over every user, the
+  token-addressed `.ics` feed, and `follow_queries.live_follows`, where it is what gives an
+  entitled account no limit.
 
-Note what is deliberately absent: any way to open access globally. There is no settings flag and
-no trial grant, because until *bl: Subscription & Billing* ships the only way in is a row-level
-grant made by hand (D-38)."""
+Note what is deliberately absent: any way to open access globally. There is no settings flag:
+an account is entitled by its own row, which `entitlement_service.recompute` alone writes, from
+the account's comp and its subscription."""
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -30,16 +36,16 @@ from upmovies.deps import get_current_user
 
 
 def is_entitled(user: User) -> bool:
-    """True while this user holds a live grant (D-37).
+    """True while this account is entitled. False is a free account (FT-1).
 
-    NULL — the default for every signup, and the state of every account that existed before
-    this column did — is not entitled. A past `entitled_until` is not entitled either: that is
-    how a grant is ended, since rows are never deleted (D-38)."""
+    NULL — the default for every signup — is not entitled. A past `entitled_until` is not
+    entitled either: that is how access ends, since rows are never deleted (D-38)."""
     return user.entitled_until is not None and user.entitled_until > datetime.now(UTC)
 
 
 def require_entitled() -> Callable[[User], Awaitable[User]]:
-    """The request-time gate: `Depends(require_entitled())` on a subscriber-only route.
+    """The request-time gate: `Depends(require_entitled())` on a route that is wholly a locked
+    feature, one a free account cannot use at all.
 
     A factory returning the dependency, rather than a bare dependency function, so the call
     site reads as the gate being *applied* here — matching `rate_limit("bucket")` next door —

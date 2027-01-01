@@ -54,8 +54,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     dependencies=[Depends(rate_limit("public"))],
 )
 async def signup_policy(settings: Settings = Depends(get_settings)) -> SignupPolicyOut:
-    """Whether signup needs an invite, whether the waitlist takes new entries (WL-17), and
-    whether the subscription is on sale (SB-16).
+    """Whether signup needs an invite, whether the waitlist takes new entries (WL-17),
+    whether the subscription is on sale (SB-16), and the follow limit of a free account (FT-3).
 
     Public, with no session and no database read: it reveals nothing a `POST /auth/signup`
     would not, and it is what lets the frontend say so before the visitor fills in a form
@@ -64,6 +64,7 @@ async def signup_policy(settings: Settings = Depends(get_settings)) -> SignupPol
         invite_required=not settings.signup_open,
         waitlist_open=settings.waitlist_open,
         billing_enabled=settings.billing_enabled,
+        free_follow_limit=settings.free_follow_limit,
     )
 
 
@@ -109,11 +110,13 @@ async def signup(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="email_in_use") from err
     # After the account exists, and deliberately not fatal to the signup if the provider is
     # having a bad minute (`verification_service` module docstring): the user is signed in
-    # either way — verification gates outbound mail, not access (D-18) — and the recovery is
-    # `POST /auth/verify/request` below.
+    # either way — verification gates following and outbound mail, not signing in (D-18,
+    # FT-4) — and the recovery is `POST /auth/verify/request` below.
     await verification_service.issue_and_send(db, user=user, mailer=mailer, settings=settings)
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return await authed_user_out(db, user, csrf_token=csrf)
+    return await authed_user_out(
+        db, user, csrf_token=csrf, free_follow_limit=settings.free_follow_limit
+    )
 
 
 async def _sign_in(
@@ -152,7 +155,9 @@ async def _sign_in(
             content=PendingDeletionOut(purge_after=err.purge_after).model_dump(mode="json"),
         )
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return await authed_user_out(db, user, csrf_token=csrf)
+    return await authed_user_out(
+        db, user, csrf_token=csrf, free_follow_limit=settings.free_follow_limit
+    )
 
 
 @router.post(
@@ -238,7 +243,9 @@ async def change_password(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_credentials"
         ) from err
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return await authed_user_out(db, user, csrf_token=csrf)
+    return await authed_user_out(
+        db, user, csrf_token=csrf, free_follow_limit=settings.free_follow_limit
+    )
 
 
 @router.post(
@@ -373,7 +380,9 @@ async def set_password(
             status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_token"
         ) from err
     set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return await authed_user_out(db, user, csrf_token=csrf)
+    return await authed_user_out(
+        db, user, csrf_token=csrf, free_follow_limit=settings.free_follow_limit
+    )
 
 
 @router.post(

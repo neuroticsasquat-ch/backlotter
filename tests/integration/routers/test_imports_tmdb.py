@@ -101,6 +101,33 @@ async def test_start_is_403_for_an_unentitled_user(authed_client, session):
 
 
 @respx.mock
+async def test_start_is_locked_to_a_free_account(free_client, session):
+    """FT-2: imports are locked. A verified free account is told so, not to verify."""
+    route = _mock_token()
+    r = await free_client.get("/me/import/tmdb/start", follow_redirects=False)
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "entitlement_required"
+    assert not route.called
+
+
+@respx.mock
+async def test_start_needs_a_verified_address(session, make_user):
+    """FT-4: an import makes follows, so starting one needs a verified address, even for an
+    entitled account. Refused before TMDB is asked for a request token."""
+    route = _mock_token()
+    user = await make_user(email="unverified@example.com", entitled_until=ENTITLED_UNTIL)
+
+    async with await _build_authed_client(session, user) as c:
+        r = await c.get("/me/import/tmdb/start", follow_redirects=False)
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "verification_required"
+    assert not route.called
+    assert await _tokens(session) == []
+
+
+@respx.mock
 async def test_a_lapsed_entitlement_at_the_callback_deletes_the_session(
     session, make_user, spawned, deleted
 ):

@@ -113,14 +113,29 @@ async def admin_authed_client(session: AsyncSession, make_user) -> AsyncIterator
         yield c
 
 
-# A grant that outlives the suite. The subscriber-only routes (D-39) need a signed-in user who
-# holds one, and `authed_client` deliberately does not: an account starts unentitled (D-37), and
-# a fixture that quietly granted every test user access would hide a route that forgot its gate.
+# Access that outlives the suite. The locked features' routes need a signed-in account that is
+# entitled, and `authed_client` deliberately is not: an account starts free and unverified, and
+# a fixture that quietly made every test user entitled would hide a route that forgot its gate.
 ENTITLED_UNTIL = datetime(2099, 1, 1, tzinfo=UTC)
+
+# When the two accounts below confirmed their address. Following needs one (FT-4), so the
+# clients most tests follow through are verified; `authed_client` is the unverified account.
+VERIFIED_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
 async def entitled_client(session: AsyncSession, make_user) -> AsyncIterator[AsyncClient]:
-    user = await make_user(email="entitled@example.com", entitled_until=ENTITLED_UNTIL)
+    user = await make_user(
+        email="entitled@example.com", entitled_until=ENTITLED_UNTIL, email_verified_at=VERIFIED_AT
+    )
+    async with await _build_authed_client(session, user) as c:
+        yield c
+
+
+@pytest.fixture
+async def free_client(session: AsyncSession, make_user) -> AsyncIterator[AsyncClient]:
+    """A verified free account (FT-1): it follows up to the follow limit and reads its own
+    feed, calendar and settings."""
+    user = await make_user(email="free@example.com", email_verified_at=VERIFIED_AT)
     async with await _build_authed_client(session, user) as c:
         yield c

@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from tests.fixtures.catalog import add_film
 from tests.fixtures.letterboxd import export_zip, ratings_csv, watchlist_csv
-from tests.fixtures.users import _build_authed_client
+from tests.fixtures.users import ENTITLED_UNTIL, _build_authed_client
 from upmovies.app.models import Follow, ImportCandidate, ImportJob
 from upmovies.app.repos import import_candidate_repo, import_job_repo
 from upmovies.catalog.models import Film
@@ -100,6 +100,36 @@ async def test_upload_is_403_for_an_unentitled_user(authed_client, session, spaw
     assert r.json()["detail"] == "entitlement_required"
     # The gate sits in front of the enqueue, so no quota is spent and no job exists (D-39).
     assert await _jobs(session) == []
+    spawned.assert_not_called()
+
+
+async def test_upload_is_locked_to_a_free_account(free_client, session, spawned):
+    """FT-2: imports are locked. A verified free account is told so, not to verify."""
+    r = await free_client.post("/me/import/letterboxd", files=_upload(EXPORT))
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "entitlement_required"
+    assert await _jobs(session) == []
+    spawned.assert_not_called()
+
+
+async def test_an_import_needs_a_verified_address(session, make_user, spawned):
+    """FT-4: an import makes follows, so the two routes that start or finish one need a
+    verified address, even for an entitled account. Polling only reads, and does not."""
+    user = await make_user(email="unverified@example.com", entitled_until=ENTITLED_UNTIL)
+    job, films = await _awaiting_review(session, user)
+
+    async with await _build_authed_client(session, user) as c:
+        upload = await c.post("/me/import/letterboxd", files=_upload(EXPORT))
+        confirm = await c.post(
+            f"/me/import/{job.id}/confirm", json={"film_ids": [str(films["zodiac"].id)]}
+        )
+        poll = await c.get(f"/me/import/{job.id}")
+
+    assert [(r.status_code, r.json()["detail"]) for r in (upload, confirm)] == [
+        (403, "verification_required")
+    ] * 2
+    assert poll.status_code == 200
     spawned.assert_not_called()
 
 

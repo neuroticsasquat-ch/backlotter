@@ -31,6 +31,15 @@ class NotFound(DomainError):
     pass
 
 
+class FollowLimitReached(DomainError):
+    """A free account at the follow limit asked for another follow (FT-3)."""
+
+
+class EntitlementRequired(DomainError):
+    """A free account asked for something only an entitled one has, where the refusal depends
+    on what was asked and so cannot be a route's `require_entitled()`."""
+
+
 class AlreadySubscribed(DomainError):
     """The account has a subscription that has not ended, and can have only one."""
 

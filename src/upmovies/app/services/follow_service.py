@@ -15,10 +15,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.app.errors import NotFound
+from upmovies.app.entitlements import is_entitled
+from upmovies.app.errors import FollowLimitReached, NotFound
 from upmovies.app.follow_queries import follow_last_activity
 from upmovies.app.models import Follow, User
-from upmovies.app.repos import follow_repo
+from upmovies.app.repos import follow_repo, user_repo
 from upmovies.app.repos.follow_repo import EntityLabel
 from upmovies.catalog.headline_release import HeadlineRelease, headline_releases
 
@@ -50,16 +51,23 @@ async def follow(
     user: User,
     entity_type: str,
     entity_id: str,
+    free_follow_limit: int,
     source: str = "manual",
 ) -> tuple[Follow, EntityLabel | None, bool]:
     """Follow `entity_id`, commit, and say what it is called and whether the row is new.
 
-    Idempotent: a second follow of the same entity returns the existing row **untouched**. Its
-    `source` and `created_at` record the *first* time the user showed interest, and an import
-    re-run must not rewrite a manual follow as an imported one (D-15).
+    Idempotent: a second follow of the same entity returns the existing row **untouched**,
+    whatever the account's count. Its `source` and `created_at` record the *first* time the
+    user showed interest, and an import re-run must not rewrite a manual follow as an imported
+    one (D-15).
 
     `NotFound` if the catalog has no such entity: a follow of a thing that does not exist would
-    match nothing forever."""
+    match nothing forever.
+
+    `FollowLimitReached` for a new row on a free account that already holds `free_follow_limit`
+    follows or more (FT-3). Every follow counts, dormant ones included: counting only the live
+    ones would leave an account that holds 7, 2 of them dormant, forever below the limit. An
+    entitled account is never counted. The caller passes `Settings.free_follow_limit`."""
     existing = await follow_repo.get(
         db, user_id=user.id, entity_type=entity_type, entity_id=entity_id
     )
@@ -68,6 +76,18 @@ async def follow(
         return existing, label, False
     if label is None:
         raise NotFound()
+    if not is_entitled(user):
+        await user_repo.lock_and_reload(db, user)
+        # Read again now the lock is held: a second request for the same follow, one that
+        # waited while the first made it, is answered with that row and not counted against
+        # a limit the first may just have reached.
+        existing = await follow_repo.get(
+            db, user_id=user.id, entity_type=entity_type, entity_id=entity_id
+        )
+        if existing is not None:
+            return existing, label, False
+        if await _at_the_follow_limit(db, user=user, free_follow_limit=free_follow_limit):
+            raise FollowLimitReached()
     created = await follow_repo.create(
         db,
         user_id=user.id,
@@ -77,6 +97,20 @@ async def follow(
     )
     await db.commit()
     return created, label, True
+
+
+async def _at_the_follow_limit(db: AsyncSession, *, user: User, free_follow_limit: int) -> bool:
+    """Whether a free account already holds the follow limit's worth of follows (FT-3).
+
+    For `follow`, which calls it with the account's row locked (`user_repo.lock_and_reload`,
+    the lock every other writer that serialises on an account takes) and keeps it locked until
+    it commits the new row or its transaction ends. So of two requests racing on an account
+    that holds one fewer than the limit, the second counts what the first committed and is
+    refused. The lock's reload is why entitlement is read here a second time: an account that
+    became entitled while the request waited is not at any limit."""
+    if is_entitled(user):
+        return False
+    return await follow_repo.count_for_user(db, user.id) >= free_follow_limit
 
 
 async def list_follows(db: AsyncSession, *, user: User, free_follow_limit: int) -> list[FollowRow]:

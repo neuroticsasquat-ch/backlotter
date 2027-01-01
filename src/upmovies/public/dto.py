@@ -359,8 +359,8 @@ class OpeningOut(BaseModel):
 class FilmDetailResponse(BaseModel):
     ref: str
     # `catalog.film`'s UUID — the `title` entity id the follow graph keys on (D-10). Opaque,
-    # and every route that accepts it is behind cookie auth, CSRF
-    # and `require_entitled()`, so exposing it on this public endpoint grants nothing.
+    # and every route that accepts it is behind cookie auth and CSRF, so exposing it on this
+    # public endpoint grants nothing.
     id: UUID
     title: str
     tmdb_id: int

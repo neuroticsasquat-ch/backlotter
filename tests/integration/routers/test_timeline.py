@@ -139,15 +139,24 @@ async def test_timeline_requires_auth(client):
     assert r.status_code == 401
 
 
-async def test_timeline_is_403_for_an_unentitled_user(authed_client, make_film, add_event):
-    # `authed_client`'s user has `entitled_until` NULL — the state every signup starts in
-    # (D-37). 403 rather than an empty feed, so the client can render the D-41 locked panel.
+async def test_a_free_account_reads_its_timeline(free_client, session, make_film, add_event):
+    """FT-2: My feed is free. A free account sees the card of a film it follows."""
     film = await make_film(slug="film-2026")
     await add_event(film=film, summary="a")
+    session.add(
+        Follow(
+            user_id=free_client.user.id,
+            entity_type="title",
+            entity_id=str(film.id),
+            source="manual",
+        )
+    )
+    await session.commit()
 
-    r = await authed_client.get("/me/timeline")
-    assert r.status_code == 403
-    assert r.json()["detail"] == "entitlement_required"
+    r = await free_client.get("/me/timeline")
+
+    assert r.status_code == 200
+    assert [item["film_ref"] for item in r.json()["items"]] == [ref(film)]
 
 
 # --- what the follow graph reaches ----------------------------------------------------------

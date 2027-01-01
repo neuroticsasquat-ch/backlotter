@@ -77,19 +77,18 @@ async def test_me_calendar_requires_auth(client):
     assert r.status_code == 401
 
 
-async def test_me_calendar_is_403_for_an_unentitled_user(
-    authed_client, make_film, add_release_date, follow_film
+async def test_a_free_account_reads_its_calendar(
+    free_client, make_film, add_release_date, follow_film
 ):
-    # A followed film, so the refusal is the gate and not an empty set: 403 rather than
-    # an empty collection is what lets the client render the D-41 locked panel (D-39).
+    """FT-2: My films is free. A free account sees the date of a film it follows."""
     film = await make_film(slug="a-film", title="A Film")
     await add_release_date(film=film, release_date=_FUTURE, release_type=3)
-    await follow_film(user=authed_client.user, film=film)
+    await follow_film(user=free_client.user, film=film)
 
-    r = await authed_client.get("/me/calendar")
+    r = await free_client.get("/me/calendar")
 
-    assert r.status_code == 403
-    assert r.json()["detail"] == "entitlement_required"
+    assert r.status_code == 200
+    assert _refs(r.json()) == [ref(film)]
 
 
 # --- the envelope --------------------------------------------------------------------------

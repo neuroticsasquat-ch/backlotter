@@ -38,6 +38,7 @@ from upmovies.app.entitlements import is_entitled, require_entitled
 from upmovies.app.models import ImportJob, User
 from upmovies.app.rate_limit import rate_limit
 from upmovies.app.repos import import_job_repo, tmdb_auth_repo
+from upmovies.app.verification import require_verified
 from upmovies.config import Settings, get_settings
 from upmovies.deps import get_current_user, get_session, require_csrf
 from upmovies.ingest.imports.review import discard_unconfirmed
@@ -63,6 +64,11 @@ it requires, which a bare cross-site redirect into the API would carry neither o
 than configured, so there is no second origin to keep in step with `PUBLIC_BASE_URL`."""
 
 entitled = require_entitled()
+# An import ends in follows, so starting one needs a verified address (FT-4). On `start`
+# alone: `callback` takes only a token `start` issued to this account, an address once
+# verified stays verified, and the follows themselves are written by the confirm
+# (`routers/imports.py`), which carries the gate too.
+verified = require_verified()
 
 router = APIRouter(prefix="/me/import/tmdb", tags=["me"])
 
@@ -70,7 +76,7 @@ router = APIRouter(prefix="/me/import/tmdb", tags=["me"])
 @router.get(
     "/start",
     status_code=status.HTTP_302_FOUND,
-    dependencies=[Depends(entitled), Depends(rate_limit("import"))],
+    dependencies=[Depends(entitled), Depends(verified), Depends(rate_limit("import"))],
     response_class=RedirectResponse,
 )
 async def start_tmdb_import(

@@ -15,7 +15,12 @@ from upmovies.billing import subscription_repo
 from upmovies.billing.models import Subscription
 
 
-async def authed_user_out(db: AsyncSession, user: User, *, csrf_token: str) -> AuthedUserOut:
+async def authed_user_out(
+    db: AsyncSession, user: User, *, csrf_token: str, free_follow_limit: int
+) -> AuthedUserOut:
+    """`free_follow_limit` is the caller's `Settings.free_follow_limit`: it is answered as the
+    account's `follow_limit` while the account is free, and an entitled account's is null."""
+    entitled = is_entitled(user)
     subscription = await subscription_repo.get_by_user_id(db, user.id)
     return AuthedUserOut(
         id=user.id,
@@ -23,10 +28,11 @@ async def authed_user_out(db: AsyncSession, user: User, *, csrf_token: str) -> A
         display_name=user.display_name,
         is_admin=user.is_admin,
         email_verified=is_verified(user),
-        entitled=is_entitled(user),
+        entitled=entitled,
         entitled_until=user.entitled_until,
         onboarded=is_onboarded(user),
         subscription=_subscription_out(subscription) if subscription is not None else None,
+        follow_limit=None if entitled else free_follow_limit,
         created_at=user.created_at,
         csrf_token=csrf_token,
     )

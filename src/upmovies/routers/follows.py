@@ -1,8 +1,10 @@
-"""`/me/follows`: the follow graph's CRUD (D-10), subscriber-only (D-39).
+"""`/me/follows`: the follow graph's CRUD (D-10), open to every signed-in account (FT-2).
 
-Every route carries `require_entitled()`, applied once at the router so a route added later
-cannot forget it; the handlers that need the user take the same dependency object, which FastAPI
-resolves once per request. Cookie session plus CSRF on the writes, like `/me` next door."""
+A free account follows up to the follow limit and an entitled one without it, so no route here
+carries the entitlement gate: `follow_service.follow` is where the two differ (FT-3). Making a
+follow needs a verified address, for every account (FT-4), so `POST` carries
+`require_verified()`; reading and unfollowing do not. Cookie session plus CSRF on the writes,
+like `/me` next door."""
 
 from datetime import datetime
 
@@ -17,18 +19,20 @@ from upmovies.app.dto import (
     headline_release_out,
     normalise_entity_id,
 )
-from upmovies.app.entitlements import require_entitled
-from upmovies.app.errors import NotFound
+from upmovies.app.errors import FollowLimitReached, NotFound
 from upmovies.app.models import Follow, User
 from upmovies.app.repos.follow_repo import EntityLabel
 from upmovies.app.services import follow_service
+from upmovies.app.verification import require_verified
 from upmovies.catalog.headline_release import HeadlineRelease
 from upmovies.config import Settings, get_settings
-from upmovies.deps import get_session, require_csrf
+from upmovies.deps import get_current_user, get_session, require_csrf
 
-entitled = require_entitled()
+verified = require_verified()
 
-router = APIRouter(prefix="/me/follows", tags=["me"], dependencies=[Depends(entitled)])
+# Authentication at the router, so a route added later cannot forget it and a caller without
+# a session is told 401 before any route-level check speaks.
+router = APIRouter(prefix="/me/follows", tags=["me"], dependencies=[Depends(get_current_user)])
 
 
 def _to_out(
@@ -58,7 +62,7 @@ def _to_out(
 
 @router.get("", response_model=FollowListResponse)
 async def list_follows(
-    user: User = Depends(entitled),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> FollowListResponse:
@@ -106,12 +110,13 @@ async def list_follows(
     "",
     response_model=FollowOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_csrf)],
+    # Verification before the CSRF check, as `POST /me/onboarding/complete` orders its gate.
+    dependencies=[Depends(verified), Depends(require_csrf)],
 )
 async def create_follow(
     payload: FollowCreateRequest,
     response: Response,
-    user: User = Depends(entitled),
+    user: User = Depends(verified),
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> FollowOut:
@@ -119,17 +124,28 @@ async def create_follow(
     that is clicked twice should not fail the second time, and the caller can tell which.
 
     A `coverage` in the body is ignored rather than refused (EF-1) — `FollowCreateRequest`
-    never declares it, so the 422 D-1414.6 raised here is gone with the tier it guarded."""
+    never declares it, so the 422 D-1414.6 raised here is gone with the tier it guarded.
+
+    Two refusals, both 403 with the reason in `detail`, which is what the site opens its
+    prompts from. `verification_required` for an account whose address is not verified,
+    entitled or not (FT-4). `follow_limit_reached` for a free account that holds the follow
+    limit already and asks for a follow it does not have (FT-3); the existing-row 200 above
+    is answered at any count."""
     try:
         follow, label, created = await follow_service.follow(
             db,
             user=user,
             entity_type=payload.entity_type,
             entity_id=payload.entity_id,
+            free_follow_limit=settings.free_follow_limit,
         )
     except NotFound:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="entity_not_found"
+        ) from None
+    except FollowLimitReached:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="follow_limit_reached"
         ) from None
     if not created:
         response.status_code = status.HTTP_200_OK
@@ -151,7 +167,7 @@ async def create_follow(
 async def update_follow(
     entity_type: FollowEntityType,
     entity_id: str,
-    user: User = Depends(entitled),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> FollowOut:
@@ -197,7 +213,7 @@ async def update_follow(
 async def delete_follow(
     entity_type: FollowEntityType,
     entity_id: str,
-    user: User = Depends(entitled),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> Response:
     try:
