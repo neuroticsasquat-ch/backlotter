@@ -49,3 +49,11 @@ says so on every surface.
   not proof. That is the same standard the tax calculation uses.
 - Selling in a second country reopens this ADR and ADR-0024 together.
 - The terms, the refund policy and the privacy policy name Stripe and describe a US sale.
+
+## Amendment: the buyer always has an account (2027-01-01, ADR-0039)
+
+Checkout is now started only by a signed-in account with a verified address, so the webhook that
+turns a non-US buyer away no longer has to decide whether to make an account: the account exists
+and stays a **free account**. A subscription with no trial, which was charged at once, is
+refunded as well as cancelled. A reader outside the US can therefore hold a free account or a
+**comp**, and still cannot hold a **subscription**.
