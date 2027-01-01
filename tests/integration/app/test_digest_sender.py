@@ -38,7 +38,7 @@ TODAY = date(2026, 9, 18)
 """A Friday — off the default `SLATE_WEEKDAY`, so a daily send on it carries no slate."""
 SLATE_DAY = date(2026, 9, 17)
 """A Thursday, the default `SLATE_WEEKDAY` (DC-2)."""
-GRANTED = datetime(2027, 1, 1, tzinfo=UTC)
+GRANTED = datetime(2099, 1, 1, tzinfo=UTC)
 LAPSED = datetime(2026, 1, 1, tzinfo=UTC)
 PENDING_PURGE = datetime(2026, 10, 2, tzinfo=UTC)
 """A pending-deletion date: any non-NULL `purge_after` is pending (AM-13), whatever the date."""

@@ -1337,8 +1337,91 @@ class SitemapEntity:
     ref: str
 
 
-async def get_sitemap_entities(session: AsyncSession) -> list[SitemapEntity]:
-    """Every person, studio and franchise page worth crawling (EF-17).
+def _sitemap_in_reach() -> ColumnElement[bool]:
+    settings = get_settings()
+    today = datetime.now(UTC).date()
+    return or_(
+        in_play_clause(today=today, excluded_statuses=settings.tmdb_excluded_statuses),
+        alert_window_clause(today=today, max_age_days=settings.provider_poll_max_age_days),
+    )
+
+
+def _sitemap_people() -> Select[int, str]:
+    return (
+        select(Person.id, Person.name)
+        .join(FilmCredit, FilmCredit.person_id == Person.id)
+        .join(Film, Film.id == FilmCredit.film_id)
+        .where(_LIVE_PERSON, _sitemap_in_reach())
+        .group_by(Person.id, Person.name)
+        .order_by(Person.id.asc())
+    )
+
+
+def _sitemap_studios() -> Select[int, str]:
+    return (
+        select(ProductionCompany.id, ProductionCompany.name)
+        .join(FilmProductionCompany, FilmProductionCompany.company_id == ProductionCompany.id)
+        .join(Film, Film.id == FilmProductionCompany.film_id)
+        .where(_sitemap_in_reach())
+        .group_by(ProductionCompany.id, ProductionCompany.name)
+        .order_by(ProductionCompany.id.asc())
+    )
+
+
+def _sitemap_franchises() -> Select[int, str]:
+    return (
+        select(Collection.id, Collection.name)
+        .join(Film, Film.collection_id == Collection.id)
+        .where(_sitemap_in_reach())
+        .group_by(Collection.id, Collection.name)
+        .order_by(Collection.id.asc())
+    )
+
+
+def _sitemap_films() -> Select[int, str, datetime]:
+    return (
+        select(Film.tmdb_id, Film.title, func.max(Event.created_at))
+        .join(Event, Event.film_id == Film.id)
+        .join(EventSummary, EventSummary.event_id == Event.id)
+        # A follower-only card neither lists a film nor moves its `lastmod` (NEU-3066):
+        # the film page it would point a crawler at does not show it.
+        .where(visible_events(), region_visible(), for_everyone())
+        .group_by(Film.id, Film.tmdb_id, Film.title)
+        # Not `slug`, which is nullable: a slice needs a total order.
+        .order_by(Film.tmdb_id.asc())
+    )
+
+
+# Each entity section of the sitemap: its statement, its pages' route segment, and its ref.
+_SITEMAP_ENTITY_SECTIONS: dict[
+    str, tuple[Callable[[], Select[int, str]], str, Callable[[int, str], str]]
+] = {
+    "people": (_sitemap_people, "person", person_ref),
+    "studios": (_sitemap_studios, "studio", company_ref),
+    "franchises": (_sitemap_franchises, "franchise", collection_ref),
+}
+
+
+async def get_sitemap_counts(session: AsyncSession) -> dict[str, int]:
+    """How many rows each section of the sitemap has, which is how many files it needs
+    (NEU-3459). Each count wraps the statement the section's slices are cut from, so the index
+    cannot name a file the slices do not fill."""
+
+    async def count(statement: Select[*tuple[Any, ...]]) -> int:
+        rows = statement.order_by(None).subquery()
+        return await session.scalar(select(func.count()).select_from(rows)) or 0
+
+    counts = {"films": await count(_sitemap_films())}
+    for section, (statement, _path, _ref) in _SITEMAP_ENTITY_SECTIONS.items():
+        counts[section] = await count(statement())
+    return counts
+
+
+async def get_sitemap_entities(
+    session: AsyncSession, section: str, *, offset: int, limit: int
+) -> list[SitemapEntity]:
+    """One slice of the person, studio or franchise pages worth crawling (EF-17), by id.
+    `section` is `people`, `studios` or `franchises`.
 
     **An entity is listed when it has at least one film in reach** — in play, or inside the
     alert window — which is exactly the set its page renders. The alternative, listing every
@@ -1351,69 +1434,14 @@ async def get_sitemap_entities(session: AsyncSession) -> list[SitemapEntity]:
     which is not a timestamp this schema holds. `lastmod` is optional in the protocol and an
     invented one is worse than none — a wrong date teaches the crawler to ignore the field.
     """
-    settings = get_settings()
-    today = datetime.now(UTC).date()
-    in_reach = or_(
-        in_play_clause(today=today, excluded_statuses=settings.tmdb_excluded_statuses),
-        alert_window_clause(today=today, max_age_days=settings.provider_poll_max_age_days),
-    )
-
-    people = (
-        await session.execute(
-            select(Person.id, Person.name)
-            .join(FilmCredit, FilmCredit.person_id == Person.id)
-            .join(Film, Film.id == FilmCredit.film_id)
-            .where(_LIVE_PERSON, in_reach)
-            .group_by(Person.id, Person.name)
-            .order_by(Person.id.asc())
-        )
-    ).all()
-    companies = (
-        await session.execute(
-            select(ProductionCompany.id, ProductionCompany.name)
-            .join(
-                FilmProductionCompany,
-                FilmProductionCompany.company_id == ProductionCompany.id,
-            )
-            .join(Film, Film.id == FilmProductionCompany.film_id)
-            .where(in_reach)
-            .group_by(ProductionCompany.id, ProductionCompany.name)
-            .order_by(ProductionCompany.id.asc())
-        )
-    ).all()
-    collections = (
-        await session.execute(
-            select(Collection.id, Collection.name)
-            .join(Film, Film.collection_id == Collection.id)
-            .where(in_reach)
-            .group_by(Collection.id, Collection.name)
-            .order_by(Collection.id.asc())
-        )
-    ).all()
-
-    return [
-        *(SitemapEntity(path="person", ref=person_ref(id_, name)) for id_, name in people),
-        *(SitemapEntity(path="studio", ref=company_ref(id_, name)) for id_, name in companies),
-        *(
-            SitemapEntity(path="franchise", ref=collection_ref(id_, name))
-            for id_, name in collections
-        ),
-    ]
+    statement, path, ref = _SITEMAP_ENTITY_SECTIONS[section]
+    rows = (await session.execute(statement().offset(offset).limit(limit))).all()
+    return [SitemapEntity(path=path, ref=ref(id_, name)) for id_, name in rows]
 
 
-async def get_sitemap_films(session: AsyncSession) -> list[SitemapFilm]:
-    rows = (
-        await session.execute(
-            select(Film.tmdb_id, Film.title, func.max(Event.created_at))
-            .join(Event, Event.film_id == Film.id)
-            .join(EventSummary, EventSummary.event_id == Event.id)
-            # A follower-only card neither lists a film nor moves its `lastmod` (NEU-3066):
-            # the film page it would point a crawler at does not show it.
-            .where(visible_events(), region_visible(), for_everyone())
-            .group_by(Film.id, Film.tmdb_id, Film.title)
-            .order_by(Film.slug.asc())
-        )
-    ).all()
+async def get_sitemap_films(session: AsyncSession, *, offset: int, limit: int) -> list[SitemapFilm]:
+    """One slice of the film pages with a card everyone can see, by TMDB id."""
+    rows = (await session.execute(_sitemap_films().offset(offset).limit(limit))).all()
     return [
         SitemapFilm(ref=film_ref(tmdb_id, title), lastmod=lastmod)
         for tmdb_id, title, lastmod in rows

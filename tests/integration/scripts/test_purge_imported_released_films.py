@@ -8,7 +8,6 @@ long ago it has opened since, and whatever TMDB has re-dated it to — exactly w
 """
 
 from datetime import UTC, date, datetime, timedelta
-from xml.etree import ElementTree
 
 from sqlalchemy import func, select
 
@@ -215,8 +214,8 @@ async def test_a_purged_film_leaves_its_page_the_sitemap_and_search(session, cli
 
     async def visible() -> tuple[int, bool, bool]:
         page = await client.get(f"/films/{old_ref}")
-        sitemap = ElementTree.fromstring((await client.get("/sitemap.xml")).text)
-        in_sitemap = any(old_ref in (el.text or "") for el in sitemap.iter())
+        # Once its only film is purged, the file has no rows and is a 404.
+        in_sitemap = old_ref in (await client.get("/sitemap.xml?file=films-1")).text
         search = await client.get("/films/search", params={"q": "benjamin button"})
         in_search = old_ref in [i["ref"] for i in search.json()["items"]]
         return page.status_code, in_sitemap, in_search
