@@ -2,20 +2,27 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http } from "msw";
-import { createRoutesStub } from "react-router";
+import { createRoutesStub, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
 import { invalidTokenResponse } from "@/test/msw/handlers";
-import { meHandler } from "@/test/msw/me";
+import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
 import { Verify } from "./Verify";
+
+function Landing() {
+  const { pathname, search } = useLocation();
+  return <div>landed on {pathname + search}</div>;
+}
 
 function renderVerify(path: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Stub = createRoutesStub([
     { path: "/verify", Component: Verify },
     { path: "/", Component: () => <div>feed</div> },
+    { path: "/film/x", Component: Landing },
+    { path: "/login", Component: Landing },
   ]);
   return render(
     <QueryClientProvider client={qc}>
@@ -94,6 +101,53 @@ describe("Verify", () => {
 
     expect(await screen.findByText(/a new link is on its way/i)).toBeInTheDocument();
     expect(posted).toEqual({ email: "alice@example.com" });
+  });
+
+  describe("with a return address (FT-19)", () => {
+    const verifies = () =>
+      http.post(`${env.apiBaseUrl}/auth/verify`, () => new Response(null, { status: 204 }));
+
+    it("goes there once the token is confirmed, when signed in", async () => {
+      server.use(meHandler(), verifies());
+      renderVerify("/verify?token=tok-123&next=/film/x");
+
+      expect(await screen.findByText("landed on /film/x")).toBeInTheDocument();
+    });
+
+    it("goes through sign-in when signed out", async () => {
+      server.use(unauthMeHandler(), verifies());
+      renderVerify("/verify?token=tok-123&next=/film/x");
+
+      expect(await screen.findByText("landed on /login?next=%2Ffilm%2Fx")).toBeInTheDocument();
+    });
+
+    it("stays on the confirmed page when the address leaves the site", async () => {
+      server.use(meHandler(), verifies());
+      renderVerify("/verify?token=tok-123&next=//evil.example");
+
+      // Signed in and re-read by now, which is when a good address would have been followed.
+      expect(await screen.findByRole("link", { name: /back to your feed/i })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: /email confirmed/i })).toBeInTheDocument();
+    });
+
+    it("goes nowhere when the link is dead, and re-sends one with the address in it", async () => {
+      let posted: unknown;
+      server.use(
+        meHandler({ email: "signedin@example.com", email_verified: false }),
+        http.post(`${env.apiBaseUrl}/auth/verify`, () => invalidTokenResponse()),
+        http.post(`${env.apiBaseUrl}/auth/verify/request`, async ({ request }) => {
+          posted = await request.json();
+          return new Response(null, { status: 202 });
+        }),
+      );
+      renderVerify("/verify?token=stale&next=/film/x");
+
+      await screen.findByDisplayValue("signedin@example.com");
+      await userEvent.click(screen.getByRole("button", { name: /send a new link/i }));
+
+      expect(await screen.findByText(/a new link is on its way/i)).toBeInTheDocument();
+      expect(posted).toEqual({ email: "signedin@example.com", next: "/film/x" });
+    });
   });
 
   it("prefills the re-send address for a signed-in user", async () => {

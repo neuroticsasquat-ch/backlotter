@@ -68,12 +68,13 @@ export interface UserSettings {
 }
 
 /** `GET /auth/signup-policy` (WL-17): the two switches the signup and login pages render
- *  from, and whether the subscription is on sale (SB-16). Public and read from settings, so it
- *  says nothing a refused signup would not. */
+ *  from, whether the subscription is on sale (SB-16), and how many follows a free account may
+ *  hold (FT-3). Public and read from settings, so it says nothing a refused signup would not. */
 export interface SignupPolicy {
   invite_required: boolean;
   waitlist_open: boolean;
   billing_enabled: boolean;
+  free_follow_limit: number;
 }
 
 /** `GET` / `PUT /me/waitlist` (WL-12): when the account joined, or null when it is not on the

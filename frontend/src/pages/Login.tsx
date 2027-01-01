@@ -8,6 +8,7 @@ import { ApiError } from "@/api/client";
 import { useSignupPolicy } from "@/api/signup-policy";
 import { pendingDeletionDate } from "@/lib/account-deletion";
 import { formatEventDate } from "@/lib/format";
+import { safeNext, withNext } from "@/lib/safe-next";
 import { SITE_NAME } from "@/lib/seo";
 
 /** What the settings page's Delete account hands this page in router state (AM-20). */
@@ -18,6 +19,7 @@ export function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
+  const next = safeNext(params.get("next"));
   // Only a policy known to be invite-only changes the signup line; loading or failed keeps
   // today's (WL-17), so a failed read never hides the way in.
   const policy = useSignupPolicy().data;
@@ -38,8 +40,9 @@ export function Login() {
 
   function signedIn(user: AuthedUser) {
     // An explicit `next` is where the visitor was headed before the guard stopped them, and
-    // always wins — including over the onboarding landing below.
-    navigate(params.get("next") || landingFor(user));
+    // always wins — including over the onboarding landing below. One that leaves the site is no
+    // `next` at all (FT-19).
+    navigate(next ?? landingFor(user));
   }
 
   function failed(err: unknown) {
@@ -193,7 +196,7 @@ export function Login() {
           )}
           <p className="mt-2 text-sm">
             Have an invite?{" "}
-            <Link to="/signup" className="underline">
+            <Link to={withNext("/signup", next)} className="underline">
               Create your account
             </Link>
           </p>
@@ -201,7 +204,7 @@ export function Login() {
       ) : (
         <p className="mt-2 text-sm">
           New here?{" "}
-          <Link to="/signup" className="underline">
+          <Link to={withNext("/signup", next)} className="underline">
             Sign up
           </Link>
         </p>

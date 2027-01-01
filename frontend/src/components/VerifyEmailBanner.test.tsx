@@ -10,13 +10,13 @@ import { env } from "@/env";
 import { AuthProvider } from "@/components/AuthContext";
 import { VerifyEmailBanner } from "./VerifyEmailBanner";
 
-function renderBanner() {
+function renderBanner(path = "/") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Stub = createRoutesStub([{ path: "/", Component: VerifyEmailBanner }]);
   return render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
-        <Stub initialEntries={["/"]} />
+        <Stub initialEntries={[path]} />
       </AuthProvider>
     </QueryClientProvider>,
   );
@@ -60,6 +60,26 @@ describe("VerifyEmailBanner", () => {
 
     expect(await screen.findByText(/check unverified@example\.com/i)).toBeInTheDocument();
     expect(posted).toEqual({ email: "unverified@example.com" });
+  });
+
+  it("sends the page's return address with the re-send, and passes it on (FT-19)", async () => {
+    let posted: unknown;
+    server.use(
+      meHandler({ email: "unverified@example.com", email_verified: false }),
+      http.post(`${env.apiBaseUrl}/auth/verify/request`, async ({ request }) => {
+        posted = await request.json();
+        return new Response(null, { status: 202 });
+      }),
+    );
+    renderBanner("/?next=%2Ffilm%2Fx");
+    expect(await screen.findByRole("link", { name: /how this works/i })).toHaveAttribute(
+      "href",
+      "/verify?next=%2Ffilm%2Fx",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /resend/i }));
+
+    expect(await screen.findByText(/check unverified@example\.com/i)).toBeInTheDocument();
+    expect(posted).toEqual({ email: "unverified@example.com", next: "/film/x" });
   });
 
   it("does not claim the mail was sent when the request fails", async () => {

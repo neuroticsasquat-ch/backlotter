@@ -18,6 +18,9 @@ export type SignupArgs = {
   turnstileToken: string;
   /** The admin comp path (D-18); omitted when the user didn't enter one. */
   inviteCode?: string;
+  /** Where the verification link should bring the reader back to (FT-19), already checked with
+   *  `safeNext`. */
+  next?: string;
 };
 
 type AuthContextValue = {
@@ -44,7 +47,9 @@ type AuthContextValue = {
    *  signs it out. In that order so the caller can navigate off its guarded page first:
    *  signed out while still on it, `RequireAuth` would redirect to `/login?next=` instead. */
   deleteAccount: (password: string, leave: (purgeAfter: string) => unknown) => Promise<void>;
-  refresh: () => Promise<void>;
+  /** Re-reads the account and answers with it, or null when signed out or never read: as with
+   *  `login`, the `user` field does not yet hold it when the caller resumes. */
+  refresh: () => Promise<AuthedUser | null>;
 };
 
 /**
@@ -96,6 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     await qc.invalidateQueries({ queryKey: ["me"] });
+    return qc.getQueryData<AuthedUser | null>(["me"]) ?? null;
   }, [qc]);
 
   // Synchronously, before `login()` or `restore()` resolves: `/login` navigates to `/` straight
@@ -120,6 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       display_name: string;
       turnstile_token: string;
       invite_code?: string;
+      next?: string;
     }) => authApi.signup(vars),
     onSuccess: (user) => {
       setCsrfToken(user.csrf_token);
@@ -140,7 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       known: meQuery.data !== undefined && !(meQuery.data === null && meQuery.isError),
       login: (email, password) => loginMut.mutateAsync({ email, password }),
       restore: (email, password) => restoreMut.mutateAsync({ email, password }),
-      signup: async ({ email, password, displayName, turnstileToken, inviteCode }) => {
+      signup: async ({ email, password, displayName, turnstileToken, inviteCode, next }) => {
         await signupMut.mutateAsync({
           email,
           password,
@@ -149,6 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // Omitted, not sent empty: the backend validates any code it is given, so a
           // blank string would fail a signup the user never meant to gate on an invite.
           ...(inviteCode ? { invite_code: inviteCode } : {}),
+          ...(next ? { next } : {}),
         });
       },
       logout: async () => {
