@@ -459,7 +459,12 @@ class FollowOut(BaseModel):
     column. It is the same field `public.dto.FilmRowOut` carries, filled from the same batch
     query (`catalog.headline_release`), so a film's date on the follows page and on an entity
     page cannot disagree. Null for a title row too when the film has no displayable release row
-    and no primary date."""
+    and no primary date.
+
+    `live` says whether the follow delivers (FT-6, FT-8): every follow of an entitled account,
+    and a free account's latest `follow_limit` by `live_at`. A **dormant** follow (`live:
+    false`) is listed like any other and reaches no card, date or mail. `live_at` is when the
+    follow was made or last made live, the one stored thing the answer is worked out from."""
 
     entity_type: str
     entity_id: str
@@ -469,10 +474,29 @@ class FollowOut(BaseModel):
     source: str
     created_at: datetime
     last_activity_at: datetime | None
+    live: bool
+    live_at: datetime
+
+
+class FollowKeyOut(BaseModel):
+    """Which follow, and nothing about it: the list it sits beside already carries the row."""
+
+    entity_type: str
+    entity_id: str
 
 
 class FollowListResponse(BaseModel):
+    """`limit` is the account's follow limit, null for an entitled account: `UserOut`'s
+    `follow_limit`, repeated here so the follows page counts against the limit its rows were
+    cut to.
+
+    `next_dormant` is the live follow that a *Make live* would make dormant (FT-7): the one
+    that has been live longest. Null when nothing would go dormant, which is an entitled
+    account and a free one that holds no more than the limit."""
+
     items: list[FollowOut]
+    limit: int | None
+    next_dormant: FollowKeyOut | None
 
 
 # The imports (D-15, D-16). The job row as the owner polls it — every field of `app.import_job`

@@ -14,9 +14,9 @@ delivered a few cards each. The ORM is kept out of the seed on purpose: its flus
 would take longer than the thing being measured.
 
 It reports, median of 3, each in its own timing window so nothing lands in the wrong column:
-the four linear passes individually (follow rows, entity labels, `headline_release`,
-`last_activity`), the service total, the `FollowOut` build and the JSON dump, and the payload
-size raw and gzipped at the level `GZipMiddleware` uses."""
+the five linear passes individually (follow rows, entity labels, `headline_release`,
+`last_activity`, the live keys), the service total, the `FollowOut` build and the JSON dump,
+and the payload size raw and gzipped at the level `GZipMiddleware` uses."""
 
 import asyncio
 import gzip
@@ -37,7 +37,7 @@ from upmovies.app.dto import FollowListResponse
 from upmovies.app.models import Base, User
 from upmovies.app.repos import follow_repo
 from upmovies.app.services import follow_service
-from upmovies.app.services.follow_service import _last_activity
+from upmovies.app.services.follow_service import _last_activity, _live_keys
 from upmovies.catalog.headline_release import headline_releases
 from upmovies.config import get_settings
 from upmovies.routers.follows import _to_out
@@ -172,19 +172,29 @@ async def measure(engine: AsyncEngine, user_id: uuid.UUID) -> dict[str, float]:
         t3 = time.perf_counter()
         await _last_activity(db, user_id=user.id, free_follow_limit=free_follow_limit)
         t4 = time.perf_counter()
+        await _live_keys(db, user_id=user.id, free_follow_limit=free_follow_limit)
+        t_live = time.perf_counter()
 
         # A cold identity map for the whole-service window, so it pays for its own row loads.
         db.expunge_all()
         user = await db.get(User, user_id)
         assert user is not None
         t5 = time.perf_counter()
-        rows = await follow_service.list_follows(
+        listed = await follow_service.list_follows(
             db, user=user, free_follow_limit=free_follow_limit
         )
         t6 = time.perf_counter()
-        items = [_to_out(r.follow, r.label, r.headline, r.last_activity) for r in rows]
+        items = [
+            _to_out(r.follow, r.label, r.headline, r.last_activity, r.live) for r in listed.rows
+        ]
         t7 = time.perf_counter()
-        body = FollowListResponse(items=items).model_dump_json().encode()
+        # The bench user is entitled, so nothing is next to go dormant.
+        assert listed.next_dormant is None
+        body = (
+            FollowListResponse(items=items, limit=listed.limit, next_dormant=None)
+            .model_dump_json()
+            .encode()
+        )
         t8 = time.perf_counter()
         compressed = gzip.compress(body, GZIP_LEVEL)
         t9 = time.perf_counter()
@@ -194,6 +204,7 @@ async def measure(engine: AsyncEngine, user_id: uuid.UUID) -> dict[str, float]:
         "labels": t2 - t1,
         "headline": t3 - t2,
         "activity": t4 - t3,
+        "live": t_live - t4,
         "service": t6 - t5,
         "dto": t7 - t6,
         "json": t8 - t7,
@@ -224,7 +235,7 @@ async def main() -> None:
     print(f"follows={n} cards_per_film={cards_per_film} (median of {RUNS})")
     print(
         f"  rows {ms('rows')} | labels {ms('labels')} | headline {ms('headline')} | "
-        f"activity {ms('activity')}"
+        f"activity {ms('activity')} | live {ms('live')}"
     )
     print(
         f"  service {ms('service')} | dto {ms('dto')} | json {ms('json')} | "

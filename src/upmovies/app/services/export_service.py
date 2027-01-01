@@ -74,6 +74,9 @@ class ExportFollow(BaseModel):
     name: str | None
     source: str
     created_at: datetime
+    # When the follow was made, or last made live: what decides which of a free account's
+    # follows are live (FT-6). Added after `schema_version` 1 shipped; additive.
+    live_at: datetime
 
 
 class ExportImportCandidate(BaseModel):
@@ -285,6 +288,7 @@ async def build_export(db: AsyncSession, *, user: User, now: datetime) -> Accoun
                 name=label.name if (label := labels.get((f.entity_type, f.entity_id))) else None,
                 source=f.source,
                 created_at=f.created_at,
+                live_at=f.live_at,
             )
             for f in follows
         ],

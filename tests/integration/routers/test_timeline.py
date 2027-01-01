@@ -159,6 +159,41 @@ async def test_a_free_account_reads_its_timeline(free_client, session, make_film
     assert [item["film_ref"] for item in r.json()["items"]] == [ref(film)]
 
 
+async def test_make_live_moves_a_films_cards_onto_the_timeline_and_anothers_off(
+    free_client, session, make_film, add_event
+):
+    """FT-7, FT-8: a dormant follow delivers nothing until it is made live, and the follow that
+    goes dormant in its place stops delivering at once. Nothing but `live_at` is written."""
+    films = [await make_film(slug=f"film-{n}") for n in range(6)]
+    for film in films:
+        await add_event(film=film, summary=film.slug)
+    made_live = datetime(2026, 10, 1, 12, tzinfo=UTC)
+    session.add_all(
+        Follow(
+            user_id=free_client.user.id,
+            entity_type="title",
+            entity_id=str(film.id),
+            source="manual",
+            live_at=made_live + timedelta(days=n),
+        )
+        for n, film in enumerate(films)
+    )
+    await session.commit()
+
+    async def on_the_timeline() -> set[str]:
+        r = await free_client.get("/me/timeline")
+        assert r.status_code == 200, r.text
+        return {item["film_ref"] for item in r.json()["items"]}
+
+    # Six follows at a limit of five: the first made live is dormant, the second is next.
+    assert await on_the_timeline() == {ref(f) for f in films[1:]}
+
+    r = await free_client.put(f"/me/follows/title/{films[0].id}/live")
+
+    assert r.status_code == 200, r.text
+    assert await on_the_timeline() == {ref(films[0])} | {ref(f) for f in films[2:]}
+
+
 # --- what the follow graph reaches ----------------------------------------------------------
 
 

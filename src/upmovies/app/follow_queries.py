@@ -96,7 +96,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import aliased
-from sqlalchemy.sql.elements import ColumnElement, Label
+from sqlalchemy.sql.base import ReadOnlyColumnCollection
+from sqlalchemy.sql.elements import ColumnElement, KeyedColumnElement, Label
 from sqlalchemy.sql.selectable import Subquery
 
 from upmovies.app.entitlements import entitled_user_clause
@@ -292,15 +293,53 @@ def live_follows(user_id: UUID, *, free_follow_limit: int) -> Subquery:
             Follow.live_at.label("live_at"),
         )
         .where(Follow.user_id == user_id)
-        .order_by(
-            Follow.live_at.desc(),
-            Follow.created_at.desc(),
-            Follow.entity_type,
-            Follow.entity_id,
-        )
+        .order_by(*_latest_live_first(Follow.__table__.c))
         .limit(limit)
         .subquery("live_follows")
     )
+
+
+def _latest_live_first(
+    columns: ReadOnlyColumnCollection[str, KeyedColumnElement[Any]],
+) -> tuple[ColumnElement[Any], ...]:
+    """The live rule's order (FT-6), over `app.follow`'s columns or `live_follows`' own: the
+    follow made live most recently first, then the one followed most recently, then the key.
+
+    Spelled once because two things read it: `live_follows` cuts the account's follows to the
+    limit in this order, and `live_follow_keys` reads what is left in it, so the follow it lists
+    last is the one the cut would drop next."""
+    return (
+        columns.live_at.desc(),
+        columns.created_at.desc(),
+        columns.entity_type,
+        columns.entity_id,
+    )
+
+
+def live_follow_keys(
+    user_id: UUID, *, free_follow_limit: int, only: tuple[str, str] | None = None
+) -> Select[str, str]:
+    """`(entity_type, entity_id)` of this account's **live** follows, latest live first
+    (FT-6, FT-7): what `GET /me/follows` marks its rows from.
+
+    The rows are `live_follows`' and nothing else decides which are there, so the follows page
+    cannot call a follow live that the timeline and the digest treat as dormant. A follow the
+    account holds and this leaves out is **dormant**.
+
+    **The last row is the next to go dormant.** The order is the one `live_follows` cuts in
+    (`_latest_live_first`), so a follow made live now goes to the top and, on a free account
+    that already holds the limit, pushes the last one out. That is the follow a *Make live*
+    control names before the reader confirms.
+
+    `only` narrows to one `(entity_type, entity_id)`, applied to what `live_follows` returns and
+    never inside it: the single-row follow routes ask whether one follow is live, the same seam
+    as `follow_last_activity`'s.
+    """
+    live = live_follows(user_id, free_follow_limit=free_follow_limit)
+    stmt = select(live.c.entity_type, live.c.entity_id).order_by(*_latest_live_first(live.c))
+    if only is None:
+        return stmt
+    return stmt.where(live.c.entity_type == only[0], live.c.entity_id == only[1])
 
 
 @dataclass(frozen=True)

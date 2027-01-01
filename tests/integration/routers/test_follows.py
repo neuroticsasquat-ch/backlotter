@@ -3,15 +3,17 @@ verified address to follow and the follow limit on a free account (FT-2 to FT-4)
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 
 from tests.fixtures.catalog import add_film
 from tests.fixtures.users import ENTITLED_UNTIL, _build_authed_client
+from upmovies.app.errors import NotFound
 from upmovies.app.models import Follow, User
+from upmovies.app.services import follow_service
 from upmovies.catalog.models import Person
 
 
@@ -36,9 +38,11 @@ async def test_list_requires_auth(client):
     assert r.status_code == 401
 
 
-@pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE"])
+@pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE", "PUT"])
 async def test_every_write_requires_auth(client, method):
-    path = "/me/follows" if method == "POST" else "/me/follows/person/1"
+    path = {"POST": "/me/follows", "PUT": "/me/follows/person/1/live"}.get(
+        method, "/me/follows/person/1"
+    )
     r = await client.request(method, path, json={"entity_type": "person", "entity_id": "1"})
     assert r.status_code == 401
 
@@ -223,6 +227,261 @@ async def test_an_unverified_account_cannot_follow(session, make_user, entitled_
     assert r.json()["detail"] == "verification_required"
     assert listed.status_code == 200
     assert await _follow_count(session, user) == 0
+
+
+# --- live and dormant follows, and Make live (FT-6, FT-7) ------------------------------------
+
+MADE_LIVE = datetime(2026, 10, 1, 12, tzinfo=UTC)
+"""When the first of `_hold_follows_made_live_in_turn`'s follows was made live."""
+
+
+async def _hold_follows_made_live_in_turn(session, user, ids) -> None:
+    """Each follow made live a day after the one before it and *followed* a day before it, so
+    the two orders are opposite and only `live_at` can be what the live rule read. With seven
+    on a free account the first two are dormant and the third is the next to go dormant."""
+    session.add_all(
+        Follow(
+            user_id=user.id,
+            entity_type="person",
+            entity_id=str(i),
+            source="manual",
+            created_at=MADE_LIVE - timedelta(days=n),
+            live_at=MADE_LIVE + timedelta(days=n),
+        )
+        for n, i in enumerate(ids)
+    )
+    await session.commit()
+
+
+def _person(person_id: int) -> dict:
+    return {"entity_type": "person", "entity_id": str(person_id)}
+
+
+async def _listed(client) -> tuple[list[int], list[int], dict]:
+    """The list route's answer as (the people that are live, the people that are dormant, the
+    body)."""
+    r = await client.get("/me/follows")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    live = sorted(int(f["entity_id"]) for f in body["items"] if f["live"])
+    dormant = sorted(int(f["entity_id"]) for f in body["items"] if not f["live"])
+    return live, dormant, body
+
+
+async def test_a_free_account_holding_seven_lists_five_live_and_two_dormant(free_client, session):
+    await _add_people(session, range(1, 8))
+    await _hold_follows_made_live_in_turn(session, free_client.user, range(1, 8))
+
+    live, dormant, body = await _listed(free_client)
+
+    assert (live, dormant) == ([3, 4, 5, 6, 7], [1, 2])
+    assert body["limit"] == 5
+    # The live follow that has been live longest: the one a Make live would make dormant.
+    assert body["next_dormant"] == _person(3)
+    by_id = {f["entity_id"]: f for f in body["items"]}
+    assert at(by_id["7"]["live_at"]) == MADE_LIVE + timedelta(days=6)
+    assert at(by_id["1"]["live_at"]) == MADE_LIVE
+
+
+async def test_an_entitled_accounts_follows_are_all_live(entitled_client, session):
+    await _add_people(session, range(1, 8))
+    await _hold_follows_made_live_in_turn(session, entitled_client.user, range(1, 8))
+
+    live, dormant, body = await _listed(entitled_client)
+
+    assert (live, dormant) == ([1, 2, 3, 4, 5, 6, 7], [])
+    assert body["limit"] is None
+    assert body["next_dormant"] is None
+
+
+@pytest.mark.parametrize("held", [5, 2], ids=["at the limit", "below it"])
+async def test_a_free_account_within_the_limit_has_nothing_to_go_dormant(
+    free_client, session, held
+):
+    people = range(1, held + 1)
+    await _add_people(session, people)
+    await _hold_follows_made_live_in_turn(session, free_client.user, people)
+
+    live, dormant, body = await _listed(free_client)
+
+    assert (live, dormant) == (list(people), [])
+    assert body["limit"] == 5
+    assert body["next_dormant"] is None
+
+
+async def test_follows_made_at_one_instant_go_dormant_by_the_key(free_client, session):
+    """An import writes its follows in one statement, so they share both timestamps and only
+    the key orders them: the list and `next_dormant` break the tie as the live rule does."""
+    await _add_people(session, range(1, 8))
+    await _hold_follows(session, free_client.user, range(1, 8))
+
+    live, dormant, body = await _listed(free_client)
+
+    assert (live, dormant) == ([1, 2, 3, 4, 5], [6, 7])
+    assert body["next_dormant"] == _person(5)
+
+
+async def test_make_live_trades_the_dormant_follow_for_the_one_live_longest(free_client, session):
+    await _add_people(session, range(1, 8))
+    await _hold_follows_made_live_in_turn(session, free_client.user, range(1, 8))
+    _, _, before = await _listed(free_client)
+
+    r = await free_client.put("/me/follows/person/1/live")
+
+    assert r.status_code == 200, r.text
+    made = r.json()
+    assert (made["entity_type"], made["entity_id"], made["name"]) == ("person", "1", "Person 1")
+    assert made["live"] is True
+    assert datetime.fromisoformat(made["live_at"]) > MADE_LIVE + timedelta(days=6)
+    # When it was followed is not what changed.
+    assert at(made["created_at"]) == MADE_LIVE
+
+    live, dormant, after = await _listed(free_client)
+    # The follow `next_dormant` named is the one that went, and the list names the next.
+    assert before["next_dormant"] == _person(3)
+    assert (live, dormant) == ([1, 4, 5, 6, 7], [2, 3])
+    assert after["next_dormant"] == _person(4)
+
+
+async def test_make_live_normalises_the_id_like_follow_does(free_client, session):
+    await _add_people(session, range(1, 8))
+    await _hold_follows_made_live_in_turn(session, free_client.user, range(1, 8))
+
+    r = await free_client.put("/me/follows/person/001/live")
+
+    assert r.status_code == 200
+    assert r.json()["entity_id"] == "1"
+
+
+async def test_make_live_on_an_entitled_account_changes_nothing_anyone_sees(
+    entitled_client, session
+):
+    await _add_people(session, range(1, 8))
+    await _hold_follows_made_live_in_turn(session, entitled_client.user, range(1, 8))
+
+    r = await entitled_client.put("/me/follows/person/1/live")
+
+    assert r.status_code == 200
+    assert datetime.fromisoformat(r.json()["live_at"]) > MADE_LIVE + timedelta(days=6)
+    live, dormant, body = await _listed(entitled_client)
+    assert (live, dormant) == ([1, 2, 3, 4, 5, 6, 7], [])
+    assert body["next_dormant"] is None
+
+
+async def test_make_live_of_a_follow_the_account_does_not_hold_is_404(
+    free_client, make_user, session
+):
+    """Another account's follow of the same person is not this account's to make live."""
+    other = await make_user(email="other@example.com")
+    await _add_people(session, [1])
+    await _hold_follows_made_live_in_turn(session, other, [1])
+
+    r = await free_client.put("/me/follows/person/1/live")
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "follow_not_found"
+    theirs = await session.get(Follow, (other.id, "person", "1"), populate_existing=True)
+    assert theirs is not None and theirs.live_at == MADE_LIVE
+
+
+async def test_make_live_of_a_follow_unfollowed_meanwhile_writes_nothing(free_client, session):
+    """The unfollow that lands between the route's read and its write: the repo says the row
+    is gone, which the service answers as not held, and the stale row is not written back."""
+    await _add_people(session, [1])
+    await _hold_follows_made_live_in_turn(session, free_client.user, [1])
+    held = await session.get(Follow, (free_client.user.id, "person", "1"))
+    assert held is not None
+    real_get = follow_service.follow_repo.get
+
+    async def get_then_lose_it(db, **key):
+        found = await real_get(db, **key)
+        await db.execute(delete(Follow).where(Follow.user_id == free_client.user.id))
+        return found
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(follow_service.follow_repo, "get", get_then_lose_it)
+        with pytest.raises(NotFound):
+            await follow_service.make_live(
+                session, user=free_client.user, entity_type="person", entity_id="1"
+            )
+
+    await session.rollback()
+    await session.refresh(held)
+    assert held.live_at == MADE_LIVE
+
+
+async def test_make_live_with_a_malformed_id_is_422(free_client):
+    r = await free_client.put("/me/follows/person/not-a-number/live")
+
+    assert r.status_code == 422
+    assert r.json()["detail"] == "invalid_entity_id"
+
+
+@pytest.mark.parametrize("entitled_until", [None, ENTITLED_UNTIL], ids=["free", "entitled"])
+async def test_an_unverified_account_cannot_make_a_follow_live(session, make_user, entitled_until):
+    user = await make_user(email="unverified@example.com", entitled_until=entitled_until)
+    await _add_people(session, [1])
+    await _hold_follows_made_live_in_turn(session, user, [1])
+
+    async with await _build_authed_client(session, user) as c:
+        r = await c.put("/me/follows/person/1/live")
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "verification_required"
+    held = await session.get(Follow, (user.id, "person", "1"), populate_existing=True)
+    assert held is not None and held.live_at == MADE_LIVE
+
+
+async def test_make_live_requires_the_csrf_header(free_client, session):
+    await _add_people(session, [1])
+    await _hold_follows_made_live_in_turn(session, free_client.user, [1])
+    del free_client.headers["X-CSRF-Token"]
+
+    r = await free_client.put("/me/follows/person/1/live")
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "csrf_invalid"
+    held = await session.get(Follow, (free_client.user.id, "person", "1"), populate_existing=True)
+    assert held is not None and held.live_at == MADE_LIVE
+
+
+async def test_unfollowing_a_live_follow_makes_the_latest_dormant_one_live(free_client, session):
+    await _add_people(session, range(1, 8))
+    await _hold_follows_made_live_in_turn(session, free_client.user, range(1, 8))
+
+    assert (await free_client.delete("/me/follows/person/7")).status_code == 204
+
+    live, dormant, body = await _listed(free_client)
+    # 2 was made live after 1, so it is the one that comes back; nothing was written for it.
+    assert (live, dormant) == ([2, 3, 4, 5, 6], [1])
+    assert body["next_dormant"] == _person(2)
+
+
+async def test_the_single_row_routes_say_whether_the_follow_is_live(free_client, session):
+    """A repeat follow and the no-op PATCH answer a `FollowOut` too, and the client reconciles
+    its cache from it: a dormant follow must not come back live from a button."""
+    await _add_people(session, range(1, 8))
+    await _hold_follows_made_live_in_turn(session, free_client.user, range(1, 8))
+
+    dormant = await _follow_person(free_client, 1)
+    live = await _follow_person(free_client, 7)
+    patched = await free_client.patch("/me/follows/person/2")
+
+    assert (dormant.status_code, live.status_code, patched.status_code) == (200, 200, 200)
+    assert dormant.json()["live"] is False
+    assert at(dormant.json()["live_at"]) == MADE_LIVE
+    assert live.json()["live"] is True
+    assert patched.json()["live"] is False
+
+
+async def test_a_new_follow_answers_live(free_client, session):
+    await _add_people(session, [1])
+
+    r = await _follow_person(free_client, 1)
+
+    assert r.status_code == 201
+    assert r.json()["live"] is True
+    assert at(r.json()["live_at"]) == at(r.json()["created_at"])
 
 
 # --- following -----------------------------------------------------------------------------

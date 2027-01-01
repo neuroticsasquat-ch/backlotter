@@ -5,10 +5,11 @@ from collections.abc import Iterable
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm.attributes import set_committed_value
 
 from upmovies.app.models import Follow
 from upmovies.catalog.models import Collection, Film, Person, ProductionCompany
@@ -136,6 +137,32 @@ async def count_for_user(db: AsyncSession, user_id: UUID) -> int:
         select(func.count()).select_from(Follow).where(Follow.user_id == user_id)
     )
     return count or 0
+
+
+async def make_live(db: AsyncSession, follow: Follow) -> bool:
+    """Set the follow's `live_at` to now and put the new value on the row (FT-7). `False`,
+    with nothing written, when the row is no longer there: an unfollow that landed after the
+    caller read it.
+
+    The database's clock, as the column's default is, so a follow made live and a follow just
+    made are ordered by one clock. Core with `RETURNING`, because the value is the statement's
+    and not one this process can hand the ORM; it is set as the row's loaded value, so the
+    flush that follows does not write it a second time."""
+    live_at = await db.scalar(
+        update(Follow)
+        .where(
+            Follow.user_id == follow.user_id,
+            Follow.entity_type == follow.entity_type,
+            Follow.entity_id == follow.entity_id,
+        )
+        .values(live_at=func.now())
+        .returning(Follow.live_at)
+        .execution_options(synchronize_session=False)
+    )
+    if live_at is None:
+        return False
+    set_committed_value(follow, "live_at", live_at)
+    return True
 
 
 async def delete(db: AsyncSession, follow: Follow) -> None:
