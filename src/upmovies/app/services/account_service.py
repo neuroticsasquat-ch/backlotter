@@ -1,6 +1,4 @@
 import logging
-import re
-import secrets
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
@@ -74,32 +72,6 @@ async def signup(
     await db.commit()
     await db.refresh(user)
     return user, sess_id, csrf
-
-
-async def create_for_buyer(db: AsyncSession, *, email: str, name: str | None) -> User:
-    """Create the account of somebody who paid before having one (SB-6). `name` is what they
-    gave Stripe, if anything. Caller commits.
-
-    Its password is a random one nobody is ever told, and its address is unverified, until the
-    mailed set-password link is spent (`reset_service.consume_set_password`). A bare waitlist
-    entry for the address becomes the account's, as at signup (WL-10).
-
-    `IntegrityError` when the address was taken since the caller looked it up."""
-    user = await user_repo.create(
-        db,
-        email=email,
-        password_hash=hash_password(secrets.token_urlsafe(32)),
-        display_name=buyer_display_name(name, email=email),
-    )
-    await waitlist_service.adopt_on_signup(db, user_id=user.id, email=user.email)
-    return user
-
-
-def buyer_display_name(name: str | None, *, email: str) -> str:
-    """The name given to Stripe, made to fit `dto.DisplayName`, or else the address's local
-    part. A control character would otherwise reach the plain-text mails that greet by name."""
-    cleaned = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", name or "").split())
-    return (cleaned or email.partition("@")[0])[:100].strip()
 
 
 async def _check_credentials(

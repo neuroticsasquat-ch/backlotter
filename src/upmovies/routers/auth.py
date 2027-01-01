@@ -353,38 +353,6 @@ async def reset_password(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/set-password", response_model=AuthedUserOut)
-async def set_password(
-    payload: PasswordResetConsumeRequest,
-    request: Request,
-    response: Response,
-    db: AsyncSession = Depends(get_session),
-    settings: Settings = Depends(get_settings),
-) -> AuthedUserOut:
-    """Spend the link a buyer's new account was mailed (SB-6): set its first password, verify
-    its address and sign the reader in. `400 invalid_token` as `/auth/reset` answers it.
-
-    No session and no CSRF, as `/auth/reset`. Unlike it, this one opens a session: the account
-    has no other, and its owner has just paid and has nothing else to sign in with."""
-    try:
-        user, sess_id, csrf = await reset_service.consume_set_password(
-            db,
-            token=payload.token,
-            new_password=payload.new_password,
-            ttl_days=settings.session_ttl_days,
-            user_agent=request.headers.get("user-agent"),
-            ip=request.client.host if request.client else None,
-        )
-    except InvalidToken as err:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_token"
-        ) from err
-    set_auth_cookies(response, session_id=sess_id, csrf=csrf, settings=settings)
-    return await authed_user_out(
-        db, user, csrf_token=csrf, free_follow_limit=settings.free_follow_limit
-    )
-
-
 @router.post(
     "/email-change/request",
     status_code=status.HTTP_202_ACCEPTED,

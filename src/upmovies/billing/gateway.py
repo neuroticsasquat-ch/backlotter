@@ -121,8 +121,8 @@ class StripeGateway:
         terms_acceptance: str,
         success_url: str,
         cancel_url: str,
-        client_reference_id: str | None = None,
-        customer_email: str | None = None,
+        client_reference_id: str,
+        customer_email: str,
         trial_days: int | None = None,
     ) -> str:
         """Open a Checkout session selling `plan`, and return the URL to send the buyer to.
@@ -142,11 +142,9 @@ class StripeGateway:
             "custom_text": {"terms_of_service_acceptance": {"message": terms_acceptance}},
             "success_url": success_url,
             "cancel_url": cancel_url,
+            "client_reference_id": client_reference_id,
+            "customer_email": customer_email,
         }
-        if client_reference_id is not None:
-            params["client_reference_id"] = client_reference_id
-        if customer_email is not None:
-            params["customer_email"] = customer_email
         if trial_days is not None:
             params["subscription_data"] = {"trial_period_days": trial_days}
         session = await _without_sdk_frames(self._client.v1.checkout.sessions.create_async(params))

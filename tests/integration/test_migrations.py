@@ -1192,7 +1192,8 @@ async def test_upgrading_marks_only_live_grants_onboarded_and_copies_every_grant
 
     The same three accounts are what `3403a7c1e5d8` has to tell apart, so they check it too
     rather than build a second scratch database: every `entitled_until`, lapsed ones included,
-    is copied to `comp_until` and left as it was (NEU-3403)."""
+    is copied to `comp_until` and left as it was (NEU-3403). Nor does `3479e6b2d4a8` get one of
+    its own: of two mailed tokens it deletes the set-password one (NEU-3479)."""
     engine = create_async_engine(onboarded_at_db_url)
     try:
         async with engine.begin() as conn:
@@ -1204,6 +1205,14 @@ async def test_upgrading_marks_only_live_grants_onboarded_and_copies_every_grant
                   ('lapsed@example.com', 'x', 'Lapsed', now() - interval '1 day')
                 """)
             )
+            await conn.execute(
+                text("""
+                INSERT INTO app.email_token (token, user_id, purpose, expires_at)
+                SELECT purpose, id, purpose, now() + interval '7 days'
+                FROM app."user", unnest(ARRAY['reset', 'set_password']) AS purpose
+                WHERE email = 'never@example.com'
+                """)
+            )
             before = {
                 row.email: row.entitled_until
                 for row in await conn.execute(text('SELECT email, entitled_until FROM app."user"'))
@@ -1213,6 +1222,7 @@ async def test_upgrading_marks_only_live_grants_onboarded_and_copies_every_grant
 
         async with engine.connect() as conn:
             accounts = (await conn.execute(text('SELECT * FROM app."user"'))).all()
+            purposes = (await conn.scalars(text("SELECT purpose FROM app.email_token"))).all()
         marked = {row.email: row.onboarded_at is not None for row in accounts}
         assert marked == {
             "live@example.com": True,
@@ -1221,6 +1231,7 @@ async def test_upgrading_marks_only_live_grants_onboarded_and_copies_every_grant
         }
         assert {row.email: row.entitled_until for row in accounts} == before
         assert {row.email: row.comp_until for row in accounts} == before
+        assert purposes == ["reset"]
     finally:
         await engine.dispose()
 

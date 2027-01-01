@@ -1,4 +1,4 @@
-Hi,
+Hi{% if display_name is defined and display_name %} {{ display_name }}{% endif %},
 
 {{ product_name }} subscriptions are only sold in the United States for now, and the billing
 address you gave is outside it. We cancelled the subscription you just bought.
@@ -8,7 +8,7 @@ We refunded what it charged. The money can take a few days to reach your card.
 Nothing was charged.
 {% endif %}
 
-You can still read the site without a subscription.
+Your account is unchanged.
 
 Questions? Reply to this email, or see {{ support_url }}.
 

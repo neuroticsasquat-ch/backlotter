@@ -1563,7 +1563,7 @@ kind), free tier, gift, invite (an invite opens signup and gives no access).
 **Trial**:
 The first 14 days of an account's first **subscription**, which are free. The card is taken at
 the start and charged when the trial ends unless the subscription was cancelled first. An account
-gets one: a purchase that would start a second is cancelled, with nothing charged (NEU-3442).
+gets one: a later **subscription** is charged when it is bought.
 _Avoid_: free tier, demo, preview, free month.
 
 **Paid period**:
@@ -1594,9 +1594,9 @@ event).
 **Purchase confirmation**:
 The part of the mail sent after a purchase that a **subscriber** keeps: the plan and its price,
 when the card is first charged, that the **subscription** renews until cancelled, how to cancel,
-and a link to the terms. It reads the same whichever mail carries it.
-_Avoid_: receipt (Stripe's mail for a payment), welcome mail (the whole mail to a new account, of
-which this is one part), **renewal notice** (that comes before a later charge).
+and a link to the terms.
+_Avoid_: receipt (Stripe's mail for a payment), welcome mail, **renewal notice** (that comes before
+a later charge).
 
 **Support address**:
 The one email address a customer writes to for help. The support page and the terms give it, the

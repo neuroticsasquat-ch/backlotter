@@ -10,7 +10,6 @@ when to use each of these, is `docs/deploy/billing.md` §4.
 
 Both refuse any key that is not a test one. The mail is real and goes to the account's address.
 
-    python scripts/rehearse_billing.py checkout monthly
     python scripts/rehearse_billing.py checkout monthly --email support+clock-b@backlotter.com
     python scripts/rehearse_billing.py renewal-notice --email support+clock-a@backlotter.com
 """
@@ -51,16 +50,13 @@ def _require_test_key(settings: Settings) -> None:
 
 
 async def open_checkout(
-    session: AsyncSession, *, plan: Plan, email: str | None, settings: Settings
+    session: AsyncSession, *, plan: Plan, email: str, settings: Settings
 ) -> str:
-    """The URL of a Checkout session for `plan`: a visitor's, or with `email` the one that account
-    would get signed in."""
+    """The URL of a Checkout session for `plan`, the one the account would get signed in."""
     _require_test_key(settings)
-    user = None
-    if email is not None:
-        user = await user_repo.get_by_email(session, email)
-        if user is None:
-            raise RehearsalError(f"no account has the address {email}")
+    user = await user_repo.get_by_email(session, email)
+    if user is None:
+        raise RehearsalError(f"no account has the address {email}")
     async with StripeGateway(settings) as stripe:
         return await billing_service.open_checkout(
             session, stripe=stripe, user=user, plan=plan, settings=settings
@@ -104,7 +100,7 @@ async def main(argv: list[str] | None = None) -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     checkout = commands.add_parser("checkout", help="print a Checkout URL")
     checkout.add_argument("plan", choices=["monthly", "annual"])
-    checkout.add_argument("--email", help="buy as this account, signed in (default: a visitor)")
+    checkout.add_argument("--email", required=True, help="buy as this account")
     notice = commands.add_parser("renewal-notice", help="send an account's renewal notice")
     notice.add_argument("--email", required=True)
     args = parser.parse_args(argv)

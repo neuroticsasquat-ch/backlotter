@@ -48,23 +48,27 @@ async def test_it_refuses_a_key_that_is_not_a_test_key(session, session_factory,
     refused = settings.model_copy(update={"stripe_secret_key": SecretStr(key) if key else None})
 
     with pytest.raises(RehearsalError, match="test key"):
-        await open_checkout(session, plan="monthly", email=None, settings=refused)
+        await open_checkout(session, plan="monthly", email=EMAIL, settings=refused)
     async with MailGateway(refused, transport=NoopTransport()) as mailer:
         with pytest.raises(RehearsalError, match="test key"):
             await send_renewal_notice(session_factory, email=EMAIL, mailer=mailer, settings=refused)
 
 
-async def test_a_visitor_checkout_opens_with_billing_off(session, settings, checkout):
-    url = await open_checkout(session, plan="annual", email=None, settings=settings)
+async def test_an_accounts_first_checkout_opens_with_billing_off(
+    session, settings, checkout, make_user
+):
+    user = await make_user(email=EMAIL)
+
+    url = await open_checkout(session, plan="annual", email=EMAIL, settings=settings)
 
     assert url == "https://checkout.test/cs_1"
     sent = _sent(checkout)
     assert sent["line_items[0][price]"] == "price_annual"
     assert sent["subscription_data[trial_period_days]"] == "14"
-    assert "client_reference_id" not in sent
+    assert sent["client_reference_id"] == str(user.id)
 
 
-async def test_an_accounts_checkout_is_its_own_and_has_no_second_trial(
+async def test_a_returning_accounts_checkout_has_no_second_trial(
     session, settings, checkout, make_user, make_subscription
 ):
     user = await make_user(email=EMAIL)

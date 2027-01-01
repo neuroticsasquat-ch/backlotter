@@ -104,6 +104,8 @@ CHECKOUT_FIELDS = {
     "automatic_tax[enabled]": "true",
     "success_url": "https://app.test/subscribe/done",
     "cancel_url": "https://app.test/subscribe",
+    "client_reference_id": "user-1",
+    "customer_email": "ada@example.com",
 }
 
 
@@ -111,7 +113,7 @@ CHECKOUT_FIELDS = {
 @pytest.mark.parametrize(
     ("plan", "price"), [("monthly", "price_monthly"), ("annual", "price_annual")]
 )
-async def test_a_checkout_session_sells_the_plans_price_to_a_visitor(gateway, plan, price):
+async def test_a_checkout_session_sells_the_plans_price_to_the_account(gateway, plan, price):
     route = respx.post(f"{STRIPE_API}/checkout/sessions").respond(
         json={"id": "cs_1", "object": "checkout.session", "url": "https://checkout.test/cs_1"}
     )
@@ -121,17 +123,18 @@ async def test_a_checkout_session_sells_the_plans_price_to_a_visitor(gateway, pl
         terms_acceptance=TERMS,
         success_url="https://app.test/subscribe/done",
         cancel_url="https://app.test/subscribe",
+        client_reference_id="user-1",
+        customer_email="ada@example.com",
     )
 
     assert url == "https://checkout.test/cs_1"
-    # Whole-body equality: a visitor's session names no account, no address and no trial
-    # unless the caller asked for one.
+    # Whole-body equality: no trial unless the caller asked for one.
     assert sent(route) == {**CHECKOUT_FIELDS, "line_items[0][price]": price}
     assert route.calls.last.request.headers["Authorization"] == "Bearer stripe-key-under-test"
 
 
 @respx.mock
-async def test_a_checkout_session_carries_the_account_and_the_trial(gateway):
+async def test_a_checkout_session_carries_the_trial(gateway):
     route = respx.post(f"{STRIPE_API}/checkout/sessions").respond(
         json={"id": "cs_1", "object": "checkout.session", "url": "https://checkout.test/cs_1"}
     )
@@ -149,8 +152,6 @@ async def test_a_checkout_session_carries_the_account_and_the_trial(gateway):
     assert sent(route) == {
         **CHECKOUT_FIELDS,
         "line_items[0][price]": "price_monthly",
-        "client_reference_id": "user-1",
-        "customer_email": "ada@example.com",
         "subscription_data[trial_period_days]": "14",
     }
 
@@ -165,6 +166,8 @@ async def test_a_plan_without_a_price_is_refused_before_stripe_is_called():
                 terms_acceptance=TERMS,
                 success_url="https://app.test/a",
                 cancel_url="https://app.test/b",
+                client_reference_id="user-1",
+                customer_email="ada@example.com",
             )
 
 
