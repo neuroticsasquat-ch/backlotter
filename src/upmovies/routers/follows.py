@@ -2,9 +2,13 @@
 
 A free account follows up to the follow limit and an entitled one without it, so no route here
 carries the entitlement gate: `follow_service.follow` is where the two differ (FT-3). Making a
-follow needs a verified address, for every account (FT-4), so `POST` carries
-`require_verified()`; reading and unfollowing do not. Cookie session plus CSRF on the writes,
-like `/me` next door."""
+follow needs a verified address, for every account (FT-4), and so does changing which are
+live, so `POST` and `PUT …/live` carry `require_verified()`; reading and unfollowing do not.
+Cookie session plus CSRF on the writes, like `/me` next door.
+
+A free account that holds more than the limit keeps every follow, and the rest are dormant
+(FT-5): the list says which, and *Make live* (`PUT …/live`) is how the reader trades one for
+another without unfollowing anything (FT-7)."""
 
 from datetime import datetime
 
@@ -14,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from upmovies.app.dto import (
     FollowCreateRequest,
     FollowEntityType,
+    FollowKeyOut,
     FollowListResponse,
     FollowOut,
     headline_release_out,
@@ -40,14 +45,15 @@ def _to_out(
     label: EntityLabel | None,
     headline: HeadlineRelease | None,
     last_activity: datetime | None,
+    live: bool,
 ) -> FollowOut:
     """`label` is `None` for a follow the catalog cannot resolve; the row is still returned, with
     nulls, because nothing here deletes user graph rows (D-40).
 
-    `headline` and `last_activity` have no defaults: every route that builds a `FollowOut` has
-    to say what it did about each, so a row cannot quietly come back null from one route and
-    filled from another (EF-14, EF-15). The list route batches both; the single-row routes ask
-    `follow_service.headline_for` and `follow_service.last_activity_for`."""
+    `headline`, `last_activity` and `live` have no defaults: every route that builds a
+    `FollowOut` has to say what it did about each, so a row cannot quietly come back null from
+    one route and filled from another (EF-14, EF-15). The list route batches all three; the
+    single-row routes go through `_one`."""
     return FollowOut(
         entity_type=follow.entity_type,
         entity_id=follow.entity_id,
@@ -57,6 +63,24 @@ def _to_out(
         source=follow.source,
         created_at=follow.created_at,
         last_activity_at=last_activity,
+        live=live,
+        live_at=follow.live_at,
+    )
+
+
+async def _one(
+    db: AsyncSession, follow: Follow, label: EntityLabel | None, settings: Settings
+) -> FollowOut:
+    """A single follow as the list route would answer it, for the routes that answer one row:
+    the client reconciles its cached list from these, so each field is read from the builder
+    the list batches (`follow_service.headline_for`, `last_activity_for`, `is_live`)."""
+    limit = settings.free_follow_limit
+    return _to_out(
+        follow,
+        label,
+        await follow_service.headline_for(db, follow),
+        await follow_service.last_activity_for(db, follow, free_follow_limit=limit),
+        await follow_service.is_live(db, follow, free_follow_limit=limit),
     )
 
 
@@ -74,10 +98,10 @@ async def list_follows(
     follow X?" by scanning this whole cached list. Paging the route therefore costs a keys view
     and a rewrite of the buttons' optimistic update, cross-repo — not just a `limit`.
 
-    The cost is four linear passes over the list — the follow rows, the entity labels,
-    `catalog.headline_release` for the title rows, and `last_activity_at` over `news.event`
-    — plus the DTO build and JSON. Measured 2026-09-23 after NEU-1440, all title follows, two
-    published cards per film, warm, median of 3:
+    The cost is five linear passes over the list — the follow rows, the entity labels,
+    `catalog.headline_release` for the title rows, `last_activity_at` over `news.event`, and
+    the keys of the live follows (NEU-3478) — plus the DTO build and JSON. Measured 2026-09-23
+    after NEU-1440, all title follows, two published cards per film, warm, median of 3:
 
         follows   service   DTO+JSON   payload   gzipped
           1,000    113 ms       9 ms   0.32 MB         —
@@ -87,6 +111,14 @@ async def list_follows(
     `last_activity_at` is the largest pass and the one that grows with the event table rather
     than the follow count (326 ms of 803 at 10,000 follows with ten cards per film).
 
+    The fifth pass, which marks each row `live` and finds `next_dormant`, was added with the
+    list left unpaginated (NEU-3478) and measured 2027-01-01 on another machine, so its
+    numbers stand beside the table and not in it: 3, 12 and 20 ms at 1,000, 5,000 and 10,000
+    follows, every one of them live. It reads one account's follow rows, and the account's own
+    row for the limit, and nothing else. The
+    two fields it adds to each row take the payload to 0.37, 1.84 and 3.69 MB, and 0.19 MB
+    gzipped at 5,000, as before.
+
     10,000 is not reachable: EF-21 lets an import follow only in-window films (`confirm` writes
     `selectable_film_ids` alone), the whole catalog holds about 9,500 of those, and nothing
     bulk-writes entity follows. A heavy importer lands in the hundreds to low thousands. So:
@@ -95,14 +127,22 @@ async def list_follows(
 
     **Reopen the paging design** — server-side `limit`/cursor with `types`, `q` and `sort`,
     plus a keys view for the buttons, via `upmovies/pagination.py` — if a writer can create
-    follows outside the alert window, that warning fires in production, or a fifth pass is
+    follows outside the alert window, that warning fires in production, or a sixth pass is
     proposed. Re-take the numbers with `scripts/bench_follows.py`; the full reasoning is
     `docs/specs/NEU-1451-follows-list-ceiling.md`."""
-    rows = await follow_service.list_follows(
+    listed = await follow_service.list_follows(
         db, user=user, free_follow_limit=settings.free_follow_limit
     )
     return FollowListResponse(
-        items=[_to_out(r.follow, r.label, r.headline, r.last_activity) for r in rows],
+        items=[
+            _to_out(r.follow, r.label, r.headline, r.last_activity, r.live) for r in listed.rows
+        ],
+        limit=listed.limit,
+        next_dormant=(
+            None
+            if listed.next_dormant is None
+            else FollowKeyOut(entity_type=listed.next_dormant[0], entity_id=listed.next_dormant[1])
+        ),
     )
 
 
@@ -149,14 +189,7 @@ async def create_follow(
         ) from None
     if not created:
         response.status_code = status.HTTP_200_OK
-    return _to_out(
-        follow,
-        label,
-        await follow_service.headline_for(db, follow),
-        await follow_service.last_activity_for(
-            db, follow, free_follow_limit=settings.free_follow_limit
-        ),
-    )
+    return await _one(db, follow, label, settings)
 
 
 @router.patch(
@@ -195,14 +228,51 @@ async def update_follow(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="follow_not_found"
         ) from None
-    return _to_out(
-        follow,
-        label,
-        await follow_service.headline_for(db, follow),
-        await follow_service.last_activity_for(
-            db, follow, free_follow_limit=settings.free_follow_limit
-        ),
-    )
+    return await _one(db, follow, label, settings)
+
+
+@router.put(
+    "/{entity_type}/{entity_id}/live",
+    response_model=FollowOut,
+    # Verification before the CSRF check, as `POST` above orders its gate.
+    dependencies=[Depends(verified), Depends(require_csrf)],
+)
+async def make_follow_live(
+    entity_type: FollowEntityType,
+    entity_id: str,
+    user: User = Depends(verified),
+    db: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> FollowOut:
+    """*Make live* (FT-7): set the follow's `live_at` to now and answer the follow.
+
+    On a free account that holds more than the follow limit this is the swap: the follow
+    becomes live and the one that had been live longest goes dormant, which is the follow
+    `GET /me/follows` named as `next_dormant` beforehand. One rule and no picker, so any set
+    of live follows is reached in at most the limit's number of presses. Nothing is destroyed
+    and nothing but the one timestamp is written.
+
+    `PUT` because it is idempotent in what the reader sees: a second press leaves the same
+    follows live. For an entitled account it moves the timestamp and changes nothing visible.
+
+    `404 follow_not_found` for a follow the account does not hold, and `403
+    verification_required` for an account whose address is not verified, entitled or not
+    (FT-4)."""
+    try:
+        canonical = normalise_entity_id(entity_type, entity_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid_entity_id"
+        ) from None
+    try:
+        follow, label = await follow_service.make_live(
+            db, user=user, entity_type=entity_type, entity_id=canonical
+        )
+    except NotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="follow_not_found"
+        ) from None
+    return await _one(db, follow, label, settings)
 
 
 @router.delete(

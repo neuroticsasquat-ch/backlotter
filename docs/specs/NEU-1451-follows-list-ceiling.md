@@ -146,7 +146,9 @@ appendix; tidy it to the repo's script conventions — module docstring with the
   during planning): the ceiling, the numbers, and the reopen trigger.
 - **Reopen the paging design when any of these happens:** a write path that can create title
   follows outside the alert window (or bulk-create entity follows); the 2,000 warning firing in
-  production; or a fifth linear pass being proposed for the route. The design, if it is ever
+  production; or a sixth linear pass being proposed for the route (a fifth, the keys of the
+  live follows, was added by NEU-3478 with the list left unpaginated: 3, 12 and 20 ms at
+  1,000, 5,000 and 10,000 follows, measured 2027-01-01). The design, if it is ever
   needed, is the ticket's first option — `limit`/cursor with server-side `types`, `q` and
   `sort` on the list, plus a keys view for the follow buttons — using `upmovies/pagination.py`'s
   cursor codec; it needs a frontend ticket and a coupled deploy.

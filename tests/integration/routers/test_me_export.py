@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from tests.fixtures.catalog import add_film
 from upmovies.app import tokens
 from upmovies.app.models import (
+    Follow,
     Invite,
     LoginAttempt,
     Notification,
@@ -314,6 +315,30 @@ async def test_a_follow_the_catalog_cannot_name_has_a_null_name(authed_client, s
 
     assert follow["entity_id"] == "999999"
     assert follow["name"] is None
+
+
+async def test_a_follow_carries_when_it_was_made_live(authed_client, session):
+    """`live_at` is the one thing stored about which follows are live (FT-6), so the account's
+    own record of a follow carries it beside `created_at`."""
+    followed = datetime(2026, 10, 1, 12, tzinfo=UTC)
+    made_live = datetime(2026, 11, 5, 9, tzinfo=UTC)
+    session.add(
+        Follow(
+            user_id=authed_client.user.id,
+            entity_type="person",
+            entity_id="287",
+            source="manual",
+            created_at=followed,
+            live_at=made_live,
+        )
+    )
+    await session.commit()
+
+    [follow] = (await authed_client.post("/me/export", json=BODY)).json()["follows"]
+
+    assert set(follow) == {"entity_type", "entity_id", "name", "source", "created_at", "live_at"}
+    assert datetime.fromisoformat(follow["created_at"]) == followed
+    assert datetime.fromisoformat(follow["live_at"]) == made_live
 
 
 async def test_a_wrong_password_is_401(authed_client):

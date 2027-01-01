@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from upmovies.app.entitlements import is_entitled
 from upmovies.app.errors import FollowLimitReached, NotFound
-from upmovies.app.follow_queries import follow_last_activity
+from upmovies.app.follow_queries import follow_last_activity, live_follow_keys
 from upmovies.app.models import Follow, User
 from upmovies.app.repos import follow_repo, user_repo
 from upmovies.app.repos.follow_repo import EntityLabel
@@ -43,6 +43,17 @@ class FollowRow(NamedTuple):
     label: EntityLabel | None
     headline: HeadlineRelease | None
     last_activity: datetime | None
+    live: bool
+
+
+class FollowList(NamedTuple):
+    """What `GET /me/follows` answers: the rows, the account's follow limit (`None` for an
+    entitled account), and the key of the live follow a *Make live* would make dormant, `None`
+    when none would (FT-7)."""
+
+    rows: list[FollowRow]
+    limit: int | None
+    next_dormant: tuple[str, str] | None
 
 
 async def follow(
@@ -113,10 +124,16 @@ async def _at_the_follow_limit(db: AsyncSession, *, user: User, free_follow_limi
     return await follow_repo.count_for_user(db, user.id) >= free_follow_limit
 
 
-async def list_follows(db: AsyncSession, *, user: User, free_follow_limit: int) -> list[FollowRow]:
+async def list_follows(db: AsyncSession, *, user: User, free_follow_limit: int) -> FollowList:
     """Every follow with the label its entity carries in the catalog, in one grouped lookup per
     entity type. A follow the catalog cannot resolve keeps its place in the list with a `None`
     label — see `FollowOut`.
+
+    **Dormant follows are listed too**, marked (FT-8, FT-24): this reads the table, every row,
+    and marks as live exactly the rows `follow_queries.live_follows` returns, so the page
+    cannot disagree with the timeline or the digest about which follows deliver. `next_dormant`
+    is read off the same rows: a follow is dormant only when that rule left one out, and then
+    the last follow it kept is the one the next *Make live* pushes out (FT-7).
 
     Title rows also carry the film's headline release, from the one batch query every film row
     on this site reads (`catalog.headline_release`), so the follows page can show dates without
@@ -144,15 +161,54 @@ async def list_follows(db: AsyncSession, *, user: User, free_follow_limit: int) 
         db, [i for i in film_ids if i is not None], today=datetime.now(tz=UTC).date()
     )
     activity = await _last_activity(db, user_id=user.id, free_follow_limit=free_follow_limit)
-    return [
-        FollowRow(
-            follow=f,
-            label=labels.get((f.entity_type, f.entity_id)),
-            headline=None if film_id is None else headlines.get(film_id),
-            last_activity=activity.get((f.entity_type, f.entity_id)),
-        )
-        for f, film_id in zip(follows, film_ids, strict=True)
-    ]
+    live = await _live_keys(db, user_id=user.id, free_follow_limit=free_follow_limit)
+    live_keys = set(live)
+    limit = None if is_entitled(user) else free_follow_limit
+    return FollowList(
+        rows=[
+            FollowRow(
+                follow=f,
+                label=labels.get((f.entity_type, f.entity_id)),
+                headline=None if film_id is None else headlines.get(film_id),
+                last_activity=activity.get((f.entity_type, f.entity_id)),
+                live=(f.entity_type, f.entity_id) in live_keys,
+            )
+            for f, film_id in zip(follows, film_ids, strict=True)
+        ],
+        limit=limit,
+        # Only a free account has anything to go dormant, so the two answers cannot disagree
+        # when the account's access or its follows change between this function's reads.
+        next_dormant=live[-1] if limit is not None and live and len(live) < len(follows) else None,
+    )
+
+
+async def _live_keys(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    free_follow_limit: int,
+    only: tuple[str, str] | None = None,
+) -> list[tuple[str, str]]:
+    """The `(entity_type, entity_id)` of this account's live follows, latest live first, or of
+    the one `only` names if it is live (`follow_queries.live_follow_keys`). One statement for
+    the whole list, as `_last_activity` is."""
+    rows = (
+        await db.execute(live_follow_keys(user_id, free_follow_limit=free_follow_limit, only=only))
+    ).all()
+    return [(entity_type, entity_id) for entity_type, entity_id in rows]
+
+
+async def is_live(db: AsyncSession, follow: Follow, *, free_follow_limit: int) -> bool:
+    """Whether a single follow is live, for the single-row routes.
+
+    What `last_activity_for` is to the activity column: the write responses carry the fields
+    `GET /me/follows` does, and a button that answered `live: true` for a follow the list calls
+    dormant would hand the client two truths about one row. The same builder the list marks
+    its rows from, narrowed to one."""
+    key = (follow.entity_type, follow.entity_id)
+    return bool(
+        await _live_keys(db, user_id=follow.user_id, free_follow_limit=free_follow_limit, only=key)
+    )
 
 
 async def _last_activity(
@@ -248,6 +304,29 @@ async def get_follow(
     if existing is None:
         raise NotFound()
     label = await follow_repo.get_entity_label(db, entity_type=entity_type, entity_id=entity_id)
+    return existing, label
+
+
+async def make_live(
+    db: AsyncSession, *, user: User, entity_type: str, entity_id: str
+) -> tuple[Follow, EntityLabel | None]:
+    """Set the follow's `live_at` to now, commit, and answer it with its label (FT-7).
+    `NotFound` if the account does not hold it.
+
+    That one write is the whole swap. The follow is now the account's latest, so it is live,
+    and on a free account that holds more than the limit the follow that has been live longest
+    falls out of `live_follows`' cut and is dormant: nothing is written for that one, and
+    nothing records that either changed. For an entitled account, whose follows are all live,
+    the timestamp moves and nothing anyone sees does; it decides the order they go dormant in
+    if access ever ends.
+
+    No limit is checked and no row locked: the count of follows does not change, and two of
+    these racing each set a timestamp."""
+    existing, label = await get_follow(db, user=user, entity_type=entity_type, entity_id=entity_id)
+    if not await follow_repo.make_live(db, existing):
+        # Unfollowed by another request since the read above: not held, as if it had never been.
+        raise NotFound()
+    await db.commit()
     return existing, label
 
 
