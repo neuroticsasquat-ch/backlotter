@@ -67,3 +67,12 @@ A wrong hint costs a line that appears or disappears once. The hint still proves
 
 **Rejected:** a second cookie saying the reader follows something. It would spare readers who have
 access and follow nothing one small jump, and it is one more cookie to keep true.
+
+## Amendment: any account with a verified address writes the hint (2027-01-01, ADR-0039)
+
+A **free account** has a timeline too, so the hint is no longer only an entitled reader's. The
+browser writes it whenever the account resolves with a verified address, free or entitled, and
+clears it when the account resolves anonymous or unverified, or on logout. An unverified account
+can follow nothing, so `/` has no timeline to predict for it.
+
+Nothing else here changes. `hinted` keeps its three consumers, and the hint still proves nothing.

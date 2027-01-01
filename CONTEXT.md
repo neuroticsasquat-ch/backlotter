@@ -1027,6 +1027,24 @@ they had never heard of, because someone they follow just signed on to it; from 
 follow the film.
 _Avoid_: subscription (that is billing), watchlist item, coverage (retired), track, favorite.
 
+**Follow limit**:
+How many follows a **free account** may hold **live**: 5, counted across all four kinds together.
+A free account at the limit cannot add a follow until it holds fewer, or becomes **entitled**. An
+entitled account has no limit.
+_Avoid_: cap, quota, allowance, slots.
+
+**Live follow** / **dormant follow**:
+A follow is live when it delivers and dormant when the account keeps it but it delivers nothing:
+no cards on My feed, no lines in the digest, no dates on the account's calendar. Every follow of
+an **entitled** account is live. A **free account**'s live follows are the **follow limit**'s
+worth it most recently followed or made live, and the rest are dormant. Nothing is stored to say
+which: it follows from the account and the order of its follows, so it is right the moment an
+account gains or loses access. The reader can make a dormant follow live, which makes the one
+live longest dormant. The catalog still records what a dormant follow's entity does, so nothing
+is missing when it is live again.
+_Avoid_: paused, muted (the reader did neither), inactive, archived, locked (that is a feature),
+suspended.
+
 **Attachment** (of an entity to a film):
 A person holding a credit, a studio holding a production-company row, or a film sitting in a
 collection. An entity *attaches* when the row appears and *detaches* when it goes; both are
@@ -1219,7 +1237,8 @@ per publication day the batch spans. The **weekly reads by entry, not by day**: 
 blocks and groups, but one **film entry** or **entity entry** per film or entity across
 the week, its lines in publication order. On the **slate day** either cadence carries the
 **slate** after the timeline. How soon a reader hears about a beat is the cadence they chose; there is
-no faster channel.
+no faster channel. A **free account** gets the weekly or none: the daily is **locked** to it, and
+a daily choice it made while **entitled** is kept and read as weekly until it is entitled again.
 _Avoid_: newsletter, summary email, notification, "the weekly slate mail" (the slate is a
 section, not a cadence), alert (retired: the per-beat interrupt mail D-32 whitelisted, removed
 by ADR-0021), push / push whitelist (retired with it: no beat interrupts anybody), highlights
@@ -1295,17 +1314,18 @@ box.
 **All-releases calendar**:
 The public release calendar: every tracked film reaching a US release date, upcoming-only,
 paged by date. It is the calendar an anonymous visitor sees, the one the server renders, and
-the one an entitled reader reaches from the second tab.
-_Avoid_: public calendar (true, but it is also what the entitled reader sees on that tab),
+the one a signed-in reader reaches from the second tab.
+_Avoid_: public calendar (true, but it is also what a signed-in reader sees on that tab),
 global calendar, full calendar, release calendar (the old page heading).
 
 **Calendar tab**:
-One of the two views an **entitled** reader can switch between under the Calendar heading:
-"My films" and "All releases". A reader without a grant has no tabs at all: not a locked
+One of the two views a signed-in reader with a verified address can switch between under the
+Calendar heading: "My films" and "All releases". Anyone else has no tabs at all: not a locked
 tab, not a disabled one, just the all-releases calendar. Each tab has an address: the
-all-releases tab is `/calendar` (for everyone, entitled readers included), the My films tab is
-`/calendar/my-films`, and the nav sends an entitled reader to the latter (NEU-1544, ADR-0027).
-A reader without a grant who lands on a My films address is moved to its public twin. The
+all-releases tab is `/calendar` (for everyone), the My films tab is `/calendar/my-films`, and
+the nav sends a reader who has the tabs to the latter (NEU-1544, ADR-0027). Anyone else who
+lands on a My films address is moved to its public twin. My films lists the films of the
+reader's **live** title follows. The
 **calendar kind** cuts across it: switching tab keeps the kind.
 _Avoid_: mode, filter (the my-films calendar is a different set, not the same set filtered
 on the client), locked tab.
@@ -1365,7 +1385,7 @@ _Avoid_: tooltip (that opens by hover, which a phone does not have), help text, 
 
 **Follow cue**:
 The sentence under a film's Follow button that says what following gets you. It is for people who
-follow nothing: signed-out visitors, accounts without access, and readers with access whose follow
+follow nothing: signed-out visitors, unverified accounts, and signed-in readers whose follow
 list is empty. It goes by what someone follows now, not by what they ever followed.
 _Avoid_: tooltip, locked copy (that says why the button is disabled), call to action.
 
@@ -1431,8 +1451,8 @@ _Avoid_: veracity heading, section badge, rumored (on screen), confirmed badge (
 
 **Bottom bar**:
 The row fixed to the bottom of the screen on a phone: the main pages the reader has, then Search. A
-reader with access has My feed, All updates and Calendar; anyone else has Updates and Calendar,
-because for them the two feeds are one page. It is on every public page and on the reader's own
+signed-in reader with a verified address has My feed, All updates and Calendar; anyone else has
+Updates and Calendar, because for them the two feeds are one page. It is on every public page and on the reader's own
 Follows, Import and Settings, and never on admin pages or on sign-in, signup and other account forms.
 Where it shows, the menu in the header holds only the account links. A wide screen has no bar: the
 same pages are in the header.
@@ -1441,37 +1461,40 @@ page), mobile menu (that is the one in the header).
 
 **Timeline hint**:
 A first-party cookie (`timeline_hint=1`) on the site origin that the browser writes for itself
-when the account last resolved entitled, and clears when it resolves anonymous or unentitled,
-or on logout (NEU-1468, ADR-0026). It predicts that `/` will be the reader's timeline so the
-server can render the timeline skeleton, and the nav its two-item form, before `/me` has
-answered. A film page leaves out the **follow cue** for it. It proves nothing and grants nothing:
+when the account last resolved with a verified address, free or entitled, and clears when it
+resolves anonymous or unverified, or on logout (NEU-1468, ADR-0026, ADR-0039). It predicts that
+`/` will be the reader's timeline so the server can render the timeline skeleton, and the nav
+its two-item form, before `/me` has answered. A film page leaves out the **follow cue** for it. It proves nothing and grants nothing:
 the API never sees it, and a stale one only costs a skeleton-to-feed swap or a late cue. The
 session cookie is a different thing on a different origin.
-_Avoid_: session hint, auth cookie, logged-in flag (it is set only for entitled readers and is
-not evidence of anything), login cookie.
+_Avoid_: session hint, auth cookie, logged-in flag (an unverified account is signed in without
+it, and it is not evidence of anything), login cookie.
 
 **Access state**:
 What `useFollowAccess()` answers about the viewer: **anonymous** (no account, which is also what
-the server render sees), **locked** (signed in, no grant), **ready** (signed in and entitled),
+the server render sees), **unverified** (signed in, address not yet verified, so it cannot
+follow), **free** (a verified **free account**), **ready** (signed in, verified and entitled),
 and **hinted** (no account yet, the timeline hint is present, and an account read is in
 flight). Hinted is a waiting state, never a resolved one: only the home page, the nav and the
 **follow cue** act on it; every other surface treats it as anonymous until `/me` answers.
-_Avoid_: auth state (that is signed in or not; access is the three-way split plus the wait),
+_Avoid_: auth state (that is signed in or not; access is the four-way split plus the wait),
 pending/loading (hinted is not "still loading" in general, it is loading _with_ a prediction),
-entitlement (one of its inputs, not the state).
+entitlement (one of its inputs, not the state), locked (no account is locked since ADR-0039; a
+feature is).
 
 ### Signup and the waitlist
 
 **Invite-only**:
 The state of signup while opening an account takes an invite code. Signup is not closed in this
-state: an invite still opens it, and a visitor without one is offered the **subscription**, or
-the **waitlist** until that is on sale.
+state: an invite still opens it, and a visitor without one is offered the **waitlist** while it
+is open. It is the state signup was in before anyone could open a **free account** (ADR-0039),
+and the one it returns to if open signup has to be rolled back.
 _Avoid_: closed (nothing an admin can still let people through is closed), private beta, gated.
 
 **Waitlist**:
 The email addresses whose holders asked to be told when subscriptions open. Being on it
 promises one **launch notice** and nothing else: not an invite, not an account, not a place in
-a queue. An anonymous visitor joins with an address and nothing more; a **locked** account
+a queue. An anonymous visitor joins with an address and nothing more; a **free account**
 joins as itself, and a visitor's place becomes their account's if they later sign up with the
 same address. It opens and closes on its own, whatever signup is doing.
 _Avoid_: queue, early-access list, beta list (all promise getting in), mailing list, newsletter
@@ -1497,12 +1520,27 @@ and the waitlist does not promise one).
 ### Subscription and billing
 
 **Entitled**:
-What an account is while it may use subscriber functionality: the follows, the timeline, imports,
-the digest and the iCal feed. An account is entitled by a **subscription**, by a **comp**, or by
-both, and for as long as the later of the two runs. Losing it hides that functionality and
-removes nothing the account owns.
-_Avoid_: premium, pro, upgraded (there is one tier), active (an account is active whether or not
-it is entitled), unlocked.
+What an account is while it has what only a **subscription** or a **comp** gives: follows without
+the **follow limit**, the daily digest, imports and the iCal feed. An account is entitled by a
+subscription, by a comp, or by both, and for as long as the later of the two runs. Losing it
+makes the account a **free account** again and removes nothing the account owns: follows beyond
+the limit become **dormant**.
+_Avoid_: premium, pro, upgraded (there is one paid tier), active (an account is active whether or
+not it is entitled), unlocked.
+
+**Free account**:
+An account that is not **entitled**. It costs nothing and anyone may open one. Once its address
+is verified it can hold follows up to the **follow limit**, read My feed and its own calendar,
+and get the weekly digest. A **subscription** is always bought by an account that already exists
+(ADR-0039).
+_Avoid_: free tier, free plan (a plan is monthly or annual), trial (that is the first 14 days of a
+**subscription**), locked account (**locked** describes a feature, not an account), basic, guest.
+
+**Locked** (of a feature):
+What a feature is to a **free account** that cannot use it: imports, the iCal feed and the daily
+digest. The feature is shown with what it does and an offer of the **subscription**. It is never
+said of an account, and never of a follow (that is **dormant**).
+_Avoid_: disabled, hidden, paywalled, gated.
 
 **Subscription**:
 The paid arrangement that makes an account **entitled**: one of two plans, monthly or annual,

@@ -24,7 +24,7 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
 - **`CONTEXT.md`** — the domain glossary. Terms there are *enforced in code* (e.g. `provenance` vs
   `news_backed`, "total stage failure" vs partial failure). When naming a concept in code, tests, or
   a PR, use the glossary's term and avoid the listed synonyms.
-- **`docs/adr/`** — 38 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
+- **`docs/adr/`** — 39 ADRs covering retrieval, clustering, LLM routing, sweep, feed grouping,
   (0026–0027) the web app, (0028) overload handling, (0029) the entity-page edge cache,
   (0030) account deletion, (0031) Prefect and the deploy gate, (0032) admin-managed feeds,
   (0033) the rule-verdict gate: a rule may reject a story, only the model links one, and
@@ -33,7 +33,9 @@ below, and `AGENTS.md` → *Frontend*, before touching `frontend/`.** Every fron
   the cluster call judges news value, with the models in an inference service, and
   (0036) the image host: our own copies of TMDB's images, each of which expires,
   (0037) the hourly cadence: link and cluster every hour, and the daily run's recheck, and
-  (0038) billing: we sell the subscription ourselves, through Stripe, in the US only.
+  (0038) billing: we sell the subscription ourselves, through Stripe, in the US only, and
+  (0039) the free account: the account comes first, follows up to a limit, and a subscription
+  upgrades it.
   Read the ones touching your area; flag explicitly if your change contradicts one.
 - **`docs/specs/NEU-*.md`** — per-ticket specs (`specs_dir: docs`). Implementation work is spec-driven.
   A ticket with a backend and a frontend half may have two specs; the frontend one carries a
