@@ -1,14 +1,14 @@
 import { createRoutesStub, RouterContextProvider } from "react-router";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { env } from "@/env";
 import { cloudflareContext, type AppEnv } from "@/lib/load-context";
 import { AuthProviders } from "@/test/auth-providers";
-import { makeSubscription, meHandler, unauthMeHandler } from "@/test/msw/me";
+import { makeAuthedUser, makeSubscription, meHandler } from "@/test/msw/me";
 import { server } from "@/test/msw/server";
 import { signupPolicyFails, signupPolicyHandler } from "@/test/msw/signup-policy";
 import SubscribePage, { ErrorBoundary, loader, meta } from "@/routes/subscribe";
@@ -32,14 +32,19 @@ function callLoader(opts: { env?: Partial<AppEnv>; headers?: Record<string, stri
   } as unknown as Parameters<typeof loader>[0]);
 }
 
-const page = (now: string) => (
-  <SubscribePage {...({ loaderData: { now } } as unknown as Parameters<typeof SubscribePage>[0])} />
+const page = (now: string, freeFollowLimit = 5) => (
+  <SubscribePage
+    {...({ loaderData: { now, freeFollowLimit } } as unknown as Parameters<
+      typeof SubscribePage
+    >[0])}
+  />
 );
 
 function stub(now = NOW) {
   return createRoutesStub([
     { path: "/subscribe", Component: () => <AuthProviders>{page(now)}</AuthProviders> },
     { path: "/me/settings", Component: () => <p>settings page</p> },
+    { path: "/signup", Component: () => <p>signup page</p> },
   ]);
 }
 
@@ -50,21 +55,29 @@ function renderPage() {
   return render(<Stub initialEntries={["/subscribe"]} />);
 }
 
-/** The plan's button once it can be pressed, which is once the account has been asked for. */
-async function planButton(name: RegExp) {
+/** A visitor's way to a plan: a link to make the account it is bought with. */
+const planButton = (name: RegExp) => screen.findByRole("link", { name });
+
+/** A signed-in account's plan button once it can be pressed, which opens Checkout. */
+async function checkoutButton(name: RegExp) {
   const button = await screen.findByRole("button", { name });
   await waitFor(() => expect(button).toBeEnabled());
   return button;
 }
 
-/** `POST /billing/checkout`, recording the plans it was asked for. */
+/** One column of the comparison, by its heading. */
+const column = (name: string) => within(screen.getByRole("region", { name }));
+
+/** `POST /billing/checkout`, recording the plans it was asked for and the CSRF header of each. */
 function checkoutHandler(answer: () => Response = () => HttpResponse.json({ url: CHECKOUT_URL })) {
   const bodies: unknown[] = [];
+  const csrf: (string | null)[] = [];
   const handler = http.post(`${env.apiBaseUrl}/billing/checkout`, async ({ request }) => {
     bodies.push(await request.json());
+    csrf.push(request.headers.get("X-CSRF-Token"));
     return answer();
   });
-  return { handler, bodies };
+  return { handler, bodies, csrf };
 }
 
 describe("subscribe route loader", () => {
@@ -72,6 +85,40 @@ describe("subscribe route loader", () => {
     server.use(signupPolicyHandler({ billing_enabled: true }));
     const { now } = await callLoader();
     expect(Number.isNaN(Date.parse(now))).toBe(false);
+  });
+
+  it("gives the server render both columns and the policy's follow limit (FT-27)", async () => {
+    server.use(signupPolicyHandler({ billing_enabled: true, free_follow_limit: 7 }));
+    const { now, freeFollowLimit } = await callLoader();
+    const Stub = createRoutesStub([
+      {
+        path: "/subscribe",
+        Component: () => <AuthProviders>{page(now, freeFollowLimit)}</AuthProviders>,
+      },
+    ]);
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(<Stub initialEntries={["/subscribe"]} />);
+    document.body.append(container);
+    onTestFinished(() => container.remove());
+    const columns = within(container);
+    const free = columns.getByRole("region", { name: "Free" });
+    expect(free).toHaveTextContent("7 follows");
+    expect(free).toHaveTextContent("Your own feed and calendar");
+    expect(free).toHaveTextContent("A weekly digest");
+    const subscription = columns.getByRole("region", { name: "Subscription" });
+    expect(subscription).toHaveTextContent("Unlimited follows");
+    expect(subscription).toHaveTextContent("A daily or weekly digest");
+    expect(subscription).toHaveTextContent("Import your Letterboxd or TMDB watchlist");
+    expect(subscription).toHaveTextContent("A calendar feed for your calendar app");
+    expect(subscription).toHaveTextContent("$4 a month");
+    expect(subscription).toHaveTextContent("$40 a year");
+    // The server's page is the visitor's: links that work before hydration, and no alert.
+    expect(columns.getByRole("link", { name: "Start free" })).toHaveAttribute("href", "/signup");
+    expect(columns.getByRole("link", { name: /monthly/i })).toHaveAttribute(
+      "href",
+      "/signup?next=%2Fsubscribe",
+    );
+    expect(columns.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("throws a 404 while it is not", async () => {
@@ -175,9 +222,8 @@ describe("subscribe page", () => {
   it("does not tell a signed-in buyer to sign in (NEU-3442)", async () => {
     server.use(meHandler());
     const { container } = renderPage();
-    await waitFor(() => expect(container).not.toHaveTextContent(/don't need an account/i));
-    await planButton(/monthly/i);
-    expect(container).not.toHaveTextContent(/subscribed before/i);
+    await checkoutButton(/monthly/i);
+    expect(container).not.toHaveTextContent(/subscribed before|free account first/i);
     expect(screen.queryByRole("link", { name: "Sign in" })).not.toBeInTheDocument();
   });
 
@@ -201,6 +247,59 @@ describe("subscribe page", () => {
     container.remove();
   });
 
+  it("sends a visitor to make an account, from either column, and opens no Checkout", async () => {
+    const checkout = checkoutHandler();
+    server.use(checkout.handler);
+    const { container } = renderPage();
+    await waitFor(() => expect(container).toHaveTextContent(/free account first/i));
+    expect(column("Free").getByRole("link", { name: "Start free" })).toHaveAttribute(
+      "href",
+      "/signup",
+    );
+    for (const name of [/monthly/i, /annual/i]) {
+      expect(column("Subscription").getByRole("link", { name })).toHaveAttribute(
+        "href",
+        "/signup?next=%2Fsubscribe",
+      );
+    }
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    await userEvent.click(await planButton(/monthly/i));
+    expect(await screen.findByText("signup page")).toBeInTheDocument();
+    expect(checkout.bodies).toEqual([]);
+  });
+
+  it("asks an unverified account to confirm its email, and offers no plan button", async () => {
+    const resends: unknown[] = [];
+    server.use(
+      meHandler({ email: "new@example.com", email_verified: false }),
+      http.post(`${env.apiBaseUrl}/auth/verify/request`, async ({ request }) => {
+        resends.push(await request.json());
+        return new HttpResponse(null, { status: 202 });
+      }),
+    );
+    const { container } = renderPage();
+    const panel = await screen.findByRole("region", { name: "Confirm your email to subscribe" });
+    expect(panel).toHaveTextContent(
+      "We sent a link to new@example.com. Open it and you can subscribe.",
+    );
+    expect(container).toHaveTextContent("$4 a month");
+    for (const role of ["link", "button"]) {
+      expect(screen.queryByRole(role, { name: /choose|start free/i })).not.toBeInTheDocument();
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Send the link again" }));
+    expect(await screen.findByText(/^Sent\. Check new@example\.com/)).toBeInTheDocument();
+    expect(resends).toEqual([{ email: "new@example.com", next: "/subscribe" }]);
+  });
+
+  it("marks a free account's own column, with nothing to press in it", async () => {
+    server.use(meHandler());
+    renderPage();
+    expect(await screen.findByText("Your current account")).toBeInTheDocument();
+    expect(column("Free").getByText("Your current account")).toBeInTheDocument();
+    expect(column("Free").queryByRole("link")).not.toBeInTheDocument();
+    expect(column("Free").queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it.each([
     [/monthly/i, "monthly"],
     [/annual/i, "annual"],
@@ -208,11 +307,12 @@ describe("subscribe page", () => {
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
     const checkout = checkoutHandler();
-    server.use(checkout.handler);
+    server.use(meHandler(), checkout.handler);
     renderPage();
-    await userEvent.click(await planButton(name));
+    await userEvent.click(await checkoutButton(name));
     await waitFor(() => expect(assign).toHaveBeenCalledWith(CHECKOUT_URL));
     expect(checkout.bodies).toEqual([{ plan }]);
+    expect(checkout.csrf).toEqual(["test-csrf"]);
   });
 
   it("shows a subscriber that they are subscribed, and no plan button", async () => {
@@ -227,31 +327,35 @@ describe("subscribe page", () => {
   it("offers the plans to an account whose access is a comp", async () => {
     server.use(meHandler({ entitled: true }));
     renderPage();
-    expect(await planButton(/monthly/i)).toBeInTheDocument();
+    expect(await checkoutButton(/monthly/i)).toBeInTheDocument();
+    expect(screen.queryByText("Your current account")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Start free" })).not.toBeInTheDocument();
   });
 
   it("promises no second trial to an account whose subscription ended", async () => {
     server.use(meHandler({ subscription: makeSubscription({ status: "canceled" }) }));
     const { container } = renderPage();
-    await planButton(/monthly/i);
+    await checkoutButton(/monthly/i);
     expect(container).toHaveTextContent("$4 a month, charged today");
     expect(container).not.toHaveTextContent(/free until|14-day/i);
     expect(container).toHaveTextContent("US only");
   });
 
-  it("offers nothing to press until the account is known", async () => {
+  it("shows a visitor's page until the account is known, then its own", async () => {
     let answer = () => {};
     const asked = new Promise<void>((resolve) => (answer = resolve));
     server.use(
       http.get(`${env.apiBaseUrl}/me`, async () => {
         await asked;
-        return HttpResponse.json({ detail: "auth_required" }, { status: 401 });
+        return HttpResponse.json(makeAuthedUser());
       }),
     );
     renderPage();
-    expect(await screen.findByRole("button", { name: /monthly/i })).toBeDisabled();
+    expect(await planButton(/monthly/i)).toHaveAttribute("href", "/signup?next=%2Fsubscribe");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     answer();
-    await planButton(/monthly/i);
+    await checkoutButton(/monthly/i);
+    expect(screen.queryByRole("link", { name: /monthly/i })).not.toBeInTheDocument();
   });
 
   it("offers nothing to press when the account could not be read, and says so", async () => {
@@ -264,6 +368,9 @@ describe("subscribe page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't check your account/i);
     expect(screen.getByRole("button", { name: /monthly/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /annual/i })).toBeDisabled();
+    expect(
+      screen.queryByRole("link", { name: /monthly|annual|start free/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the same as a subscriber sees when Checkout answers already_subscribed", async () => {
@@ -273,7 +380,7 @@ describe("subscribe page", () => {
         .handler,
     );
     renderPage();
-    await userEvent.click(await planButton(/monthly/i));
+    await userEvent.click(await checkoutButton(/monthly/i));
     expect(await screen.findByRole("heading", { name: /you're subscribed/i })).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
@@ -282,14 +389,11 @@ describe("subscribe page", () => {
     [503, { detail: "stripe_unavailable" }, /couldn't open checkout/i],
     [429, { detail: "rate_limited", retry_after: 120 }, /try again in 2 minutes/i],
   ])("says so when Checkout answers %i, and leaves the plans", async (status, body, message) => {
-    server.use(
-      unauthMeHandler(),
-      checkoutHandler(() => HttpResponse.json(body, { status })).handler,
-    );
+    server.use(meHandler(), checkoutHandler(() => HttpResponse.json(body, { status })).handler);
     renderPage();
-    await userEvent.click(await planButton(/annual/i));
+    await userEvent.click(await checkoutButton(/annual/i));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
-    expect(await planButton(/annual/i)).toBeInTheDocument();
+    expect(await checkoutButton(/annual/i)).toBeInTheDocument();
   });
 });
 
