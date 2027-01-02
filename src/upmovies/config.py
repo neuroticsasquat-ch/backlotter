@@ -729,6 +729,10 @@ class Settings(BaseSettings):
     # number from its own constant, so the two move together. The legal copy promises removal
     # within 30 days, which bounds this at about 28 (14 plus one purge interval today).
     account_deletion_grace_days: int = Field(default=14, ge=1, alias="ACCOUNT_DELETION_GRACE_DAYS")
+    # How many days after signup an account that never verified its address is purged (FT-22,
+    # NEU-3474). Only the purge job reads it. The privacy policy gives the number (NEU-3475), so
+    # the two move together.
+    unverified_purge_days: int = Field(default=30, ge=1, alias="UNVERIFIED_PURGE_DAYS")
 
     # Per-IP token buckets for the anonymous surface (D-19, NEU-1344). Each is the raw
     # `"<capacity>/<refill_per_minute>"` string the bucket is built from; `app.rate_limit`

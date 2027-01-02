@@ -34,6 +34,7 @@ async def make_user(session: AsyncSession):
         entitled_until: datetime | None = None,
         email_verified_at: datetime | None = None,
         purge_after: datetime | None = None,
+        created_at: datetime | None = None,
     ) -> User:
         user = User(
             email=email,
@@ -46,6 +47,8 @@ async def make_user(session: AsyncSession):
             email_verified_at=email_verified_at,
             purge_after=purge_after,
         )
+        if created_at is not None:
+            user.created_at = created_at
         session.add(user)
         await session.commit()
         await session.refresh(user)

@@ -304,6 +304,9 @@ services:
       # Account deletion (NEU-2596, ADR-0030): how many days an account stays pending before
       # the purge may remove it. Moves with the frontend's ACCOUNT_DELETION_GRACE_DAYS constant.
       ACCOUNT_DELETION_GRACE_DAYS: "${ACCOUNT_DELETION_GRACE_DAYS:-14}"
+      # How many days after signup an account that never verified its address is purged
+      # (NEU-3474). The purge reads it, so a change is made on backlotter-worker.
+      UNVERIFIED_PURGE_DAYS: "${UNVERIFIED_PURGE_DAYS:-30}"
       # Open signup (D-18, NEU-1343). Cloudflare Turnstile's secret key, and the switch that
       # puts the invite requirement back. The secret is seeded **empty** on purpose, unlike
       # every other line here: an unset value refuses signups rather than taking unverified

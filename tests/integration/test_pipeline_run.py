@@ -1818,17 +1818,20 @@ def _stub_purge(monkeypatch, result: PurgeResult | None = None) -> dict:
 
 
 async def test_purge_stage_finalizes_the_run_with_its_detail_line(session, monkeypatch):
-    captured = _stub_purge(monkeypatch, PurgeResult(accounts_purged=2, sessions_deleted=5))
+    captured = _stub_purge(
+        monkeypatch, PurgeResult(accounts_purged=2, unverified_purged=1, sessions_deleted=5)
+    )
     run_id = await create_run(session, kind="purge")
     await session.commit()
 
     await pipeline_run.run_purge_stage(run_id, get_settings())
 
     assert captured["run_id"] == run_id
+    assert captured["unverified_purge_days"] == get_settings().unverified_purge_days
     row = await _run_row(session, run_id)
     assert row.status == "succeeded"
     assert row.error is None
-    assert row.detail == "purge: 2 accounts, 5 sessions, 0 failed"
+    assert row.detail == "purge: 2 accounts, 1 unverified accounts, 5 sessions, 0 failed"
 
 
 @pytest.mark.parametrize(("key", "opened"), [(None, False), (SecretStr("stripe-key"), True)])
@@ -1858,7 +1861,7 @@ async def test_purge_stage_fails_the_run_when_an_account_failed(session, monkeyp
     row = await _run_row(session, run_id)
     assert row.status == "failed"
     assert row.error == "1 account(s) failed to purge"
-    assert row.detail == "purge: 1 accounts, 3 sessions, 1 failed"
+    assert row.detail == "purge: 1 accounts, 0 unverified accounts, 3 sessions, 1 failed"
 
 
 async def test_purge_stage_marks_run_failed_on_crash(session, monkeypatch):

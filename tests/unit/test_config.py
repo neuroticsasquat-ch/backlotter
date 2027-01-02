@@ -999,6 +999,21 @@ def test_a_zero_day_deletion_grace_is_refused(monkeypatch):
         Settings()  # type: ignore[call-arg]
 
 
+def test_an_unverified_account_is_purged_after_thirty_days_by_default(monkeypatch):
+    """FT-22: the number the privacy policy gives (NEU-3475)."""
+    _set_required(monkeypatch)
+    monkeypatch.delenv("UNVERIFIED_PURGE_DAYS", raising=False)
+    assert Settings().unverified_purge_days == 30  # type: ignore[call-arg]
+
+
+def test_a_zero_day_unverified_purge_is_refused(monkeypatch):
+    """Zero would purge an account before its owner could open the mail."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("UNVERIFIED_PURGE_DAYS", "0")
+    with pytest.raises(ValidationError):
+        Settings()  # type: ignore[call-arg]
+
+
 # --- secrets never reach a repr (NEU-3008) ---------------------------------------------------
 
 # A credential field, by name, so a new one is held to the rule the day it is declared: the

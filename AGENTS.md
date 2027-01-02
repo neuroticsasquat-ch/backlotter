@@ -253,7 +253,7 @@ Uptime Kuma push deadman (`HEALTHCHECK_*_URL`, NEU-1582). **Prefect starts all n
 |---|---|---|
 | `hourly` | — | feeds → link → synthesize, fail-fast: the daily chain's stages without tmdb and without the recheck (AF-13, NEU-3057, ADR-0037) |
 | `providers` | — | the D-27 watch-provider poll, then the D-26 release-date poll (released films) and the D-35 video poll (unreleased films) (NEU-1374, NEU-1385, NEU-1532) |
-| `purge` | — | removes accounts past their pending-deletion date, their sign-in attempts, every expired session (AM-22, ADR-0030, NEU-2601), and the waitlist within 30 days of its launch notice (WL-15, NEU-3407), then reconciles subscriptions with Stripe (SB-18, NEU-3413), then mails the renewal notices due (SB-20, NEU-3420) |
+| `purge` | — | removes accounts past their pending-deletion date, accounts never verified within `UNVERIFIED_PURGE_DAYS` (FT-22, NEU-3474), the sign-in attempts of both, every expired session (AM-22, ADR-0030, NEU-2601), and the waitlist within 30 days of its launch notice (WL-15, NEU-3407), then reconciles subscriptions with Stripe (SB-18, NEU-3413), then mails the renewal notices due (SB-20, NEU-3420) |
 | `sweep` | —, but scheduled after TMDB's movie export is published | the undated-film sweep (ADR-0013) |
 | `images` | — (scheduled at 12:00, after the daily chain's timeout) | stores every image the catalog names, at every size, in the image host's bucket (IM-1, ADR-0036, NEU-3106) |
 | `daily` | `sweep` | tmdb → feeds → link (with the recheck) → synthesize, fail-fast |
@@ -645,7 +645,12 @@ the terms' "within 30 days" promise rests on it. Specific to it:
   naming the customer (`will outlive the account`): delete it in Stripe by hand.
 - **An account that fails to purge fails the run** and pings the deadman down, but the others,
   and the expired sessions, are still removed. The run's `detail` reads
-  `purge: <n> accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
+  `purge: <n> accounts, <u> unverified accounts, <m> sessions, <k> failed`; the logs name the failing account's id.
+- **It removes accounts that never verified their address** (FT-22, NEU-3474), after those past
+  their date: one created more than `UNVERIFIED_PURGE_DAYS` ago (default 30, set on the worker) that
+  is not entitled, has no `app.subscription` row and is not an admin's. Nobody is mailed, since the
+  address was never proved. One also pending deletion waits for the date its owner was told
+  (ADR-0030). One that verifies while the job is running is kept.
 - **It empties the waitlist once**, on the first run more than 29 days after the earliest
   `launch_notice_sent_at` (NEU-3407), because the privacy policy says *within* 30 days and the next
   run would be past them. Every entry goes, mailed or not, and that run's `detail` also has

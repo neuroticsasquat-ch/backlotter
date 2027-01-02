@@ -8,6 +8,7 @@ test's own dates rather than of when the suite ran.
 
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from uuid import UUID
 
 import httpx
@@ -20,12 +21,15 @@ from tests.fixtures.stripe.webhook import STRIPE_API
 from upmovies.app import tokens
 from upmovies.app.models import Follow, LoginAttempt, Session, User, UserSettings, WaitlistEntry
 from upmovies.app.repos import follow_repo, session_repo, user_repo, user_settings_repo
-from upmovies.app.services.purge_service import PurgeResult, purge_detail, run_purge_pass
+from upmovies.app.services import purge_service
+from upmovies.app.services.purge_service import PurgeResult, purge_detail
 from upmovies.billing.gateway import StripeGateway
 from upmovies.billing.models import Subscription
 from upmovies.config import get_settings
 from upmovies.ingest.models import IngestRun
 from upmovies.ingest.runs import create_run
+
+run_purge_pass = partial(purge_service.run_purge_pass, unverified_purge_days=30)
 
 
 @pytest.fixture
@@ -46,8 +50,8 @@ def account(session, make_user):
     row, a live session and a held waitlist entry (WL-23) — plus a failed sign-in against its
     address."""
 
-    async def _make(email: str, purge_after: datetime | None) -> User:
-        user = await make_user(email=email, purge_after=purge_after)
+    async def _make(email: str, purge_after: datetime | None = None, **fields) -> User:
+        user = await make_user(email=email, purge_after=purge_after, **fields)
         await follow_repo.create(
             session, user_id=user.id, entity_type="person", entity_id="12", source="manual"
         )
@@ -166,14 +170,14 @@ async def test_one_account_failing_does_not_keep_the_others(
     first = await account("first@example.com", purge_after=now - timedelta(days=2))
     broken = await account("broken@example.com", purge_after=now - timedelta(days=1))
     last = await account("last@example.com", purge_after=now - timedelta(hours=1))
-    real_delete = user_repo.purge_if_due
+    real_delete = user_repo.purge_if
 
-    async def flaky_delete(db, user_id, *, now):
+    async def flaky_delete(db, user_id, rule):
         if user_id == broken.id:
             raise RuntimeError("simulated purge failure")
-        return await real_delete(db, user_id, now=now)
+        return await real_delete(db, user_id, rule)
 
-    monkeypatch.setattr(user_repo, "purge_if_due", flaky_delete)
+    monkeypatch.setattr(user_repo, "purge_if", flaky_delete)
 
     result = await run_purge_pass(
         session_factory=session_factory, run_id=run_id, stripe=None, now=now
@@ -200,10 +204,10 @@ async def test_an_account_restored_after_selection_is_kept(
     """The delete re-checks the date, so a restore that lands between the pass's selection
     and its delete wins — and the account counts as neither purged nor failed."""
     restored = await account("restored@example.com", purge_after=now - timedelta(hours=1))
-    real_list = user_repo.list_due_for_purge
+    real_list = user_repo.list_for_purge
 
-    async def list_then_restore(db, *, now):
-        due = await real_list(db, now=now)
+    async def list_then_restore(db, rule):
+        due = await real_list(db, rule)
         async with session_factory() as other:
             user = await other.get(User, restored.id)
             assert user is not None
@@ -211,7 +215,7 @@ async def test_an_account_restored_after_selection_is_kept(
             await other.commit()
         return due
 
-    monkeypatch.setattr(user_repo, "list_due_for_purge", list_then_restore)
+    monkeypatch.setattr(user_repo, "list_for_purge", list_then_restore)
 
     result = await run_purge_pass(
         session_factory=session_factory, run_id=run_id, stripe=None, now=now
@@ -219,6 +223,110 @@ async def test_an_account_restored_after_selection_is_kept(
 
     assert (result.accounts_purged, result.failures) == (0, 0)
     assert await _owned_rows(session, restored) == KEPT
+
+
+# --- accounts never verified (FT-22) ---------------------------------------------
+
+
+@pytest.fixture
+def long_ago(now) -> datetime:
+    """When an account past the 30 days was created."""
+    return now - timedelta(days=31)
+
+
+async def test_an_account_never_verified_goes_after_30_days_and_every_other_stays(
+    session, session_factory, account, make_subscription, run_id, now, long_ago
+):
+    stale = await account("stale@example.com", created_at=long_ago)
+    lapsed_comp = await account(
+        "lapsed@example.com", created_at=long_ago, entitled_until=now - timedelta(days=1)
+    )
+    kept = [
+        await account("recent@example.com", created_at=now - timedelta(days=29)),
+        await account("verified@example.com", created_at=long_ago, email_verified_at=long_ago),
+        await account(
+            "comped@example.com", created_at=long_ago, entitled_until=now + timedelta(days=1)
+        ),
+        await account("admin@example.com", created_at=long_ago, is_admin=True),
+    ]
+    subscribed = await account("subscribed@example.com", created_at=long_ago)
+    await make_subscription(subscribed, paid_until=long_ago, status="canceled")
+    kept.append(subscribed)
+
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
+
+    assert (result.accounts_purged, result.unverified_purged, result.failures) == (0, 2, 0)
+    assert await _owned_rows(session, stale) == GONE
+    assert await _owned_rows(session, lapsed_comp) == GONE
+    for user in kept:
+        assert await _owned_rows(session, user) == KEPT, user.email
+
+
+async def test_the_detail_counts_the_unverified_accounts_removed(
+    session_factory, account, run_id, now, long_ago
+):
+    await account("stale@example.com", created_at=long_ago)
+
+    async def detail() -> str:
+        return purge_detail(
+            await run_purge_pass(
+                session_factory=session_factory, run_id=run_id, stripe=None, now=now
+            )
+        )
+
+    assert await detail() == "purge: 0 accounts, 1 unverified accounts, 0 sessions, 0 failed"
+    assert await detail() == "purge: 0 accounts, 0 unverified accounts, 0 sessions, 0 failed"
+
+
+async def test_an_unverified_account_pending_deletion_waits_for_its_own_date(
+    session, session_factory, account, run_id, now, long_ago
+):
+    """ADR-0030: the date its owner was told is the date that holds."""
+    pending = await account(
+        "pending@example.com", created_at=long_ago, purge_after=now + timedelta(days=3)
+    )
+
+    early = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
+    assert (early.accounts_purged, early.unverified_purged) == (0, 0)
+    assert await _owned_rows(session, pending) == KEPT
+
+    on_its_date = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now + timedelta(days=3)
+    )
+    assert (on_its_date.accounts_purged, on_its_date.unverified_purged) == (1, 0)
+    assert await _owned_rows(session, pending) == GONE
+
+
+async def test_an_account_verified_after_selection_is_kept(
+    session, session_factory, account, run_id, now, long_ago, monkeypatch
+):
+    user = await account("slow@example.com", created_at=long_ago)
+    real_list = user_repo.list_for_purge
+    selected: list[UUID] = []
+
+    async def list_then_verify(db, rule):
+        accounts = await real_list(db, rule)
+        if accounts:  # the first selection, of accounts past their date, finds none
+            selected.extend(user_id for user_id, _ in accounts)
+            async with session_factory() as other:
+                verifying = await other.get_one(User, user.id)
+                await user_repo.mark_email_verified(other, verifying, verified_at=now)
+                await other.commit()
+        return accounts
+
+    monkeypatch.setattr(user_repo, "list_for_purge", list_then_verify)
+
+    result = await run_purge_pass(
+        session_factory=session_factory, run_id=run_id, stripe=None, now=now
+    )
+
+    assert selected == [user.id]
+    assert (result.unverified_purged, result.failures) == (0, 0)
+    assert await _owned_rows(session, user) == KEPT
 
 
 # --- the waitlist, once its launch notice is sent (WL-15, SB-17) -----------------
@@ -417,17 +525,17 @@ async def test_an_account_restored_after_selection_keeps_its_customer(
 ):
     user, _ = former_subscriber
     delete = stripe_api.delete(path__startswith="/v1/customers/").respond(200, json={})
-    real_list = user_repo.list_due_for_purge
+    real_list = user_repo.list_for_purge
 
-    async def list_then_restore(db, *, now):
-        due = await real_list(db, now=now)
+    async def list_then_restore(db, rule):
+        due = await real_list(db, rule)
         async with session_factory() as other:
             restored = await other.get_one(User, user.id)
             await user_repo.set_purge_after(other, restored, None)
             await other.commit()
         return due
 
-    monkeypatch.setattr(user_repo, "list_due_for_purge", list_then_restore)
+    monkeypatch.setattr(user_repo, "list_for_purge", list_then_restore)
 
     result = await run_purge_pass(
         session_factory=session_factory, run_id=run_id, stripe=gateway, now=now
@@ -441,9 +549,9 @@ async def test_an_account_restored_after_selection_keeps_its_customer(
 def test_the_detail_line():
     assert (
         purge_detail(PurgeResult(accounts_purged=2, sessions_deleted=5, failures=1))
-        == "purge: 2 accounts, 5 sessions, 1 failed"
+        == "purge: 2 accounts, 0 unverified accounts, 5 sessions, 1 failed"
     )
     assert (
         purge_detail(PurgeResult(sessions_deleted=5, waitlist_entries_deleted=7))
-        == "purge: 0 accounts, 5 sessions, 7 waitlist entries, 0 failed"
+        == "purge: 0 accounts, 0 unverified accounts, 5 sessions, 7 waitlist entries, 0 failed"
     )
