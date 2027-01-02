@@ -20,6 +20,7 @@ const AUTHED_USER = {
   entitled: true,
   entitled_until: "2099-03-01T23:59:59Z",
   onboarded: false,
+  follow_limit: null,
   subscription: null,
   created_at: new Date().toISOString(),
   csrf_token: "tok-abc",

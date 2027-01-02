@@ -32,6 +32,7 @@ function makeUser(overrides: Partial<AuthedUser> = {}): AuthedUser {
     entitled: true,
     entitled_until: "2099-03-01T23:59:59Z",
     onboarded: false,
+    follow_limit: null,
     subscription: null,
     created_at: "2026-01-01T00:00:00Z",
     csrf_token: "test-csrf",

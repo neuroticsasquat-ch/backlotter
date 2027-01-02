@@ -15,6 +15,8 @@ import {
   fetchMyFilmsCalendar,
   fetchTimeline,
   isEntitlementError,
+  isFollowLimitError,
+  makeFollowLive,
   useToggleFollow,
 } from "./me";
 
@@ -41,6 +43,14 @@ describe("isEntitlementError", () => {
       false,
     );
     expect(isEntitlementError(new Error("network"))).toBe(false);
+  });
+});
+
+describe("isFollowLimitError", () => {
+  it("recognises the refusal of a new follow at the limit, and no other 403", () => {
+    const refusal = (detail: string) => new ApiError(403, "forbidden", { detail });
+    expect(isFollowLimitError(refusal("follow_limit_reached"))).toBe(true);
+    expect(isFollowLimitError(refusal("verification_required"))).toBe(false);
   });
 });
 
@@ -84,6 +94,20 @@ describe("follow fetchers", () => {
     await deleteFollow({ entityType: "title", entityId: FILM_ID, label: "The Odyssey" });
 
     expect(path).toBe(`/me/follows/title/${FILM_ID}`);
+  });
+
+  it("makes a follow live by type and id", async () => {
+    let path = "";
+    server.use(
+      http.put(`${base}/me/follows/:entityType/:entityId/live`, ({ request }) => {
+        path = new URL(request.url).pathname;
+        return HttpResponse.json({});
+      }),
+    );
+
+    await makeFollowLive({ entity_type: "title", entity_id: FILM_ID });
+
+    expect(path).toBe(`/me/follows/title/${FILM_ID}/live`);
   });
 });
 

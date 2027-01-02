@@ -888,8 +888,10 @@ buyer's own calendar (SB-25), and offers no trial to an account that has had a s
 
 **Links to `/subscribe`** (NEU-3417, SB-15). Every slot that offers the waitlist or says there is
 nothing to buy shows *Subscribe* instead while `useBillingEnabled()` (`api/signup-policy.ts`) is
-true: both account menus, `/login`, `/signup` before a code is entered, and the locked features
-through `SubscribeOffer`. A slot an entitled account can see checks that itself. The home page has no such slot, on purpose.
+true: both account menus, `/login`, `/signup` before a code is entered, and, through
+`SubscribeOffer`, the locked features, the at-limit prompt and a free account's follows page
+(NEU-3483). A slot an entitled account can see checks that itself. The home page has no such slot,
+on purpose.
 
 **The settings page's Subscription group** (NEU-3416, SB-14,
 `components/settings/SubscriptionSection.tsx`) shows the plan and one date while the subscription

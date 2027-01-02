@@ -1,10 +1,12 @@
 import { useId, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useFollows, useToggleFollow } from "@/api/me";
+import { useFollows, useFollowsChanging, useMakeLive, useToggleFollow } from "@/api/me";
 import type { Follow, FollowEntityType } from "@/api/types";
 import { FollowEntitySearch } from "@/components/follow/FollowEntitySearch";
 import { SuggestedPeople } from "@/components/follow/SuggestedPeople";
+import { SubscribeOffer } from "@/components/subscribe/SubscribeOffer";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { franchisePath, personPath, studioPath, type FollowTarget } from "@/lib/film-entities";
@@ -169,7 +171,66 @@ function TypeChips({
   );
 }
 
-function FollowRow({ follow }: { follow: Follow }) {
+/** *Make live* on a dormant row (FT-7). It asks first, naming the follow that goes dormant in
+ *  exchange: `goesDormant`, the API's `next_dormant`. It is null while the list is being changed or
+ *  re-read, when the cached answer could name the wrong one, and the button waits for it. */
+function MakeLive({ follow, goesDormant }: { follow: Follow; goesDormant: Follow | null }) {
+  const makeLive = useMakeLive();
+  const label = rowLabel(follow);
+  return (
+    <ConfirmDialog
+      trigger={
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`Make ${label} live`}
+          disabled={goesDormant === null}
+        >
+          Make live
+        </Button>
+      }
+      title={`Make ${label} live?`}
+      description={goesDormant ? `${rowLabel(goesDormant)} will go dormant.` : ""}
+      confirmLabel="Make live"
+      onConfirm={() => makeLive.mutate(follow)}
+    />
+  );
+}
+
+/** One section's rows, or what to do about there being none: the chips and the name filter
+ *  narrow each section on its own, so either can be empty while the other is not. */
+function FollowRows({
+  label,
+  follows,
+  goesDormant = null,
+}: {
+  /** Names the list, so it can be told apart from the add box's results above it, which is also
+   *  a list of followable entities. */
+  label: string;
+  follows: Follow[];
+  goesDormant?: Follow | null;
+}) {
+  if (follows.length === 0) {
+    return (
+      <p className="mt-6 text-muted-foreground">
+        Nothing here matches. Try another type or clear the filter.
+      </p>
+    );
+  }
+  return (
+    <ul aria-label={label} className="mt-2 divide-y divide-border">
+      {follows.map((follow) => (
+        <FollowRow
+          key={`${follow.entity_type}:${follow.entity_id}`}
+          follow={follow}
+          goesDormant={goesDormant}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function FollowRow({ follow, goesDormant }: { follow: Follow; goesDormant: Follow | null }) {
   const toggle = useToggleFollow();
   const label = rowLabel(follow);
   const href = entityPagePath(follow);
@@ -228,6 +289,7 @@ function FollowRow({ follow }: { follow: Follow }) {
         )}
         <p className="truncate text-xs text-muted-foreground">{meta.join(" · ")}</p>
       </div>
+      {!follow.live && <MakeLive follow={follow} goesDormant={goesDormant} />}
       <Button
         size="sm"
         variant="outline"
@@ -244,6 +306,10 @@ function FollowRow({ follow }: { follow: Follow }) {
 /**
  * `/me/follows` — one flat list of everything the user follows, plus the box that adds more.
  *
+ * A free account's heading counts its follows against the limit, and the follows it holds beyond
+ * that are in a second list, **Dormant**, after the live ones (FT-24). Both are read off the
+ * list's own `limit` and `live`, so the count, the split and the rows are one answer.
+ *
  * One list rather than a heading per type (EF-15, replacing NEU-1415's grouped page): the
  * reader's question is "what do I follow", and four headings answered it by making them read
  * four lists to find one row. The chips narrow it when they *do* want one type, the sorts
@@ -256,14 +322,26 @@ function FollowRow({ follow }: { follow: Follow }) {
  * the catalog cannot name falls back to its type and id, and still links to its page.
  */
 export function MyFollows() {
-  const { data, isLoading, isError, error } = useFollows();
+  const { data, isLoading, isFetching, isError, error } = useFollows({ refetchOnMount: "always" });
+  const changing = useFollowsChanging();
   const [types, setTypes] = useState<FollowEntityType[]>(readChips);
   const [sort, setSort] = useState<SortKey>("created");
   const [query, setQuery] = useState("");
   const sortId = useId();
   const filterId = useId();
+  const dormantId = useId();
 
   const items = useMemo(() => data?.items ?? [], [data]);
+  const limit = data?.limit ?? null;
+  const hasDormant = items.some((f) => !f.live);
+  const nextDormant = data?.next_dormant;
+  const goesDormant =
+    changing || isFetching
+      ? null
+      : (items.find(
+          (f) =>
+            f.entity_type === nextDormant?.entity_type && f.entity_id === nextDormant?.entity_id,
+        ) ?? null);
 
   const visible = useMemo(() => {
     // No chip lit means every type, not none: the empty selection is the page's resting state,
@@ -289,7 +367,17 @@ export function MyFollows() {
 
   return (
     <div className="mx-auto max-w-3xl p-8">
-      <h1 className="text-2xl font-semibold">Follows</h1>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h1 className="text-2xl font-semibold">
+          {limit === null ? "Follows" : `${items.length} of ${limit} free follows`}
+        </h1>
+        {/* The offer spaces itself from a paragraph above it; beside a heading it must not. */}
+        {limit !== null && (
+          <div className="*:mt-0">
+            <SubscribeOffer />
+          </div>
+        )}
+      </div>
       <p className="mt-1 text-sm text-muted-foreground">
         Your timeline and your digest are built from these.
       </p>
@@ -350,18 +438,24 @@ export function MyFollows() {
             </div>
           </div>
 
-          {visible.length === 0 ? (
-            <p className="mt-6 text-muted-foreground">
-              Nothing here matches. Try another type or clear the filter.
-            </p>
-          ) : (
-            // Named so it can be told apart from the add box's own results list, which sits
-            // above it on the same page and is also a list of followable entities.
-            <ul aria-label="Your follows" className="mt-2 divide-y divide-border">
-              {visible.map((follow) => (
-                <FollowRow key={`${follow.entity_type}:${follow.entity_id}`} follow={follow} />
-              ))}
-            </ul>
+          <FollowRows label="Your follows" follows={visible.filter((f) => f.live)} />
+
+          {hasDormant && (
+            <section aria-labelledby={dormantId} className="mt-10">
+              <h2 id={dormantId} className="text-lg font-semibold">
+                Dormant
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                These follows are kept, but a free account gets updates for {limit} at a time.
+                Subscribe and they are all live again.
+              </p>
+              <SubscribeOffer />
+              <FollowRows
+                label="Dormant follows"
+                follows={visible.filter((f) => !f.live)}
+                goesDormant={goesDormant}
+              />
+            </section>
           )}
         </>
       )}

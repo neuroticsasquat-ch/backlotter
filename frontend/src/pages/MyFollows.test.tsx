@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRoutesStub } from "react-router";
+import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/components/AuthContext";
 import type { Follow } from "@/api/types";
 import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
+import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { entitySearchHandlers, followGraphHandlers, makeFollow } from "@/test/msw/follows";
 import { popularPeopleHandler } from "@/test/msw/imports";
 import { delay, http, HttpResponse } from "msw";
@@ -33,6 +35,7 @@ function renderPage(
 ) {
   const graph = followGraphHandlers({
     follows,
+    limit: entitled ? undefined : 5,
     catalog: Object.fromEntries(popular.map((p) => [`person:${p.id}`, { name: p.name }])),
   });
   // Counts the calls and falls through to the real answer below it: a resolver that returns
@@ -65,12 +68,12 @@ const followsList = () => screen.findByRole("list", { name: "Your follows" });
 
 /** The rows on screen, in the order the page put them — the name cell of each, so the sorts
  *  can be asserted on as a plain array. */
-async function rowNames(): Promise<string[]> {
-  const list = await followsList();
-  return within(list)
+const rowNames = async (): Promise<string[]> => namesIn(await followsList());
+
+const namesIn = (list: HTMLElement): string[] =>
+  within(list)
     .getAllByRole("listitem")
     .map((li) => (li.querySelector("p > :first-child")?.textContent ?? "").trim());
-}
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
 
@@ -521,6 +524,155 @@ describe("MyFollows", () => {
 
     const list = await followsList();
     expect(within(list).getAllByRole("button", { name: /unfollow/i })).toHaveLength(2);
+  });
+
+  // --- The free account's count and its dormant follows (FT-24) --------------
+
+  describe("a free account's limit", () => {
+    /** Seven follows, `Live 1` the latest and `Dormant 2` the oldest, so `Live 5` is the one that
+     *  has been live longest. The dormant two are studios. */
+    const seven = () =>
+      ["Live 1", "Live 2", "Live 3", "Live 4", "Live 5", "Dormant 1", "Dormant 2"].map((name, i) =>
+        follow({
+          name,
+          entity_id: String(i + 1),
+          entity_type: name.startsWith("Dormant") ? "company" : "person",
+          created_at: daysAgo(i + 1),
+        }),
+      );
+    const renderFree = (follows: Follow[]) => renderPage(follows, POPULAR, { entitled: false });
+    const dormantList = () => screen.findByRole("list", { name: "Dormant follows" });
+
+    it("counts the follows against it, and lists the dormant ones after the live ones", async () => {
+      renderFree(seven());
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "7 of 5 free follows" }),
+      ).toBeInTheDocument();
+      expect(await rowNames()).toEqual(["Live 1", "Live 2", "Live 3", "Live 4", "Live 5"]);
+
+      const section = screen.getByRole("region", { name: "Dormant" });
+      expect(section).toHaveTextContent(
+        "These follows are kept, but a free account gets updates for 5 at a time. Subscribe and they are all live again.",
+      );
+      expect(namesIn(await dormantList())).toEqual(["Dormant 1", "Dormant 2"]);
+      expect(
+        await within(section).findByRole("button", { name: "Tell me when subscriptions open" }),
+      ).toBeInTheDocument();
+    });
+
+    it("offers Subscribe beside the count and in the section while billing is on", async () => {
+      renderFree(seven());
+      server.use(billingOnPolicy());
+
+      await waitFor(() =>
+        expect(screen.getAllByRole("link", { name: "Subscribe" })).toHaveLength(2),
+      );
+    });
+
+    it("has no dormant section while every follow is live", async () => {
+      renderFree(seven().slice(0, 3));
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "3 of 5 free follows" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Dormant" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^make .* live$/i })).not.toBeInTheDocument();
+    });
+
+    it("shows an entitled account neither the count nor the section", async () => {
+      renderPage(seven());
+
+      expect(await rowNames()).toHaveLength(7);
+      expect(screen.getByRole("heading", { level: 1, name: "Follows" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Dormant" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("names the follow that goes dormant, then swaps the two", async () => {
+      const { follows } = renderFree(seven());
+      const before = follows[6].live_at;
+
+      await userEvent.click(await screen.findByRole("button", { name: "Make Dormant 2 live" }));
+      const confirm = await screen.findByRole("dialog", { name: "Make Dormant 2 live?" });
+      expect(confirm).toHaveTextContent("Live 5 will go dormant.");
+      // Nothing is sent until the reader agrees.
+      expect(follows[6].live_at).toBe(before);
+
+      await userEvent.click(within(confirm).getByRole("button", { name: "Make live" }));
+
+      await waitFor(async () =>
+        expect(namesIn(await dormantList())).toEqual(["Live 5", "Dormant 1"]),
+      );
+      expect(await rowNames()).toContain("Dormant 2");
+      expect(
+        screen.getByRole("heading", { level: 1, name: "7 of 5 free follows" }),
+      ).toBeInTheDocument();
+    });
+
+    it("holds Make live back while an unfollow may change which follow goes dormant", async () => {
+      renderFree(seven());
+      server.use(
+        http.delete(`${env.apiBaseUrl}/me/follows/:type/:id`, async () => {
+          await delay("infinite");
+        }),
+      );
+      const makeLive = await screen.findByRole("button", { name: "Make Dormant 2 live" });
+      await waitFor(() => expect(makeLive).toBeEnabled());
+
+      await userEvent.click(screen.getByRole("button", { name: "Unfollow Live 1" }));
+
+      expect(makeLive).toBeDisabled();
+    });
+
+    it("says so when the swap fails, and leaves both where they were", async () => {
+      renderFree(seven());
+      let asked = 0;
+      server.use(
+        http.put(`${env.apiBaseUrl}/me/follows/:type/:id/live`, () => {
+          asked += 1;
+          return HttpResponse.json({ detail: "boom" }, { status: 500 });
+        }),
+      );
+      const error = vi.spyOn(toast, "error");
+
+      await userEvent.click(await screen.findByRole("button", { name: "Make Dormant 2 live" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Make live" }));
+
+      await waitFor(() =>
+        expect(error).toHaveBeenCalledWith("We could not make that follow live. Please try again."),
+      );
+      expect(asked).toBe(1);
+      expect(namesIn(await dormantList())).toEqual(["Dormant 1", "Dormant 2"]);
+      error.mockRestore();
+    });
+
+    it("unfollows a dormant row, and keeps the count while it does", async () => {
+      const { follows } = renderFree(seven());
+
+      await userEvent.click(await screen.findByRole("button", { name: "Unfollow Dormant 1" }));
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "6 of 5 free follows" }),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(follows).toHaveLength(6));
+      expect(namesIn(await dormantList())).toEqual(["Dormant 2"]);
+    });
+
+    it("narrows each section on its own", async () => {
+      renderFree(seven());
+      await dormantList();
+
+      await userEvent.click(screen.getByRole("button", { name: "Studios" }));
+      expect(namesIn(await dormantList())).toEqual(["Dormant 1", "Dormant 2"]);
+      expect(screen.queryByRole("list", { name: "Your follows" })).not.toBeInTheDocument();
+      expect(screen.getByText(/nothing here matches/i)).toBeInTheDocument();
+
+      await userEvent.type(screen.getByLabelText("Find"), "dormant 2");
+      expect(namesIn(await dormantList())).toEqual(["Dormant 2"]);
+    });
   });
 
   // --- Suggested people (IO-16) ---------------------------------------------

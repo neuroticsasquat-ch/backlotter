@@ -10,6 +10,7 @@ type AccountOpts = {
   entitled?: boolean;
   entitled_until?: string | null;
   onboarded?: boolean;
+  follow_limit?: number | null;
   subscription?: Subscription | null;
 };
 
@@ -31,7 +32,7 @@ export function makeSubscription(overrides: Partial<Subscription> = {}): Subscri
  *  verification banner on every authed test. `entitled` defaults the other way, to false — a
  *  closed-by-default grant (D-37) is the normal state of an account, so a test that wants
  *  access has to say so. `onboarded` defaults to false too, as a new account starts (IO-7),
- *  and it has no subscription. */
+ *  and it has no subscription. `follow_limit` follows `entitled`, as the backend derives it. */
 export function makeAuthedUser(opts: AccountOpts = {}): AuthedUser {
   return {
     id: opts.id ?? "u1",
@@ -42,6 +43,7 @@ export function makeAuthedUser(opts: AccountOpts = {}): AuthedUser {
     entitled: opts.entitled ?? false,
     entitled_until: opts.entitled_until ?? (opts.entitled ? "2099-03-01T23:59:59Z" : null),
     onboarded: opts.onboarded ?? false,
+    follow_limit: opts.follow_limit ?? (opts.entitled ? null : 5),
     subscription: opts.subscription ?? null,
     created_at: new Date().toISOString(),
     csrf_token: "test-csrf",
