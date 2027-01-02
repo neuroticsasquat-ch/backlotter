@@ -1,6 +1,13 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAuth } from "@/components/AuthContext";
+import { detailOf } from "@/lib/api-errors";
 import type { FollowTarget } from "@/lib/film-entities";
 import type { CalendarKind } from "@/lib/calendar";
 import { ApiError, apiFetch } from "./client";
@@ -36,20 +43,28 @@ export const deleteFollow = (target: FollowTarget) =>
     method: "DELETE",
   });
 
+/** *Make live* (FT-7): the follow becomes live, and the one the list named as `next_dormant`
+ *  goes dormant. */
+export const makeFollowLive = (follow: Pick<Follow, "entity_type" | "entity_id">) =>
+  apiFetch<Follow>(
+    `/me/follows/${follow.entity_type}/${encodeURIComponent(follow.entity_id)}/live`,
+    { method: "PUT" },
+  );
+
+const isRefusal = (error: unknown, detail: string): boolean =>
+  error instanceof ApiError && error.status === 403 && detailOf(error) === detail;
+
 /** The 403 a subscription feature answers with for an account that is not entitled: the import
  *  routes, the iCal token's rotation and the daily digest. It is a state to render, not a failure
  *  to report: re-reading the account swaps the control for its locked form, so a red toast on top
  *  would be noise. */
-export function isEntitlementError(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 403) return false;
-  const body = error.body;
-  return (
-    typeof body === "object" &&
-    body !== null &&
-    "detail" in body &&
-    body.detail === "entitlement_required"
-  );
-}
+export const isEntitlementError = (error: unknown): boolean =>
+  isRefusal(error, "entitlement_required");
+
+/** The 403 a free account's new follow gets at the follow limit (FT-3). Also a state to render:
+ *  the follow control opens the at-limit prompt on it (FT-23). */
+export const isFollowLimitError = (error: unknown): boolean =>
+  isRefusal(error, "follow_limit_reached");
 
 /** Access that lapsed mid-session shows up as that 403 and nowhere else — the cached account
  *  still says `entitled`. Re-reading `/me` flips it, which re-renders what depends on it. `exact`
@@ -65,13 +80,16 @@ function useFollowGraphEnabled(): boolean {
   return user !== null;
 }
 
-export function useFollows() {
+/** `refetchOnMount: "always"` is the follows page's: the public pages and the signed-in ones keep
+ *  separate caches, so a follow made on a film page a moment ago is not in this one. */
+export function useFollows({ refetchOnMount = true }: { refetchOnMount?: true | "always" } = {}) {
   const enabled = useFollowGraphEnabled();
   return useQuery({
     queryKey: followsKey,
     queryFn: fetchFollows,
     enabled,
     staleTime: 60_000,
+    refetchOnMount,
   });
 }
 
@@ -155,12 +173,21 @@ export function useIsFollowing(target: FollowTarget | null): boolean {
   return useFollow(target) !== null;
 }
 
+/** A list nobody has read yet, for an optimistic edit that lands before the first answer. */
+const UNREAD_FOLLOWS: FollowListResponse = { items: [], limit: null, next_dormant: null };
+
 /** Follow or unfollow, applied to the cached list before the request goes out so the button
  *  flips under the user's finger. `following` is the state the target is in *now*, so the
- *  mutation moves it to the other one. */
-export function useToggleFollow() {
+ *  mutation moves it to the other one.
+ *
+ *  `onLimitReached` is called when the API refuses the follow at the follow limit, in place of the
+ *  error toast. It is the hook's option and not `mutate`'s, whose callbacks wait for the refetch
+ *  in `onSettled` and are dropped by a second press: the reader would see the button undo itself
+ *  and not be told why. */
+export function useToggleFollow({ onLimitReached }: { onLimitReached?: () => void } = {}) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: followsKey,
     mutationFn: async ({ target, following }: { target: FollowTarget; following: boolean }) => {
       if (following) await deleteFollow(target);
       else await createFollow(target);
@@ -173,9 +200,10 @@ export function useToggleFollow() {
       const removed = qc
         .getQueryData<FollowListResponse>(followsKey)
         ?.items.find((f) => sameEntity(f, target));
-      qc.setQueryData<FollowListResponse>(followsKey, (old) => {
-        const items = old?.items ?? [];
-        if (following) return { items: items.filter((f) => !sameEntity(f, target)) };
+      qc.setQueryData<FollowListResponse>(followsKey, (old = UNREAD_FOLLOWS) => {
+        const { items } = old;
+        if (following) return { ...old, items: items.filter((f) => !sameEntity(f, target)) };
+        const now = new Date().toISOString();
         const optimistic: Follow = {
           entity_type: target.entityType,
           entity_id: target.entityId,
@@ -189,21 +217,32 @@ export function useToggleFollow() {
           // has no date of its own to lead with. Both are the honest nulls, and both are
           // replaced by the server's own answer on the refetch.
           headline_release: null,
-          created_at: new Date().toISOString(),
+          created_at: now,
           last_activity_at: null,
+          // A follow that is accepted is always live: a free account at its limit is refused.
+          live: true,
+          live_at: now,
         };
-        return { items: [...items, optimistic] };
+        return { ...old, items: [...items, optimistic] };
       });
       return { removed };
     },
     onError: (error, { target, following }, context) => {
-      qc.setQueryData<FollowListResponse>(followsKey, (old) => {
-        const items = old?.items ?? [];
+      qc.setQueryData<FollowListResponse>(followsKey, (old = UNREAD_FOLLOWS) => {
+        const { items } = old;
         // A failed unfollow puts the row back as it was; a failed follow takes the optimistic
         // one away again.
-        if (following) return context?.removed ? { items: [...items, context.removed] } : { items };
-        return { items: items.filter((f) => !sameEntity(f, target)) };
+        if (following)
+          return context?.removed ? { ...old, items: [...items, context.removed] } : old;
+        return { ...old, items: items.filter((f) => !sameEntity(f, target)) };
       });
+      if (isFollowLimitError(error)) {
+        // The account is re-read because its access may have lapsed since it was cached, and the
+        // prompt needs the limit that came with that.
+        void refreshAccount(qc);
+        onLimitReached?.();
+        return;
+      }
       toast.error(error instanceof Error ? error.message : "Failed to update your follows");
     },
     // The timeline is the feed filtered by exactly this list (D-11), so a follow that *lands*
@@ -218,6 +257,24 @@ export function useToggleFollow() {
     onSettled: () => qc.invalidateQueries({ queryKey: followsKey }),
   });
 }
+
+/** *Make live* on a dormant follow. Not optimistic: which follow goes dormant in exchange is the
+ *  server's answer, so the swap is shown once the list has been read again. The timeline is built
+ *  from the live follows alone (FT-8), so it is re-read too. */
+export function useMakeLive() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: followsKey,
+    mutationFn: makeFollowLive,
+    onSuccess: () => qc.invalidateQueries({ queryKey: timelineKey }),
+    onError: () => toast.error("We could not make that follow live. Please try again."),
+    onSettled: () => qc.invalidateQueries({ queryKey: followsKey }),
+  });
+}
+
+/** Whether a follow, an unfollow or a *Make live* is under way, through to the refetch that ends
+ *  each: while one is, the cached list cannot say which follow is next to go dormant. */
+export const useFollowsChanging = (): boolean => useIsMutating({ mutationKey: followsKey }) > 0;
 
 // --- Settings (NEU-1382) ---
 

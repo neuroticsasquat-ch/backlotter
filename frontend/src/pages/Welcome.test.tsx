@@ -10,7 +10,7 @@ import { http, HttpResponse } from "msw";
 import { env } from "@/env";
 import { server } from "@/test/msw/server";
 import { meHandler, onboardingCompleteHandler } from "@/test/msw/me";
-import { entitySearchHandlers, followGraphHandlers } from "@/test/msw/follows";
+import { entitySearchHandlers, followGraphHandlers, makeFollow } from "@/test/msw/follows";
 import { heldResponse } from "@/test/msw/search";
 import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { activeImportKey, followsKey, importJobKey } from "@/api/query-keys";
@@ -52,13 +52,15 @@ function renderWelcome(
     /** What `POST /me/onboarding/complete` answers with instead of the marked account. */
     onboardingStatus?: number;
     follows?: Follow[];
+    /** The follow limit the API holds a free account to. */
+    limit?: number;
     extraHandlers?: Parameters<typeof server.use>;
     entry?: string;
     client?: QueryClient;
     strict?: boolean;
   } = {},
 ) {
-  const graph = followGraphHandlers({ follows: opts.follows ?? [] });
+  const graph = followGraphHandlers({ follows: opts.follows ?? [], limit: opts.limit });
   const onboarding = onboardingCompleteHandler({ status: opts.onboardingStatus });
   server.use(
     meHandler({
@@ -451,6 +453,31 @@ describe("Welcome", () => {
       expect(await screen.findByText(/you follow 1 thing/i)).toBeInTheDocument();
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(onboarding.count).toBe(0);
+    });
+
+    it("is told why a tap follows nobody once it is at its limit (FT-23)", async () => {
+      const { follows } = renderWelcome({
+        entitled: false,
+        limit: 5,
+        follows: ["1", "2", "3", "4", "5"].map((id) => makeFollow({ entity_id: id, name: id })),
+      });
+
+      await screen.findByRole("heading", LOCKED_IMPORTS);
+      await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+      await userEvent.click(await screen.findByRole("button", { name: /follow matt damon/i }));
+
+      const prompt = await screen.findByRole("dialog", { name: "You follow 5 of 5." });
+      expect(within(prompt).getByRole("link", { name: "See what you follow" })).toHaveAttribute(
+        "href",
+        "/me/follows",
+      );
+      expect(follows).toHaveLength(5);
+
+      await userEvent.click(within(prompt).getByRole("button", { name: "Close" }));
+      expect(screen.getByRole("button", { name: /follow matt damon/i })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
     });
 
     it("is not pointed at an import it cannot make when it follows nothing", async () => {

@@ -18,6 +18,9 @@ export interface AuthedUser {
   // reached the last `/welcome` step. Sign-in lands on `/welcome` only while it is entitled and
   // this is false (IO-10), and `DoneStep` is what sets it (IO-12).
   onboarded: boolean;
+  // How many things a free account may follow (FT-3); null for an entitled one, which has no
+  // limit. Read it from here, never type the number.
+  follow_limit: number | null;
   // Null for an account that never had one, a comp included. What to show about the
   // subscription, never whether to let someone in: that is `entitled`.
   subscription: Subscription | null;
@@ -532,10 +535,19 @@ export interface Follow {
    *  on a film the site has never carded is a real and common state. The "Last activity" sort
    *  puts those rows last rather than treating them as missing data. */
   last_activity_at: string | null;
+  /** Whether the follow delivers (FT-6). Every follow of an entitled account does; a free
+   *  account keeps the ones beyond its limit as **dormant** (`false`), which deliver nothing. */
+  live: boolean;
+  /** When the follow was made or last made live, which is what orders which ones are live. */
+  live_at: string;
 }
 
+/** `limit` is the account's follow limit, null for an entitled one. `next_dormant` is the live
+ *  follow a *Make live* would make dormant (FT-7), null when nothing would go dormant. */
 export interface FollowListResponse {
   items: Follow[];
+  limit: number | null;
+  next_dormant: Pick<Follow, "entity_type" | "entity_id"> | null;
 }
 
 /**

@@ -368,8 +368,11 @@ Once `/me` answers, the **access state** is `anonymous`, `unverified`, `free` or
 (`components/follow/access.tsx`). `free` and `ready` both follow, and get My feed, My films and the
 follows page; `unverified` gets what `anonymous` gets there, and its follow controls open the
 "Confirm your email to follow" prompt (`ConfirmEmail.tsx`); an `anonymous` one links to
-`/signup?next=`. No account is locked: only a *feature* is, shown in `LockedPanel` with
-`SubscribeOffer`. `RequireEntitled` guards `/me/import` alone.
+`/signup?next=`. A `free` account at `user.follow_limit` gets the at-limit prompt from any follow
+control, by the cached follow list or on the API's `403 follow_limit_reached`: a control that can
+start a follow goes through `useFollowControl` (`FollowLimit.tsx`), not `useToggleFollow`. No
+account is locked: only a *feature* is, shown in `LockedPanel` with `SubscribeOffer`.
+`RequireEntitled` guards `/me/import` alone.
 
 ### Error reporting (Bugsink): three surfaces, one tunnel
 

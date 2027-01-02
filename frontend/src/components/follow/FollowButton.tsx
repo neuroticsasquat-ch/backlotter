@@ -1,8 +1,9 @@
-import { useIsFollowing, useToggleFollow } from "@/api/me";
+import { useRef } from "react";
 import type { FollowTarget } from "@/lib/film-entities";
 import { Button } from "@/components/ui/button";
 import { SignUpToggle, useFollowAccess } from "./access";
 import { ConfirmEmailPrompt } from "./ConfirmEmail";
+import { FollowLimitPrompt, useFollowControl } from "./FollowLimit";
 
 /** How loudly the button asks. `quiet` is the default and what every row control uses — an
  *  outline that sits inside a list without competing with it. `primary` is for the one button
@@ -26,8 +27,8 @@ export function FollowButton({
   emphasis?: FollowEmphasis;
 }) {
   const access = useFollowAccess();
-  const following = useIsFollowing(target);
-  const toggle = useToggleFollow();
+  const { following, pending, press, prompt } = useFollowControl(target);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   const label = following ? "Following" : "Follow";
   const name = following ? `Unfollow ${target.label}` : `Follow ${target.label}`;
@@ -48,15 +49,19 @@ export function FollowButton({
   }
 
   return (
-    <Button
-      size="tap"
-      variant={following ? "secondary" : emphasis === "primary" ? "default" : "outline"}
-      aria-label={name}
-      aria-pressed={following}
-      disabled={toggle.isPending}
-      onClick={() => toggle.mutate({ target, following })}
-    >
-      {label}
-    </Button>
+    <>
+      <Button
+        ref={buttonRef}
+        size="tap"
+        variant={following ? "secondary" : emphasis === "primary" ? "default" : "outline"}
+        aria-label={name}
+        aria-pressed={following}
+        disabled={pending}
+        onClick={press}
+      >
+        {label}
+      </Button>
+      <FollowLimitPrompt {...prompt} returnFocusTo={buttonRef} />
+    </>
   );
 }
