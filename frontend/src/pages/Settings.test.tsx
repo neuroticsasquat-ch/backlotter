@@ -7,10 +7,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/components/AuthContext";
 import { env } from "@/env";
 import { server } from "@/test/msw/server";
+import { followGraphHandlers } from "@/test/msw/follows";
 import { makeSubscription, meHandler } from "@/test/msw/me";
 import { UA_SAFARI_IPHONE, makeSession } from "@/test/msw/sessions";
 import { settingsHandlers } from "@/test/msw/settings";
-import { billingOnPolicy } from "@/test/msw/signup-policy";
+import { billingOnPolicy, signupPolicyHandler } from "@/test/msw/signup-policy";
 import { myWaitlistHandlers } from "@/test/msw/waitlist";
 import { Settings } from "./Settings";
 
@@ -27,7 +28,8 @@ function renderPage(
   settings = settingsHandlers(),
   path = "/me/settings",
 ) {
-  server.use(meHandler(me), ...settings.handlers);
+  const follows = followGraphHandlers({ limit: me?.entitled ? undefined : 5 });
+  server.use(meHandler(me), ...settings.handlers, ...follows.handlers);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Stub = createRoutesStub([
     {
@@ -80,14 +82,15 @@ describe("Settings", () => {
       ]);
     });
 
-    it("holds only the locked panel in Delivery for an account without a grant, and still offers the export and deletion", async () => {
+    it("has the same sections for a free account, and its Subscription group", async () => {
       renderPage({ entitled: false });
 
-      await screen.findByRole("heading", { name: /not open yet/i });
+      await screen.findByRole("heading", { name: /digest/i });
       expect(outline()).toEqual([
         { group: "Account", sections: ["Account", "Display name", "Change your email"] },
+        { group: "Subscription", sections: ["Subscription"] },
         { group: "Security", sections: ["Change your password", "Sessions"] },
-        { group: "Delivery", sections: ["Delivery is not open yet"] },
+        { group: "Delivery", sections: ["Digest email", "Calendar", "Your follows"] },
         { group: "Your data", sections: ["Download your data", "Delete account"] },
       ]);
     });
@@ -154,10 +157,14 @@ describe("Settings", () => {
       expect(screen.queryByText("Your digest is off.")).not.toBeInTheDocument();
     });
 
-    it("drops the parameter for an account without a grant too", async () => {
-      renderPage({ entitled: false }, settingsHandlers(), "/me/settings?digest=off");
+    it("says so, and drops the parameter, for a free account too", async () => {
+      renderPage(
+        { entitled: false },
+        settingsHandlers({ digest_cadence: "off", ical_token: null }),
+        "/me/settings?digest=off",
+      );
 
-      expect(await screen.findByRole("heading", { name: /not open yet/i })).toBeInTheDocument();
+      expect(await screen.findByText("Your digest is off.")).toBeInTheDocument();
       await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\|REPLACE$/));
     });
   });
@@ -207,85 +214,89 @@ describe("Settings", () => {
       ]);
     });
 
-    it("shows the account basics and a locked panel instead of the delivery block without a grant", async () => {
-      const seen: string[] = [];
-      server.use(
-        http.get(`${env.apiBaseUrl}/me/settings`, () => {
-          seen.push("settings");
-          return HttpResponse.json({ detail: "entitlement_required" }, { status: 403 });
-        }),
+    it("gives a free account its digest and its follows, and locks the calendar feed (FT-2)", async () => {
+      renderPage(
+        { entitled: false, email: "free@example.com" },
+        settingsHandlers({ ical_token: null }),
       );
-      renderPage({ entitled: false, email: "locked@example.com" });
 
-      // Keyed off the locked panel, which only renders once the account has resolved.
-      expect(await screen.findByRole("heading", { name: /not open yet/i })).toBeInTheDocument();
-      expect(screen.getByText("locked@example.com")).toBeInTheDocument();
+      expect(await screen.findByRole("radio", { name: /weekly/i })).toBeChecked();
+      expect(screen.getByText("free@example.com")).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: /change your password/i })).toBeInTheDocument();
-      expect(screen.queryByRole("radio")).not.toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: /connect tmdb/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: /redo onboarding/i })).not.toBeInTheDocument();
-      // Nothing was asked of a route that would only have answered 403.
-      expect(seen).toEqual([]);
+      expect(screen.getByRole("link", { name: "Follows" })).toHaveAttribute("href", "/me/follows");
+      const calendar = screen.getByRole("region", { name: "Calendar" });
+      expect(
+        within(calendar).getByText(/a calendar feed is part of the subscription/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText(/your calendar link/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /rotate link/i })).not.toBeInTheDocument();
+    });
+
+    it("gives an entitled account the feed's address", async () => {
+      renderPage({ entitled: true });
+
+      expect(await screen.findByLabelText(/your calendar link/i)).toBeInTheDocument();
+      expect(screen.queryByText(/part of the subscription/i)).not.toBeInTheDocument();
+    });
+
+    it("gives an unverified account the digest control, and says mail waits on the address", async () => {
+      renderPage(
+        { entitled: false, email_verified: false },
+        settingsHandlers({ ical_token: null }),
+      );
+
+      expect(await screen.findByRole("radio", { name: /weekly/i })).toBeChecked();
+      expect(screen.getByRole("radio", { name: /daily/i })).toBeDisabled();
+      expect(screen.getByText(/so we can send you mail/i)).toBeInTheDocument();
     });
   });
 
-  describe("Subscribe in the locked delivery section (SB-15)", () => {
-    it("takes the place of the waitlist and the sentence when billing is on", async () => {
-      server.use(billingOnPolicy());
-      renderPage({ entitled: false });
+  describe("the offer on the locked calendar feed (FT-25, FT-26)", () => {
+    const calendar = () => screen.findByRole("region", { name: "Calendar" });
 
-      const section = (
-        await screen.findByRole("heading", { name: "Delivery needs a subscription" })
-      ).closest("section")!;
-      expect(within(section).getByRole("link", { name: "Subscribe" })).toHaveAttribute(
+    it("is Subscribe when billing is on", async () => {
+      server.use(billingOnPolicy());
+      renderPage({ entitled: false }, settingsHandlers({ ical_token: null }));
+
+      const section = await calendar();
+      expect(await within(section).findByRole("link", { name: "Subscribe" })).toHaveAttribute(
         "href",
         "/subscribe",
       );
-      expect(within(section).queryByText(/nothing to buy|build that tier/i)).toBeNull();
       expect(
         within(section).queryByRole("button", { name: "Tell me when subscriptions open" }),
       ).toBeNull();
     });
 
-    it("is not offered to an entitled account", async () => {
-      server.use(billingOnPolicy());
-      renderPage({ entitled: true });
+    it("is the waitlist control until then", async () => {
+      renderPage({ entitled: false }, settingsHandlers({ ical_token: null }));
 
-      const delivery = (await screen.findByRole("heading", { name: "Delivery" })).closest(
-        "section",
-      )!;
-      await within(delivery).findByRole("heading", { name: /digest/i });
-      // By address, because the Calendar section has a "Subscribe" of its own, to the iCal feed.
-      const hrefs = within(delivery)
-        .getAllByRole("link")
-        .map((link) => link.getAttribute("href"));
-      expect(hrefs).not.toContain("/subscribe");
-    });
-  });
-
-  describe("waitlist control (WL-19)", () => {
-    it("offers a locked account the waitlist in the locked delivery section", async () => {
-      renderPage({ entitled: false });
-
-      const section = (await screen.findByRole("heading", { name: /not open yet/i })).closest(
-        "section",
-      )!;
+      const section = await calendar();
       expect(
         await within(section).findByRole("button", { name: "Tell me when subscriptions open" }),
       ).toBeInTheDocument();
+      expect(within(section).queryByRole("link", { name: "Subscribe" })).toBeNull();
     });
 
-    it("never offers it to an entitled account, nor asks for the membership", async () => {
-      const waitlist = myWaitlistHandlers();
-      server.use(...waitlist.handlers);
-      renderPage({ entitled: true });
+    it.each([true, false])(
+      "is not made to an entitled account (billing on: %s)",
+      async (billing_enabled) => {
+        const waitlist = myWaitlistHandlers();
+        server.use(signupPolicyHandler({ billing_enabled }), ...waitlist.handlers);
+        renderPage({ entitled: true });
 
-      await screen.findByRole("heading", { name: /digest/i });
-      expect(
-        screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
-      ).not.toBeInTheDocument();
-      expect(waitlist.calls.get).toBe(0);
-    });
+        const delivery = (await screen.findByRole("heading", { name: "Delivery" })).closest(
+          "section",
+        )!;
+        await within(delivery).findByLabelText(/your calendar link/i);
+        // By address, because the Calendar section has a "Subscribe" of its own, to the iCal feed.
+        const hrefs = within(delivery)
+          .getAllByRole("link")
+          .map((link) => link.getAttribute("href"));
+        expect(hrefs).not.toContain("/subscribe");
+        expect(waitlist.calls.get).toBe(0);
+      },
+    );
   });
 
   describe("across sections", () => {

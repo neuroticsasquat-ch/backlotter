@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { useSignupPolicy } from "@/api/signup-policy";
+import { useAuth } from "@/components/AuthContext";
 import { env } from "@/env";
+import { followGraphHandlers, makeFollow } from "@/test/msw/follows";
 import { makeAuthedUser, makeSubscription } from "@/test/msw/me";
 import { server } from "@/test/msw/server";
 import { billingOnPolicy, signupPolicyHandler } from "@/test/msw/signup-policy";
@@ -14,26 +17,35 @@ const PORTAL_URL = "https://billing.stripe.com/p/session/test_123";
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** Says when the policy has been read. The section shares the query, so by then it has rendered
- *  with the answer, and a *Subscribe* that is absent is absent for good. */
-function PolicyStatus() {
-  return <p>Policy: {useSignupPolicy().status}</p>;
+/** Says when the policy and the account have been read. The section shares both queries, so by
+ *  then it has rendered with the answers, and a *Subscribe* that is absent is absent for good. */
+function ReadStatus() {
+  const policy = useSignupPolicy().status;
+  const { user } = useAuth();
+  return <p>{policy === "success" && user ? "Read" : "Reading"}</p>;
 }
 
-/** Render the section as `/me` describes the account, and wait for the signup policy. */
+/** Render the section as `/me` describes the account, and wait for it and the signup policy. */
 async function renderSection(
   account: Parameters<typeof makeAuthedUser>[0],
   policy = billingOnPolicy(),
+  follows = 0,
 ) {
-  server.use(policy);
+  server.use(
+    policy,
+    ...followGraphHandlers({
+      limit: account?.entitled ? undefined : 5,
+      follows: Array.from({ length: follows }, (_, i) => makeFollow({ entity_id: `${i + 1}` })),
+    }).handlers,
+  );
   renderSettingsSection(
     <>
-      <PolicyStatus />
+      <ReadStatus />
       <SubscriptionSection user={makeAuthedUser(account)} />
     </>,
     { me: account },
   );
-  await screen.findByText("Policy: success");
+  await screen.findByText("Read");
 }
 
 const section = () =>
@@ -116,7 +128,7 @@ describe("SubscriptionSection", () => {
       expect(actions()).toEqual(["Manage subscription"]);
     });
 
-    it("offers Manage subscription and Subscribe to a locked account whose subscription ended", async () => {
+    it("offers Manage subscription and Subscribe to a free account whose subscription ended", async () => {
       await renderSection({
         entitled: false,
         subscription: makeSubscription({ status: "canceled" }),
@@ -159,7 +171,7 @@ describe("SubscriptionSection", () => {
       expect(screen.getByRole("link", { name: "Subscribe" })).toHaveAttribute("href", "/subscribe");
     });
 
-    it("offers a locked account Subscribe, and does not show when its access ended", async () => {
+    it("offers a free account Subscribe, and does not show when its access ended", async () => {
       await renderSection({
         entitled: false,
         entitled_until: "2026-03-01T23:59:59Z",
@@ -172,19 +184,77 @@ describe("SubscriptionSection", () => {
   describe("while billing is off (SB-16)", () => {
     const billingOff = () => signupPolicyHandler({ billing_enabled: false });
 
-    it.each([true, false])(
-      "renders nothing for an account with no subscription (entitled: %s)",
-      async (entitled) => {
-        await renderSection({ entitled }, billingOff());
-        expect(screen.queryByRole("heading")).not.toBeInTheDocument();
-        expect(actions()).toEqual([]);
-      },
-    );
+    it.each([
+      ["an entitled account", { entitled: true }],
+      ["an unverified account", { entitled: false, email_verified: false }],
+    ])("renders nothing for %s with no subscription", async (_who, account) => {
+      await renderSection(account, billingOff());
+      expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+      expect(actions()).toEqual([]);
+    });
 
-    it("still shows a subscription there is, with no link to /subscribe", async () => {
+    it("still shows a subscription there is, and offers a free account the waitlist", async () => {
       await renderSection({ subscription: makeSubscription({ status: "canceled" }) }, billingOff());
       expect(screen.getByText("Your subscription has ended.")).toBeInTheDocument();
-      expect(actions()).toEqual(["Manage subscription"]);
+      await screen.findByRole("button", { name: "Tell me when subscriptions open" });
+      expect(actions()).toEqual(["Manage subscription", "Tell me when subscriptions open"]);
+    });
+  });
+
+  describe("for a free account (FT-25)", () => {
+    it("counts its follows against the limit, above Subscribe", async () => {
+      await renderSection({ entitled: false }, billingOnPolicy(), 3);
+
+      const line = await screen.findByText("Free account: 3 of 5 follows.");
+      const subscribe = screen.getByRole("link", { name: "Subscribe" });
+      expect(line.compareDocumentPosition(subscribe)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
+    it("offers the waitlist in place of Subscribe while billing is off", async () => {
+      await renderSection({ entitled: false }, signupPolicyHandler({ billing_enabled: false }), 3);
+
+      expect(await screen.findByText("Free account: 3 of 5 follows.")).toBeInTheDocument();
+      await screen.findByRole("button", { name: "Tell me when subscriptions open" });
+      expect(actions()).toEqual(["Tell me when subscriptions open"]);
+    });
+
+    it("counts dormant follows too, beside the subscription that ended", async () => {
+      await renderSection(
+        { entitled: false, subscription: makeSubscription({ status: "canceled" }) },
+        billingOnPolicy(),
+        7,
+      );
+
+      expect(await screen.findByText("Free account: 7 of 5 follows.")).toBeInTheDocument();
+      expect(section()).toHaveTextContent("Your subscription has ended.");
+    });
+
+    it("counts again on the next visit, for a follow made elsewhere on the site", async () => {
+      const graph = followGraphHandlers({ limit: 5, follows: [makeFollow()] });
+      server.use(...graph.handlers);
+      function Visits() {
+        const [here, setHere] = useState(true);
+        return (
+          <>
+            <button onClick={() => setHere((was) => !was)}>Leave or return</button>
+            {here && <SubscriptionSection user={makeAuthedUser({ entitled: false })} />}
+          </>
+        );
+      }
+      renderSettingsSection(<Visits />, { me: { entitled: false } });
+      expect(await screen.findByText("Free account: 1 of 5 follows.")).toBeInTheDocument();
+
+      const move = screen.getByRole("button", { name: "Leave or return" });
+      await userEvent.click(move);
+      graph.follows.push(makeFollow({ entity_id: "2" }));
+      await userEvent.click(move);
+
+      expect(await screen.findByText("Free account: 2 of 5 follows.")).toBeInTheDocument();
+    });
+
+    it("says nothing of the kind to an entitled account", async () => {
+      await renderSection({ entitled: true, subscription: makeSubscription() });
+      expect(section()).not.toHaveTextContent(/free account/i);
     });
   });
 

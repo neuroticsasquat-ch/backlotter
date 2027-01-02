@@ -8,7 +8,7 @@ import { server } from "@/test/msw/server";
 import { meHandler } from "@/test/msw/me";
 import { billingOnPolicy } from "@/test/msw/signup-policy";
 import { myWaitlistHandlers } from "@/test/msw/waitlist";
-import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
+import { LockedCalendarSection } from "@/components/settings/LockedCalendarSection";
 import { RequireEntitled } from "./RequireEntitled";
 
 function renderGate() {
@@ -102,7 +102,7 @@ describe("RequireEntitled", () => {
             Component: RequireEntitled,
             children: [{ path: "import", Component: () => <p>Import page</p> }],
           },
-          { path: "settings", Component: LockedDeliverySection },
+          { path: "settings", Component: LockedCalendarSection },
         ],
       },
     ]);
@@ -124,7 +124,7 @@ describe("RequireEntitled", () => {
 
     // `getBy`, not `findBy`: the joined state is there in the same render as the section,
     // read from the cache the join wrote, never an empty control waiting on a refetch.
-    await screen.findByRole("heading", { name: /delivery is not open yet/i });
+    await screen.findByRole("heading", { name: "Calendar" });
     expect(
       screen.getByText(
         "You're on the list. We'll email locked@example.com once, when subscriptions open.",

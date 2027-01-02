@@ -59,13 +59,13 @@ export interface PendingDeletion {
  *  having chosen: the row exists with `weekly` from the first read of `/me/settings`. */
 export type DigestCadence = "daily" | "weekly" | "off";
 
-/** The whole of `/me/settings`, mirroring the backend `UserSettingsOut`. Subscriber-only
- *  (D-39): an account without a grant never gets a row, so the hooks that read this are
- *  gated on `entitled` and never ask. `ical_token` is here for NEU-1384's calendar section;
- *  this page does not render it. */
+/** The whole of `/me/settings`, mirroring the backend `UserSettingsOut`. Every signed-in
+ *  account has one (FT-2). `digest_cadence` is the stored value, so a free account's can be
+ *  `daily` though it is sent the weekly digest (FT-11), and its `ical_token` is null while the
+ *  calendar feed is locked. */
 export interface UserSettings {
   digest_cadence: DigestCadence;
-  ical_token: string;
+  ical_token: string | null;
   created_at: string;
   updated_at: string;
 }

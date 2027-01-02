@@ -288,14 +288,14 @@ export const updateDigestCadence = (digestCadence: DigestCadence) =>
     body: JSON.stringify({ digest_cadence: digestCadence }),
   });
 
-/** The settings row, which the first read creates with its defaults (D-33). Read for an
- *  entitled account only, the only one the settings page shows these sections to. */
+/** The settings row, which the first read creates with its defaults (D-33). Any signed-in
+ *  account has one, a free or an unverified one's included (FT-2). */
 export function useSettings() {
   const { user } = useAuth();
   return useQuery({
     queryKey: settingsKey,
     queryFn: fetchSettings,
-    enabled: Boolean(user?.entitled),
+    enabled: user !== null,
     staleTime: 60_000,
   });
 }

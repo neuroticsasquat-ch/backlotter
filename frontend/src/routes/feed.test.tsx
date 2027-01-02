@@ -2,8 +2,9 @@ import { RouterContextProvider, createRoutesStub } from "react-router";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToString } from "react-dom/server";
 import { delay, http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
@@ -17,7 +18,7 @@ import { useToggleFollow } from "@/api/me";
 import FeedPage, { loader, meta } from "@/routes/feed";
 import { TimelineOrFeed } from "@/components/feed/TimelineOrFeed";
 import type { AuthedUser, FeedDayItem } from "@/api/types";
-import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
+import { readTimelineHint, TimelineHintContext, writeTimelineHint } from "@/lib/timeline-hint";
 import { UPDATE_SOURCES_LABEL, UPDATE_SOURCES_TITLE } from "@/components/feed/UpdateSourcesInfo";
 
 const BACKEND = "https://api.upmovies.localhost";
@@ -285,6 +286,83 @@ describe("home route — signed in with a free account", () => {
     expect(screen.getByRole("heading", { name: "My feed" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: GLOBAL_HEADING })).toBeNull();
     expect(active.calls).toBe(0);
+  });
+});
+
+describe("home route — the free account banner (FT-25)", () => {
+  beforeEach(() => localStorage.clear());
+
+  const BANNER =
+    "You are on a free account: 5 follows and a weekly digest. A subscription adds unlimited follows, a daily digest, imports and a calendar feed.";
+  const followed = () => [
+    dayItem("followed-film", { film_title: "Followed Film", news_backed: true }),
+  ];
+
+  it("sits above a free account's timeline, with the waitlist while billing is off", async () => {
+    server.use(meHandler({ entitled: false }), timelineHandler(followed()));
+    renderHome();
+
+    const banner = await screen.findByText(BANNER);
+    expect(
+      banner.compareDocumentPosition(await screen.findByText("Followed Film")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Subscribe" })).toBeNull();
+  });
+
+  it("offers Subscribe when billing is on", async () => {
+    server.use(meHandler({ entitled: false }), timelineHandler(followed()), billingOnPolicy());
+    renderHome();
+
+    expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+      "href",
+      "/subscribe",
+    );
+    expect(screen.getByText(BANNER)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tell me when subscriptions open" })).toBeNull();
+  });
+
+  it("goes when dismissed, and stays gone after a reload", async () => {
+    server.use(meHandler({ entitled: false }), timelineHandler(followed()));
+    const { unmount } = renderHome();
+
+    await screen.findByText(BANNER);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(BANNER)).toBeNull();
+    expect(screen.getByText("Followed Film")).toBeInTheDocument();
+
+    unmount();
+    renderHome();
+    expect(await screen.findByText("Followed Film")).toBeInTheDocument();
+    expect(screen.queryByText(BANNER)).toBeNull();
+  });
+
+  it("is never shown to an entitled account", async () => {
+    server.use(meHandler({ entitled: true }), timelineHandler(followed()));
+    renderHome();
+
+    expect(await screen.findByText("Followed Film")).toBeInTheDocument();
+    expect(screen.queryByText(/free account/i)).toBeNull();
+  });
+
+  it("is not in the server render, whose timeline is the hinted skeleton", () => {
+    const Stub = createRoutesStub([
+      { path: "/", Component: FeedPage, HydrateFallback: () => null },
+    ]);
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <TimelineHintContext value={true}>
+          <AuthProvider>
+            <Stub initialEntries={["/"]} hydrationData={{ loaderData: { "0": { feed } } }} />
+          </AuthProvider>
+        </TimelineHintContext>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("My feed");
+    expect(html).not.toMatch(/free account/i);
   });
 });
 

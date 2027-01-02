@@ -10,7 +10,8 @@ import { useFollowAccess } from "./access";
 
 /** The number a **free account** is held to, and null for everybody else: an entitled account has
  *  no limit, and the other states cannot follow at all. */
-function useFreeFollowLimit(): number | null {
+// eslint-disable-next-line react-refresh/only-export-components -- hook beside its component
+export function useFreeFollowLimit(): number | null {
   const { user } = useAuth();
   const access = useFollowAccess();
   return access === "free" ? (user?.follow_limit ?? null) : null;

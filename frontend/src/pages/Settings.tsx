@@ -11,7 +11,7 @@ import { DigestSection } from "@/components/settings/DigestSection";
 import { DisplayNameForm } from "@/components/settings/DisplayNameForm";
 import { ExportSection } from "@/components/settings/ExportSection";
 import { FollowsSection } from "@/components/settings/FollowsSection";
-import { LockedDeliverySection } from "@/components/settings/LockedDeliverySection";
+import { LockedCalendarSection } from "@/components/settings/LockedCalendarSection";
 import { SessionsSection } from "@/components/settings/SessionsSection";
 import { SettingsGroup } from "@/components/settings/SettingsGroup";
 import { SubscriptionSection } from "@/components/settings/SubscriptionSection";
@@ -19,10 +19,9 @@ import { SubscriptionSection } from "@/components/settings/SubscriptionSection";
 /**
  * `/me/settings` — the account and how it hears from us (NEU-1382).
  *
- * Under `RequireAuth` but deliberately not under `RequireEntitled`: the account basics —
- * address, verification, password — belong to every signed-in account, and an account without
- * a grant needs somewhere to change its password. Only the delivery block is subscriber
- * functionality, so only that block is replaced by the locked panel (D-41).
+ * Under `RequireAuth` but deliberately not under `RequireEntitled`: every signed-in account has
+ * these settings. What the subscription adds is locked where it stands, which is the calendar
+ * feed, and the daily option inside `DigestSection` (FT-2).
  *
  * The sections sit in groups, in a fixed order (AM-1, AM-2): Account, Subscription, Security,
  * Delivery, then Your data. A group with no section in it is not rendered, which is why
@@ -58,15 +57,9 @@ export function Settings() {
       </SettingsGroup>
 
       <SettingsGroup title="Delivery">
-        {user.entitled ? (
-          <>
-            <DigestSection unsubscribed={unsubscribed} />
-            <CalendarSection />
-            <FollowsSection />
-          </>
-        ) : (
-          <LockedDeliverySection />
-        )}
+        <DigestSection unsubscribed={unsubscribed} />
+        {user.entitled ? <CalendarSection /> : <LockedCalendarSection />}
+        <FollowsSection />
       </SettingsGroup>
 
       <SettingsGroup title="Your data">
@@ -82,9 +75,7 @@ export function Settings() {
  * answers with a redirect to `/me/settings?digest=off` (DC-10).
  *
  * Read once, then the parameter is dropped from the URL by `replace` — so a reload has nothing
- * left to read and Back does not return to it, which is what makes the notice show once. It is
- * dropped for every account, not only the ones that render the digest section: a lapsed grant
- * can still click the link in an old mail.
+ * left to read and Back does not return to it, which is what makes the notice show once.
  */
 function useUnsubscribeLanding(): boolean {
   const [params, setParams] = useSearchParams();

@@ -22,8 +22,9 @@ import { TimelinePage } from "@/components/feed/TimelinePage";
  * That second branch used to carry an extra panel: a "Sign in to see a timeline" line for
  * anonymous visitors, and a "Your timeline is not open yet" panel for signed-in ones. Both are
  * gone (NEU-1410), and nothing replaced them: sign-in and *Subscribe* live in the header's
- * account menu, and the home page does not promote the subscription (SB-15; NEU-1409 was
- * cancelled).
+ * account menu, and the global feed does not promote the subscription (NEU-1409 was cancelled).
+ * The one offer on this page is the banner above a free account's own feed (`FreeAccountBanner`,
+ * FT-25).
  *
  * What is left is worth stating plainly: for a reader without a timeline, `/` and `/feed`
  * render the same thing. `GlobalFeed` owns its own heading so they cannot drift.

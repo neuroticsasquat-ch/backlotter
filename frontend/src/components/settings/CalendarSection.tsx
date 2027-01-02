@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { calendarFeedUrls } from "@/lib/ical-url";
+import { LockedCalendarSection } from "./LockedCalendarSection";
 import { linkClass, sectionClass, sectionHeadingClass } from "./styles";
 
 /**
@@ -15,6 +16,10 @@ import { linkClass, sectionClass, sectionHeadingClass } from "./styles";
  *
  * The token is the whole credential — `/calendar/{token}.ics` takes no cookie — so the URL is
  * treated as a secret in the copy that surrounds it, and rotation is behind a confirm.
+ *
+ * For an entitled account only: `LockedCalendarSection` is what the others get. It is also what
+ * this renders when the settings answer with no token, which is how access that ended while the
+ * page was open shows up before the account is read again.
  */
 export function CalendarSection() {
   const headingId = useId();
@@ -26,7 +31,7 @@ export function CalendarSection() {
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
 
-  const urls = data ? calendarFeedUrls(data.ical_token) : null;
+  const urls = data?.ical_token ? calendarFeedUrls(data.ical_token) : null;
 
   async function copy(url: string) {
     try {
@@ -40,6 +45,8 @@ export function CalendarSection() {
       setCopyFailed(true);
     }
   }
+
+  if (data?.ical_token === null) return <LockedCalendarSection />;
 
   return (
     <section aria-labelledby={headingId} className={sectionClass}>
