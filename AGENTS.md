@@ -889,16 +889,18 @@ buyer's own calendar (SB-25), and offers no trial to an account that has had a s
 **Links to `/subscribe`** (NEU-3417, SB-15). Every slot that offers the waitlist or says there is
 nothing to buy shows *Subscribe* instead while `useBillingEnabled()` (`api/signup-policy.ts`) is
 true: both account menus, `/login`, `/signup` before a code is entered, and, through
-`SubscribeOffer`, the locked features, the at-limit prompt and a free account's follows page
-(NEU-3483). A slot an entitled account can see checks that itself. The home page has no such slot,
-on purpose.
+`SubscribeOffer`, the locked features, the at-limit prompt, a free account's follows page
+(NEU-3483), its Subscription section in settings and the banner above its My feed (NEU-3484). A slot
+an entitled account can see checks that itself. The global feed has no such slot, on purpose. The
+banner's dismissal is one `localStorage` key, so it is per browser and for good.
 
 **The settings page's Subscription group** (NEU-3416, SB-14,
 `components/settings/SubscriptionSection.tsx`) shows the plan and one date while the subscription
 gives access, or else the end of a comp. It offers *Manage subscription* to any account with an
-`app.subscription` row, ended or not, and *Subscribe* to one that is not a subscriber. With billing
-off it renders only for an account with a row, and its *Manage subscription* then fails, because the
-portal route refuses.
+`app.subscription` row, ended or not, and *Subscribe* to one that is not a subscriber. A free
+account also gets "Free account: 3 of 5 follows." (NEU-3484). With billing off it renders for a free
+account, with the waitlist control as its offer, and for an account with a row, whose *Manage
+subscription* then fails, because the portal route refuses.
 
 Every Stripe call goes through `billing/gateway.py`. Tests mock it with respx and the payloads in
 `tests/fixtures/stripe/`, whose `webhook.py` signs and delivers an event.

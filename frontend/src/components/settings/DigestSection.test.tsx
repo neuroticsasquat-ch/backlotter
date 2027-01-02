@@ -70,4 +70,55 @@ describe("DigestSection", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: /weekly/i })).toBeChecked());
     expect(screen.queryByText(/saved/i)).not.toBeInTheDocument();
   });
+
+  describe("for a free account (FT-11)", () => {
+    const LOCKED = "Daily is part of the subscription.";
+    const free = (digest_cadence: "daily" | "weekly" | "off") => ({
+      me: { entitled: false },
+      settings: settingsHandlers({ digest_cadence, ical_token: null }),
+    });
+
+    it.each([
+      ["weekly", "off"],
+      ["off", "weekly"],
+    ] as const)("moves from %s to %s", async (from, to) => {
+      const settings = renderSettingsSection(<DigestSection unsubscribed={false} />, free(from));
+
+      await userEvent.click(await screen.findByRole("radio", { name: new RegExp(to, "i") }));
+
+      await waitFor(() => expect(settings.patches).toEqual([{ digest_cadence: to }]));
+      expect(await screen.findByText(/saved/i)).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: new RegExp(to, "i") })).toBeChecked();
+    });
+
+    it("shows daily as locked, says why, and does not let it be chosen", async () => {
+      const settings = renderSettingsSection(
+        <DigestSection unsubscribed={false} />,
+        free("weekly"),
+      );
+
+      const daily = await screen.findByRole("radio", { name: /daily/i });
+      expect(daily).toBeDisabled();
+      expect(daily).toHaveAccessibleDescription(LOCKED);
+      await userEvent.click(daily);
+      expect(screen.getByRole("radio", { name: /weekly/i })).toBeChecked();
+      expect(settings.patches).toEqual([]);
+    });
+
+    it("shows a stored daily as weekly, which is what it is sent, and leaves it stored", async () => {
+      const settings = renderSettingsSection(<DigestSection unsubscribed={false} />, free("daily"));
+
+      expect(await screen.findByRole("radio", { name: /weekly/i })).toBeChecked();
+      expect(screen.getByRole("radio", { name: /daily/i })).not.toBeChecked();
+      expect(screen.getByText(LOCKED)).toBeInTheDocument();
+      expect(settings.current().digest_cadence).toBe("daily");
+    });
+  });
+
+  it("locks nothing for an entitled account", async () => {
+    renderSettingsSection(<DigestSection unsubscribed={false} />);
+
+    expect(await screen.findByRole("radio", { name: /daily/i })).toBeEnabled();
+    expect(screen.queryByText("Daily is part of the subscription.")).not.toBeInTheDocument();
+  });
 });

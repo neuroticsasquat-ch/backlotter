@@ -2,7 +2,14 @@ import { createContext, useCallback, useContext, useMemo } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as authApi from "@/api/auth";
 import { ApiError, setCsrfToken } from "@/api/client";
-import { activeImportKey, sessionsKey, timelineKey, waitlistKey } from "@/api/query-keys";
+import {
+  activeImportKey,
+  followsKey,
+  sessionsKey,
+  settingsKey,
+  timelineKey,
+  waitlistKey,
+} from "@/api/query-keys";
 import type { AuthedUser } from "@/api/types";
 import { clearTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
 
@@ -72,6 +79,10 @@ function clearSignedInState(qc: QueryClient): void {
   qc.removeQueries({ queryKey: sessionsKey });
   // And the waitlist membership, which is this account's and not the next one's (WL-12).
   qc.removeQueries({ queryKey: waitlistKey });
+  // And what the settings page reads: the settings row, which holds the calendar address, and the
+  // follow list, which a free account's count is made from (NEU-3484).
+  qc.removeQueries({ queryKey: settingsKey });
+  qc.removeQueries({ queryKey: followsKey });
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);

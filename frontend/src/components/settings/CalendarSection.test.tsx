@@ -38,6 +38,17 @@ describe("CalendarSection (D-34)", () => {
     );
   });
 
+  it("shows the feed as locked when access ended after the account was read", async () => {
+    renderSettingsSection(<CalendarSection />, {
+      settings: settingsHandlers({ ical_token: null }),
+    });
+
+    expect(
+      await screen.findByText(/a calendar feed is part of the subscription/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/your calendar link/i)).not.toBeInTheDocument();
+  });
+
   it("copies the link", async () => {
     const user = userEvent.setup();
     renderSettingsSection(<CalendarSection />, withToken("tok-mine"));

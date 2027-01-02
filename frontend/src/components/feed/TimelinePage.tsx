@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { groupByDay } from "@/lib/feed-groups";
 import { DAYS_PER_PAGE } from "@/lib/global-feed";
 import { ViewMoreButton } from "@/components/feed/FeedDayGroups";
+import { FreeAccountBanner } from "@/components/feed/FreeAccountBanner";
 import { TimelineDayGroups } from "@/components/feed/TimelineDayGroups";
 import { UpdateSourcesInfo } from "@/components/feed/UpdateSourcesInfo";
 import { PendingImportNotice } from "@/components/onboarding/PendingImportNotice";
@@ -60,6 +61,7 @@ export function TimelinePage() {
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
       <TimelineHeading />
+      <FreeAccountBanner />
       <PendingImportNotice />
       {total === 0 ? (
         <EmptyTimeline />

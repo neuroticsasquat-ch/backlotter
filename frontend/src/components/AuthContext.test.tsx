@@ -7,7 +7,13 @@ import { server } from "@/test/msw/server";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { env } from "@/env";
 import { getCsrfToken } from "@/api/client";
-import { activeImportKey, sessionsKey, timelineKey } from "@/api/query-keys";
+import {
+  activeImportKey,
+  followsKey,
+  sessionsKey,
+  settingsKey,
+  timelineKey,
+} from "@/api/query-keys";
 import { readTimelineHint, writeTimelineHint } from "@/lib/timeline-hint";
 import { AuthProvider, useAuth } from "./AuthContext";
 
@@ -297,6 +303,8 @@ describe("AuthContext — signing out by logout or by deletion (AM-20)", () => {
       qc.setQueryData(timelineKey, { items: [] });
       qc.setQueryData(activeImportKey, { id: "job" });
       qc.setQueryData(sessionsKey, { items: [] });
+      qc.setQueryData(settingsKey, { ical_token: "tok" });
+      qc.setQueryData(followsKey, { items: [] });
       renderWithProviders(
         <>
           <ProbeUser />
@@ -316,6 +324,8 @@ describe("AuthContext — signing out by logout or by deletion (AM-20)", () => {
       expect(qc.getQueryState(timelineKey)).toBeUndefined();
       expect(qc.getQueryState(activeImportKey)).toBeUndefined();
       expect(qc.getQueryState(sessionsKey)).toBeUndefined();
+      expect(qc.getQueryState(settingsKey)).toBeUndefined();
+      expect(qc.getQueryState(followsKey)).toBeUndefined();
     },
   );
 

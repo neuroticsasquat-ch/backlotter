@@ -41,7 +41,7 @@ export const handlers = [
   // about its other sections need not stub it. `test/msw/sessions.ts` builds the others.
   http.get(`${base}/me/sessions`, () => HttpResponse.json({ items: [makeSession()] })),
 
-  // Not on the waitlist (WL-12): every locked panel and the locked settings section mount the
+  // Not on the waitlist (WL-12): every offer of the subscription mounts the
   // waitlist control, which asks. `test/msw/waitlist.ts` builds the joined and failing cases.
   http.get(`${base}/me/waitlist`, () => HttpResponse.json({ joined_at: null })),
 ];

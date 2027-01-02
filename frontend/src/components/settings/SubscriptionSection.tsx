@@ -1,9 +1,11 @@
 import { useId } from "react";
-import { Link } from "react-router";
 
 import { usePortal } from "@/api/billing";
+import { useFollows } from "@/api/me";
 import { useBillingEnabled } from "@/api/signup-policy";
 import type { AuthedUser, Subscription } from "@/api/types";
+import { useFreeFollowLimit } from "@/components/follow/FollowLimit";
+import { SubscribeOffer } from "@/components/subscribe/SubscribeOffer";
 import { Button } from "@/components/ui/button";
 import { formatEventDate } from "@/lib/format";
 import { billingDate, isSubscriber, PLANS } from "@/lib/subscription";
@@ -16,18 +18,21 @@ import { sectionClass, sectionHeadingClass } from "./styles";
  * subscription*, which goes to Stripe's Customer Portal. Changing the card, the plan or cancelling
  * all happen there. Without a subscription, or with one that has ended, it offers *Subscribe*.
  *
- * For every signed-in account, locked ones too: a subscriber who has lost access needs the
- * portal most. While the subscription is not on sale (SB-16) an account that has none sees
- * nothing, so this renders its group as well as its section.
+ * A **free account** is told so, with its follows counted against the limit (FT-25), and is offered
+ * the waitlist while the subscription is not on sale (SB-16). Until then any other account with no
+ * subscription sees nothing, so this renders its group as well as its section.
  */
 export function SubscriptionSection({ user }: { user: AuthedUser }) {
   const headingId = useId();
   const onSale = useBillingEnabled();
   const portal = usePortal();
+  const freeLimit = useFreeFollowLimit();
   const { subscription } = user;
-  if (!subscription && !onSale) return null;
+  if (!subscription && !onSale && freeLimit === null) return null;
 
-  const canSubscribe = onSale && !isSubscriber(user);
+  // An entitled account can be here with no live subscription, on a comp. It is offered one to
+  // buy, never the waitlist.
+  const canSubscribe = (onSale || freeLimit !== null) && !isSubscriber(user);
   return (
     <SettingsGroup title="Subscription">
       <section aria-labelledby={headingId} className={sectionClass}>
@@ -40,13 +45,15 @@ export function SubscriptionSection({ user }: { user: AuthedUser }) {
           ) : (
             <AccessUntil user={user} />
           )}
+          {freeLimit !== null && <FreeAccountLine limit={freeLimit} />}
         </div>
         {portal.error && (
           <p role="alert" className="mt-3 text-sm text-red-600">
             We couldn&apos;t open the page that manages your subscription. Try again in a moment.
           </p>
         )}
-        <div className="mt-4 flex flex-wrap gap-3">
+        {/* The offer spaces itself from a paragraph above it; beside a button it must not. */}
+        <div className="mt-4 flex flex-wrap gap-3 *:mt-0">
           {subscription && (
             <Button
               type="button"
@@ -58,14 +65,20 @@ export function SubscriptionSection({ user }: { user: AuthedUser }) {
               {portal.isPending ? "Opening…" : "Manage subscription"}
             </Button>
           )}
-          {canSubscribe && (
-            <Button asChild size="sm">
-              <Link to="/subscribe">Subscribe</Link>
-            </Button>
-          )}
+          {canSubscribe && <SubscribeOffer />}
         </div>
       </section>
     </SettingsGroup>
+  );
+}
+
+/** Every follow counts, a dormant one too, as it does against the limit (FT-3). Until the list has
+ *  been read, or if it cannot be, the line says what the account is without the count. Read again
+ *  on every visit, as the follows page does, for a follow made on a film page a moment ago. */
+function FreeAccountLine({ limit }: { limit: number }) {
+  const follows = useFollows({ refetchOnMount: "always" }).data?.items;
+  return (
+    <p>{follows ? `Free account: ${follows.length} of ${limit} follows.` : "Free account."}</p>
   );
 }
 
