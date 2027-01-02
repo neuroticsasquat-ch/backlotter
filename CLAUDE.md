@@ -401,11 +401,12 @@ speaks the Sentry protocol — the `@sentry/*` SDKs stay, only the DSNs and uplo
   `beforeSend` → `dropRateLimited` drops it (NEU-2322). SSR requests are signed, so the 429 is
   one visitor's — in practice a scraper — and a 429 is what makes a well-behaved crawler back off.
 - **An unreachable API is an error, grouped.** Any other 502/503/504 (Traefik with the backend out
-  of rotation, NEU-2284) is `ApiUnavailableError`. `busyOnOverload` renders it as the same busy
+  of rotation, NEU-2284), or a Cloudflare 520–524 (the origin unreachable, NEU-3044), is
+  `ApiUnavailableError`. `busyOnOverload` renders it as the same busy
   503 but reports it itself, through `@sentry/react` (the module is in the browser bundle too;
   both SDKs share one `@sentry/core` scope), because a thrown response never reaches
   `handleError`. `groupUnavailable` in `beforeSend` fingerprints it `["api-unavailable",
-  <status>]`, so an outage is at most three Bugsink issues, not one per URL.
+  <status>]`, so an outage is at most eight Bugsink issues, not one per URL.
 - **Tunnel proxy** (`workers/app.ts` `handleSentryTunnel` + `lib/sentry-tunnel.ts`): the Worker
   forwards `/monitoring` POSTs to `https://<dsn host>/api/<id>/envelope/` after validating the
   envelope's `dsn` against its own, so it can't be used as an open relay. **Must read the body as
