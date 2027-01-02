@@ -10,7 +10,7 @@ import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { followGraphHandlers } from "@/test/msw/follows";
 import { AuthProvider } from "@/components/AuthContext";
 import { FilmHeader } from "@/components/film/FilmHeader";
-import { FOLLOW_CUE, LOCKED_COPY } from "@/components/follow/access";
+import { FOLLOW_CUE } from "@/components/follow/access";
 import type { ArcStage, AuthedUser, FilmDetail, FilmEvent, Follow } from "@/api/types";
 import { writeTimelineHint } from "@/lib/timeline-hint";
 import { followsKey } from "@/api/query-keys";
@@ -322,20 +322,16 @@ describe("FilmHeader follow affordances", () => {
     renderHeader({ id: FILM_ID });
 
     expect(
-      await screen.findByRole("link", { name: /sign in to follow the odyssey/i }),
+      await screen.findByRole("link", { name: /sign up to follow the odyssey/i }),
     ).toBeInTheDocument();
     expect(screen.getByText(FOLLOW_CUE)).toBeInTheDocument();
   });
 
-  it("keeps the locked tooltip and the cue apart in the locked state", async () => {
-    // The two pieces of copy share this row and must not fight: the locked explanation stays
-    // a native `title` on the disabled button's wrapper, the cue stays ordinary text below.
-    server.use(meHandler({ entitled: false }));
+  it("reads the cue to an account with an unverified address, which can follow nothing yet", async () => {
+    server.use(meHandler({ email_verified: false }), ...followGraphHandlers().handlers);
     renderHeader({ id: FILM_ID });
 
-    const button = await screen.findByRole("button", { name: /^follow the odyssey$/i });
-    expect(button).toBeDisabled();
-    expect(button.parentElement).toHaveAttribute("title", LOCKED_COPY);
+    await screen.findByRole("button", { name: /^follow the odyssey$/i });
     expect(screen.getByText(FOLLOW_CUE)).toBeInTheDocument();
   });
 
@@ -404,9 +400,12 @@ describe("FilmHeader follow affordances", () => {
       return { promise, release };
     }
 
-    it("is hidden from a reader who follows anything, of any kind", async () => {
+    it.each([
+      ["a free reader", false],
+      ["an entitled reader", true],
+    ])("is hidden from %s who follows anything, of any kind", async (_, entitled) => {
       server.use(
-        meHandler({ entitled: true }),
+        meHandler({ entitled }),
         ...followGraphHandlers({ follows: [someFollow] }).handlers,
       );
       const { qc } = renderHeader({ id: FILM_ID });
@@ -461,7 +460,7 @@ describe("FilmHeader follow affordances", () => {
     });
 
     it("is hidden while the timeline hint predicts a reader with access", async () => {
-      writeTimelineHint({ entitled: true } as AuthedUser);
+      writeTimelineHint({ email_verified: true } as AuthedUser);
       const me = held<void>();
       try {
         server.use(
@@ -474,7 +473,7 @@ describe("FilmHeader follow affordances", () => {
 
         // `hinted`: the button still reads as signed out, and the cue waits.
         expect(
-          screen.getByRole("link", { name: /sign in to follow the odyssey/i }),
+          screen.getByRole("link", { name: /sign up to follow the odyssey/i }),
         ).toBeInTheDocument();
         expect(screen.queryByText(FOLLOW_CUE)).toBeNull();
         // The account answers signed out, so the reader is anonymous and the cue appears.

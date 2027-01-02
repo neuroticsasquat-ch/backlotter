@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
-import { fetchTimeline, isEntitlementError, useTimeline } from "@/api/me";
-import { useAuth } from "@/components/AuthContext";
+import { fetchTimeline, useTimeline } from "@/api/me";
 import type { FeedDayItem, FeedDayResponse } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { groupByDay } from "@/lib/feed-groups";
@@ -14,9 +13,9 @@ import { PendingImportNotice } from "@/components/onboarding/PendingImportNotice
 /**
  * The signed-in home page: the grouped feed restricted to the films the reader's follows reach
  * (`GET /me/timeline`, NEU-1351). Mounted by `TimelineOrFeed` once the account has resolved *and*
- * proved entitled — or, earlier, when the timeline hint predicts that it will (NEU-1468). In that
- * `hinted` window there is no account yet, so `useTimeline`'s entitled gate holds the query
- * pending and this renders nothing but its skeleton, on the server as on the client; nothing is
+ * can follow, free or entitled — or, earlier, when the timeline hint predicts that it will
+ * (NEU-1468). In that `hinted` window there is no account yet, so `useTimeline`'s account gate
+ * holds the query pending and this renders nothing but its skeleton, on the server as on the client; nothing is
  * requested on the strength of a hint (D-1468.7). One component for both states is what keeps the
  * skeleton the same element when the account lands, rather than a remount of identical markup.
  *
@@ -25,17 +24,8 @@ import { PendingImportNotice } from "@/components/onboarding/PendingImportNotice
  * feed's `FeedDayGroups` knows nothing of reach (FB-8).
  */
 export function TimelinePage() {
-  const { refresh } = useAuth();
   const first = useTimeline({ limit: DAYS_PER_PAGE, offset: 0 });
 
-  // A grant that lapses mid-session shows up here and nowhere else: the cached account still
-  // says `entitled`, so this page mounted, and the request came back 403. Re-reading `/me` flips
-  // the flag, and the island re-renders this page as the locked panel — the "no access yet"
-  // state, which is the one thing that must not be confused with "no follows yet" (D-41).
-  const lapsed = first.isError && isEntitlementError(first.error);
-  useEffect(() => {
-    if (lapsed) void refresh();
-  }, [lapsed, refresh]);
   // Pages 2+ are fetched imperatively and appended, the same way the global feed pages: it keeps
   // one cache entry per reader rather than one per scroll depth, and "View more" stays a plain
   // button rather than a second source of truth about what is on screen.
@@ -47,9 +37,7 @@ export function TimelinePage() {
   const [more, setMore] = useState<{ from?: FeedDayResponse; items: FeedDayItem[] }>({ items: [] });
   const [loading, setLoading] = useState(false);
 
-  // The skeleton covers the re-read as well as the first load: the panel is one render away,
-  // and flashing an error in between would name the wrong problem.
-  if (first.isPending || lapsed) return <TimelineSkeleton />;
+  if (first.isPending) return <TimelineSkeleton />;
   if (first.isError) return <TimelineUnavailable />;
 
   const total = first.data?.total ?? 0;
@@ -130,7 +118,7 @@ function TimelineSkeleton() {
 /** The timeline could not be read. Deliberately not the empty-state card: "we could not load
  *  this" and "there is nothing here yet" are different things to tell a reader, and showing the
  *  onboarding copy on a failed request would send someone to follow things they may already
- *  follow. The entitlement 403 never reaches here — it is handled above, as a lapsed grant. */
+ *  follow. */
 function TimelineUnavailable() {
   return (
     <div className="mt-6 rounded-lg border border-border p-6">
@@ -147,9 +135,9 @@ function TimelineUnavailable() {
   );
 }
 
-/** An entitled account whose follow graph is still empty. Distinct from the locked panel an
- *  unentitled one gets (D-41): this reader *may* follow things and simply has not yet, so every
- *  word here is an instruction rather than an explanation. Never an empty page. */
+/** An account whose follow graph is still empty. This reader *may* follow things and simply has
+ *  not yet, so every word here is an instruction rather than an explanation. Never an empty
+ *  page. */
 function EmptyTimeline() {
   return (
     <div className="mt-6 rounded-lg border border-border p-6">
@@ -160,8 +148,8 @@ function EmptyTimeline() {
         Search for a film above, or start from what is coming out.
       </p>
       <div className="mt-4 flex flex-wrap gap-3">
-        {/* The two real actions (IO-14), the same for every entitled account, onboarded or
-            not. */}
+        {/* The two real actions (IO-14), the same for every account, onboarded or not.
+            `/me/import` tells a free account that imports are locked. */}
         <Button asChild size="sm">
           <Link to="/me/import">Import a watchlist</Link>
         </Button>

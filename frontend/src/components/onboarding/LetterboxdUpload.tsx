@@ -27,7 +27,7 @@ function uploadMessage(error: unknown): string {
     if (error.status === 422)
       return "We could not read that file. Upload the export zip Letterboxd sent you, or the watchlist.csv inside it.";
     if (error.status === 403)
-      return "Importing is part of the subscription, and your access has not been granted yet.";
+      return "Imports are part of the subscription, so nothing was imported.";
     // The `import` bucket is six an hour per IP (NEU-1356 §4). Without this branch the fall
     // through below prints the backend's `rate_limited` identifier at the user.
     if (error.status === 429)

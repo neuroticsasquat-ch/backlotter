@@ -26,7 +26,11 @@ const POPULAR = [
   { id: 6193, name: "Leonardo DiCaprio" },
 ];
 
-function renderPage(follows: Follow[] = [], popular = POPULAR) {
+function renderPage(
+  follows: Follow[] = [],
+  popular = POPULAR,
+  { entitled }: { entitled: boolean } = { entitled: true },
+) {
   const graph = followGraphHandlers({
     follows,
     catalog: Object.fromEntries(popular.map((p) => [`person:${p.id}`, { name: p.name }])),
@@ -35,7 +39,7 @@ function renderPage(follows: Follow[] = [], popular = POPULAR) {
   // nothing hands the request on to the next matching handler.
   const popularRequests: string[] = [];
   server.use(
-    meHandler({ entitled: true }),
+    meHandler({ entitled }),
     ...graph.handlers,
     ...entitySearchHandlers(),
     http.get(`${env.apiBaseUrl}/people/popular`, ({ request }) => {
@@ -73,6 +77,11 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString
 beforeEach(() => localStorage.clear());
 
 describe("MyFollows", () => {
+  it("lists a free account's follows (NEU-3481)", async () => {
+    renderPage([follow()], POPULAR, { entitled: false });
+    expect(await rowNames()).toEqual(["Christopher Nolan"]);
+  });
+
   it("puts every type in one flat list, with no heading per type", async () => {
     // EF-15 replaces NEU-1415's four groups: the reader's question is "what do I follow", and
     // a heading per kind answered it by making them read four lists to find one row.

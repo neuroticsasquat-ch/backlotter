@@ -97,6 +97,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     },
     staleTime: 60_000,
+    // The verification link opens in another tab, and until this one hears of it every follow
+    // control here asks for the address again (FT-20). So while it is unconfirmed, coming back
+    // to the tab re-reads the account.
+    refetchOnWindowFocus: ({ state }) =>
+      state.data && !state.data.email_verified ? "always" : false,
   });
 
   const refresh = useCallback(async () => {

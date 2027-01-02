@@ -44,19 +44,18 @@ export default [
     // the throw lands in the browser SDK; the Worker's counterpart is `?__test_error`.
     route("debug/error", "pages/ErrorTest.tsx"),
     layout("components/RequireAuth.tsx", [
-      // Signed-in but deliberately *not* under `RequireEntitled`: the page renders its own
-      // locked state (D-41), because an account sent here by signup needs to be told the
-      // onboarding is not open to it, not that its follows page is.
+      // Signed-in but deliberately *not* under `RequireEntitled`: only its import step is locked
+      // for a free account, and the page renders that itself (FT-29).
       route("welcome", "pages/Welcome.tsx"),
       // Same reasoning: the account basics on this page (email, password, verification) belong
       // to every signed-in account, and only its delivery block is subscriber functionality —
       // the page renders the locked panel in that block's place (NEU-1382, D-41).
       route("me/settings", "pages/Settings.tsx"),
-      // The account pages sit behind entitlement as well as sign-in (D-41). The gate renders
-      // the locked panel instead of redirecting, so an ungranted account is told what it is
-      // missing rather than bounced.
+      // Every account has follows, a free one up to its limit (FT-2).
+      route("me/follows", "pages/MyFollows.tsx"),
+      // Imports sit behind entitlement as well as sign-in. The gate renders the locked feature
+      // instead of redirecting, so a free account is told what it is missing rather than bounced.
       layout("components/follow/RequireEntitled.tsx", [
-        route("me/follows", "pages/MyFollows.tsx"),
         // Imports have their own page, so a subscriber need not replay onboarding to bring a
         // watchlist in (IO-1). It is also where a TMDB approval started here returns (IO-4).
         route("me/import", "pages/ImportWatchlist.tsx"),

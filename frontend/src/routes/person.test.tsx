@@ -361,11 +361,10 @@ describe("person page", () => {
     expect(graph.follows).toHaveLength(1);
   });
 
-  it("disables the follow button for a visitor who cannot follow anything yet", async () => {
-    // The locked button renders in place of the live one (D-41): someone deciding whether they
-    // want a subscription should see the control they would get, disabled, rather than nothing.
-    renderPage(person, { entitled: false });
-    expect(await screen.findByRole("button", { name: "Follow Christopher Nolan" })).toBeDisabled();
+  it("follows for a free account", async () => {
+    const graph = renderPage(person, { entitled: false });
+    await userEvent.click(await screen.findByRole("button", { name: "Follow Christopher Nolan" }));
+    await waitFor(() => expect(graph.follows).toHaveLength(1));
   });
 });
 

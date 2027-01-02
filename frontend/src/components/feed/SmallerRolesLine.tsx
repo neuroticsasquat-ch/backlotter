@@ -11,10 +11,10 @@ export const SMALLER_ROLES_REST = " to see every role they take, however small."
  * Where "Follow an actor" leads, by follow access (NEU-3087, UX-22). A visitor signs up first,
  * and so does a `hinted` one until the account resolves: the server render and the first client
  * paint see only those two, so both link the same and nothing mismatches on hydration (UX-5). An
- * account goes to its follows page, which already explains a `locked` account's missing access.
+ * account goes to its follows page, whose Follow buttons tell an `unverified` one what they need.
  */
 function smallerRolesHref(access: FollowAccess): string {
-  return access === "locked" || access === "ready" ? "/me/follows" : "/signup";
+  return access === "anonymous" || access === "hinted" ? "/signup" : "/me/follows";
 }
 
 /**

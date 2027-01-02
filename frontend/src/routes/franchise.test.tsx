@@ -294,9 +294,10 @@ describe("franchise page", () => {
     await waitFor(() => expect(graph.follows).toHaveLength(0));
   });
 
-  it("disables the button for a visitor who cannot follow anything yet", async () => {
-    renderPage(collection, { entitled: false });
-    expect(await screen.findByRole("button", { name: "Follow Dune Collection" })).toBeDisabled();
+  it("follows for a free account", async () => {
+    const graph = renderPage(collection, { entitled: false });
+    await userEvent.click(await screen.findByRole("button", { name: "Follow Dune Collection" }));
+    await waitFor(() => expect(graph.follows).toHaveLength(1));
   });
 });
 

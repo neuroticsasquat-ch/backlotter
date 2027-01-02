@@ -108,13 +108,27 @@ describe("GlobalHeader", () => {
       },
     );
 
-    it("collapses them for a signed-in account without a grant", async () => {
+    it("names both for a free account", async () => {
       server.use(meHandler({ entitled: false }));
       renderHeader();
 
-      // Keyed off the account menu, which only appears once `/me` has resolved — so this is
-      // the locked state and not merely the pre-auth render.
-      await screen.findByRole("button", { name: /account menu/i });
+      expect(await within(primaryNav()).findByRole("link", { name: /^my feed$/i })).toHaveAttribute(
+        "href",
+        "/",
+      );
+      expect(within(primaryNav()).getByRole("link", { name: /^all updates$/i })).toHaveAttribute(
+        "href",
+        "/feed",
+      );
+    });
+
+    it("collapses them for a signed-in account with an unverified address", async () => {
+      server.use(meHandler({ email_verified: false }));
+      renderHeader();
+
+      // Keyed off the named account menu, which only appears once `/me` has resolved — so this
+      // is the unverified state and not merely the pre-auth render.
+      await screen.findByRole("button", { name: /test user — account menu/i });
       expect(within(primaryNav()).getByRole("link", { name: /^updates$/i })).toBeInTheDocument();
       expect(within(primaryNav()).queryByRole("link", { name: /^all updates$/i })).toBeNull();
     });

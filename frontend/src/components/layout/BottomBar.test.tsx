@@ -50,15 +50,18 @@ describe("BottomBar — its items (NEU-3079, D-1)", () => {
     expect(items()).toEqual(["Updates", "Calendar", "Search"]);
   });
 
-  it("has the same for an account without access", async () => {
-    server.use(meHandler({ entitled: false }));
+  it("has the same for an account with an unverified address", async () => {
+    server.use(meHandler({ email_verified: false }));
     renderBar();
     await screen.findByText(/signed in as/);
     expect(items()).toEqual(["Updates", "Calendar", "Search"]);
   });
 
-  it("has My feed, All updates, Calendar and Search for a reader with access", async () => {
-    server.use(meHandler({ entitled: true }));
+  it.each([
+    ["a free account", false],
+    ["an entitled account", true],
+  ])("has My feed, All updates, Calendar and Search for %s", async (_, entitled) => {
+    server.use(meHandler({ entitled }));
     renderBar();
     await screen.findByRole("link", { name: /^my feed$/i });
     expect(items()).toEqual(["My feed", "All updates", "Calendar", "Search"]);
@@ -69,7 +72,7 @@ describe("BottomBar — its items (NEU-3079, D-1)", () => {
   });
 
   it("has the four from the start under the timeline hint", () => {
-    writeTimelineHint({ entitled: true } as AuthedUser);
+    writeTimelineHint({ email_verified: true } as AuthedUser);
     server.use(
       http.get(`${env.apiBaseUrl}/me`, async () => {
         await delay(100);
@@ -115,8 +118,8 @@ describe("BottomBar — the current page (NEU-3079, D-6)", () => {
     });
   });
 
-  it("marks Updates on /feed for an account without access too", async () => {
-    server.use(meHandler({ entitled: false }));
+  it("marks Updates on /feed for an account with an unverified address too", async () => {
+    server.use(meHandler({ email_verified: false }));
     renderBar("/feed");
     await screen.findByText(/signed in as/);
     expect(current()).toEqual(["Updates"]);

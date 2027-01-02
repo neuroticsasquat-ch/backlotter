@@ -27,7 +27,7 @@ function approvalMessage(error: unknown): string {
     if (error.status === 400)
       return "You did not approve the connection at TMDB, so nothing was imported.";
     if (error.status === 403 && error.message === "entitlement_required")
-      return "Importing is part of the subscription, and your access has not been granted yet.";
+      return "Imports are part of the subscription, so nothing was imported.";
     if (error.status === 403)
       return "That approval was not for this account. Connect TMDB again while signed in here.";
     if (error.status === 409)
@@ -113,8 +113,8 @@ export function useTmdbReturn(onStarted: (jobId: string) => void) {
  * nothing and says nothing (TanStack keeps the previous data on an error, hence `isError`): the
  * upload box still works, and a new upload supersedes whatever was open.
  *
- * Only for an entitled account: a locked one would be refused (D-41), and before `/me` resolves
- * there is no account to ask about.
+ * Only for an entitled account: a free one would be refused (imports are locked for it), and
+ * before `/me` resolves there is no account to ask about.
  */
 export function useOpenImport(
   enabled: boolean,

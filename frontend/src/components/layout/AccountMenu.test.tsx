@@ -94,8 +94,11 @@ describe("AccountMenu", () => {
       expect(screen.getByText("tom@tomboone.com")).toBeInTheDocument();
     });
 
-    it("links an entitled account to its follows, and offers no Watchlist (EF-14)", async () => {
-      renderMenu({ entitled: true });
+    it.each([
+      ["a free account", false],
+      ["an entitled account", true],
+    ])("links %s to its follows, and offers no Watchlist (EF-14)", async (_, entitled) => {
+      renderMenu({ entitled });
       await openMenu();
       expect(screen.getByRole("link", { name: "Follows" })).toHaveAttribute("href", "/me/follows");
       expect(screen.queryByRole("link", { name: "Watchlist" })).toBeNull();
@@ -113,10 +116,8 @@ describe("AccountMenu", () => {
       );
     });
 
-    /** D-41: hidden, not rendered dead — a nav entry that only reaches a locked panel is
-     *  not the surface that should be arguing for the subscription. */
-    it("hides them from an account without a grant", async () => {
-      renderMenu({ entitled: false });
+    it("leaves Follows out for an account that cannot follow until it confirms its address", async () => {
+      renderMenu({ email_verified: false });
       await openMenu();
       expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Follows" })).toBeNull();
@@ -237,7 +238,7 @@ describe("AccountMenu", () => {
       expect(rows).toEqual(["Log in", "Subscribe"]);
     });
 
-    it("is offered to a locked account", async () => {
+    it("is offered to a free account", async () => {
       server.use(billingOnPolicy());
       renderMenu({ entitled: false });
       await openMenu();
@@ -248,7 +249,7 @@ describe("AccountMenu", () => {
       );
     });
 
-    it("is not offered to a locked account while billing is off", async () => {
+    it("is not offered to a free account while billing is off", async () => {
       server.use(signupPolicyHandler());
       renderMenu({ entitled: false });
       await openMenu();
@@ -304,10 +305,10 @@ describe("AccountMenu", () => {
       );
     });
 
-    /** The first item is not always the same one — an account without a grant has no
-     *  collections, so Settings is the top of its menu. */
-    it("lands on the first item an unentitled account actually has", async () => {
-      renderMenu({ entitled: false });
+    /** The first item is not always the same one — an unverified account has no Follows, so
+     *  Settings is the top of its menu. */
+    it("lands on the first item an unverified account actually has", async () => {
+      renderMenu({ email_verified: false });
       await openMenu();
 
       await waitFor(() =>

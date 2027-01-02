@@ -482,11 +482,10 @@ describe("studio page", () => {
     await waitFor(() => expect(graph.follows).toHaveLength(0));
   });
 
-  it("disables the button for a visitor who cannot follow anything yet", async () => {
-    renderPage(company, { entitled: false });
-    // The locked button renders in place of the live one (D-41) rather than disappearing:
-    // someone deciding whether they want a subscription should see what it would give them.
-    expect(await screen.findByRole("button", { name: "Follow Universal Pictures" })).toBeDisabled();
+  it("follows for a free account", async () => {
+    const graph = renderPage(company, { entitled: false });
+    await userEvent.click(await screen.findByRole("button", { name: "Follow Universal Pictures" }));
+    await waitFor(() => expect(graph.follows).toHaveLength(1));
   });
 });
 

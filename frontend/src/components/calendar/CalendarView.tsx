@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { fetchMyFilmsCalendar, isEntitlementError, useMyFilmsCalendar } from "@/api/me";
+import { fetchMyFilmsCalendar, useMyFilmsCalendar } from "@/api/me";
 import { getCalendar } from "@/api/public";
 import { publicCalendarFirstPageKey } from "@/api/query-keys";
 import type { CalendarItem, CalendarResponse } from "@/api/types";
@@ -30,11 +30,10 @@ const CALENDAR_KINDS: readonly CalendarKind[] = ["theatrical", "home"];
  * the server render (`routes/public-layout.tsx`), so the document, and the first client paint,
  * are the anonymous one. This island decides what to do with it once the account lands:
  *
- * - **ready** — signed in and entitled. Two tabs, My films and All releases, with the SSR'd
- *   calendar on the second.
- * - **anything else** — anonymous, or signed in without a grant. The all-releases calendar, no
- *   tab strip, no locked or disabled tab. The subscription offer for them is in the account
- *   menu and on the locked surfaces (SB-15), not here.
+ * - **free** or **ready** — signed in with a verified address. Two tabs, My films and All
+ *   releases, with the SSR'd calendar on the second.
+ * - **anything else** — anonymous, or signed in with an unverified address. The all-releases
+ *   calendar, no tab strip, no disabled tab.
  *
  * Across the tab sits the **calendar kind** (NEU-1542, D-1542.3): In theaters or At home, one
  * control for every reader, shared by both tabs — switching tab keeps the kind.
@@ -72,27 +71,27 @@ export function CalendarView({
   const tabId = (name: CalendarTab) => `${baseId}-${name}-tab`;
   const panelId = (name: CalendarTab) => `${baseId}-${name}-panel`;
 
-  const tabbed = access === "ready";
+  const tabbed = access === "free" || access === "ready";
 
-  // A My films address names a view only a granted reader has, so once the account read has
+  // A My films address names a view only a reader who can follow has, so once the account read has
   // *settled* without one, the page replaces itself onto its public twin (D-1544.2): the URL
   // never names a view the reader cannot see, and nothing is pushed, so Back is untouched. The
-  // settled check is load-bearing — an entitled reader whose hint cookie has expired reads as
+  // settled check is load-bearing — a reader with films whose hint cookie has expired reads as
   // `anonymous` until `/me` answers, and `resolving` is true through that whole window.
   // `hinted` is in flight by definition and waits.
-  const settledWithoutGrant = access === "locked" || (access === "anonymous" && !resolving);
+  const settledWithoutFilms = access === "unverified" || (access === "anonymous" && !resolving);
   useEffect(() => {
-    if (tab === "films" && settledWithoutGrant) {
+    if (tab === "films" && settledWithoutFilms) {
       void navigate(calendarPath({ tab: "all", kind }), { replace: true });
     }
-  }, [tab, kind, settledWithoutGrant, navigate]);
+  }, [tab, kind, settledWithoutFilms, navigate]);
 
   // Both panels stay mounted and the inactive one is `hidden` (D-1412.2): "View more" progress
   // survives a switch on either tab, and the all-releases panel is never refetched because it
   // is never unmounted. The wrapper below it is rendered in the same slot whether or not the
   // tabs exist, so the account landing swaps the *page* into its tabbed form without remounting
   // the calendar the server already rendered — and drops it back to a plain div, with no
-  // dangling tab roles, if the grant lapses. Inside each, one panel per opened kind, `hidden`
+  // dangling tab roles, if the account goes. Inside each, one panel per opened kind, `hidden`
   // unless it is the active kind; the tab panel's own `hidden` covers the other axis.
   return (
     <>
@@ -312,20 +311,10 @@ function BrowserAllReleasesCalendar({ kind }: { kind: CalendarKind }) {
  * The reader's own calendar: the **films they follow** reaching a release date
  * (`GET /me/calendar`, NEU-1411, EF-14) — title follows only, never the entity ones, which
  * produce timeline rows and nothing else (EF-3). Mounted by {@link CalendarView} once the
- * account has resolved *and* proved entitled.
+ * account has resolved *and* can follow.
  */
 function MyFilmsCalendar({ kind }: { kind: CalendarKind }) {
-  const { refresh } = useAuth();
   const first = useMyFilmsCalendar({ kind, limit: DATES_PER_PAGE, offset: 0 });
-
-  // A grant that lapses mid-session shows up here and nowhere else: the cached account still
-  // says `entitled`, so the tabs are up and this panel mounted, and the request came back 403.
-  // Re-reading `/me` flips the flag and `CalendarView` replaces itself onto the public twin's
-  // address (D-1544.2), so no error copy is ever shown for it (D-41).
-  const lapsed = first.isError && isEntitlementError(first.error);
-  useEffect(() => {
-    if (lapsed) void refresh();
-  }, [lapsed, refresh]);
 
   // Pages 2+ are fetched imperatively and appended, as the timeline's are, stamped with the
   // first page they were appended to and read back only while that is still the first page. A
@@ -336,10 +325,7 @@ function MyFilmsCalendar({ kind }: { kind: CalendarKind }) {
   });
   const [loading, setLoading] = useState(false);
 
-  // The skeleton covers the re-read as well as the first load: the tab strip is one render away
-  // from disappearing, and flashing "we couldn't load this" in between would name the wrong
-  // problem.
-  if (first.isPending || lapsed) return <CalendarSkeleton label="Loading your films calendar" />;
+  if (first.isPending) return <CalendarSkeleton label="Loading your films calendar" />;
   if (first.isError) return <MyFilmsCalendarUnavailable kind={kind} />;
 
   const total = first.data?.total ?? 0;
@@ -376,9 +362,8 @@ function MyFilmsCalendar({ kind }: { kind: CalendarKind }) {
   );
 }
 
-/** Shown while a panel's first page is in flight — and, on My films, through the re-read of a
- *  lapsed grant. Occupies the content area only, so the swap does not reflow the heading and
- *  the controls above it. */
+/** Shown while a panel's first page is in flight. Occupies the content area only, so the swap
+ *  does not reflow the heading and the controls above it. */
 function CalendarSkeleton({ label }: { label: string }) {
   return (
     <div aria-busy="true" aria-label={label} className="mt-6 space-y-8">
@@ -395,9 +380,9 @@ function CalendarSkeleton({ label }: { label: string }) {
   );
 }
 
-/** The request failed for some reason other than the entitlement 403, which is handled above as
- *  a lapsed grant. Deliberately not the empty-state card and deliberately without the `/me/import`
- *  link: sending someone off to import films because a request failed names the wrong problem. */
+/** The request failed. Deliberately not the empty-state card and deliberately without the
+ *  `/me/import` link: sending someone off to import films because a request failed names the
+ *  wrong problem. */
 function MyFilmsCalendarUnavailable({ kind }: { kind: CalendarKind }) {
   return (
     <div className="mt-6 rounded-lg border border-border p-6">
@@ -412,7 +397,7 @@ function MyFilmsCalendarUnavailable({ kind }: { kind: CalendarKind }) {
   );
 }
 
-/** An entitled reader with nothing upcoming among the films they follow. Every word is an
+/** A reader with nothing upcoming among the films they follow. Every word is an
  *  instruction rather than an apology. */
 function EmptyMyFilmsCalendar({ kind }: { kind: CalendarKind }) {
   return (

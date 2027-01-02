@@ -4,9 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { completeOnboarding } from "@/api/auth";
 import { useImportJob } from "@/api/imports";
 import { useFollows } from "@/api/me";
-import { useBillingEnabled } from "@/api/signup-policy";
 import { useAuth } from "@/components/AuthContext";
-import { LockedPanel, useFollowAccess } from "@/components/follow/access";
+import { useFollowAccess } from "@/components/follow/access";
+import { ImportsUnavailable } from "@/components/follow/ImportsUnavailable";
 import { ImportProgress } from "@/components/onboarding/ImportProgress";
 import { ImportStep } from "@/components/onboarding/ImportStep";
 import { useOpenImport, useTmdbReturn } from "@/components/onboarding/import-session";
@@ -27,6 +27,10 @@ type Step = 0 | 1 | 2;
  * redirects it — because the two steps are an import and a set of follows, both idempotent,
  * and walking them again is harmless.
  *
+ * Open to a free account too, with the import step shown as a locked feature (FT-29). Finishing
+ * records nothing for it, so an account that later subscribes is brought back here once, where
+ * the import is open to it.
+ *
  * Every step is skippable on its own, so the flow never holds an account hostage to a file it
  * does not have (D-17). Skipping and continuing differ only in the copy on the control; both
  * go to the next step, because a user who has followed six people and one who has followed
@@ -41,14 +45,13 @@ export function Welcome() {
   const [jobId, setJobId] = useState<string | null>(null);
   const { data: job, error: jobError } = useImportJob(jobId);
   useOpenImport(access === "ready", jobId, setJobId);
-  // Deliberately run even for a locked account. A user whose grant lapsed between approving at
-  // TMDB and landing back here is holding a live TMDB session, and posting the callback is what
-  // makes the backend delete it — refusing to call it from a locked screen would leave the one
+  // Deliberately run even for a free account. A user whose entitlement lapsed between approving
+  // at TMDB and landing back here is holding a live TMDB session, and posting the callback is what
+  // makes the backend delete it — refusing to call it from a locked step would leave the one
   // credential the one-shot design has no other way to clean up (NEU-1357, D-39).
   const tmdb = useTmdbReturn(setJobId);
 
-  if (access === "locked") return <LockedWelcome tmdbError={tmdb.error} />;
-
+  const importsClosed = access === "free" || access === "unverified";
   const next = () => setStep((current) => (current === 2 ? current : ((current + 1) as Step)));
 
   return (
@@ -61,9 +64,17 @@ export function Welcome() {
       <StepIndicator current={step} />
 
       <div className="mt-6">
-        {step === 0 && (
-          <ImportStep job={job ?? null} onStarted={setJobId} onContinue={next} onSkip={next} />
-        )}
+        {step === 0 &&
+          (importsClosed ? (
+            <>
+              <ImportsUnavailable headingLevel="h2" />
+              <Button type="button" onClick={next} className="mt-6">
+                Continue
+              </Button>
+            </>
+          ) : (
+            <ImportStep job={job ?? null} onStarted={setJobId} onContinue={next} onSkip={next} />
+          ))}
         {step === 1 && <PeopleStep onContinue={next} onSkip={next} />}
         {step === 2 && <DoneStep />}
       </div>
@@ -127,6 +138,7 @@ function StepIndicator({ current }: { current: Step }) {
  *  landing on the timeline without being told an import is still filling it in would read as
  *  the import having done nothing. */
 function DoneStep() {
+  const access = useFollowAccess();
   const { data } = useFollows();
   const count = data?.items.length ?? 0;
   useMarkOnboarded();
@@ -139,7 +151,7 @@ function DoneStep() {
       <p className="mt-1 text-sm text-muted-foreground">
         {count > 0
           ? `You follow ${count} ${count === 1 ? "thing" : "things"}. Your timeline covers every film they touch, from the first announcement to the day you can watch it at home.`
-          : "You have not followed anything yet, so your timeline is empty for now. Follow buttons live on every film page, and you can import a watchlist from Settings whenever you like."}
+          : `You have not followed anything yet, so your timeline is empty for now. Follow buttons live on every film page${access === "ready" ? ", and you can import a watchlist from Settings whenever you like" : ""}.`}
       </p>
       <Button asChild className="mt-6">
         <Link to="/">Go to my timeline</Link>
@@ -154,6 +166,10 @@ function DoneStep() {
  * has finished may walk the steps again (IO-11) and a second mark would change nothing. The
  * reply is the account, written into `["me"]` so the change is seen without a refetch.
  *
+ * Only for an entitled account (FT-29) with a confirmed address: the route refuses a free one,
+ * and an unconfirmed one could take neither step. Leaving either unmarked is what offers it
+ * these steps again once it can.
+ *
  * A failure says nothing and is not retried: the steps are done either way, and the account
  * simply stays unmarked, so its next sign-in offers them again. The ref holds the one attempt
  * across StrictMode's replayed effect, which would otherwise post twice.
@@ -162,7 +178,7 @@ function useMarkOnboarded() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const attempted = useRef(false);
-  const pending = Boolean(user && !user.onboarded);
+  const pending = Boolean(user?.entitled && user.email_verified && !user.onboarded);
 
   useEffect(() => {
     if (!pending || attempted.current) return;
@@ -172,39 +188,6 @@ function useMarkOnboarded() {
       () => {},
     );
   }, [pending, qc]);
-}
-
-/** D-41: a signed-in account without a grant is told what it is missing rather than walked
- *  into three steps whose first request would 403. The copy is the onboarding route's own —
- *  this user came here to set something up, so saying when the steps will come is the honest
- *  answer, not the follows page's "your follows are not open yet". */
-function LockedWelcome({ tmdbError }: { tmdbError: string | null }) {
-  const onSale = useBillingEnabled();
-  return (
-    <LockedPanel
-      heading={onSale ? "Your timeline needs a subscription" : "We are not open to everyone yet"}
-    >
-      {/* An account whose grant lapsed between approving at TMDB and landing back here has just
-          had an approval refused, and the panel's own copy does not account for it. Saying so is
-          what keeps the locked state honest (D-41): the user did something, and it did not
-          work. */}
-      {tmdbError && (
-        <p role="alert" className="mt-2 text-sm text-red-600">
-          {tmdbError}
-        </p>
-      )}
-      <p className="mt-2 text-sm text-muted-foreground">
-        {onSale
-          ? "Following people and importing a watchlist are part of the subscription. Your account is ready: subscribe to start."
-          : "Following people and importing a watchlist are part of the subscription, and access is limited while we build that tier. There is nothing to buy yet — your account is ready and waiting for a grant."}
-      </p>
-      <p className="mt-2 text-sm text-muted-foreground">
-        {onSale ? "Once you subscribe" : "When your access arrives"}, your next sign-in starts with
-        two quick steps to set your timeline up. Everything you have followed before is kept in the
-        meantime.
-      </p>
-    </LockedPanel>
-  );
 }
 
 export default Welcome;

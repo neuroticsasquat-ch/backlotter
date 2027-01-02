@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
  * all of it, so another import can be started from the same page.
  *
  * Mounted under `RequireEntitled`, so it only ever renders for an entitled account: the gate
- * shows the locked panel to anyone else, and the open-import read is always allowed here.
+ * shows imports as a locked feature to anyone else, and the open-import read is always allowed here.
  */
 export function ImportWatchlist() {
   const letterboxdId = useId();

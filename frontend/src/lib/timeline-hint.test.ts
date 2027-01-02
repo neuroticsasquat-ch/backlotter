@@ -8,16 +8,20 @@ import {
   writeTimelineHint,
 } from "@/lib/timeline-hint";
 
-const user = (entitled: boolean) => ({ entitled }) as AuthedUser;
+const user = (email_verified: boolean, entitled = false) =>
+  ({ email_verified, entitled }) as AuthedUser;
 
 afterEach(() => clearTimelineHint());
 
 describe("timelineHintCookie", () => {
-  it("sets a 30-day, site-wide, Lax cookie for an entitled user", () => {
-    expect(timelineHintCookie(user(true), "http:")).toBe(
-      "timeline_hint=1; Path=/; Max-Age=2592000; SameSite=Lax",
-    );
-  });
+  it.each([false, true])(
+    "sets a 30-day, site-wide, Lax cookie for a verified user, entitled: %s (ADR-0039)",
+    (entitled) => {
+      expect(timelineHintCookie(user(true, entitled), "http:")).toBe(
+        "timeline_hint=1; Path=/; Max-Age=2592000; SameSite=Lax",
+      );
+    },
+  );
 
   it("adds Secure on https", () => {
     expect(timelineHintCookie(user(true), "https:")).toBe(
@@ -25,8 +29,8 @@ describe("timelineHintCookie", () => {
     );
   });
 
-  it("expires it for an unentitled user and for no user", () => {
-    for (const who of [user(false), null]) {
+  it("expires it for an unverified user, entitled or not, and for no user", () => {
+    for (const who of [user(false), user(false, true), null]) {
       expect(timelineHintCookie(who, "https:")).toBe(
         "timeline_hint=; Path=/; Max-Age=0; SameSite=Lax; Secure",
       );
@@ -35,7 +39,7 @@ describe("timelineHintCookie", () => {
 });
 
 describe("writeTimelineHint", () => {
-  it("writes the cookie for an entitled user and clears it otherwise", () => {
+  it("writes the cookie for a verified user and clears it otherwise", () => {
     writeTimelineHint(user(true));
     expect(readTimelineHint(document.cookie)).toBe(true);
     writeTimelineHint(user(false));

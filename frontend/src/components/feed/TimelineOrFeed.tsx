@@ -10,14 +10,14 @@ import { TimelinePage } from "@/components/feed/TimelinePage";
  * `/` an anonymous-safe document (`routes/public-layout.tsx`). So the loader always loads the
  * global feed and this island decides what to do with it once the account lands:
  *
- * - **ready** — signed in and entitled. Swap to their own feed.
- * - **hinted** — no account yet, but the timeline hint predicts a `ready` one (NEU-1468,
+ * - **free** or **ready** — signed in with a verified address. Swap to their own feed.
+ * - **hinted** — no account yet, but the timeline hint predicts one of those (NEU-1468,
  *   ADR-0026). The same page, which can only show its skeleton until the account lands, and is
- *   server-rendered that way, so a subscriber's first paint is already "My feed". A hint that
+ *   server-rendered that way, so the reader's first paint is already "My feed". A hint that
  *   turns out wrong falls through to the global feed below with no extra request: it was loaded
  *   all along.
- * - **anything else** — anonymous, or signed in without a grant. The global feed, rendered
- *   exactly as `/feed` renders it.
+ * - **anything else** — anonymous, or signed in with an unverified address, which can follow
+ *   nothing. The global feed, rendered exactly as `/feed` renders it.
  *
  * That second branch used to carry an extra panel: a "Sign in to see a timeline" line for
  * anonymous visitors, and a "Your timeline is not open yet" panel for signed-in ones. Both are
@@ -25,12 +25,12 @@ import { TimelinePage } from "@/components/feed/TimelinePage";
  * account menu, and the home page does not promote the subscription (SB-15; NEU-1409 was
  * cancelled).
  *
- * What is left is worth stating plainly: for a reader without a grant, `/` and `/feed` now
+ * What is left is worth stating plainly: for a reader without a timeline, `/` and `/feed`
  * render the same thing. `GlobalFeed` owns its own heading so they cannot drift.
  */
 export function TimelineOrFeed({ feed }: { feed: FeedDayResponse }) {
   const access = useFollowAccess();
 
-  if (access === "ready" || access === "hinted") return <TimelinePage />;
-  return <GlobalFeed feed={feed} />;
+  if (access === "anonymous" || access === "unverified") return <GlobalFeed feed={feed} />;
+  return <TimelinePage />;
 }

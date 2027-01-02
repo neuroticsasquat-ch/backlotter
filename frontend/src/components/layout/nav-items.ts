@@ -26,14 +26,14 @@ export interface NavItem {
 /**
  * The primary nav, which depends on whether the reader has a timeline to be offered.
  *
- * `/` is the reader's own timeline once they are signed in **and** granted access
- * (NEU-1354, D-12), and the global feed otherwise — which is exactly what `/feed` renders.
- * So for anyone without a grant the two items were the *same destination under two names*,
+ * `/` is the reader's own timeline once they are signed in **with a verified address**
+ * (NEU-1354, D-12, ADR-0039), and the global feed otherwise — which is exactly what `/feed`
+ * renders. So for anyone else the two items were the *same destination under two names*,
  * and the second one is dropped.
  *
- * The predicate is `access`, not "is signed in": a signed-in account without a grant sees
- * the global feed on `/` just as an anonymous visitor does, so it gets the same single item.
- * That is the same three-way split `useFollowAccess` already drives for the follow buttons
+ * The predicate is `access`, not "is signed in": an `unverified` account sees the global feed on
+ * `/` just as an anonymous visitor does, so it gets the same single item.
+ * That is the same split `useFollowAccess` already drives for the follow buttons
  * and `TimelineOrFeed`, which is why this takes it rather than inventing its own.
  *
  * The labels for a reader who *does* have both say which feed is which. "Updates" and "All
@@ -45,9 +45,9 @@ export interface NavItem {
  * is what `/` is renamed to. A nav that says one thing and lands on a page headed another
  * makes the reader check whether they arrived.
  *
- * `hinted` gets the two-item form too: the timeline hint predicts `ready`, and the home page is
- * already showing the "My feed" skeleton for it (NEU-1468, D-1468.5). A hint that turns out wrong
- * collapses the nav with the page when `/me` answers.
+ * `hinted` gets the two-item form too: the timeline hint predicts `free` or `ready`, and the
+ * home page is already showing the "My feed" skeleton for it (NEU-1468, D-1468.5). A hint that
+ * turns out wrong collapses the nav with the page when `/me` answers.
  *
  * The Calendar item is the same label for everyone but not the same address: `/calendar` is All
  * releases whoever is looking (NEU-1544, D-1544.1), so a reader with films of their own is sent
@@ -55,7 +55,7 @@ export interface NavItem {
  * if the hint is wrong, the page replaces itself onto `/calendar` once `/me` answers (D-1544.2).
  */
 export function navItemsFor(access: FollowAccess): NavItem[] {
-  if (access === "ready" || access === "hinted") {
+  if (access !== "anonymous" && access !== "unverified") {
     return [
       { label: "My feed", href: "/", icon: House },
       { label: "All updates", href: "/feed", icon: Newspaper },
@@ -77,9 +77,9 @@ export function navItemsFor(access: FollowAccess): NavItem[] {
 }
 
 /** Whether `item` is the page at `pathname`. A `NavLink` would light only on `href`'s own
- *  subtree, and the Calendar item for an entitled reader links to `/calendar/my-films` while being
- *  the current page on `/calendar` too (NEU-1544), so this matches `activePath` instead. `/`
- *  lights on itself alone, as `end` did on the `NavLink`, and `alsoCurrentOn` on itself alone
+ *  subtree, and the Calendar item for a reader with a timeline links to
+ *  `/calendar/my-films` while being the current page on `/calendar` too (NEU-1544), so this matches
+ *  `activePath` instead. `/` lights on itself alone, as `end` did on the `NavLink`, and `alsoCurrentOn` on itself alone
  *  (NEU-3079, D-6). */
 export function isNavItemCurrent(item: NavItem, pathname: string): boolean {
   if (matchPath({ path: item.activePath ?? item.href, end: item.href === "/" }, pathname)) {

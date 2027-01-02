@@ -30,15 +30,6 @@ export function emptyTimelineHandler() {
   return timelineHandler([], 0);
 }
 
-/** The 403 `/me/timeline` answers for an account without a grant (D-39). The home page should
- *  never provoke it — the island only mounts the timeline once `entitled` is true — so a test
- *  installs this to prove the request was not made. */
-export function lockedTimelineHandler() {
-  return http.get(`${base}/me/timeline`, () =>
-    HttpResponse.json({ detail: "entitlement_required" }, { status: 403 }),
-  );
-}
-
 function countDays(items: FeedDayItem[]): number {
   return new Set(items.map((item) => item.day)).size;
 }

@@ -36,9 +36,10 @@ export const deleteFollow = (target: FollowTarget) =>
     method: "DELETE",
   });
 
-/** The 403 the `/me/*` routes answer with for a signed-in account that has not been granted
- *  access (D-39). It is a state to render, not a failure to report: the user is told what
- *  they are missing by the locked button beside them, so a red toast on top would be noise. */
+/** The 403 a subscription feature answers with for an account that is not entitled: the import
+ *  routes, the iCal token's rotation and the daily digest. It is a state to render, not a failure
+ *  to report: re-reading the account swaps the control for its locked form, so a red toast on top
+ *  would be noise. */
 export function isEntitlementError(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 403) return false;
   const body = error.body;
@@ -50,19 +51,18 @@ export function isEntitlementError(error: unknown): boolean {
   );
 }
 
-/** A grant that lapsed mid-session shows up as that 403 and nowhere else — the cached account
- *  still says `entitled`. Re-reading `/me` flips it, which re-renders every follow button on
- *  the page into its locked state. `exact` so the follow list below, which is about to be
- *  refetched by its own mutation, is not invalidated twice. */
+/** Access that lapsed mid-session shows up as that 403 and nowhere else — the cached account
+ *  still says `entitled`. Re-reading `/me` flips it, which re-renders what depends on it. `exact`
+ *  so nothing else kept under `["me"]` is invalidated with it. */
 const refreshAccount = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ["me"], exact: true });
 
-/** Whether the signed-in account may read the follow graph at all. It is subscriber-only, so
- *  an unentitled account would only ever get the 403 above, and a signed-out one a 401 —
- *  neither is worth a request. Under SSR the account query never resolves, so this is false
- *  there and the server render fetches nothing. */
+/** Whether there is an account whose follows can be read. Any account's can, a free or an
+ *  unverified one's included (FT-4): a signed-out reader would only get a 401, which is not worth
+ *  a request. Under SSR the account query never resolves, so this is false there and the server
+ *  render fetches nothing. */
 function useFollowGraphEnabled(): boolean {
   const { user } = useAuth();
-  return Boolean(user?.entitled);
+  return user !== null;
 }
 
 export function useFollows() {
@@ -81,7 +81,7 @@ export function useFollows() {
 export const fetchTimeline = ({ limit, offset }: { limit: number; offset: number }) =>
   apiFetch<FeedDayResponse>(`/me/timeline?limit=${limit}&offset=${offset}`);
 
-/** The timeline page the home route swaps to once the account resolves as entitled.
+/** The timeline page the home route swaps to once the account resolves as one that can follow.
  *
  *  `refetchOnMount: "always"` for the same reason the account query has it: the reader
  *  navigates away to a film page, follows somebody, and comes back, and the timeline they
@@ -111,7 +111,8 @@ export const fetchMyFilmsCalendar = ({
   offset: number;
 }) => apiFetch<CalendarResponse>(`/me/calendar?kind=${kind}&limit=${limit}&offset=${offset}`);
 
-/** The **My films** tab of `/calendar`, mounted once the account resolves as entitled.
+/** The **My films** tab of `/calendar`, mounted once the account resolves as one that
+ *  can follow.
  *
  *  `refetchOnMount: "always"` for the timeline's reason: the reader goes to a film page,
  *  follows it, comes back, and the calendar they return to has to show it. The follow
@@ -203,10 +204,6 @@ export function useToggleFollow() {
         if (following) return context?.removed ? { items: [...items, context.removed] } : { items };
         return { items: items.filter((f) => !sameEntity(f, target)) };
       });
-      if (isEntitlementError(error)) {
-        void refreshAccount(qc);
-        return;
-      }
       toast.error(error instanceof Error ? error.message : "Failed to update your follows");
     },
     // The timeline is the feed filtered by exactly this list (D-11), so a follow that *lands*
@@ -234,15 +231,14 @@ export const updateDigestCadence = (digestCadence: DigestCadence) =>
     body: JSON.stringify({ digest_cadence: digestCadence }),
   });
 
-/** The settings row, which the first read creates with its defaults (D-33). Gated on
- *  `entitled` like the follow graph: the route is subscriber-only (D-39) and an ungranted
- *  account would only ever get the 403. */
+/** The settings row, which the first read creates with its defaults (D-33). Read for an
+ *  entitled account only, the only one the settings page shows these sections to. */
 export function useSettings() {
-  const enabled = useFollowGraphEnabled();
+  const { user } = useAuth();
   return useQuery({
     queryKey: settingsKey,
     queryFn: fetchSettings,
-    enabled,
+    enabled: Boolean(user?.entitled),
     staleTime: 60_000,
   });
 }

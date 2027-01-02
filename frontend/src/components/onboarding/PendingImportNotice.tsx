@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { useActiveImport } from "@/api/imports";
+import { useFollowAccess } from "@/components/follow/access";
 
 /**
  * The timeline's one line about an import whose list is waiting on the user (NEU-1452).
@@ -14,10 +15,11 @@ import { useActiveImport } from "@/api/imports";
  * and "0 films to review" would read as nothing to do. Nothing while the read is pending or
  * failed — the page already stands on its own without it.
  *
- * Only mounted for an entitled reader, which is the only one the route answers.
+ * Asks only for an entitled reader, the only one the route answers: imports are locked for a free
+ * account, whose timeline this is on too.
  */
 export function PendingImportNotice() {
-  const { data: open } = useActiveImport(true);
+  const { data: open } = useActiveImport(useFollowAccess() === "ready");
   if (open?.status !== "awaiting_review") return null;
 
   return (

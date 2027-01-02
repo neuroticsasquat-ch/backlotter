@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import * as authApi from "@/api/auth";
 import { safeNext, withNext } from "@/lib/safe-next";
 import { useAuth } from "./AuthContext";
+import { useResendVerification } from "./use-resend-verification";
 
 /** Dismissal lives in `sessionStorage`, not `localStorage`: the nudge should come back next
  *  time the user opens the site, but not once per navigation within a visit. */
@@ -32,8 +32,9 @@ function writeDismissed(): void {
  *
  * Renders nothing when signed out or already verified, which is what keeps it safe to mount
  * unconditionally in the SPA layout rather than threading it through each authed page.
- * Verification gates outbound mail only (D-18) — the account keeps full access — so this is
- * worded as a prompt, not a warning, and it is dismissible.
+ * Verification gates outbound mail (D-18) and following (FT-4), and the rest of the site works
+ * without it, so this is worded as a prompt, not a warning, and it is dismissible. The follow
+ * controls say what they need themselves (`ConfirmEmailPrompt`).
  *
  * On a page with a `?next=`, as `/welcome` has after a signup that carried one, the re-sent
  * link carries it too (FT-19).
@@ -43,28 +44,9 @@ export function VerifyEmailBanner() {
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"));
   const [dismissed, setDismissed] = useState(readDismissed);
-  const [resent, setResent] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [sending, setSending] = useState(false);
+  const { status, resend } = useResendVerification(next);
 
   if (!user || user.email_verified || dismissed) return null;
-
-  async function onResend() {
-    if (!user) return;
-    setSending(true);
-    setFailed(false);
-    try {
-      await authApi.requestVerification({ email: user.email, ...(next ? { next } : {}) });
-      setResent(true);
-    } catch {
-      // The route answers 202 for every address, so reaching here means the request never
-      // landed. Hiding *that* would be a lie about our own availability, not the discretion
-      // the uniform 202 exists to provide.
-      setFailed(true);
-    } finally {
-      setSending(false);
-    }
-  }
 
   return (
     <div
@@ -73,7 +55,7 @@ export function VerifyEmailBanner() {
     >
       <div className="mx-auto flex max-w-5xl items-center gap-3">
         <p className="flex-1">
-          {resent ? (
+          {status === "sent" ? (
             <>Sent — check {user.email} for the confirmation link.</>
           ) : (
             <>
@@ -81,18 +63,20 @@ export function VerifyEmailBanner() {
               <Link to={withNext("/verify", next)} className="underline">
                 How this works
               </Link>
-              {failed && <span className="ml-2">Couldn't send just now — try again.</span>}
+              {status === "failed" && (
+                <span className="ml-2">Couldn't send just now — try again.</span>
+              )}
             </>
           )}
         </p>
-        {!resent && (
+        {status !== "sent" && (
           <button
             type="button"
-            onClick={onResend}
-            disabled={sending}
+            onClick={() => void resend(user.email)}
+            disabled={status === "sending"}
             className="underline disabled:opacity-50"
           >
-            {sending ? "Sending…" : "Resend"}
+            {status === "sending" ? "Sending…" : "Resend"}
           </button>
         )}
         <button

@@ -11,7 +11,6 @@ import type { FollowTarget } from "@/lib/film-entities";
 import { server } from "@/test/msw/server";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { followGraphHandlers, makeFollow } from "@/test/msw/follows";
-import { LOCKED_COPY } from "./access";
 import { TitleFollowButton } from "./TitleFollowButton";
 
 const FILM_ID = "11111111-1111-4111-8111-111111111111";
@@ -33,7 +32,7 @@ function renderButton({ entitled = true, anonymous = false, follows = [] as Foll
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Stub = createRoutesStub([
     { path: "/film/:ref", Component: () => <TitleFollowButton target={target} /> },
-    { path: "/login", Component: () => <h1>Log in</h1> },
+    { path: "/signup", Component: () => <h1>Sign up</h1> },
   ]);
   render(
     <QueryClientProvider client={qc}>
@@ -48,20 +47,17 @@ function renderButton({ entitled = true, anonymous = false, follows = [] as Foll
 beforeEach(() => localStorage.clear());
 
 describe("TitleFollowButton — access states", () => {
-  it("sends an anonymous visitor to sign in rather than showing a dead button", async () => {
+  it("sends an anonymous visitor to sign up rather than showing a dead button", async () => {
     renderButton({ anonymous: true });
     expect(
-      await screen.findByRole("link", { name: "Sign in to follow The Odyssey" }),
-    ).toHaveAttribute("href", expect.stringContaining("/login"));
+      await screen.findByRole("link", { name: "Sign up to follow The Odyssey" }),
+    ).toHaveAttribute("href", "/signup?next=%2Ffilm%2F603-the-odyssey");
   });
 
-  it("shows a signed-in account without a grant what it is missing (D-41)", async () => {
-    renderButton({ entitled: false });
-    const button = await screen.findByRole("button", { name: "Follow The Odyssey" });
-    expect(button).toBeDisabled();
-    // On the wrapper, not the button: a disabled button takes no pointer events, so a tooltip
-    // hung on it never opens.
-    expect(button.parentElement).toHaveAttribute("title", LOCKED_COPY);
+  it("follows for a free account", async () => {
+    const graph = renderButton({ entitled: false });
+    await userEvent.click(await screen.findByRole("button", { name: "Follow The Odyssey" }));
+    await waitFor(() => expect(graph.follows).toHaveLength(1));
   });
 });
 

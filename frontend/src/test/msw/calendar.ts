@@ -58,16 +58,7 @@ export function emptyMyFilmsCalendarHandler() {
   return myFilmsCalendarHandler([], 0);
 }
 
-/** The 403 `/me/calendar` answers for an account without a grant (D-39). The page should only
- *  provoke it when a grant lapsed mid-session, so a test installs this either to prove the
- *  request was never made or to drive the re-read that follows it. */
-export function lockedMyFilmsCalendarHandler() {
-  return http.get(`${base}/me/calendar`, () =>
-    HttpResponse.json({ detail: "entitlement_required" }, { status: 403 }),
-  );
-}
-
-/** A failure that is not the entitlement gate — the "unavailable" state, which must never be
+/** A failure — the "unavailable" state, which must never be
  *  confused with the empty one. */
 export function failingMyFilmsCalendarHandler() {
   return http.get(`${base}/me/calendar`, () =>

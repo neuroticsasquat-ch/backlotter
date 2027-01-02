@@ -69,10 +69,10 @@ describe("NavMenu", () => {
     expect(screen.queryByRole("link", { name: /^updates$/i })).toBeNull();
   });
 
-  /** Signed in without a grant sees the global feed on `/` exactly as an anonymous visitor
-   *  does, so it gets the same single item — the predicate is access, not sign-in. */
-  it("collapses them for a signed-in account without a grant too", async () => {
-    server.use(meHandler({ entitled: false }));
+  /** Signed in with an unverified address sees the global feed on `/` exactly as an anonymous
+   *  visitor does, so it gets the same single item — the predicate is access, not sign-in. */
+  it("collapses them for a signed-in account with an unverified address too", async () => {
+    server.use(meHandler({ email_verified: false }));
     renderMenu();
 
     expect(await screen.findByRole("link", { name: /^updates$/i })).toHaveAttribute("href", "/");
@@ -87,7 +87,7 @@ describe("NavMenu", () => {
       });
 
     it("names both feeds while /me is in flight, then collapses when it answers 401", async () => {
-      writeTimelineHint({ entitled: true } as AuthedUser);
+      writeTimelineHint({ email_verified: true } as AuthedUser);
       server.use(slow401());
       renderMenu();
 

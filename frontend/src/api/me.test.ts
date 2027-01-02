@@ -4,7 +4,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw/server";
-import { entitlementRequiredHandlers, followGraphHandlers } from "@/test/msw/follows";
+import { followGraphHandlers } from "@/test/msw/follows";
 import { env } from "@/env";
 import { ApiError } from "./client";
 import { followsKey, myFilmsCalendarPageKey, timelineKey } from "./query-keys";
@@ -85,12 +85,6 @@ describe("follow fetchers", () => {
 
     expect(path).toBe(`/me/follows/title/${FILM_ID}`);
   });
-
-  it("surfaces the entitlement 403 as an error the caller can recognise", async () => {
-    server.use(...entitlementRequiredHandlers());
-
-    await expect(createFollow(PERSON)).rejects.toSatisfy(isEntitlementError);
-  });
 });
 
 describe("timeline fetcher", () => {
@@ -128,16 +122,6 @@ describe("timeline fetcher", () => {
 
     expect(page).toMatchObject({ total: 1, limit: 10, offset: 0 });
     expect(page.items[0]).toMatchObject({ film_ref: "a-film", day: "2026-06-23" });
-  });
-
-  it("surfaces the entitlement 403 as an error the caller can recognise", async () => {
-    server.use(
-      http.get(`${base}/me/timeline`, () =>
-        HttpResponse.json({ detail: "entitlement_required" }, { status: 403 }),
-      ),
-    );
-
-    await expect(fetchTimeline({ limit: 10, offset: 0 })).rejects.toSatisfy(isEntitlementError);
   });
 });
 
@@ -235,7 +219,9 @@ describe("useToggleFollow — what a follow refreshes", () => {
   it("leaves the timeline alone when the request failed", async () => {
     // Invalidation is on success only: a rolled-back toggle leaves the follow graph the
     // timeline was already built from, so re-reading it would fetch the same days.
-    server.use(...entitlementRequiredHandlers());
+    server.use(
+      http.post(`${base}/me/follows`, () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+    );
     const { invalidate, wrapper } = harness();
     const { result } = renderHook(() => useToggleFollow(), { wrapper });
 

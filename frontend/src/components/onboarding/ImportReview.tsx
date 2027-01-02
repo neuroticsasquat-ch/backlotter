@@ -16,7 +16,7 @@ function confirmMessage(error: unknown): string {
       return "This list is no longer open — it was already confirmed, or replaced by a newer import.";
     if (error.status === 404) return "We could not find that import any more.";
     if (error.status === 403)
-      return "Importing is part of the subscription, and your access has not been granted yet.";
+      return "Imports are part of the subscription, so nothing was imported.";
   }
   return error instanceof Error ? error.message : "That did not go through. Please try again.";
 }

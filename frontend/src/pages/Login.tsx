@@ -218,13 +218,14 @@ export default Login;
 /**
  * Where a sign-in with no `next` lands (IO-10).
  *
- * `/welcome` while the account is entitled and has not reached the last step there: a grant
- * made after signup arrives silently, so the first sign-in after it is the only moment the app
+ * `/welcome` while the account is entitled and has not reached the last step there:
+ * access given after signup arrives silently, so the first sign-in after it is the only moment the app
  * gets to say "you can set this up now" (NEU-1358). Reaching the last step marks the account
  * (IO-12), so the steps are offered until they are finished and never after — whatever the
  * account follows, which is why this reads the sign-in reply and fetches nothing.
  *
- * Home for everyone else: an unentitled account would only reach `/welcome`'s locked panel.
+ * Home for everyone else: a free account has its feed there, and `/welcome` would offer it a
+ * locked import first.
  */
 function landingFor(user: AuthedUser): string {
   return user.entitled && !user.onboarded ? "/welcome" : "/";

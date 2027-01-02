@@ -70,17 +70,6 @@ export function followGraphHandlers(
   return { handlers, follows };
 }
 
-/** The 403 every `/me/*` route answers with for an account that has not been granted access
- *  (D-39) — the one failure the toggles render as a state rather than reporting. */
-export function entitlementRequiredHandlers() {
-  const deny = () => HttpResponse.json({ detail: "entitlement_required" }, { status: 403 });
-  return [
-    http.get(`${base}/me/follows`, deny),
-    http.post(`${base}/me/follows`, deny),
-    http.delete(`${base}/me/follows/:entityType/:entityId`, deny),
-  ];
-}
-
 /** One follow row as `GET /me/follows` answers it. `name`/`image_path` default to null — the
  *  unresolvable case D-40 keeps — so a test that cares about a label says so.
  *
