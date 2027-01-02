@@ -881,6 +881,9 @@ whether the account has access is `entitled`.
 loaders answer 404 while `GET /auth/signup-policy` says `billing_enabled` is false
 (`frontend/src/lib/billing-gate.ts`). `/subscribe/done` polls `/me` for the access the webhook
 gives, and sends a signed-out reader to `/login?next=%2Fsubscribe%2Fdone`.
+`/subscribe` sets the free account beside the subscription (NEU-3485, FT-27), with the follow limit
+from the same policy. Only a verified account's plan buttons open Checkout: a visitor's go to
+`/signup?next=%2Fsubscribe`, and an unverified account gets the re-send control instead.
 **`frontend/src/lib/subscription.ts` repeats three things that live elsewhere**, so change both: the
 prices (`PLANS`, the Stripe Price objects), `TRIAL_DAYS` (`billing_service.TRIAL_DAYS`) and the
 statuses that mean ended (`_TERMINAL_STATUSES`). The page states the date of the first charge on the
