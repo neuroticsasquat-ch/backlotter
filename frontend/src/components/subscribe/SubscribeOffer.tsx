@@ -5,10 +5,10 @@ import { Button } from "@/components/ui/button";
 import { WaitlistControl } from "@/components/waitlist/WaitlistControl";
 
 /**
- * What a locked surface offers an account without access (SB-15): *Subscribe* while the
+ * What a locked feature offers an account that is not entitled (SB-15): *Subscribe* while the
  * subscription is on sale, and until then the waitlist control (WL-19).
  *
- * Placed in `LockedPanel` and `LockedDeliverySection`, which only a locked account sees, so it
+ * Placed in `LockedPanel` and `LockedDeliverySection`, which an entitled account never sees, so it
  * does not check the account itself.
  */
 export function SubscribeOffer() {

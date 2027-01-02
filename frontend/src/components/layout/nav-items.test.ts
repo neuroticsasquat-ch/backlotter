@@ -8,15 +8,18 @@ const calendarItem = (access: FollowAccess) =>
 describe("navItemsFor — the Calendar item (NEU-1544, D-1544.1)", () => {
   // `/calendar` is All releases for everyone, so a reader with films of their own is sent to
   // the address that opens on them; a hint that turns out wrong is replaced onto `/calendar`.
-  it.each(["ready", "hinted"] as const)("sends a %s reader to their own films", (access) => {
-    expect(calendarItem(access)).toMatchObject({
-      label: "Calendar",
-      href: "/calendar/my-films",
-      activePath: "/calendar",
-    });
-  });
+  it.each(["free", "ready", "hinted"] as const)(
+    "sends a %s reader to their own films",
+    (access) => {
+      expect(calendarItem(access)).toMatchObject({
+        label: "Calendar",
+        href: "/calendar/my-films",
+        activePath: "/calendar",
+      });
+    },
+  );
 
-  it.each(["anonymous", "locked"] as const)("sends a %s reader to /calendar", (access) => {
+  it.each(["anonymous", "unverified"] as const)("sends a %s reader to /calendar", (access) => {
     expect(calendarItem(access)?.href).toBe("/calendar");
   });
 });
@@ -35,7 +38,7 @@ const CALENDAR_ADDRESSES = [
 ];
 
 describe("isNavItemCurrent (NEU-3079, D-6)", () => {
-  describe.each(["anonymous", "locked"] as const)("for a %s reader", (access) => {
+  describe.each(["anonymous", "unverified"] as const)("for a %s reader", (access) => {
     // `/` and `/feed` show this reader the same page, so it is Updates on both.
     it.each(["/", "/feed"])("marks Updates on %s", (pathname) => {
       expect(currentAt(access, pathname)).toEqual(["Updates"]);
@@ -51,7 +54,7 @@ describe("isNavItemCurrent (NEU-3079, D-6)", () => {
     });
   });
 
-  describe.each(["hinted", "ready"] as const)("for a %s reader", (access) => {
+  describe.each(["hinted", "free", "ready"] as const)("for a %s reader", (access) => {
     // For this reader `/` and `/feed` are different pages, so each marks only its own.
     it("marks My feed on / and All updates alone on /feed", () => {
       expect(currentAt(access, "/")).toEqual(["My feed"]);

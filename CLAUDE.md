@@ -356,12 +356,20 @@ the server render pass — the first client paint is always a logged-out render,
 hydration mismatch. `refetchOnMount: "always"` then refreshes auth state on the client.
 
 Which logged-out render is chosen by the **timeline hint** (NEU-1468,
-`docs/adr/0026-timeline-hint-cookie.md`): a `timeline_hint` cookie the browser writes itself on an
-entitled resolve. The public layout's loader reads it from the request and hands it down
+`docs/adr/0026-timeline-hint-cookie.md`): a `timeline_hint` cookie the browser writes itself when
+the account resolves with a verified address, free or entitled, and clears when it resolves
+anonymous or unverified, or on logout (ADR-0039). The public layout's loader reads it from the request and hands it down
 (`useTimelineHint`), so the server and the first client paint agree; after hydration the live cookie
 is read instead. `useFollowAccess()` answers `hinted` while it is set and `/me` is in flight, and
 only the home page, the nav and the film page's follow cue (`useShowFollowCue`, NEU-3086) act on
 that. It is a prediction, never auth.
+
+Once `/me` answers, the **access state** is `anonymous`, `unverified`, `free` or `ready`
+(`components/follow/access.tsx`). `free` and `ready` both follow, and get My feed, My films and the
+follows page; `unverified` gets what `anonymous` gets there, and its follow controls open the
+"Confirm your email to follow" prompt (`ConfirmEmail.tsx`); an `anonymous` one links to
+`/signup?next=`. No account is locked: only a *feature* is, shown in `LockedPanel` with
+`SubscribeOffer`. `RequireEntitled` guards `/me/import` alone.
 
 ### Error reporting (Bugsink): three surfaces, one tunnel
 

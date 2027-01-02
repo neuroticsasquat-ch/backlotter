@@ -61,8 +61,11 @@ describe("where 'Follow an actor' links (NEU-3087, UX-22)", () => {
     await waitFor(() => expect(link()).toHaveAttribute("href", "/me/follows"));
   });
 
-  it("sends a locked account to its follows page, which explains the lock", async () => {
-    server.use(meHandler({ entitled: false }));
+  it.each([
+    ["a free account", true],
+    ["an account with an unverified address", false],
+  ])("sends %s to its follows page", async (_, email_verified) => {
+    server.use(meHandler({ email_verified }));
     renderLine();
     await waitFor(() => expect(link()).toHaveAttribute("href", "/me/follows"));
   });

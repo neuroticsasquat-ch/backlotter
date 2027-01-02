@@ -47,6 +47,7 @@ function WelcomeProbe() {
 function renderWelcome(
   opts: {
     entitled?: boolean;
+    emailVerified?: boolean;
     onboarded?: boolean;
     /** What `POST /me/onboarding/complete` answers with instead of the marked account. */
     onboardingStatus?: number;
@@ -60,7 +61,11 @@ function renderWelcome(
   const graph = followGraphHandlers({ follows: opts.follows ?? [] });
   const onboarding = onboardingCompleteHandler({ status: opts.onboardingStatus });
   server.use(
-    meHandler({ entitled: opts.entitled ?? true, onboarded: opts.onboarded ?? false }),
+    meHandler({
+      entitled: opts.entitled ?? true,
+      email_verified: opts.emailVerified,
+      onboarded: opts.onboarded ?? false,
+    }),
     onboarding.handler,
     ...graph.handlers,
     popularPeopleHandler(POPULAR),
@@ -378,6 +383,18 @@ describe("Welcome", () => {
       expect(onboarding.count).toBe(0);
     });
 
+    it("posts nothing for an entitled account that could take neither step unconfirmed", async () => {
+      const { onboarding } = renderWelcome({ emailVerified: false });
+
+      await screen.findByRole("heading", { name: "Confirm your email to follow" });
+      await reachDone(/^continue$/i);
+
+      expect(screen.getByText(/you have not followed anything yet/i)).not.toHaveTextContent(
+        /import/i,
+      );
+      expect(onboarding.count).toBe(0);
+    });
+
     it("renders the last step as usual when the mark fails, and says nothing", async () => {
       const { onboarding } = renderWelcome({ onboardingStatus: 500 });
 
@@ -399,40 +416,82 @@ describe("Welcome", () => {
     });
   });
 
-  it("renders the locked state for an account without a grant, and starts no steps (D-41)", async () => {
-    renderWelcome({ entitled: false });
+  describe("a free account (FT-29)", () => {
+    const LOCKED_IMPORTS = { level: 2, name: "Imports are part of the subscription" } as const;
 
-    expect(
-      await screen.findByRole("heading", { name: /not open to everyone yet/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: /bring your films with you/i }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText(/nothing to buy yet/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /browse everything we track/i })).toHaveAttribute(
-      "href",
-      "/feed",
-    );
-    // The locked panel's shell offers the waitlist (WL-19).
-    expect(
-      await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
-    ).toBeInTheDocument();
+    it("sees the import step as a locked feature, with the waitlist while billing is off", async () => {
+      renderWelcome({ entitled: false });
+
+      expect(await screen.findByRole("heading", LOCKED_IMPORTS)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/letterboxd export file/i)).not.toBeInTheDocument();
+      expect(
+        await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
+      ).toBeInTheDocument();
+    });
+
+    it("is offered Subscribe there when billing is on", async () => {
+      renderWelcome({ entitled: false, extraHandlers: [billingOnPolicy()] });
+
+      expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
+        "href",
+        "/subscribe",
+      );
+      expect(screen.getByRole("heading", LOCKED_IMPORTS)).toBeInTheDocument();
+    });
+
+    it("follows people, and finishing records nothing", async () => {
+      const { follows, onboarding } = renderWelcome({ entitled: false });
+
+      await screen.findByRole("heading", LOCKED_IMPORTS);
+      await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+      await userEvent.click(await screen.findByRole("button", { name: /follow matt damon/i }));
+      await waitFor(() => expect(follows).toHaveLength(1));
+      await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+
+      expect(await screen.findByText(/you follow 1 thing/i)).toBeInTheDocument();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(onboarding.count).toBe(0);
+    });
+
+    it("is not pointed at an import it cannot make when it follows nothing", async () => {
+      renderWelcome({ entitled: false });
+
+      await screen.findByRole("heading", LOCKED_IMPORTS);
+      await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+      await userEvent.click(await screen.findByRole("button", { name: /^continue$/i }));
+
+      expect(await screen.findByText(/you have not followed anything yet/i)).not.toHaveTextContent(
+        /import/i,
+      );
+    });
   });
 
-  it("offers a locked account Subscribe when billing is on (SB-15)", async () => {
-    renderWelcome({ entitled: false, extraHandlers: [billingOnPolicy()] });
+  // Where signup lands: the address is not confirmed yet, so a tap would only be refused.
+  it("prompts an account with an unverified address instead of following (FT-20)", async () => {
+    const { follows } = renderWelcome({
+      entitled: false,
+      emailVerified: false,
+      entry: "/welcome?next=%2Ffilm%2F603",
+    });
 
-    expect(await screen.findByRole("link", { name: "Subscribe" })).toHaveAttribute(
-      "href",
-      "/subscribe",
+    await screen.findByRole("heading", { name: "Imports are part of the subscription" });
+    await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /follow matt damon/i }));
+
+    const prompt = await screen.findByRole("dialog", { name: "Confirm your email to follow" });
+    const resent = vi.fn();
+    server.use(
+      http.post(`${env.apiBaseUrl}/auth/verify/request`, async ({ request }) => {
+        resent(await request.json());
+        return new HttpResponse(null, { status: 202 });
+      }),
     );
-    expect(
-      screen.getByRole("heading", { name: "Your timeline needs a subscription" }),
-    ).toBeVisible();
-    expect(screen.queryByText(/nothing to buy|build that tier/i)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
-    ).not.toBeInTheDocument();
+    await userEvent.click(within(prompt).getByRole("button", { name: "Send the link again" }));
+    // The page the reader signed up from, not this one (FT-19).
+    await waitFor(() =>
+      expect(resent).toHaveBeenCalledWith({ email: "a@b.com", next: "/film/603" }),
+    );
+    expect(follows).toEqual([]);
   });
 
   it("does not offer Subscribe to an entitled account", async () => {
@@ -528,9 +587,9 @@ describe("Welcome", () => {
       expect(callback.posted).toHaveLength(0);
     });
 
-    // The one case where a locked account must still reach the API: the session id created at
+    // The one case where a free account must still reach the API: the session id created at
     // TMDB is live, and the callback is what deletes it (NEU-1357, D-39). Refusing to call it
-    // from the locked screen would strand the credential.
+    // from the locked step would strand the credential.
     it("still posts the callback for an account whose grant lapsed mid-flow", async () => {
       const callback = tmdbCallbackHandler({
         failWith: { status: 403, detail: "entitlement_required" },
@@ -542,10 +601,10 @@ describe("Welcome", () => {
       });
 
       expect(
-        await screen.findByRole("heading", { name: /not open to everyone yet/i }),
+        await screen.findByRole("heading", { name: "Imports are part of the subscription" }),
       ).toBeInTheDocument();
       await waitFor(() => expect(callback.posted).toHaveLength(1));
-      // And having spent the approval, the locked panel owns up to it rather than leaving the
+      // And having spent the approval, the page owns up to it rather than leaving the
       // user to guess what happened to the thing they just approved at TMDB (D-41).
       expect(await screen.findByRole("alert")).toHaveTextContent(/part of the subscription/i);
     });
@@ -644,12 +703,12 @@ describe("Welcome", () => {
       expect(client.getQueryData(importJobKey(REVIEW.id))).toBeUndefined();
     });
 
-    it("never asks for a locked account (D-41)", async () => {
+    it("never asks for a free account, which the route refuses", async () => {
       const active = activeImportHandler(REVIEW);
       renderWelcome({ entitled: false, extraHandlers: [active.handler] as never });
 
       expect(
-        await screen.findByRole("heading", { name: /not open to everyone yet/i }),
+        await screen.findByRole("heading", { name: "Imports are part of the subscription" }),
       ).toBeInTheDocument();
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(active.calls).toBe(0);

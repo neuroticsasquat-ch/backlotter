@@ -10,7 +10,6 @@ import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import {
   emptyMyFilmsCalendarHandler,
   failingMyFilmsCalendarHandler,
-  lockedMyFilmsCalendarHandler,
   myFilmsCalendarHandler,
   publicCalendarHandler,
 } from "@/test/msw/calendar";
@@ -97,10 +96,11 @@ function AuthProbe() {
   const { user, loading } = useAuth();
   if (loading) return <p>account loading</p>;
   if (!user) return <p>account anonymous</p>;
-  return <p>account {user.entitled ? "entitled" : "locked"}</p>;
+  if (!user.email_verified) return <p>account unverified</p>;
+  return <p>account {user.entitled ? "entitled" : "free"}</p>;
 }
 
-const accountResolvedAs = (state: "anonymous" | "locked" | "entitled") =>
+const accountResolvedAs = (state: "anonymous" | "unverified" | "free" | "entitled") =>
   screen.findByText(`account ${state}`);
 
 /** The calendar route as the app mounts it: one `calendar/*` element across all four addresses,
@@ -196,7 +196,7 @@ function countingMyFilmsCalendar(items: CalendarItem[]) {
   return { calls, handler };
 }
 
-describe("calendar view — no tabs for anyone without a grant", () => {
+describe("calendar view — no tabs for anyone who cannot follow", () => {
   it("renders the SSR'd calendar alone for an anonymous visitor, and asks for no films calendar", async () => {
     let asked = false;
     server.use(
@@ -215,27 +215,34 @@ describe("calendar view — no tabs for anyone without a grant", () => {
     expect(asked).toBe(false);
   });
 
-  it("renders the same page for a signed-in reader without a grant — not a locked or disabled tab", async () => {
-    // The 403 handler is installed *and* counted: registering it alone would let a stray
-    // request pass as a silent forbidden rather than trip MSW's unhandled-request guard, and
-    // the point of this test is that the request is never made at all.
+  it("renders the same page for an account with an unverified address — not a disabled tab", async () => {
     let asked = false;
-    const locked = lockedMyFilmsCalendarHandler();
     server.use(
-      meHandler({ entitled: false }),
-      http.get(`${base}/me/calendar`, (info) => {
+      meHandler({ email_verified: false }),
+      http.get(`${base}/me/calendar`, () => {
         asked = true;
-        return (locked as unknown as { resolver: (i: typeof info) => Response }).resolver(info);
+        return HttpResponse.json({ items: [], total: 0, limit: 10, offset: 0 });
       }),
     );
     renderCalendar();
 
     expect(await screen.findByText("Public Odyssey")).toBeVisible();
-    await accountResolvedAs("locked");
+    await accountResolvedAs("unverified");
     expect(tabStrip()).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByText(/none of the films you follow/i)).toBeNull();
     expect(asked).toBe(false);
+  });
+});
+
+describe("calendar view — a free account", () => {
+  it("opens on the reader's films, as for an entitled one", async () => {
+    server.use(meHandler({ entitled: false }), myFilmsCalendarHandler(myFilmsItems));
+    renderCalendar(publicCalendar, MY_FILMS);
+
+    expect(await screen.findByText("Mine Dune")).toBeVisible();
+    expect(currentPath()).toBe(MY_FILMS);
+    expect(myFilmsTab()).toHaveAttribute("aria-selected", "true");
   });
 });
 
@@ -416,43 +423,6 @@ describe("calendar view — the three My films states", () => {
     expect(allReleasesTab()).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Public Odyssey")).toBeVisible();
   });
-
-  it("drops the tabs and the address when the grant lapsed mid-session, showing no error copy on the way", async () => {
-    let meCalls = 0;
-    server.use(
-      http.get(`${base}/me`, () => {
-        meCalls += 1;
-        return HttpResponse.json({
-          id: "u1",
-          email: "a@b.com",
-          display_name: "Test User",
-          is_admin: false,
-          email_verified: true,
-          // The cached account said entitled; the re-read the 403 provokes says otherwise.
-          entitled: meCalls === 1,
-          created_at: new Date().toISOString(),
-          csrf_token: "test-csrf",
-        });
-      }),
-      lockedMyFilmsCalendarHandler(),
-    );
-    renderCalendar(publicCalendar, MY_FILMS);
-
-    // The tabs are up first, on the cached grant — then the 403 provokes the re-read that
-    // takes them away again.
-    await accountResolvedAs("entitled");
-    expect(tabStrip()).toBeInTheDocument();
-
-    await accountResolvedAs("locked");
-    await waitFor(() => expect(tabStrip()).toBeNull());
-    // Replaced onto the public twin, so the URL no longer names a view the reader lost
-    // (D-1544.2).
-    await waitFor(() => expect(currentPath()).toBe("/calendar"));
-    expect(screen.getByText("Public Odyssey")).toBeVisible();
-    expect(screen.queryByText(/couldn't load your films calendar/i)).toBeNull();
-    expect(screen.queryByText(/none of the films you follow/i)).toBeNull();
-    expect(meCalls).toBeGreaterThan(1);
-  });
 });
 
 const kindControl = () => screen.queryByRole("radiogroup", { name: "Calendar kind" });
@@ -486,7 +456,7 @@ function countingPublicCalendar(items: CalendarItem[]) {
 describe("calendar view — the calendar kind (NEU-1542)", () => {
   it.each([
     ["an anonymous visitor", () => unauthMeHandler(), "anonymous"],
-    ["a reader without a grant", () => meHandler({ entitled: false }), "locked"],
+    ["an unverified account", () => meHandler({ email_verified: false }), "unverified"],
   ] as const)("renders the kind control for %s, opening on In theaters", async (_, me, state) => {
     server.use(me());
     renderCalendar();
@@ -778,10 +748,10 @@ describe("calendar view — every view is an address (NEU-1544)", () => {
   });
 });
 
-describe("calendar view — a My films address without a grant (D-1544.2)", () => {
+describe("calendar view — a My films address for a reader without films of their own (D-1544.2)", () => {
   it.each([
     ["an anonymous visitor", () => unauthMeHandler(), "anonymous"],
-    ["a reader without a grant", () => meHandler({ entitled: false }), "locked"],
+    ["an unverified account", () => meHandler({ email_verified: false }), "unverified"],
   ] as const)("replaces %s onto the public twin", async (_, me, state) => {
     server.use(me(), publicCalendarHandler(publicHomeItems));
     renderCalendar(publicHomeCalendar, "/calendar/my-films/at-home");
@@ -821,7 +791,7 @@ describe("calendar view — a My films address without a grant (D-1544.2)", () =
   });
 
   it("does not redirect a hinted reader while /me is in flight", async () => {
-    writeTimelineHint({ entitled: true } as AuthedUser);
+    writeTimelineHint({ email_verified: true } as AuthedUser);
     let answered = false;
     server.use(
       http.get(`${base}/me`, async () => {

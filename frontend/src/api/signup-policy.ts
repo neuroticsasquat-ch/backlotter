@@ -12,8 +12,7 @@ export const fetchSignupPolicy = () => apiFetch<SignupPolicy>("/auth/signup-poli
  * it through `getSignupPolicy`. Like `["me"]` it must never
  * resolve during a server render: the client-only SPA subtree calls it, and so do the public
  * header's menus (WL-19, SB-15), whose first client paint is the server's — no policy, so no
- * waitlist or Subscribe row — because the query only ever runs in the browser. A locked follow
- * button reads it too, and is never in a server render, having an account.
+ * waitlist or Subscribe row — because the query only ever runs in the browser.
  *
  * `retry: false` because every reader has a fallback: while the policy is unknown — loading
  * or failed — each renders what it rendered before the policy existed, so a failed read never

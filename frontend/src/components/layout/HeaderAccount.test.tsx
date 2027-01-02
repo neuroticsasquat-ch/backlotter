@@ -117,7 +117,7 @@ describe("HeaderAccount", () => {
       ]);
     });
 
-    it("is offered to a locked account", async () => {
+    it("is offered to a free account, after Follows (FT-25)", async () => {
       server.use(meHandler({ entitled: false }), billingOnPolicy());
       renderAccountArea();
 
@@ -127,7 +127,7 @@ describe("HeaderAccount", () => {
       );
     });
 
-    it("is not offered to a locked account while billing is off", async () => {
+    it("is not offered to a free account while billing is off", async () => {
       server.use(meHandler({ entitled: false }), signupPolicyHandler());
       renderAccountArea();
 
@@ -162,8 +162,11 @@ describe("HeaderAccount", () => {
     expect(adminLink).toHaveAttribute("href", "/admin/ingest");
   });
 
-  it("shows the Follows link to an entitled account, and no Watchlist beside it (EF-14)", async () => {
-    server.use(meHandler({ entitled: true }));
+  it.each([
+    ["a free account", false],
+    ["an entitled account", true],
+  ])("shows the Follows link to %s, and no Watchlist beside it (EF-14)", async (_, entitled) => {
+    server.use(meHandler({ entitled }));
     renderAccountArea();
 
     expect(await screen.findByRole("link", { name: "Follows" })).toHaveAttribute(
@@ -177,12 +180,12 @@ describe("HeaderAccount", () => {
     );
   });
 
-  it("hides them from an account without a grant rather than rendering them dead (D-41)", async () => {
-    server.use(meHandler({ entitled: false }));
+  it("leaves it out for an account that cannot follow until it confirms its address", async () => {
+    server.use(meHandler({ email_verified: false }));
     renderAccountArea();
 
     // Keyed off a post-auth control, so this is not passing merely because auth has not
-    // resolved: the account is signed in and the links are still absent.
+    // resolved: the account is signed in and the link is still absent.
     await screen.findByRole("button", { name: /log out/i });
     expect(screen.queryByRole("link", { name: "Follows" })).not.toBeInTheDocument();
   });

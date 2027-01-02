@@ -77,9 +77,8 @@ export function Signup() {
         inviteCode: code || undefined,
         next: next ?? undefined,
       });
-      // Onboarding, not the feed (D-17). An account without a grant is not bounced back
-      // from there — `/welcome` renders the locked state itself (D-41), which is what a new
-      // signup needs to be told before it goes looking for a timeline. `next` goes along for the
+      // Onboarding, not the feed (D-17). `/welcome` is open to a free account, and shows it the
+      // import step as a locked feature (FT-29). `next` goes along for the
       // verification banner there, whose re-sent link has to carry it too.
       navigate(withNext("/welcome", next));
       return;

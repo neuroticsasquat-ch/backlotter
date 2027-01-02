@@ -8,7 +8,7 @@ import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { meHandler, unauthMeHandler } from "@/test/msw/me";
 import { billingOnPolicy } from "@/test/msw/signup-policy";
-import { emptyTimelineHandler, lockedTimelineHandler, timelineHandler } from "@/test/msw/timeline";
+import { emptyTimelineHandler, timelineHandler } from "@/test/msw/timeline";
 import { dayItem, feed } from "@/test/feed-fixtures";
 import { activeImportHandler, makeImportJob } from "@/test/msw/imports";
 import { cloudflareContext, type AppEnv } from "@/lib/load-context";
@@ -210,15 +210,15 @@ describe("home route — anonymous", () => {
   });
 });
 
-describe("home route — signed in without a grant", () => {
+describe("home route — signed in with an unverified address", () => {
   /**
    * The point of NEU-1410: this reader gets the same page an anonymous one gets, and the same
    * page `/feed` gives them. The "Your timeline is not open yet" panel that used to sit here
    * is gone, and nothing replaced it: the offer lives in the account menu and on the locked
-   * surfaces, not on the home page (SB-15; NEU-1409 was cancelled).
+   * features, not on the home page (SB-15; NEU-1409 was cancelled).
    */
   it("renders the global feed with nothing added and nothing withheld", async () => {
-    server.use(meHandler({ entitled: false }), lockedTimelineHandler());
+    server.use(meHandler({ email_verified: false }));
     renderHome();
 
     expect(await screen.findByRole("heading", { name: GLOBAL_HEADING })).toBeInTheDocument();
@@ -228,7 +228,7 @@ describe("home route — signed in without a grant", () => {
   });
 
   it("does not promote the subscription when billing is on (SB-15)", async () => {
-    server.use(meHandler({ entitled: false }), lockedTimelineHandler(), billingOnPolicy());
+    server.use(meHandler({ email_verified: false }), billingOnPolicy());
     renderHome();
 
     await screen.findByRole("heading", { name: GLOBAL_HEADING });
@@ -236,7 +236,7 @@ describe("home route — signed in without a grant", () => {
   });
 
   it("offers no sign-in link either — they are already signed in", async () => {
-    server.use(meHandler({ entitled: false }), lockedTimelineHandler());
+    server.use(meHandler({ email_verified: false }));
     renderHome();
 
     await screen.findByRole("heading", { name: GLOBAL_HEADING });
@@ -244,9 +244,9 @@ describe("home route — signed in without a grant", () => {
   });
 
   it("does not offer the onboarding the empty timeline offers", async () => {
-    // "No access yet" and "no follows yet" are different states: sending this reader to follow
-    // something would only get them refused (D-41).
-    server.use(meHandler({ entitled: false }), lockedTimelineHandler());
+    // "Cannot follow yet" and "no follows yet" are different states: sending this reader to
+    // follow something would only get them refused (FT-4).
+    server.use(meHandler({ email_verified: false }));
     renderHome();
 
     await screen.findByRole("heading", { name: GLOBAL_HEADING });
@@ -254,18 +254,37 @@ describe("home route — signed in without a grant", () => {
     expect(screen.queryByRole("link", { name: /get started/i })).toBeNull();
   });
 
-  it("never requests the timeline it is not entitled to", async () => {
+  it("never requests the timeline it cannot fill", async () => {
     let asked = false;
     server.use(
-      meHandler({ entitled: false }),
+      meHandler({ email_verified: false }),
       http.get(`${env.apiBaseUrl}/me/timeline`, () => {
         asked = true;
-        return HttpResponse.json({ detail: "entitlement_required" }, { status: 403 });
+        return HttpResponse.json({ items: [], total: 0, limit: 10, offset: 0 });
       }),
     );
     renderHome();
     await screen.findByRole("heading", { name: GLOBAL_HEADING });
     expect(asked).toBe(false);
+  });
+});
+
+describe("home route — signed in with a free account", () => {
+  it("renders its timeline, and never asks for an open import it cannot have", async () => {
+    const active = activeImportHandler(null);
+    server.use(
+      meHandler({ entitled: false }),
+      active.handler,
+      timelineHandler([
+        dayItem("followed-film", { film_title: "Followed Film", news_backed: true }),
+      ]),
+    );
+    renderHome();
+
+    expect(await screen.findByText("Followed Film")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "My feed" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: GLOBAL_HEADING })).toBeNull();
+    expect(active.calls).toBe(0);
   });
 });
 
@@ -456,13 +475,13 @@ describe("home route — signed in and entitled", () => {
 });
 
 /**
- * The timeline hint (NEU-1468): a reader whose account last resolved entitled gets the "My feed"
+ * The timeline hint (NEU-1468): a reader whose account last resolved verified gets the "My feed"
  * skeleton from the first paint instead of "All updates". These stubs mount no public layout, so
  * the hint is read from the browser's cookie jar — the same answer the layout's loader gives.
  */
 describe("home route — with the timeline hint", () => {
   /** `/me` held open for a real window, so "before it answers" is assertable, not a race. */
-  function slowMe(answer: "entitled" | "unentitled" | "anonymous") {
+  function slowMe(answer: "entitled" | "unverified" | "anonymous") {
     return http.get(`${env.apiBaseUrl}/me`, async () => {
       await delay(100);
       if (answer === "anonymous") {
@@ -473,7 +492,7 @@ describe("home route — with the timeline hint", () => {
         email: "a@b.com",
         display_name: "Test User",
         is_admin: false,
-        email_verified: true,
+        email_verified: answer === "entitled",
         entitled: answer === "entitled",
         created_at: new Date().toISOString(),
         csrf_token: "test-csrf",
@@ -481,7 +500,7 @@ describe("home route — with the timeline hint", () => {
     });
   }
 
-  const hint = () => writeTimelineHint({ entitled: true } as AuthedUser);
+  const hint = () => writeTimelineHint({ email_verified: true } as AuthedUser);
 
   /** Records whether the global feed's heading is *ever* put in the document, not just whether
    *  it is there at the moments the test happens to look. */
@@ -575,9 +594,9 @@ describe("home route — with the timeline hint", () => {
     expect(asked).toBe(false);
   });
 
-  it("renders the global feed for an unentitled answer, and drops the hint", async () => {
+  it("renders the global feed for an unverified answer, and drops the hint", async () => {
     hint();
-    server.use(slowMe("unentitled"), lockedTimelineHandler());
+    server.use(slowMe("unverified"));
     renderHome();
 
     expect(await screen.findByRole("heading", { name: GLOBAL_HEADING })).toBeInTheDocument();
@@ -733,50 +752,6 @@ describe("home route — the timeline could not be read", () => {
       "href",
       "/feed",
     );
-  });
-
-  it("falls back to the global feed when the grant lapsed mid-session", async () => {
-    // The cached account still said `entitled`, so the timeline mounted and got a 403. Re-reading
-    // /me flips the flag, and the island must land on the global feed — never on "no follows
-    // yet", which would send a reader to follow something they would be refused.
-    let meCalls = 0;
-    server.use(
-      http.get(`${env.apiBaseUrl}/me`, () => {
-        meCalls += 1;
-        return HttpResponse.json({
-          id: "u1",
-          email: "a@b.com",
-          display_name: "Test User",
-          is_admin: false,
-          email_verified: true,
-          // Entitled on the first read only: the grant runs out between the two.
-          entitled: meCalls === 1,
-          created_at: "2026-06-23T12:00:00Z",
-          csrf_token: "test-csrf",
-        });
-      }),
-      lockedTimelineHandler(),
-    );
-    renderHome();
-
-    // Wait for the lapse itself before looking at anything. `/` renders the SSR'd global feed
-    // for everyone until the account resolves, so `GLOBAL_HEADING` is on screen during that
-    // first paint as well as after the grant runs out — and a `findByRole` racing the swap
-    // resolves with the *pre-auth* heading, then fails on a node React has already replaced
-    // with the timeline. The second `/me` read is the signal that the 403 landed, `refresh()`
-    // ran, and what is on screen now is what the lapse produced.
-    await waitFor(() => expect(meCalls).toBe(2));
-
-    // The global feed the server already sent is what they are left looking at — no panel
-    // above it, and not the empty-timeline onboarding. Re-queried on each poll rather than
-    // held from a `findBy`, so the assertion can never be about a detached node.
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: GLOBAL_HEADING })).toBeInTheDocument(),
-    );
-    expect(screen.queryByText(/your timeline is empty/i)).toBeNull();
-    expect(screen.queryByText(/couldn't load your timeline/i)).toBeNull();
-    expect(screen.queryByRole("heading", { name: /not open yet/i })).toBeNull();
-    expect(screen.queryByLabelText("Loading your timeline")).toBeNull();
   });
 });
 

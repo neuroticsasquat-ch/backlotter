@@ -7,13 +7,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { server } from "@/test/msw/server";
 import { env } from "@/env";
 import { meHandler } from "@/test/msw/me";
-import { entitlementRequiredHandlers, followGraphHandlers, makeFollow } from "@/test/msw/follows";
-import { billingOnPolicy } from "@/test/msw/signup-policy";
+import { followGraphHandlers, makeFollow } from "@/test/msw/follows";
 import { AuthProvider } from "@/components/AuthContext";
 import type { FollowTarget } from "@/lib/film-entities";
 import type { AuthedUser } from "@/api/types";
 import { writeTimelineHint } from "@/lib/timeline-hint";
-import { LOCKED_COPY_ON_SALE } from "./access";
 import { FollowButton } from "./FollowButton";
 
 const TARGET: FollowTarget = {
@@ -26,7 +24,7 @@ function renderButton(target: FollowTarget = TARGET) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Stub = createRoutesStub([
     { path: "/film/:ref", Component: () => <FollowButton target={target} /> },
-    { path: "/login", Component: () => <p>Login page</p> },
+    { path: "/signup", Component: () => <p>Signup page</p> },
   ]);
   return render(
     <QueryClientProvider client={qc}>
@@ -41,14 +39,14 @@ const follow = () => screen.findByRole("button", { name: /follow christopher nol
 
 describe("FollowButton", () => {
   describe("signed out", () => {
-    it("offers the button as a sign-in prompt back to the page it is on", async () => {
+    it("links the button to signup, with the way back to the page it is on (FT-18)", async () => {
       // The default /me handler answers 401.
       renderButton();
       const link = await screen.findByRole("link", {
-        name: /sign in to follow christopher nolan/i,
+        name: /sign up to follow christopher nolan/i,
       });
       expect(link).toHaveTextContent("Follow");
-      expect(link).toHaveAttribute("href", "/login?next=%2Ffilm%2F603-the-odyssey");
+      expect(link).toHaveAttribute("href", "/signup?next=%2Ffilm%2F603-the-odyssey");
     });
   });
 
@@ -56,7 +54,7 @@ describe("FollowButton", () => {
     it("keeps its signed-out form: the hint predicts, it does not sign anyone in", async () => {
       // `hinted` is a home-page and nav state only (NEU-1468, D-1468.5); a live follow control
       // on a prediction would be a button that 401s.
-      writeTimelineHint({ entitled: true } as AuthedUser);
+      writeTimelineHint({ email_verified: true } as AuthedUser);
       server.use(
         http.get(`${env.apiBaseUrl}/me`, async () => {
           await delay(100);
@@ -67,43 +65,90 @@ describe("FollowButton", () => {
 
       // Synchronous on purpose: the window under test closes when `/me` answers.
       expect(
-        screen.getByRole("link", { name: /sign in to follow christopher nolan/i }),
+        screen.getByRole("link", { name: /sign up to follow christopher nolan/i }),
       ).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /follow christopher nolan/i })).toBeNull();
     });
   });
 
-  describe("signed in without a grant", () => {
-    it("renders the button disabled, explaining that access is limited", async () => {
-      server.use(meHandler({ entitled: false }), ...entitlementRequiredHandlers());
-      renderButton();
-
-      const button = await follow();
-      await waitFor(() => expect(button).toBeDisabled());
-      expect(button.parentElement).toHaveAttribute(
-        "title",
-        expect.stringContaining("Access is limited while we build that tier"),
-      );
-      // Not "upgrade now": with billing off there is no subscription on sale (D-41).
-      expect(button.parentElement?.getAttribute("title")).not.toMatch(/upgrade/i);
-    });
-
-    it("says to subscribe once billing is on, in the tooltip and to a screen reader (SB-15)", async () => {
+  describe("signed in with an unverified address (FT-20)", () => {
+    function renderUnverified(entitled = false) {
+      const graph = followGraphHandlers();
+      const resends: unknown[] = [];
       server.use(
-        meHandler({ entitled: false }),
-        billingOnPolicy(),
-        ...entitlementRequiredHandlers(),
+        meHandler({ email: "new@example.com", email_verified: false, entitled }),
+        http.post(`${env.apiBaseUrl}/auth/verify/request`, async ({ request }) => {
+          resends.push(await request.json());
+          return new HttpResponse(null, { status: 202 });
+        }),
+        ...graph.handlers,
       );
       renderButton();
+      return { graph, resends };
+    }
 
-      const button = await follow();
-      await waitFor(() =>
-        expect(button.parentElement).toHaveAttribute("title", LOCKED_COPY_ON_SALE),
-      );
-      expect(LOCKED_COPY_ON_SALE).toMatch(/subscribe/i);
-      expect(button).toHaveAccessibleDescription(LOCKED_COPY_ON_SALE);
-      expect(button).toBeDisabled();
+    it.each([false, true])(
+      "opens the prompt instead of following, entitled: %s",
+      async (entitled) => {
+        const { graph } = renderUnverified(entitled);
+
+        await userEvent.click(await follow());
+
+        const prompt = await screen.findByRole("dialog", { name: "Confirm your email to follow" });
+        expect(prompt).toHaveTextContent(
+          "We sent a link to new@example.com. Open it and you can follow films, people, studios and franchises.",
+        );
+        expect(graph.follows).toEqual([]);
+      },
+    );
+
+    it("sends the link again, carrying the page to come back to", async () => {
+      const { resends } = renderUnverified();
+
+      await userEvent.click(await follow());
+      await userEvent.click(await screen.findByRole("button", { name: "Send the link again" }));
+
+      expect(await screen.findByText(/^Sent\. Check new@example\.com/)).toBeInTheDocument();
+      expect(resends).toEqual([{ email: "new@example.com", next: "/film/603-the-odyssey" }]);
     });
+
+    it("follows once the reader comes back to the tab with the address confirmed elsewhere", async () => {
+      const { graph } = renderUnverified();
+      await userEvent.click(await follow());
+      await screen.findByRole("dialog", { name: "Confirm your email to follow" });
+
+      server.use(meHandler({ email_verified: true }));
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await userEvent.click(await follow());
+      await waitFor(() => expect(graph.follows).toHaveLength(1));
+    });
+
+    it("says so when the link could not be sent, and lets the reader try again", async () => {
+      renderUnverified();
+      server.use(http.post(`${env.apiBaseUrl}/auth/verify/request`, () => HttpResponse.error()));
+
+      await userEvent.click(await follow());
+      await userEvent.click(await screen.findByRole("button", { name: "Send the link again" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't send/i);
+      expect(screen.getByRole("button", { name: "Send the link again" })).toBeEnabled();
+    });
+  });
+
+  it("follows and unfollows for a free account", async () => {
+    const graph = followGraphHandlers();
+    server.use(meHandler({ entitled: false }), ...graph.handlers);
+    renderButton();
+
+    await userEvent.click(await follow());
+    await userEvent.click(
+      await screen.findByRole("button", { name: /unfollow christopher nolan/i }),
+    );
+
+    await waitFor(() => expect(graph.follows).toEqual([]));
+    expect(await follow()).toHaveAttribute("aria-pressed", "false");
   });
 
   describe("signed in with a grant", () => {
@@ -133,38 +178,6 @@ describe("FollowButton", () => {
 
       expect(await follow()).toHaveAttribute("aria-pressed", "false");
       expect(graph.follows).toEqual([]);
-    });
-
-    it("rolls back and re-reads the account when the grant lapsed mid-session", async () => {
-      // A grant that ends between page load and click shows up as the 403 and nowhere else:
-      // the cached account still says entitled. The second /me read is what reports the lapse.
-      let meReads = 0;
-      server.use(
-        http.get(`${env.apiBaseUrl}/me`, () => {
-          const entitled = meReads === 0;
-          meReads += 1;
-          return HttpResponse.json({
-            id: "u1",
-            email: "a@b.com",
-            display_name: "Test User",
-            is_admin: false,
-            email_verified: true,
-            entitled,
-            created_at: "2026-01-01T00:00:00Z",
-            csrf_token: "test-csrf",
-          });
-        }),
-        ...entitlementRequiredHandlers(),
-      );
-      renderButton();
-
-      await userEvent.click(await follow());
-
-      // The optimistic "Following" is undone rather than left lying, and the button settles
-      // into its locked state instead of raising an error.
-      await waitFor(() => expect(screen.getByRole("button")).toBeDisabled());
-      expect(screen.getByRole("button")).toHaveTextContent("Follow");
-      expect(meReads).toBeGreaterThan(1);
     });
 
     it("keeps each button's state its own when a neighbouring write fails", async () => {

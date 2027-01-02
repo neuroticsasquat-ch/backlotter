@@ -25,6 +25,9 @@ const AUTHED_USER = {
   csrf_token: "tok-abc",
 };
 
+/** The same account once its address is confirmed, which is when it has a timeline to hint at. */
+const VERIFIED_USER = { ...AUTHED_USER, email_verified: true };
+
 function ProbeUser() {
   const { user, loading } = useAuth();
   if (loading) return <div>loading</div>;
@@ -129,8 +132,7 @@ describe("AuthContext", () => {
     expect(await screen.findByText("verified: true")).toBeInTheDocument();
   });
 
-  it("exposes entitled: false for an account nobody has granted access to", async () => {
-    // The default for every signup (D-37) — closed until an admin grants it by hand.
+  it("exposes entitled: false for a free account", async () => {
     server.use(meHandler());
     renderWithProviders(<ProbeEntitled />);
     expect(await screen.findByText("entitled: false")).toBeInTheDocument();
@@ -162,23 +164,26 @@ describe("AuthContext", () => {
 describe("AuthContext — the timeline hint", () => {
   const hinted = () => readTimelineHint(document.cookie);
 
-  it("writes the hint when /me answers entitled", async () => {
-    server.use(meHandler({ entitled: true }));
-    renderWithProviders(<ProbeEntitled />);
-    await screen.findByText("entitled: true");
-    expect(hinted()).toBe(true);
-  });
+  it.each([false, true])(
+    "writes the hint when /me answers a verified account, entitled: %s",
+    async (entitled) => {
+      server.use(meHandler({ entitled }));
+      renderWithProviders(<ProbeEntitled />);
+      await screen.findByText(`entitled: ${entitled}`);
+      expect(hinted()).toBe(true);
+    },
+  );
 
-  it("clears the hint when /me answers unentitled", async () => {
-    writeTimelineHint({ ...AUTHED_USER, entitled: true });
-    server.use(meHandler({ entitled: false }));
-    renderWithProviders(<ProbeEntitled />);
-    await screen.findByText("entitled: false");
-    expect(hinted()).toBe(false);
+  it("clears the hint when /me answers an unverified account, entitled or not", async () => {
+    writeTimelineHint(VERIFIED_USER);
+    server.use(meHandler({ entitled: true, email_verified: false }));
+    renderWithProviders(<ProbeVerified />);
+    await screen.findByText("verified: false");
+    await waitFor(() => expect(hinted()).toBe(false));
   });
 
   it("clears the hint when /me answers 401", async () => {
-    writeTimelineHint({ ...AUTHED_USER, entitled: true });
+    writeTimelineHint(VERIFIED_USER);
     server.use(unauthMeHandler());
     renderWithProviders(<ProbeUser />);
     await screen.findByText("anon");
@@ -188,7 +193,7 @@ describe("AuthContext — the timeline hint", () => {
   it("leaves the hint alone when /me fails for any other reason", async () => {
     // An errored read proves nothing either way; clearing on a 500 would flash the global feed
     // at a subscriber on their next load for no reason of theirs.
-    writeTimelineHint({ ...AUTHED_USER, entitled: true });
+    writeTimelineHint(VERIFIED_USER);
     server.use(
       http.get(`${env.apiBaseUrl}/me`, () =>
         HttpResponse.json({ detail: "boom" }, { status: 500 }),
@@ -222,10 +227,10 @@ describe("AuthContext — the timeline hint", () => {
     await waitFor(() => expect(hinted()).toBe(false));
   });
 
-  it("writes the hint for an entitled login before login() resolves", async () => {
+  it("writes the hint for a verified login before login() resolves", async () => {
     // `/login` navigates to `/` as soon as this resolves, and the public layout's loader for that
     // navigation must already see the cookie, or the landing flashes the global feed.
-    server.use(http.post(`${env.apiBaseUrl}/auth/login`, () => HttpResponse.json(AUTHED_USER)));
+    server.use(http.post(`${env.apiBaseUrl}/auth/login`, () => HttpResponse.json(VERIFIED_USER)));
     let hintAtResolve: boolean | undefined;
     function LoginAndRecord() {
       const { login } = useAuth();
@@ -247,22 +252,22 @@ describe("AuthContext — the timeline hint", () => {
     await waitFor(() => expect(hintAtResolve).toBe(true));
   });
 
-  it("clears the hint for a login that is not entitled", async () => {
-    writeTimelineHint({ ...AUTHED_USER, entitled: true });
+  it("clears the hint for a login to an account that is not verified", async () => {
+    writeTimelineHint(VERIFIED_USER);
     server.use(
       http.post(`${env.apiBaseUrl}/auth/login`, () =>
-        HttpResponse.json({ ...AUTHED_USER, entitled: false }),
+        HttpResponse.json({ ...AUTHED_USER, email_verified: false }),
       ),
     );
     renderWithProviders(
       <>
-        <ProbeEntitled />
+        <ProbeVerified />
         <LoginButton />
       </>,
     );
     await userEvent.click(await screen.findByRole("button", { name: "login" }));
 
-    await screen.findByText("entitled: false");
+    await screen.findByText("verified: false");
     expect(hinted()).toBe(false);
   });
 });

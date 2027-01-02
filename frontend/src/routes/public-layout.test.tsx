@@ -227,7 +227,7 @@ describe("PublicLayout — the nav under the timeline hint", () => {
   it("names both feeds under the hint while /me is in flight, then collapses on 401", async () => {
     // Loader and jar agree, as they do in life; which one is read when is pinned below and in
     // public-layout.ssr.test.tsx.
-    writeTimelineHint({ entitled: true } as AuthedUser);
+    writeTimelineHint({ email_verified: true } as AuthedUser);
     server.use(slow401());
     renderLayout(true);
 
@@ -245,7 +245,7 @@ describe("PublicLayout — the nav under the timeline hint", () => {
     // The loader said yes, `/me` then answered 401 and cleared the cookie. A later re-read of the
     // account (a reconnect, a `refresh()`) must stay anonymous, not flash the two-item nav from
     // the loader's stale snapshot (D-1468.4).
-    writeTimelineHint({ entitled: true } as AuthedUser);
+    writeTimelineHint({ email_verified: true } as AuthedUser);
     server.use(slow401());
     renderLayout(true);
 

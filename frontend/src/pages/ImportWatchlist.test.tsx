@@ -92,10 +92,12 @@ describe("ImportWatchlist", () => {
     );
   });
 
-  it("shows the locked panel to an account without a grant", async () => {
+  it("shows imports as a locked feature to a free account", async () => {
     renderPage({ entitled: false });
 
-    expect(await screen.findByRole("heading", { name: /not open yet/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Imports are part of the subscription" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Import a watchlist" })).not.toBeInTheDocument();
   });
 

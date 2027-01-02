@@ -17,50 +17,45 @@ function renderGate() {
     {
       path: "/me",
       Component: RequireEntitled,
-      children: [{ path: "follows", Component: () => <p>My follows</p> }],
+      children: [{ path: "import", Component: () => <p>Import page</p> }],
     },
-    { path: "/feed", Component: () => <p>Global feed</p> },
   ]);
   render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
-        <Stub initialEntries={["/me/follows"]} />
+        <Stub initialEntries={["/me/import"]} />
       </AuthProvider>
     </QueryClientProvider>,
   );
 }
 
+const LOCKED_IMPORTS = { level: 1, name: "Imports are part of the subscription" } as const;
+
 describe("RequireEntitled", () => {
   it("lets an entitled account through to the page", async () => {
     server.use(meHandler({ entitled: true }));
     renderGate();
-    expect(await screen.findByText("My follows")).toBeInTheDocument();
+    expect(await screen.findByText("Import page")).toBeInTheDocument();
   });
 
-  it("renders the locked panel for a signed-in account without a grant", async () => {
+  it("shows a free account imports as a locked feature, with the waitlist while billing is off", async () => {
     server.use(meHandler({ entitled: false }));
     renderGate();
 
-    expect(await screen.findByRole("heading", { name: /not open yet/i })).toBeInTheDocument();
-    expect(screen.queryByText("My follows")).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", LOCKED_IMPORTS)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Bring your Letterboxd or TMDB watchlist in and follow every film on it at once.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Tell me when subscriptions open" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Import page")).not.toBeInTheDocument();
   });
 
-  it("tells a locked account their follows are kept, not deleted (D-40)", async () => {
-    server.use(meHandler({ entitled: false }));
-    renderGate();
-
-    expect(await screen.findByText(/come back exactly as you left them/i)).toBeInTheDocument();
-  });
-
-  it("does not sell anything while billing is off (D-41)", async () => {
-    server.use(meHandler({ entitled: false }));
-    renderGate();
-
-    expect(await screen.findByText(/nothing to buy yet/i)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /upgrade/i })).not.toBeInTheDocument();
-  });
-
-  it("offers Subscribe in place of the waitlist and the sentence when billing is on (SB-15)", async () => {
+  it("offers Subscribe in place of the waitlist when billing is on (FT-26)", async () => {
     server.use(meHandler({ entitled: false }), billingOnPolicy());
     renderGate();
 
@@ -68,31 +63,23 @@ describe("RequireEntitled", () => {
       "href",
       "/subscribe",
     );
-    expect(screen.getByRole("heading", { name: "Follows need a subscription" })).toBeVisible();
-    expect(screen.queryByText(/nothing to buy|build that tier/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", LOCKED_IMPORTS)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Tell me when subscriptions open" }),
     ).not.toBeInTheDocument();
-    // What the panel promises about a lapsed account's follows holds either way (D-40).
-    expect(screen.getByText(/come back exactly as you left them/i)).toBeInTheDocument();
   });
 
-  it("offers the public feed as the thing a locked account can still do", async () => {
-    server.use(meHandler({ entitled: false }));
+  it("asks an entitled account with an unverified address to confirm it, and sells it nothing", async () => {
+    // The import routes refuse it too (FT-4), and it already has what the offer sells.
+    server.use(meHandler({ entitled: true, email_verified: false }), billingOnPolicy());
     renderGate();
 
     expect(
-      await screen.findByRole("link", { name: /browse everything we track/i }),
-    ).toHaveAttribute("href", "/feed");
-  });
-
-  it("offers a locked account the waitlist, above the way out to the feed (WL-19)", async () => {
-    server.use(meHandler({ entitled: false }));
-    renderGate();
-
-    const join = await screen.findByRole("button", { name: "Tell me when subscriptions open" });
-    const feed = screen.getByRole("link", { name: /browse everything we track/i });
-    expect(join.compareDocumentPosition(feed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await screen.findByRole("heading", { level: 1, name: "Confirm your email to follow" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send the link again" })).toBeInTheDocument();
+    expect(screen.queryByText("Import page")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Subscribe" })).not.toBeInTheDocument();
   });
 
   it("shows a join made on one locked page on the next, from the cache, with no flash (WL-19)", async () => {
@@ -113,7 +100,7 @@ describe("RequireEntitled", () => {
         children: [
           {
             Component: RequireEntitled,
-            children: [{ path: "follows", Component: () => <p>My follows</p> }],
+            children: [{ path: "import", Component: () => <p>Import page</p> }],
           },
           { path: "settings", Component: LockedDeliverySection },
         ],
@@ -122,7 +109,7 @@ describe("RequireEntitled", () => {
     render(
       <QueryClientProvider client={qc}>
         <AuthProvider>
-          <Stub initialEntries={["/me/follows"]} />
+          <Stub initialEntries={["/me/import"]} />
         </AuthProvider>
       </QueryClientProvider>,
     );

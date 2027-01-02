@@ -24,6 +24,14 @@ describe("the route tree (NEU-3406)", () => {
     },
   );
 
+  // Any account may read its follows; importing is a feature of the subscription (NEU-3481).
+  it("gates imports on the subscription, and the follows page on an account alone", () => {
+    const gate = "components/follow/RequireEntitled.tsx";
+    expect(modulesFor("/me/import")).toContain(gate);
+    expect(modulesFor("/me/follows")).not.toContain(gate);
+    expect(modulesFor("/me/follows")).toContain("components/RequireAuth.tsx");
+  });
+
   it.each([
     ["/login", "pages/Login.tsx"],
     ["/me/settings", "pages/Settings.tsx"],

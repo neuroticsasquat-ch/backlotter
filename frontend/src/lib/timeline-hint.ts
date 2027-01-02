@@ -3,8 +3,8 @@ import type { AuthedUser } from "@/api/types";
 
 /**
  * The timeline hint (NEU-1468, ADR-0026): a first-party cookie on the site origin that says the
- * account last resolved entitled, so `/` can server-render the timeline skeleton instead of the
- * global feed while `/me` is still in flight.
+ * account last resolved with a verified address, free or entitled, so `/` can server-render
+ * the timeline skeleton instead of the global feed while `/me` is still in flight.
  *
  * It proves nothing and grants nothing. The browser writes it for itself, because the backend's
  * cookies live on the API origin and the Worker cannot see them; the API never reads it. Its
@@ -14,7 +14,7 @@ import type { AuthedUser } from "@/api/types";
 export const TIMELINE_HINT_COOKIE = "timeline_hint";
 
 /** The backend's `SESSION_TTL_DAYS` default, so the hint lives about as long as the session it
- *  predicts. Re-stamped on every entitled resolve, so it slides with it too. */
+ *  predicts. Re-stamped on every resolve that sets it, so it slides with it too. */
 const MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
 /** The public layout's loader answer, handed down by the layout: what the request's `Cookie`
@@ -25,10 +25,13 @@ const MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
  *  data router, and much of the component tree is tested under a plain `MemoryRouter`. */
 export const TimelineHintContext = createContext<boolean | undefined>(undefined);
 
-/** The `Set-Cookie`-style string for `document.cookie`: set for an entitled account, expired for
- *  anyone else. Pure so the attributes can be pinned without a browser's cookie jar. */
+/** The `Set-Cookie`-style string for `document.cookie`: set for an account with a verified address
+ *  (ADR-0039), expired for anyone else, since an unverified one can follow nothing and so has no
+ *  timeline to predict. Pure so the attributes can be pinned without a browser's cookie jar. */
 export function timelineHintCookie(user: AuthedUser | null, protocol: string): string {
-  const value = user?.entitled ? `1; Path=/; Max-Age=${MAX_AGE_SECONDS}` : "; Path=/; Max-Age=0";
+  const value = user?.email_verified
+    ? `1; Path=/; Max-Age=${MAX_AGE_SECONDS}`
+    : "; Path=/; Max-Age=0";
   const secure = protocol === "https:" ? "; Secure" : "";
   return `${TIMELINE_HINT_COOKIE}=${value}; SameSite=Lax${secure}`;
 }
@@ -60,7 +63,7 @@ const noSubscription = () => () => {};
  *
  * On the server and during hydration it is the layout loader's answer, so the server render and
  * the first client paint read the same value and cannot mismatch. From then on it is the
- * browser's own jar, read live: a hint the account has since cleared — a 401, an unentitled
+ * browser's own jar, read live: a hint the account has since cleared — a 401, an unverified
  * answer — must not come back from a loader snapshot the next time `["me"]` is re-read
  * (D-1468.4). Outside the public layout (the SPA subtree, client-only behind a null
  * `HydrateFallback`) nothing is hydrated, so it is the jar throughout.

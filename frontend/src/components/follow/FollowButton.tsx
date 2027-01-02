@@ -1,7 +1,8 @@
 import { useIsFollowing, useToggleFollow } from "@/api/me";
 import type { FollowTarget } from "@/lib/film-entities";
 import { Button } from "@/components/ui/button";
-import { LockedToggle, SignInToggle, useFollowAccess } from "./access";
+import { SignUpToggle, useFollowAccess } from "./access";
+import { ConfirmEmailPrompt } from "./ConfirmEmail";
 
 /** How loudly the button asks. `quiet` is the default and what every row control uses — an
  *  outline that sits inside a list without competing with it. `primary` is for the one button
@@ -34,9 +35,17 @@ export function FollowButton({
   // `hinted` is still no account: the hint shapes the home page, the nav and the follow cue
   // beside this button (D-1468.5, NEU-3086), never the button itself.
   if (access === "anonymous" || access === "hinted") {
-    return <SignInToggle label={label} name={`Sign in to follow ${target.label}`} />;
+    return <SignUpToggle label={label} name={`Sign up to follow ${target.label}`} />;
   }
-  if (access === "locked") return <LockedToggle label={label} name={name} />;
+  if (access === "unverified") {
+    return (
+      <ConfirmEmailPrompt>
+        <Button size="tap" variant="outline" aria-label={name}>
+          {label}
+        </Button>
+      </ConfirmEmailPrompt>
+    );
+  }
 
   return (
     <Button

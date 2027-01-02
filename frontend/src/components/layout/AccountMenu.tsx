@@ -56,7 +56,7 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
                 <li>
                   <Popover.Close asChild>
                     {/* `next` so signing in returns the reader to the page they were on,
-                        the same contract `SignInToggle` uses on the follow buttons. */}
+                        the same contract `SignUpToggle` uses on the follow buttons. */}
                     <Link
                       to={`/login?next=${encodeURIComponent(pathname + search)}`}
                       className={itemClass}
@@ -89,7 +89,7 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
           // first item is both the conventional place for focus to land and the one that
           // keeps a destructive action out from under the keyboard. Queried rather than
           // ref'd per item because which item comes first depends on the account: an
-          // unentitled one has no collections, so its menu starts at Subscribe or Settings.
+          // unverified one has no Follows, so its menu starts at Subscribe or Settings.
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             navRef.current?.querySelector<HTMLElement>("a, button")?.focus();
@@ -106,12 +106,11 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
 
           <nav ref={navRef} aria-label="Account navigation" className="py-1">
             <ul className="flex flex-col">
-              {/* Hidden rather than rendered dead for an account without access (D-41): the
-                  follow buttons on a film page are the surface that argues for the
-                  subscription, and they do it in context. What such an account gets here is
-                  the way to buy one, once it is on sale (SB-15). */}
+              {/* Left out for an account that cannot follow yet (FT-20): the follow buttons tell
+                  it why, in context. An account that is not entitled also gets the way to buy
+                  the subscription, once it is on sale (FT-25). */}
               {/* No way back into `/welcome` here (IO-13): imports start from Settings. */}
-              {user.entitled && (
+              {user.email_verified && (
                 <li>
                   <Popover.Close asChild>
                     <Link to="/me/follows" className={itemClass}>
@@ -120,9 +119,9 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
                   </Popover.Close>
                 </li>
               )}
-              {!user.entitled && <LockedOfferItem itemClass={itemClass} />}
+              {!user.entitled && <UpgradeItem itemClass={itemClass} />}
               {/* Not gated: the address and password on that page belong to every signed-in
-                  account, and it is the one place an account without a grant can change them. */}
+                  account, and it is the one place any of them can change them. */}
               <li>
                 <Popover.Close asChild>
                   <Link to="/me/settings" className={itemClass}>
@@ -161,7 +160,7 @@ export function AccountMenu({ user, onLogout }: { user: AuthedUser | null; onLog
  * waitlist" (WL-19). Each shows only once the policy is known to say so: loading or failed shows
  * nothing, as on every policy reader.
  *
- * Its own component, like {@link LockedOfferItem}, so the policy is read only while the panel is
+ * Its own component, like {@link UpgradeItem}, so the policy is read only while the panel is
  * open — Radix mounts the content then — which keeps the read out of the server render, where
  * the panel is closed.
  */
@@ -180,9 +179,9 @@ function AnonymousOfferItem({ itemClass }: { itemClass: string }) {
   );
 }
 
-/** A locked account's *Subscribe* row (SB-15), and nothing until billing is on: the waitlist is
- *  offered to it on the locked surfaces, not here. */
-function LockedOfferItem({ itemClass }: { itemClass: string }) {
+/** The *Subscribe* row of an account that is not entitled (FT-25), and nothing until billing is
+ *  on: the waitlist is offered to it on the locked features, not here. */
+function UpgradeItem({ itemClass }: { itemClass: string }) {
   return useBillingEnabled() ? <SubscribeItem itemClass={itemClass} /> : null;
 }
 
