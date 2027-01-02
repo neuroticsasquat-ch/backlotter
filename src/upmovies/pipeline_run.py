@@ -54,7 +54,8 @@ has one interval: each cadence pings its own deadman. Both rows run after notify
 it; the weekly one's cron weekday is held to `SLATE_WEEKDAY`'s default by the app's suite.
 
 `run_purge` is the eighth (AM-22, ADR-0030): it removes every account whose pending deletion
-has run out, every expired session, and the waitlist within 30 days of its launch notice (WL-15,
+has run out, every account that never verified its address within `UNVERIFIED_PURGE_DAYS` (FT-22,
+NEU-3474), every expired session, and the waitlist within 30 days of its launch notice (WL-15,
 NEU-3407), then checks the subscription mirror against Stripe and fails if that changed anyone's
 access (SB-18, NEU-3413), then mails the subscribers whose renewal is near and fails if an annual
 one was mailed late (SB-20, NEU-3420). Its own job and deadman rather than an arm of `notify`, so
@@ -700,9 +701,9 @@ async def run_digest_stage(run_id: UUID, settings: Settings, cadence: DigestCade
 
 async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
     """The purge slot against one run row (AM-22): remove every account past its purge date,
-    then every expired session, then the waitlist once its launch notice is 29 days old (WL-15),
-    then reconcile the subscription mirror with Stripe (SB-18), then send the renewal notices that
-    are due (SB-20).
+    then every one never verified in time (FT-22), then every expired session, then the waitlist
+    once its launch notice is 29 days old (WL-15), then reconcile the subscription mirror with
+    Stripe (SB-18), then send the renewal notices that are due (SB-20).
 
     Ends `failed` when any account failed to purge, though the others and the sessions still
     went: each failure is an account kept past the date its owner was told, which is what the
@@ -714,7 +715,10 @@ async def run_purge_stage(run_id: UUID, settings: Settings) -> None:
     try:
         async with open_stripe(settings) as stripe:
             purged = await run_purge_pass(
-                session_factory=_session_factory, run_id=run_id, stripe=stripe
+                session_factory=_session_factory,
+                run_id=run_id,
+                stripe=stripe,
+                unverified_purge_days=settings.unverified_purge_days,
             )
             errors = [purged.error]
             details = [purge_detail(purged)]

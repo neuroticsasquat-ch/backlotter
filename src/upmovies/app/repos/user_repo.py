@@ -1,11 +1,10 @@
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from upmovies.app.deletion import due_for_purge_clause
 from upmovies.app.models import User
 from upmovies.app.onboarding import not_onboarded_clause
 
@@ -34,36 +33,32 @@ async def get_by_email(db: AsyncSession, email: str) -> User | None:
     return result.scalar_one_or_none()
 
 
-async def list_due_for_purge(db: AsyncSession, *, now: datetime) -> list[tuple[UUID, str]]:
-    """`(id, email)` of every account whose purge date has passed at `now`, oldest date first
-    (AM-22)."""
+async def list_for_purge(db: AsyncSession, rule: ColumnElement[bool]) -> list[tuple[UUID, str]]:
+    """`(id, email)` of every account `rule` says may be purged (AM-22, FT-22): the earliest
+    purge date first, then the oldest account."""
     result = await db.execute(
-        select(User.id, User.email).where(due_for_purge_clause(now)).order_by(User.purge_after)
+        select(User.id, User.email).where(rule).order_by(User.purge_after, User.created_at)
     )
     return [(row.id, row.email) for row in result]
 
 
-async def lock_if_due(db: AsyncSession, user_id: UUID, *, now: datetime) -> bool:
-    """Hold the account's row until the caller's transaction ends, if it is still due for purge at
-    `now`. False, holding nothing, when it is not. The lock is `lock_and_reload`'s."""
+async def lock_if(db: AsyncSession, user_id: UUID, rule: ColumnElement[bool]) -> bool:
+    """Hold the account's row until the caller's transaction ends, if `rule` still holds for it.
+    False, holding nothing, when it does not. The lock is `lock_and_reload`'s."""
     found = await db.scalar(
-        select(User.id)
-        .where(User.id == user_id, due_for_purge_clause(now))
-        .with_for_update(key_share=True)
+        select(User.id).where(User.id == user_id, rule).with_for_update(key_share=True)
     )
     return found is not None
 
 
-async def purge_if_due(db: AsyncSession, user_id: UUID, *, now: datetime) -> bool:
-    """Delete the account, and through the cascade everything it owns, only if it is still due
-    for purge at `now`. False when it is not: restored since it was selected, or already gone.
+async def purge_if(db: AsyncSession, user_id: UUID, rule: ColumnElement[bool]) -> bool:
+    """Delete the account, and through the cascade everything it owns, only if `rule` still holds
+    for it. False when it does not: restored or verified since it was selected, or already gone.
 
     The condition is in the `DELETE` itself rather than in a read before it, so a restore that
     commits between the purge task's selection and this statement wins: Postgres re-checks the
     `WHERE` against the row the restore wrote. Caller commits."""
-    result = await db.execute(
-        sa_delete(User).where(User.id == user_id, due_for_purge_clause(now)).returning(User.id)
-    )
+    result = await db.execute(sa_delete(User).where(User.id == user_id, rule).returning(User.id))
     return result.scalar_one_or_none() is not None
 
 

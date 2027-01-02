@@ -1624,9 +1624,9 @@ _Avoid_: reactivate, undelete, cancel deletion, recover (that is what a password
 
 **Purge**:
 The final, irreversible removal of an account that stayed **pending deletion** for its full 14
-days, done by a scheduled task and never by a request. It removes the account and everything
-that belongs to it, including the sign-in attempts recorded against its address and its customer
-records in Stripe.
+days, or that never verified its address within 30 days of signing up, done by a scheduled task
+and never by a request. It removes the account and everything that belongs to it, including the
+sign-in attempts recorded against its address and its customer records in Stripe.
 _Avoid_: delete (the owner's request is a deletion; the purge is what carries it out), expire,
 clean up.
 

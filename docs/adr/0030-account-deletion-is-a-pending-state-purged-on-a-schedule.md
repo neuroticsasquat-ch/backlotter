@@ -66,8 +66,8 @@ is sent at the purge.
   `providers`, `notify` and the two `digest` slots were. Until that slot exists nothing is ever
   purged, which is a silent breach of the 30-day promise rather than a visible failure.
 - `user_repo.delete_user` stops being reachable from a route. The purge task is its only caller,
-  and it became `user_repo.purge_if_due` (NEU-2601): the delete re-checks the date, so a restore
-  that lands while the purge is running wins.
+  and it became `user_repo.purge_if_due` (NEU-2601; `purge_if` since NEU-3474): the delete
+  re-checks the date, so a restore that lands while the purge is running wins.
 - The longest an account can outlive its request is 14 days plus one purge interval, so the
   grace period can be raised to about 28 days before the legal copy has to change.
 - *bl: Subscription & Billing* inherited a question this ADR did not answer: what a deletion

@@ -147,7 +147,8 @@ Single FastAPI container (Python 3.13, SQLAlchemy 2 async + asyncpg, Alembic, Py
   published; `digest {daily|weekly}` mails each
   user on that cadence the digest rows `notify` queued, with the "your slate" section weekly
   and — daily — on `SLATE_WEEKDAY` (D-33, DC-2), as one job per cadence after `notify`;
-  `purge` removes accounts past their pending-deletion date and expired sessions, as its own
+  `purge` removes accounts past their pending-deletion date, accounts never verified within
+  `UNVERIFIED_PURGE_DAYS` (default 30, NEU-3474) and expired sessions, as its own
   daily job (AM-22, ADR-0030), then runs the **reconcile**: it reads every subscription not ended
   from Stripe, applies it, and fails the run if that changed anyone's access (NEU-3413), then
   mails the **renewal notices** due (NEU-3420). It calls Stripe and makes no model call; `images`

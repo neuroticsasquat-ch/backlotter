@@ -130,7 +130,8 @@ async def test_a_cancellation_the_mirror_missed_ends_access_and_fails_the_run(
     assert run.status == "failed"
     assert run.error == "reconcile changed the access of 1 account(s) to match Stripe"
     assert run.detail == (
-        "purge: 0 accounts, 0 sessions, 0 failed; reconcile: 2 checked, 1 repaired, 0 failed; "
+        "purge: 0 accounts, 0 unverified accounts, 0 sessions, 0 failed; "
+        "reconcile: 2 checked, 1 repaired, 0 failed; "
         "renewal notices: 0 sent, 0 late, 0 failed"
     )
 
@@ -162,7 +163,8 @@ async def test_with_every_row_in_agreement_the_run_succeeds_and_nothing_is_writt
     assert await _row_versions(session) == before
     assert (run.status, run.error) == ("succeeded", None)
     assert run.detail == (
-        "purge: 0 accounts, 0 sessions, 0 failed; reconcile: 2 checked, 0 repaired, 0 failed; "
+        "purge: 0 accounts, 0 unverified accounts, 0 sessions, 0 failed; "
+        "reconcile: 2 checked, 0 repaired, 0 failed; "
         "renewal notices: 0 sent, 0 late, 0 failed"
     )
 
@@ -189,7 +191,10 @@ async def test_without_a_stripe_key_the_step_is_skipped(session, settings, subsc
     assert not stripe.retrieve.called
     await session.refresh(user)
     assert user.entitled_until == PERIOD_END
-    assert (run.status, run.detail) == ("succeeded", "purge: 0 accounts, 0 sessions, 0 failed")
+    assert (run.status, run.detail) == (
+        "succeeded",
+        "purge: 0 accounts, 0 unverified accounts, 0 sessions, 0 failed",
+    )
 
 
 async def test_a_correction_that_moves_nobodys_access_does_not_fail_the_run(
